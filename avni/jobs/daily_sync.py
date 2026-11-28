@@ -27,6 +27,14 @@ def sync_household_encounters(from_date=None):
     return connector.sync_kinds(connector.HOUSEHOLD_SUBJECT_TYPES, from_date=from_date)
 
 
+def refresh_dashboard_figures(from_date=None):
+    """Rework the staff dashboard's cached figures after the member summary is rebuilt (~10 s),
+    so the morning's first visitor does not see yesterday's numbers."""
+    from master import home_insights
+
+    return home_insights.warm()
+
+
 # (step name, function, kwargs, switch spec or None)
 STEPS = (
     ("households:Household", households.sync_households, {"subject_type": "Household"},
@@ -46,6 +54,7 @@ STEPS = (
     ("members", sync_members, {}, (MEMBER_SUBJECT_TYPE, "subject", "", "")),
     ("duplicate_alerts", duplicate_records.alert_step, {}, None),
     ("member_summary", member_summary.refresh, {}, None),
+    ("dashboard_figures", refresh_dashboard_figures, {}, None),
 )
 
 

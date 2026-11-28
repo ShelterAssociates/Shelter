@@ -66,7 +66,7 @@ class DailySyncTests(JobTestCase):
         self.assertEqual(NIGHTLY_STEPS, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
             "duplicates", "daily_reporting", "family_factsheets", "mobilization", "household_encounters", "members",
-            "duplicate_alerts", "member_summary",
+            "duplicate_alerts", "member_summary", "dashboard_figures",
         ])
         self.assertEqual(dict(names)["households:Household"], "failed")
         self.assertEqual(dict(names)["daily_reporting"], "success")
@@ -368,3 +368,11 @@ class ProgramEncounterJobTests(JobTestCase):
             run = self.run_job(key, {"from_date": "2026-01-01"})
             self.assertEqual([s.name for s in run.steps.all()], [step])
             self.assertEqual(run.status, "success")
+
+
+
+class DashboardFiguresStepTests(TestCase):
+    def test_nightly_step_reworks_the_dashboard_figures(self):
+        with mock.patch("master.home_insights.warm", return_value=105) as warm:
+            self.assertEqual(daily_sync.refresh_dashboard_figures(), 105)
+        warm.assert_called_once_with()
