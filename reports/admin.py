@@ -75,6 +75,8 @@ class SponsorProjectReportAdmin(admin.ModelAdmin):
 
     filter_horizontal = ("project_locations",)
 
+    exclude = ("card_settings",)
+
     inlines = [SponsorProjectDeliverableInline]
 
 
@@ -91,6 +93,8 @@ class SponsorProjectMonthlyReportAdmin(admin.ModelAdmin):
     list_filter = ("project_report", "month", "status")
 
     date_hierarchy = "month"
+
+    exclude = ("card_settings",)
 
     inlines = [
         SponsorProjectMonthlyWorkProgressInline,

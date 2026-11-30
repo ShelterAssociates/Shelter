@@ -1,5 +1,7 @@
+from django.conf import settings
 from django.db import models
 from django.core.exceptions import ValidationError
+from jsonfield import JSONField
 from sponsor.models import SponsorProject
 from master.models import Slum
 import uuid
@@ -155,6 +157,9 @@ class SponsorProjectReportDetails(models.Model):
         Deliverable, through="SponsorProjectDeliverable", related_name="project_reports"
     )
 
+    # Donor card: shown parameters and indicators, names, wording, layout
+    card_settings = JSONField(default=dict, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -254,6 +259,9 @@ class SponsorProjectMonthlyReportDetails(models.Model):
     )
 
     remarks = models.TextField(blank=True, null=True)
+
+    # Donor card: this month's layout, photo order and photo positions
+    card_settings = JSONField(default=dict, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -418,3 +426,34 @@ class SponsorProjectMonthlyPhoto(models.Model):
 
     def __str__(self):
         return f"Photo | {self.monthly_report}"
+
+
+class SponsorProjectMonthlyReportVersion(models.Model):
+    """A finished donor card, frozen: everything the card showed when the month was finished."""
+
+    monthly_report = models.ForeignKey(
+        SponsorProjectMonthlyReportDetails,
+        on_delete=models.CASCADE,
+        related_name="versions",
+    )
+
+    number = models.PositiveIntegerField()
+
+    snapshot = JSONField()
+
+    note = models.CharField(max_length=255, blank=True)
+
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["monthly_report", "number"], name="reports_month_version_number"),
+        ]
+        verbose_name = "Monthly report version"
+        verbose_name_plural = "11. Monthly report versions"
+
+    def __str__(self):
+        return f"{self.monthly_report} | v{self.number}"

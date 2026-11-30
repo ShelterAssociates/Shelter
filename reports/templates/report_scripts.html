@@ -1,4 +1,4 @@
-{% load static %}
+{% load static donor_card %}
 <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
 <script src="{% static 'js/csrf.js' %}" data-token="{{ csrf_token }}"></script>
 <script src="{% static 'js/slum_search.js' %}"></script>
@@ -521,113 +521,8 @@ $('#compareBtn').click(function(){
 })
 
 
-/* ==================================================
-   DONOR REPORT
-================================================== */
-
-let selectedProject=null
-let selectedMonthlyReport=null
-
-
-/* LOAD PROJECTS */
-
-fetch("/reports/api/donor-projects/")
-.then(res=>res.json())
-.then(data=>{
-
-	data.projects.forEach(p=>{
-		$('#donor_project').append($('<option>').val(p.id).text(p.name))
-	})
-
-})
-
-
-/* PROJECT SELECT */
-
-$('#donor_project').change(function(){
-
-	selectedProject=$(this).val()
-
-	$('#donor_month')
-	.html('<option value="">--- Select Month ---</option>')
-
-	if(!selectedProject){
-		$('#donor_month').prop('disabled',true)
-		return
-	}
-
-	$('#donor_month').prop('disabled',false)
-
-	fetch(`/reports/api/project-months/${selectedProject}/`)
-	.then(res=>res.json())
-	.then(data=>{
-
-		data.months.forEach(m=>{
-			$('#donor_month').append($('<option>').val(m.id).text(m.month))
-		})
-
-	})
-
-})
-
-
-/* MONTH SELECT */
-
-$('#donor_month').change(function(){
-
-	selectedMonthlyReport=$(this).val()
-
-	$('#generate_donor_report')
-	.prop('disabled',!selectedMonthlyReport)
-
-})
-
-
-/* GENERATE DONOR REPORT */
-
-$('#generate_donor_report').click(function(){
-
-	if(!selectedMonthlyReport) return
-
-	$(this)
-	.prop('disabled', true)
-	.text('Generating...')
-
-	fetch(`/reports/generate-donor-report/${selectedMonthlyReport}/`)
-	.then(res => {
-
-		if(!res.ok){
-			throw new Error("Report generation failed")
-		}
-
-		$('#download_donor_report')
-		.prop('disabled', false)
-		.css('opacity', '1')
-
-	})
-	.catch(err=>{
-		alert("Failed to generate report")
-	})
-	.finally(()=>{
-		$('#generate_donor_report')
-		.prop('disabled', false)
-		.text('Generate Report')
-	})
-
-})
-
-
-/* DOWNLOAD DONOR */
-
-$('#download_donor_report').click(function(){
-
-	if(!selectedMonthlyReport) return
-
-	window.location.href =
-	`/reports/fetch-donor-report/${selectedMonthlyReport}/`
-
-})
-
 })
 
 </script>
+<script src="{% fresh_static 'reports/donor_card/slum_picker.js' %}"></script>
+<script src="{% fresh_static 'reports/donor_card/tab.js' %}"></script>
