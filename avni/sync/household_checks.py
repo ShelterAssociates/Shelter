@@ -70,9 +70,14 @@ def flag_family(row):
                  "head": head, "mobile": masked(mobile)})
 
 
+def same_number(again, number):
+    """AVNI takes the number again as digits only, so 123A typed again as 123 matches."""
+    return again == number or again == re.match(r"\d*", number).group(0)
+
+
 def clashing_row(row):
     again = household_number_from((row.rhs_data or {}).get(AGAIN))
-    if not again or again == household_number_from(row.household_number):
+    if not again or same_number(again, household_number_from(row.household_number)):
         return None
     other = HouseholdData.objects.filter(slum_id=row.slum_id, household_number=again).exclude(id=row.id).first()
     return other if other is not None and uuid_of(other) else None
@@ -115,8 +120,8 @@ def still_holds(group):
         _, mobile, head_key = group.key.split(":", 2)
         return len({uuid_of(row) for row in rows if mobile_of(row.rhs_data or {}) == mobile
                     and head_of(row.rhs_data or {})[1] == head_key}) > 1
-    first = next((row for row in rows if uuid_of(row) == group.external_ids[0]), None)
-    return first is not None and clashing_row(first) is not None
+    typed = next((row for row in rows if household_number_from(row.household_number) == group.household_number), None)
+    return typed is not None and clashing_row(typed) is not None
 
 
 def recheck():

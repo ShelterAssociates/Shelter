@@ -139,7 +139,18 @@ def sync_record(kind, raw, context, only_slums=None):
         if saved:
             context.bump("legacy_saved")
             store.link_household(normalized, context)
-        return saved
+    resave_renumbered(context)
+    return saved
+
+
+def resave_renumbered(context):
+    """Save again the households a record has just taken its number from (store.free_number)."""
+    while context.resave:
+        subject_id = context.resave.pop(0)
+        try:
+            sync_record("subject", context.subject(subject_id), context)
+        except Exception as exc:
+            logger.warning("Household %s not saved under its new number: %s", subject_id, exc)
 
 
 def waits_for_duplicate(kind, raw, facts, subject_raw, context):

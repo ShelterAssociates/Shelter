@@ -85,6 +85,60 @@ class RecheckTests(DuplicateCase):
         self.assertEqual((group.status, group.external_ids), ("open", ["hh-1", "hh-2", "hh-3"]))
 
 
+class SwapTests(DuplicateCase):
+    """Two households whose numbers were swapped in AVNI are not a duplicate."""
+
+    LATER = "2026-11-19T06:43:55.000Z"
+
+    MOBILE = {"Enter the 10 digit mobile number": "9876543210"}
+
+    def stored_before_the_swap(self):
+        self.sync(household_record(uuid="hh-1", number="0042"))
+        self.sync(household_record(uuid="hh-2", number="0043", observations=self.MOBILE))
+        self.api.routes["api/subject/hh-1"] = household_record(uuid="hh-1", number="0043", modified=self.LATER)
+        self.api.routes["api/subject/hh-2"] = household_record(uuid="hh-2", number="0042", modified=self.LATER,
+                                                              observations=self.MOBILE)
+        self.context = SyncContext(AvniProvider(api=self.api))
+
+    def stored_numbers(self):
+        return {uuid: Record.objects.filter(external_id=uuid).order_by("-version").first().household_number
+                for uuid in ("hh-1", "hh-2")}
+
+    def sheet_numbers(self):
+        return {row.rhs_data["rhs_uuid"]: row.household_number for row in HouseholdData.objects.all()}
+
+    def test_swapped_numbers_are_saved_without_a_duplicate(self):
+        self.stored_before_the_swap()
+        for uuid in ("hh-1", "hh-2"):
+            connector.sync_record("subject", self.api.routes["api/subject/" + uuid], self.context)
+        self.assertFalse(SyncDuplicate.objects.exists())
+        self.assertEqual(self.stored_numbers(), {"hh-1": "43", "hh-2": "42"})
+        self.assertEqual(self.sheet_numbers(), {"hh-1": "43", "hh-2": "42"})
+
+    def test_household_taking_a_number_does_not_keep_the_other_households_answers(self):
+        self.stored_before_the_swap()
+        for uuid in ("hh-1", "hh-2"):
+            connector.sync_record("subject", self.api.routes["api/subject/" + uuid], self.context)
+        mobile = "group_el9cl08/Enter_the_10_digit_mobile_number"
+        self.assertNotIn(mobile, HouseholdData.objects.get(household_number="43").rhs_data)
+        self.assertEqual(HouseholdData.objects.get(household_number="42").rhs_data[mobile], "9876543210")
+
+    def test_recheck_closes_groups_a_swap_opened(self):
+        self.stored_before_the_swap()
+        for number in ("42", "43"):
+            duplicates.remember_household("avni", self.slum.id, self.city.id, number, ["hh-1", "hh-2"])
+        counts = job.recheck(context=self.context)
+        self.assertEqual(counts["open"], 0)
+        self.assertEqual(set(SyncDuplicate.objects.values_list("status", flat=True)), {"resolved"})
+        self.assertEqual(self.stored_numbers(), {"hh-1": "43", "hh-2": "42"})
+
+    def test_household_still_holding_the_number_in_avni_is_a_duplicate(self):
+        self.sync(household_record(uuid="hh-1", number="0042"))
+        self.api.routes["api/subject/hh-2"] = household_record(uuid="hh-2", number="0042")
+        connector.sync_record("subject", self.api.routes["api/subject/hh-2"], self.context)
+        self.assertEqual(SyncDuplicate.objects.get().external_ids, ["hh-1", "hh-2"])
+
+
 class EncounterDuplicateTests(DuplicateCase):
     def visit(self, uuid, day="2026-09-03T10:00:00.000Z"):
         record = program_encounter_record(uuid=uuid, encounter_type="Menstrual hygiene Follow-up", subject_uuid="mem-1",
