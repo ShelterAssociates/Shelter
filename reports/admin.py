@@ -13,6 +13,11 @@ from .models import (
 )
 
 from master.models import Slum
+from reports.services.monthly_report_service import (
+    initialize_beneficiary_values,
+    initialize_deliverables,
+    initialize_monthly_work_progress,
+)
 from utils.validators import PlainTextAdminMixin
 
 # =================================================
@@ -32,18 +37,9 @@ class SponsorProjectMonthlyWorkProgressInline(admin.TabularInline):
     readonly_fields = ("location", "parameter")
     can_delete = True
 
-    def get_queryset(self, request):
-        qs = super().get_queryset(request)
-
-        # Ensure rows exist for the monthly report
-        from reports.services.monthly_report_service import (
-            initialize_monthly_work_progress,
-        )
-
-        for obj in qs:
-            initialize_monthly_work_progress(obj.monthly_report)
-
-        return qs
+    def has_add_permission(self, request, obj=None):
+        """Rows come from the project's slums × active parameters; location and parameter cannot be picked."""
+        return False
 
 
 class SponsorProjectMonthlyBeneficiaryValueInline(admin.TabularInline):
@@ -102,6 +98,15 @@ class SponsorProjectMonthlyReportAdmin(admin.ModelAdmin):
         SponsorProjectMonthlyDeliverableAchievementInline,
         SponsorProjectMonthlyPhotoInline,
     ]
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        """Opening a month adds rows for slums, parameters, indicators and deliverables added since."""
+        monthly_report = self.get_object(request, object_id)
+        if request.method == "GET" and monthly_report is not None:
+            initialize_monthly_work_progress(monthly_report)
+            initialize_beneficiary_values(monthly_report)
+            initialize_deliverables(monthly_report)
+        return super().change_view(request, object_id, form_url, extra_context)
 
     def month_display(self, obj):
         return obj.month.strftime("%b %Y")
