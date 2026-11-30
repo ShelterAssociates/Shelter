@@ -1,0 +1,98 @@
+<details class="dc-box" open>
+  <summary><span class="dc-box-title">1 · Deliverables</span><span class="dc-box-note">{{ card.deliverables|length }} on the card</span></summary>
+  <div class="dc-box-body">
+    {% for d in card.deliverables %}
+    <div class="dc-row">
+      <label for="dc-deliverable-{{ d.id }}">{{ d.name }}</label>
+      <div class="dc-row-inputs">
+        <input type="text" inputmode="numeric" autocomplete="off" maxlength="7" class="dc-number"
+               id="dc-deliverable-{{ d.id }}" data-field="deliverable:{{ d.id }}" value="{{ d.value }}"
+               {% if d.previous is not None %}data-previous="{{ d.previous }}"{% endif %}>
+        <span class="dc-aside">achieved so far{% if d.target is not None %}, of {{ d.target }}{% if d.unit %} {{ d.unit }}{% endif %}{% else %} · no target set{% endif %}</span>
+      </div>
+      <p class="dc-hint" data-hint-for="deliverable:{{ d.id }}">{% if d.previous is not None %}last month {{ d.previous }}{% endif %}</p>
+    </div>
+    {% empty %}
+    <p class="dc-empty">This project has no deliverables yet.</p>
+    {% endfor %}
+    <p class="dc-more"><button type="button" class="dc-link" data-open-settings="deliverables">Add a deliverable, or change a target, name or icon</button></p>
+  </div>
+</details>
+
+<details class="dc-box">
+  <summary><span class="dc-box-title">2 · Work progress</span><span class="dc-box-note">{{ card.work.rows|length }} on the card</span></summary>
+  <div class="dc-box-body">
+    {% if card.work.rows %}
+    {% include "reports/donor_report/partials/work_table.html" with rows=card.work.rows locations=card.work.locations %}
+    {% else %}
+    <p class="dc-empty">No work progress rows are on the card yet.</p>
+    {% endif %}
+    {% if internal_rows %}
+    <details class="dc-inner">
+      <summary>Not on the card (internal) · {{ internal_rows|length }}</summary>
+      <p class="dc-hint">These are kept for Shelter's own records. The donor never sees them.</p>
+      {% include "reports/donor_report/partials/work_table.html" with rows=internal_rows locations=card.work.locations %}
+    </details>
+    {% endif %}
+    <p class="dc-more"><button type="button" class="dc-link" data-open-settings="work">Choose which rows the donor sees, or add a new row</button></p>
+    <p class="dc-more"><button type="button" class="dc-link" data-open-settings="project">Add or remove a slum</button></p>
+  </div>
+</details>
+
+<details class="dc-box">
+  <summary><span class="dc-box-title">3 · Beneficiaries</span><span class="dc-box-note">{{ card.beneficiaries|length }} on the card</span></summary>
+  <div class="dc-box-body">
+    {% for b in card.beneficiaries %}
+    <div class="dc-row">
+      <label for="dc-beneficiary-{{ b.id }}">{{ b.name }}</label>
+      <div class="dc-row-inputs">
+        <input type="text" inputmode="numeric" autocomplete="off" maxlength="7" class="dc-number"
+               id="dc-beneficiary-{{ b.id }}" data-field="beneficiary:{{ b.id }}" value="{{ b.value }}">
+      </div>
+      <p class="dc-hint">{% if b.previous is not None %}last month {{ b.previous }}{% endif %}</p>
+    </div>
+    {% empty %}
+    <p class="dc-empty">No beneficiary indicators are on the card yet.</p>
+    {% endfor %}
+    <p class="dc-more"><button type="button" class="dc-link" data-open-settings="beneficiaries">Choose which beneficiaries show, add a new one, or change an icon</button></p>
+  </div>
+</details>
+
+<details class="dc-box">
+  <summary><span class="dc-box-title">4 · Photos and captions</span><span class="dc-box-note" id="dc-photo-count"></span></summary>
+  <div class="dc-box-body">
+    <div class="dc-photos" id="dc-photos"></div>
+    <div class="dc-drop" id="dc-drop">
+      <label class="dc-btn" for="dc-photo-input">Add a photo</label>
+      <input type="file" id="dc-photo-input" accept="image/jpeg,image/png" hidden>
+      <span>or drop a JPG or PNG here. The card shows {{ limits.photos }}.</span>
+    </div>
+    <p class="dc-hint"><b>Photos here are sent to the donor.</b> Do not upload anything private. Drag a photo to change the order.</p>
+  </div>
+</details>
+
+<details class="dc-box">
+  <summary><span class="dc-box-title">5 · Remarks</span><span class="dc-box-note" id="dc-remarks-count"></span></summary>
+  <div class="dc-box-body">
+    <label class="dc-hidden-label" for="dc-remarks">Remarks</label>
+    <textarea id="dc-remarks" class="dc-text" rows="5" maxlength="{{ limits.remarks }}" data-field="remarks">{{ card.remarks }}</textarea>
+  </div>
+</details>
+
+<details class="dc-box" id="dc-versions">
+  <summary><span class="dc-box-title">Versions</span><span class="dc-box-note">{% if versions %}latest v{{ versions.0.number }}{% else %}none yet{% endif %}</span></summary>
+  <div class="dc-box-body">
+    {% for version in versions %}
+    <div class="dc-version">
+      <p><b>v{{ version.number }}</b> · {{ version.when }} · {{ version.by }}{% if version.note %} · {{ version.note }}{% endif %}</p>
+      <p class="dc-version-links">
+        <a href="{{ version.pdf }}">Download PDF</a>
+        <a href="{{ version.view }}" target="_blank" rel="noopener">View</a>
+        <button type="button" class="dc-link" data-copy="{{ version.copy }}" data-number="{{ version.number }}">Copy into draft</button>
+      </p>
+    </div>
+    {% empty %}
+    <p class="dc-empty">No version yet. "Finish this month" makes the first one.</p>
+    {% endfor %}
+  </div>
+</details>

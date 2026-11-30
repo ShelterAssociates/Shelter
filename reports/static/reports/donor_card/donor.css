@@ -1,0 +1,27 @@
+/* Colours of the donor report screens. A neutral grey base carries the page; the blue of the staff
+ * dashboard and Design Studio (#3d6a96) marks the main button and "where you are"; yellow marks "this one". */
+.dc-body, .dr-wrap {
+  --dc-page: #eceded; --dc-card: #fafafa; --dc-soft: #f0f1f1; --dc-stage: #e1e3e4; --dc-field: #fdfdfd;
+  --dc-line: #dcdedf; --dc-line-strong: #c3c6c9;
+  --dc-ink: #2d3033; --dc-text: #4a4e52; --dc-muted: #696e72;
+  --dc-accent: #3d6a96; --dc-accent-dark: #345c83; --dc-on-accent: #fafafa; --dc-mark: #e8b923;
+  --dc-btn: #e7e8e9; --dc-bad: #8a3b2e; --dc-shadow: rgba(45, 48, 51, 0.18);
+}
+html[data-theme="dark"] .dc-body, html[data-theme="dark"] .dr-wrap {
+  --dc-page: #1f1f1f; --dc-card: #2a2a2a; --dc-soft: #303030; --dc-stage: #181818; --dc-field: #242424;
+  --dc-line: #3a3a3a; --dc-line-strong: #505050;
+  --dc-ink: #ececec; --dc-text: #cdcdcd; --dc-muted: #9c9c9c;
+  --dc-accent: #8a92d4; --dc-accent-dark: #a2a9e0; --dc-on-accent: #1f1f1f; --dc-mark: #e0b232;
+  --dc-btn: #333333; --dc-bad: #e0a093; --dc-shadow: rgba(0, 0, 0, 0.5);
+}
+
+/* Slum picker of the donor report screens (slum_picker.js): the Donor Report tab and the editor's project settings. */
+.dsp-results, .dsp-chosen{ list-style:none; margin:6px 0 0 0; padding:0; }
+.dsp-results{ max-width:520px; border:1px solid var(--dc-line-strong); border-radius:8px; background:var(--dc-field); overflow:hidden; }
+.dsp-results[hidden]{ display:none; }
+.dsp-results button{ display:block; width:100%; padding:8px 10px; border:0; border-bottom:1px solid var(--dc-line); background:none; color:var(--dc-ink); font:inherit; text-align:left; cursor:pointer; }
+.dsp-results button:hover, .dsp-results button:focus{ background:var(--dc-soft); }
+.dsp-none{ padding:8px 10px; color:var(--dc-muted); font-size:13px; }
+.dsp-chosen{ display:flex; flex-wrap:wrap; gap:8px; }
+.dsp-chosen li{ display:flex; align-items:center; gap:10px; padding:5px 10px; background:var(--dc-soft); border:1px solid var(--dc-line); border-radius:6px; font-size:13px; font-weight:400; color:var(--dc-ink); }
+.dsp-remove{ border:0; background:none; padding:0; color:var(--dc-accent); font:inherit; font-size:12px; text-decoration:underline; cursor:pointer; }

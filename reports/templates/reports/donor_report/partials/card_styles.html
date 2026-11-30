@@ -1,0 +1,84 @@
+@page { size: A4; margin: 0; }
+
+body { font-family: Arial, sans-serif; margin: 0; padding: 0; width: 8.27in; color: #1f2326; }
+
+.container {
+	position: relative; width: 8.27in; height: 11.69in; overflow: hidden;
+	border: 1px solid #9aa0a6; box-sizing: border-box; background: #ffffff;
+}
+
+/* header */
+.header { width: 100%; height: 0.6in; background: #f2f2f2; }
+.header-table { width: 100%; height: 100%; border-collapse: collapse; border-spacing: 0; }
+.header-table td { vertical-align: middle; }
+.logo-col { width: 25%; padding-left: 18px; }
+.center-col { width: 55%; text-align: center; border-left: 2px solid #2b2f33; font-size: 24px; font-weight: bold; }
+.month-col { width: 20%; text-align: center; font-weight: bold; font-size: 20px; border-left: 2px solid #2b2f33; }
+.logo { height: 34px; width: auto; }
+
+.project-bar { background: #2f4e8b; color: #ffffff; text-align: center; padding: 9px 8px; font-size: 19px; }
+
+/* donor band */
+.info { background: #e9e9e9; padding: 7px 28px; }
+.info-table { width: 100%; border-collapse: collapse; }
+.info-table td { vertical-align: middle; padding: 0; }
+.info-text { font-size: 17px; line-height: 1.3; }
+.info-text p { margin: 1px 0; }
+.info-logo { width: 170px; text-align: right; }
+.donor-logo { max-height: 50px; max-width: 160px; height: auto; width: auto; }
+
+.section-title {
+	background: #666666; color: #ffffff; text-align: center; font-size: 19px;
+	height: 0.4in; line-height: 0.4in;
+}
+.orange { background: #e98a1f; }
+.teal { background: #0f7f83; }
+
+/* deliverables */
+.deliverables-row { display: flex; justify-content: space-evenly; align-items: flex-start; margin: 8px 20px 10px 20px; min-height: 40px; }
+.deliverable-card { width: 170px; text-align: center; }
+.deliverable-title { display: flex; flex-direction: column; justify-content: flex-end; height: 34px; margin-bottom: 5px; }
+.deliverable-title span { display: block; font-weight: bold; font-size: 14px; line-height: 17px; }
+.icon-wrapper { position: relative; width: 150px; margin: 0 auto; }
+.icon-wrapper img { display: block; width: 100%; height: auto; }
+.value-box { position: absolute; top: 43%; left: 69%; transform: translate(-50%, -50%); min-width: 70px; text-align: center; }
+.value { font-size: 25px; font-weight: bold; line-height: 1; }
+.target { position: absolute; top: 80%; left: 38%; right: 0; text-align: center; font-size: 12px; font-style: italic; color: #444444; }
+.progress-bar { width: 150px; height: 10px; background: #d9534f; margin: 8px auto 3px auto; }
+.progress-fill { height: 100%; background: #1f77b4; }
+.progress-text { width: 150px; margin: 2px auto 0 auto; font-size: 12px; font-weight: 600; color: #333333; text-align: center; }
+
+/* work progress */
+.work-progress { padding: 10px 20px; box-sizing: border-box; min-height: 40px; }
+.work-progress table { width: 95%; margin: auto; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
+.work-progress th, .work-progress td { border: 1px solid #cccccc; padding: 5px 8px; }
+.work-progress th:first-child, .work-progress td:first-child { width: 45%; text-align: left; }
+.work-progress th, .work-progress td { text-align: center; }
+
+/* beneficiaries */
+.beneficiary { display: flex; justify-content: space-evenly; align-items: center; padding: 14px 16px 10px 16px; min-height: 40px; }
+.b-card { display: flex; align-items: center; justify-content: center; }
+.b-icon { height: 56px; width: auto; }
+.b-info { position: relative; text-align: left; margin-left: 12px; max-width: 120px; }
+.b-value { font-size: 27px; font-weight: bold; line-height: 1; }
+.b-name { margin-top: 3px; font-size: 12.5px; color: #444444; line-height: 1.2; }
+.b-arrow { position: absolute; top: -9px; left: 8px; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid #e53935; }
+
+/* photos */
+.photos { display: flex; justify-content: space-around; align-items: flex-start; padding: 8px 20px 4px 20px; box-sizing: border-box; min-height: 40px; }
+.photo-card { width: 23%; }
+.photo { width: 100%; height: 136px; border: 1px solid #cccccc; overflow: hidden; }
+.photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-caption { margin-top: 3px; font-size: 11px; line-height: 1.2; color: #333333; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 13px; }
+
+/* remarks */
+.remarks-box { background: #f5f4f4; border: 1px solid #c0c0c0; margin: 8px 20px; padding: 8px 12px; min-height: 36px; line-height: 1.35; }
+.remarks-title { font-size: 16px; font-weight: bold; margin-right: 6px; }
+.remarks-content { font-size: 14px; white-space: pre-line; }
+
+/* footer */
+.footer { position: absolute; left: 20px; right: 20px; bottom: 8px; font-size: 11.5px; color: #333333; }
+.footer-table { width: 100%; border-collapse: collapse; }
+.footer-table td { padding: 0; vertical-align: bottom; }
+.footer-right { text-align: right; }
+.footer a { color: #1f2326; text-decoration: none; font-weight: 500; }

@@ -1,0 +1,26 @@
+<div class="dc-table-wrap">
+<table class="dc-table">
+  <thead>
+    <tr>
+      <th scope="col">Parameter</th>
+      {% for place in locations %}<th scope="col">{{ place.name }}</th>{% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <th scope="row">{{ row.name }}</th>
+      {% for cell in row.cells %}
+      <td>
+        {% if cell.id %}
+        <input type="text" inputmode="numeric" autocomplete="off" maxlength="7" class="dc-number"
+               data-field="work:{{ cell.id }}" value="{{ cell.value }}" aria-label="{{ row.name }}">
+        {% if cell.previous is not None %}<span class="dc-cell-hint">last {{ cell.previous }}</span>{% endif %}
+        {% endif %}
+      </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
