@@ -190,10 +190,19 @@ def initialize_monthly_work_progress(monthly_report):
 
     parameters = WorkProgressParameter.objects.filter(is_active=True)
 
+    existing = set(
+        SponsorProjectMonthlyWorkProgress.objects.filter(
+            monthly_report=monthly_report
+        ).values_list("location_id", "parameter_id")
+    )
+
     rows = []
 
     for location in locations:
         for parameter in parameters:
+
+            if (location.id, parameter.id) in existing:
+                continue
 
             rows.append(
                 SponsorProjectMonthlyWorkProgress(
@@ -204,7 +213,7 @@ def initialize_monthly_work_progress(monthly_report):
                 )
             )
 
-    SponsorProjectMonthlyWorkProgress.objects.bulk_create(rows, ignore_conflicts=True)
+    SponsorProjectMonthlyWorkProgress.objects.bulk_create(rows)
 
 
 # =================================================
@@ -214,7 +223,9 @@ def initialize_monthly_work_progress(monthly_report):
 
 def initialize_beneficiary_values(monthly_report):
 
-    indicators = BeneficiaryIndicator.objects.filter(is_active=True)
+    indicators = BeneficiaryIndicator.objects.filter(is_active=True).exclude(
+        id__in=monthly_report.beneficiary_values.values("indicator_id")
+    )
 
     rows = []
 
@@ -226,9 +237,7 @@ def initialize_beneficiary_values(monthly_report):
             )
         )
 
-    SponsorProjectMonthlyBeneficiaryValue.objects.bulk_create(
-        rows, ignore_conflicts=True
-    )
+    SponsorProjectMonthlyBeneficiaryValue.objects.bulk_create(rows)
 
 
 # =================================================
@@ -238,7 +247,11 @@ def initialize_beneficiary_values(monthly_report):
 
 def initialize_deliverables(monthly_report):
 
-    deliverables = monthly_report.project_report.project_deliverables.all()
+    deliverables = monthly_report.project_report.project_deliverables.exclude(
+        deliverable_id__in=monthly_report.deliverable_achievements.values(
+            "deliverable_id"
+        )
+    )
 
     rows = []
 
@@ -246,10 +259,8 @@ def initialize_deliverables(monthly_report):
 
         rows.append(
             SponsorProjectMonthlyDeliverableAchievement(
-                monthly_report=monthly_report, deliverable=d.deliverable, value=0
+                monthly_report=monthly_report, deliverable_id=d.deliverable_id, value=0
             )
         )
 
-    SponsorProjectMonthlyDeliverableAchievement.objects.bulk_create(
-        rows, ignore_conflicts=True
-    )
+    SponsorProjectMonthlyDeliverableAchievement.objects.bulk_create(rows)
