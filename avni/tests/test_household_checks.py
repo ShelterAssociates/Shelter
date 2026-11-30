@@ -6,6 +6,7 @@ from django.test import TestCase
 from avni.sync import household_checks, households
 from avni.tests.support import make_city, make_slum, subject_record
 from graphs.models import HouseholdData
+from survey import duplicates
 from survey.models import SyncDuplicate
 
 MOBILE = "Enter the 10 digit mobile number"
@@ -75,6 +76,26 @@ class NumberAgainTests(TestCase):
         households.save_household(household("hh-1", "0042", **{AGAIN: "42"}))
         households.save_household(household("hh-2", "0050", **{AGAIN: "0051"}))
         self.assertFalse(SyncDuplicate.objects.exists())
+
+    def test_recheck_keeps_an_uncorrected_group_open(self):
+        households.save_household(household("hh-1", "0043"))
+        households.save_household(household("hh-2", "0042", **{AGAIN: "0043"}))
+        self.assertEqual(household_checks.recheck(), 0)
+        self.assertEqual(SyncDuplicate.objects.get().status, "open")
+
+    def test_letter_left_out_when_typed_again_is_the_same_number(self):
+        households.save_household(household("hh-1", "0123"))
+        households.save_household(household("hh-2", "123A", **{AGAIN: 123.0}))
+        households.save_household(household("hh-3", "0123B", **{AGAIN: "123"}))
+        self.assertFalse(SyncDuplicate.objects.exists())
+
+    def test_recheck_closes_a_group_flagged_only_for_the_letter(self):
+        households.save_household(household("hh-1", "0123"))
+        households.save_household(household("hh-2", "123A", **{AGAIN: "123"}))
+        duplicates.remember("avni", SyncDuplicate.NUMBER_AGAIN, "{}:123A:again".format(self.slum.id), ["hh-1", "hh-2"],
+                            slum_id=self.slum.id, household_number="123A")
+        self.assertEqual(household_checks.recheck(), 1)
+        self.assertEqual(SyncDuplicate.objects.get().status, "resolved")
 
     def test_recheck_closes_once_the_number_is_corrected(self):
         households.save_household(household("hh-1", "0043"))
