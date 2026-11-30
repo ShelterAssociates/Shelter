@@ -1,0 +1,115 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}Donor Report · {{ card.month }}{% endblock %}
+{% block bodyclass %}dc-body{% endblock %}
+{% block breadcrumbs %}{% endblock %}
+{% block extrastyle %}<link rel="stylesheet" href="{% fresh_static 'reports/donor_card/donor.css' %}"><link rel="stylesheet" href="{% fresh_static 'reports/donor_card/editor.css' %}">{% endblock %}
+
+{% block content %}
+<div class="dc-page" id="dc-page">
+
+  <header class="dc-top">
+    <a class="dc-back" href="/reports/#donor_report">‹ Donor Report</a>
+    <div class="dc-heading">
+      <h1>{{ card.project.name }}</h1>
+      <p>{{ card.month }}{% if card.project.sponsor_name %} · {{ card.project.sponsor_name }}{% endif %}</p>
+    </div>
+    <div class="dc-status" id="dc-status" aria-live="polite">{{ state }}</div>
+    <div class="dc-actions">
+      <button type="button" class="dc-btn" id="dc-settings-open">Project settings</button>
+      <button type="button" class="dc-btn" id="dc-check-pdf">Check PDF</button>
+      <button type="button" class="dc-btn dc-btn-main" id="dc-finish-open">Finish this month</button>
+    </div>
+  </header>
+
+  {% if brought %}
+  <p class="dc-note">The numbers are <b>totals so far</b>, so this month starts from {{ brought }}'s. Change what moved this month.</p>
+  {% endif %}
+
+  <div class="dc-message" id="dc-message" role="status" hidden>
+    <span id="dc-message-text"></span>
+    <button type="button" class="dc-btn" id="dc-reload" hidden>Reload</button>
+  </div>
+
+  <div class="dc-finish" id="dc-finish" hidden>
+    <p><b>Finish {{ card.month }}.</b> This freezes the card as its next version and makes the PDF.
+      You can still edit afterwards; that starts a new version and leaves this one as it is.</p>
+    <ul class="dc-finish-problems" id="dc-finish-problems"></ul>
+    <label for="dc-finish-note">Note for this version (optional)</label>
+    <input type="text" id="dc-finish-note" maxlength="255" placeholder="e.g. Sent to the donor on 3 December">
+    <div class="dc-finish-actions">
+      <button type="button" class="dc-btn dc-btn-main" id="dc-finish-go">Finish and make the PDF</button>
+      <button type="button" class="dc-btn" id="dc-finish-cancel">Not now</button>
+      <span class="dc-hint" id="dc-finish-state"></span>
+    </div>
+  </div>
+
+  <div class="dc-switch" id="dc-switch">
+    <button type="button" class="dc-tab dc-tab-on" data-show="fields">Fields</button>
+    <button type="button" class="dc-tab" data-show="card">Card</button>
+  </div>
+
+  <div class="dc-columns" id="dc-columns" data-show="fields">
+    <section class="dc-fields" id="dc-fields" aria-label="Fields">
+      {% include "reports/donor_report/partials/editor_fields.html" %}
+    </section>
+
+    <section class="dc-preview" aria-label="Card">
+      <div class="dc-toolbar">
+        <div class="dc-modes" id="dc-modes" role="tablist" aria-label="What a click on the card does">
+          <button type="button" class="dc-tab dc-tab-on" data-mode="edit" role="tab" aria-selected="true">Edit</button>
+          <button type="button" class="dc-tab" data-mode="layout" role="tab" aria-selected="false">Adjust layout</button>
+        </div>
+        <span class="dc-toolbar-note" id="dc-mode-note">Click any number, caption or the remarks on the card to type there.</span>
+        <label class="dc-zoom">Size
+          <select id="dc-zoom">
+            <option value="page" selected>Whole page</option>
+            <option value="fit">Fit width</option>
+            <option value="0.75">75%</option>
+            <option value="1">100%</option>
+            <option value="1.25">125%</option>
+          </select>
+        </label>
+      </div>
+      <div class="dc-stage" id="dc-stage">
+        <div class="dc-sheet" id="dc-sheet">
+          <iframe id="card-frame" title="Donor card"></iframe>
+        </div>
+      </div>
+      <div class="dc-layout-bar" id="dc-layout-bar" hidden>
+        <div class="dc-layout-row">
+          <b id="dc-layout-name">Pick a block on the card.</b>
+          <span id="dc-layout-place"></span>
+          <label id="dc-layout-size-label" hidden>Size
+            <input type="range" id="dc-layout-size" min="70" max="130" step="1" value="100">
+            <span id="dc-layout-size-text">100%</span>
+          </label>
+        </div>
+        <div class="dc-layout-row">
+          <button type="button" class="dc-btn" id="dc-layout-reset" disabled>Reset this block</button>
+          <button type="button" class="dc-btn" id="dc-layout-reset-all">Reset all</button>
+          <label class="dc-layout-all">
+            <span class="dc-toggle"><input type="checkbox" id="dc-layout-project"><span></span></span>
+            Use this layout for every month of this project
+          </label>
+        </div>
+      </div>
+      <p class="dc-fit" id="dc-fit" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="dc-shade" id="dc-shade" hidden></div>
+  <aside class="dc-drawer" id="dc-drawer" aria-label="Project settings" hidden>
+    <div class="dc-drawer-top">
+      <h2>Project settings</h2>
+      <button type="button" class="dc-btn" id="dc-settings-close">Close</button>
+    </div>
+    <div class="dc-drawer-body" id="dc-drawer-body"></div>
+  </aside>
+
+  {{ page_data|json_script:"donor-card-data" }}
+  <script src="{% fresh_static 'reports/donor_card/slum_picker.js' %}"></script>
+  <script src="{% fresh_static 'reports/donor_card/editor.js' %}"></script>
+  <script src="{% fresh_static 'reports/donor_card/layout.js' %}"></script>
+</div>
+{% endblock %}

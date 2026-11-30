@@ -1,3 +1,8 @@
+import os
+
+from django.apps import apps
+from django.core.files.base import ContentFile
+
 from reports.models import Deliverable, WorkProgressParameter, BeneficiaryIndicator
 
 # -------------------------------------------------
@@ -97,6 +102,11 @@ beneficiary_indicators = [
         "Total number of individual beneficiaries who received direct benefits from project activities during the reporting month.",
     ),
     (
+        "Male Beneficiaries",
+        "Individuals",
+        "Number of male beneficiaries who directly benefited from project activities during the reporting month.",
+    ),
+    (
         "Female Beneficiaries",
         "Individuals",
         "Number of female beneficiaries who directly benefited from project activities during the reporting month.",
@@ -124,3 +134,25 @@ for name, unit, description in beneficiary_indicators:
     except BeneficiaryIndicator.DoesNotExist:
         obj = BeneficiaryIndicator(name=name, unit=unit, description=description)
         obj.save()
+
+
+# -------------------------------------------------
+# ICONS (only for rows that have none)
+# -------------------------------------------------
+
+ICON_FOLDER = os.path.join(apps.get_app_config("reports").path, "static/reports/donor_card/icons")
+
+icons = [
+    (Deliverable, "One Home One Toilet", "deliverable_ohot.png"),
+    (Deliverable, "Menstrual Hygiene Management", "deliverable_mhm.png"),
+    (Deliverable, "Community Mobilization", "deliverable_mobilisation.png"),
+    (BeneficiaryIndicator, "Total Households Benefited", "beneficiary_households.png"),
+    (BeneficiaryIndicator, "Male Beneficiaries", "beneficiary_male.png"),
+    (BeneficiaryIndicator, "Female Beneficiaries", "beneficiary_female.png"),
+]
+
+for model, name, icon_file in icons:
+    row = model.objects.filter(name=name).first()
+    if row is not None and not row.icon:
+        with open(os.path.join(ICON_FOLDER, icon_file), "rb") as handle:
+            row.icon.save(icon_file, ContentFile(handle.read()))

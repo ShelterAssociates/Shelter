@@ -1,0 +1,191 @@
+<div class="dc-settings" id="dc-settings" data-project="{{ project.id }}" data-master-url="{{ master_url }}" data-icon-url="{{ icon_url }}">
+  <p class="dc-hint">These settings apply to <b>every month</b> of {{ project.sponsor_project }}.</p>
+  {% if not can_change %}<p class="dc-hint"><b>You can look at these settings, but not change them.</b> Ask an administrator for the right to change donor projects.</p>{% endif %}
+  <p class="dc-problem" id="dc-settings-problems" role="alert" hidden></p>
+
+  <section class="dc-set" data-section="project">
+    <h3>Project</h3>
+    <p class="dc-hint">Sponsor project: <b>{{ project.sponsor_project }}</b>{% if sponsor %} · {{ sponsor.organization_name }}{% endif %}.
+      Its name, funds and sponsor are changed on the
+      <a href="{% url 'admin:sponsor_sponsorproject_change' project.sponsor_project_id %}" target="_blank" rel="noopener">Sponsor Projects screen</a>.</p>
+    <div class="dc-set-row">
+      <label class="dc-small-wide">First month
+        <input type="month" id="dc-period-start" value="{{ start }}" placeholder="YYYY-MM">
+      </label>
+      <label class="dc-small-wide">Last month
+        <input type="month" id="dc-period-end" value="{{ end }}" placeholder="YYYY-MM">
+      </label>
+    </div>
+    <p class="dc-hint">The period can be made longer; months already made are kept.</p>
+    <div class="dsp" id="dc-slums" data-url="{{ slums_url }}">
+      <label for="dc-slum-search" class="dc-set-label">Slums</label>
+      <input type="search" id="dc-slum-search" class="dsp-search" placeholder="Type part of a slum's name to add it" autocomplete="off">
+      <ul class="dsp-results" hidden></ul>
+      <ul class="dsp-chosen">
+        {% for item in locations %}
+        <li data-id="{{ item.id }}"><span>{{ item.name }}</span><button type="button" class="dsp-remove" aria-label="Remove {{ item.name }}">Remove</button></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+
+  <section class="dc-set" data-section="logo">
+    <h3>Donor logo</h3>
+    {% if sponsor %}
+    <div class="dc-logo-row">
+      <img id="dc-logo" src="{{ logo }}" alt="{{ sponsor.organization_name }} logo"{% if not logo %} hidden{% endif %}>
+      <span id="dc-logo-none"{% if logo %} hidden{% endif %}>No logo yet.</span>
+      {% if can_change_logo %}
+      <label class="dc-btn" for="dc-logo-input">Upload a logo</label>
+      <input type="file" id="dc-logo-input" accept="image/jpeg,image/png" hidden>
+      {% endif %}
+    </div>
+    <p class="dc-hint">JPG or PNG. A PNG with a transparent background looks best on the grey band.</p>
+    {% else %}
+    <p class="dc-empty">This sponsor project has no sponsor. Attach one on the Sponsor Projects screen first.</p>
+    {% endif %}
+  </section>
+
+  <section class="dc-set" data-section="deliverables">
+    <h3>Deliverables</h3>
+    <p class="dc-hint">What the project promises, with the target each bar is measured against.</p>
+    {% for item in deliverables %}
+    <div class="dc-deliverable" data-row="{{ item.row.id }}">
+      <div class="dc-icon-cell">
+        <img src="{% if item.row.deliverable.icon %}{{ item.row.deliverable.icon.url }}{% endif %}" alt=""{% if not item.row.deliverable.icon %} hidden{% endif %}>
+        <label class="dc-link">{% if item.row.deliverable.icon %}Change icon{% else %}Add icon{% endif %}
+          <input type="file" accept="image/jpeg,image/png" data-icon-kind="deliverable" data-icon-id="{{ item.row.deliverable_id }}" hidden>
+        </label>
+      </div>
+      <div class="dc-deliverable-fields">
+        <b>{{ item.row.deliverable.name }}</b>
+        <div class="dc-set-row">
+          <label>Name on the card
+            <input type="text" maxlength="80" data-name="deliverable:{{ item.row.deliverable_id }}" value="{{ item.display }}" placeholder="Same name">
+          </label>
+          <label class="dc-small">Target
+            <input type="text" inputmode="numeric" maxlength="7" data-target="{{ item.row.id }}" value="{{ item.row.target_value|default_if_none:'' }}">
+          </label>
+          <label class="dc-small">Unit
+            <input type="text" maxlength="100" data-unit="{{ item.row.id }}" value="{{ item.row.unit|default_if_none:'' }}">
+          </label>
+        </div>
+        <button type="button" class="dc-link" data-remove-deliverable="{{ item.row.id }}">Remove from this project</button>
+      </div>
+    </div>
+    {% empty %}
+    <p class="dc-empty">No deliverables yet. Add the first one below.</p>
+    {% endfor %}
+    <div class="dc-set-row" id="dc-add-deliverable-row">
+      <label>Add a deliverable
+        <select id="dc-add-deliverable">
+          <option value="">Choose one — its target and unit open here</option>
+          {% for deliverable in other_deliverables %}<option value="{{ deliverable.id }}" data-icon="{% if deliverable.icon %}{{ deliverable.icon.url }}{% endif %}">{{ deliverable.name }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <details class="dc-new" data-new="deliverable">
+      <summary>New deliverable</summary>
+      <div class="dc-set-row">
+        <label>Name <input type="text" maxlength="255" data-new-field="name"></label>
+        <label class="dc-small-wide">Short name <input type="text" maxlength="50" data-new-field="abbrevation"></label>
+      </div>
+      <div class="dc-set-row">
+        <label>Icon (JPG or PNG) <input type="file" accept="image/jpeg,image/png" data-new-field="icon"></label>
+        <button type="button" class="dc-btn" data-new-create>Create and add to this project</button>
+      </div>
+      <p class="dc-problem" data-new-problem hidden></p>
+    </details>
+  </section>
+
+  <section class="dc-set" data-section="work">
+    <h3>Work progress on the card</h3>
+    <p class="dc-hint">Switch on what the donor should see. The rest is still filled in every month, for Shelter only.</p>
+    <ul class="dc-order" data-list="parameter">
+      {% for item in parameters %}
+      <li>
+        <label class="dc-toggle"><input type="checkbox" data-choice="parameter" value="{{ item.id }}"{% if item.shown %} checked{% endif %}><span></span></label>
+        <div class="dc-order-name">
+          <b>{{ item.name }}</b>
+          <input type="text" maxlength="80" data-name="parameter:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)" aria-label="Name on the card for {{ item.name }}">
+        </div>
+        <button type="button" class="dc-move" data-move="up" aria-label="Move {{ item.name }} up">↑</button>
+        <button type="button" class="dc-move" data-move="down" aria-label="Move {{ item.name }} down">↓</button>
+      </li>
+      {% empty %}
+      <li class="dc-empty">No work progress parameters yet. Add the first one below.</li>
+      {% endfor %}
+    </ul>
+    <details class="dc-new" data-new="parameter">
+      <summary>New work progress parameter</summary>
+      <div class="dc-set-row">
+        <label>Name <input type="text" maxlength="255" data-new-field="name"></label>
+        <label class="dc-small-wide">Unit <input type="text" maxlength="50" data-new-field="unit" placeholder="e.g. Count"></label>
+        <button type="button" class="dc-btn" data-new-create>Create</button>
+      </div>
+      <p class="dc-problem" data-new-problem hidden></p>
+    </details>
+  </section>
+
+  <section class="dc-set" data-section="beneficiaries">
+    <h3>Beneficiaries on the card</h3>
+    <p class="dc-hint">At most {{ indicator_slots }}.</p>
+    <ul class="dc-order" data-list="indicator" data-most="{{ indicator_slots }}">
+      {% for item in indicators %}
+      <li>
+        <label class="dc-toggle"><input type="checkbox" data-choice="indicator" value="{{ item.id }}"{% if item.shown %} checked{% endif %}><span></span></label>
+        <div class="dc-order-name">
+          <b>{{ item.name }}</b>
+          <input type="text" maxlength="80" data-name="indicator:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)" aria-label="Name on the card for {{ item.name }}">
+          <label class="dc-link">{% if item.icon %}Change icon{% else %}Add icon{% endif %}
+            <input type="file" accept="image/jpeg,image/png" data-icon-kind="indicator" data-icon-id="{{ item.id }}" hidden>
+          </label>
+        </div>
+        <button type="button" class="dc-move" data-move="up" aria-label="Move {{ item.name }} up">↑</button>
+        <button type="button" class="dc-move" data-move="down" aria-label="Move {{ item.name }} down">↓</button>
+      </li>
+      {% empty %}
+      <li class="dc-empty">No beneficiary indicators yet. Add the first one below.</li>
+      {% endfor %}
+    </ul>
+    <details class="dc-new" data-new="indicator">
+      <summary>New beneficiary indicator</summary>
+      <div class="dc-set-row">
+        <label>Name <input type="text" maxlength="255" data-new-field="name"></label>
+        <label class="dc-small-wide">Unit <input type="text" maxlength="50" data-new-field="unit" placeholder="e.g. Individuals"></label>
+      </div>
+      <div class="dc-set-row">
+        <label>Icon (JPG or PNG) <input type="file" accept="image/jpeg,image/png" data-new-field="icon"></label>
+        <button type="button" class="dc-btn" data-new-create>Create</button>
+      </div>
+      <p class="dc-problem" data-new-problem hidden></p>
+    </details>
+  </section>
+
+  <section class="dc-set" data-section="places">
+    <h3>Place names on the card</h3>
+    {% for item in locations %}
+    <div class="dc-set-row">
+      <label>{{ item.name }}
+        <input type="text" maxlength="80" data-name="location:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)">
+      </label>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section class="dc-set" data-section="wording">
+    <h3>Card wording</h3>
+    {% for item in wording %}
+    <div class="dc-set-row">
+      <label>{{ item.default }}
+        <input type="text" maxlength="80" data-wording="{{ item.key }}" value="{{ item.text }}" placeholder="{{ item.default }}">
+      </label>
+    </div>
+    {% endfor %}
+  </section>
+
+  <div class="dc-set-actions">
+    {% if can_change %}<button type="button" class="dc-btn dc-btn-main" id="dc-settings-save">Save settings</button>{% endif %}
+    <span class="dc-hint" id="dc-settings-state"></span>
+  </div>
+</div>
