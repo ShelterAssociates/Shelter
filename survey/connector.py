@@ -94,6 +94,7 @@ def sync_record(kind, raw, context, only_slums=None):
             store.forget_removed_households(context)
         if not store.unchanged(source.key, facts.external_id, facts.last_modified):
             store_quietly(kind, raw, context)
+        save_survivors(context)
         return False
 
     if (not context.save_unchanged and store.unchanged(source.key, facts.external_id, facts.last_modified)
@@ -140,7 +141,19 @@ def sync_record(kind, raw, context, only_slums=None):
             context.bump("legacy_saved")
             store.link_household(normalized, context)
     resave_renumbered(context)
+    save_survivors(context)
     return saved
+
+
+def save_survivors(context):
+    """Save in full the households left holding a row another household has just given up (a void, a
+    renumber), so the row carries their answers."""
+    while context.survivors:
+        subject_id = context.survivors.pop(0)
+        try:
+            context.provider.save_in_full(subject_id, context)
+        except Exception as exc:
+            logger.error("Household %s not saved onto the row it now holds: %s", subject_id, exc)
 
 
 def resave_renumbered(context):
@@ -344,8 +357,8 @@ def sync_kinds(subject_types, from_date=None, exclude=NIGHTLY_EXCLUDED, kinds=DO
 
 # -- one whole subject --------------------------------------------------------
 
-def sync_subject(subject_external_id, context=None):
-    """Registration plus everything under it, in order. {kind: counts}."""
+def sync_subject(subject_external_id, context=None, only=None):
+    """Registration plus everything under it, in order. {kind: counts}. `only(kind, raw)` narrows it."""
     context = context_for(context)
     source = context.provider
     try:
@@ -362,6 +375,8 @@ def sync_subject(subject_external_id, context=None):
     summary = OrderedDict()
 
     for kind, raw in walk(tree):
+        if only is not None and not only(kind, raw):
+            continue
         facts = source.facts(kind, raw)
         if not switches.is_enabled(subject_type, kind, facts.program, facts.encounter_type):
             continue

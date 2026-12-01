@@ -9,15 +9,15 @@ from unittest import mock
 from django.test import TestCase
 
 from avni import bundle, paths
-from avni.client import AvniError, client, reset_client
-from avni.tests.support import FakeApi, make_city, make_slum
+from avni.client import AvniError, client, reset_client, use_client
+from avni.tests.support import FakeApi, located, make_city, make_slum
 from avni.tests.test_member_sync import enrolment_record, follow_up_record, household_record, member_record
 from graphs.models import HouseholdData, MemberData, MemberEncounterData, MemberProgramData
 
 
 class BundleCase(TestCase):
     def setUp(self):
-        self.slum = make_slum(make_city())
+        self.slum = located(make_slum(make_city()))
         self.folder = tempfile.mkdtemp()
         self.path = os.path.join(self.folder, "bundle.jsonl")
 
@@ -96,12 +96,12 @@ class LoadTests(BundleCase):
         self.assertFalse(HouseholdData.objects.exists())
         self.assertEqual(counts["saved"], 1)
 
-    def test_voided_household_is_removed(self):
+    def test_voided_household_keeps_its_row_because_the_bundle_cannot_ask_avni_who_else_holds_the_number(self):
         self.write_bundle(("subject", household_record(number="0042")))
         self.load()
         self.write_bundle(("subject", household_record(number="0042", voided=True)))
         self.load()
-        self.assertFalse(HouseholdData.objects.exists())
+        self.assertTrue(HouseholdData.objects.exists())
 
     def test_member_household_and_enrolment_load_in_order(self):
         self.write_bundle(("enrolment", enrolment_record()), ("subject", member_record()),
@@ -178,6 +178,8 @@ class SubjectIndexTests(BundleCase):
     def test_rows_created_or_removed_during_the_load_are_followed(self):
         from avni.sync import households
 
+        use_client(FakeApi())
+        self.addCleanup(reset_client)
         with households.subject_index():
             households.save_household(household_record(uuid="hh-7", number="0007"))
             self.assertEqual(len(households.rows_for_subject("hh-7")), 1)

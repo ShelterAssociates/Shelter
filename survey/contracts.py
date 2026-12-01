@@ -79,6 +79,10 @@ class Provider(object):
         (an enrolment's member, a member's household) and do not hold yet."""
         return ()
 
+    def save_in_full(self, subject_external_id, context):
+        """Save a household again, unchanged records included, with everything its legacy row holds."""
+        raise NotImplementedError
+
     def legacy_missing(self, kind, raw):
         """True when the legacy tables should hold this record and do not, so an
         unchanged record is saved again instead of being skipped."""

@@ -3,7 +3,7 @@
 from django.test import TestCase
 
 from avni.provider import AvniProvider
-from avni.tests.support import FakeApi, make_city, make_slum
+from avni.tests.support import FakeApi, located, make_city, make_slum
 from avni.tests.test_member_sync import enrolment_record, follow_up_record, household_record, member_record
 from graphs.models import FollowupData, HouseholdData, MemberData, MemberDataETL, MemberEncounterData, MemberProgramData
 from survey import connector
@@ -13,7 +13,7 @@ from survey.store import SyncContext
 class VoidCase(TestCase):
     def setUp(self):
         self.city = make_city()
-        self.slum = make_slum(self.city)
+        self.slum = located(make_slum(self.city))
         self.api = FakeApi()
         self.context = SyncContext(AvniProvider(api=self.api))
 

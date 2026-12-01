@@ -34,3 +34,7 @@ CACHES = dict(CACHES, auth_throttle={"BACKEND": "django.core.cache.backends.dumm
               design_preview={"BACKEND": "django.core.cache.backends.dummy.DummyCache"})
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+# No test reaches the real AVNI: a call that no fake answers is refused at once.
+AVNI_URL = "http://127.0.0.1:9/"
+AVNI_USERNAME = AVNI_PASSWORD = "test"
+AVNI_VOID_REMOVES_ALL_FROM = None
