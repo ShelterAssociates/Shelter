@@ -5,8 +5,11 @@ import json
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Polygon
 
+from avni import paths
 from avni.client import AvniError
+from avni.sync import holders
 from master.models import AdministrativeWard, City, CityReference, ElectoralWard, Slum
+from survey.models import SlumAlias
 
 SQUARE = Polygon(((0, 0), (0, 1), (1, 1), (1, 0), (0, 0)))
 
@@ -27,6 +30,21 @@ def make_slum(city, name="Lokmanya Nagar", code="LN1"):
     admin_ward = AdministrativeWard.objects.create(city=city, name=name + " admin", shape=SQUARE)
     electoral_ward = ElectoralWard.objects.create(administrative_ward=admin_ward, name=name + " ward", shape=SQUARE)
     return Slum.objects.create(electoral_ward=electoral_ward, name=name, shape=SQUARE, shelter_slum_code=code)
+
+
+def located(slum):
+    """Give the slum its AVNI location, so the sync can ask AVNI who holds a household number there."""
+    SlumAlias.objects.create(slum=slum, provider="avni", external_id=location_of(slum), external_name=slum.name)
+    return slum
+
+
+def location_of(slum):
+    return "loc-{}".format(slum.shelter_slum_code)
+
+
+def households_path(slum, subject_type="Household"):
+    """The listing the sync asks for to learn which live households hold a number in this slum."""
+    return paths.subjects(subject_type, holders.EVERYTHING, location_of(slum), size=holders.PAGE_SIZE)
 
 
 def subject_record(uuid="sub-1", slum="Lokmanya Nagar", city="Thane", number="0042", voided=False,
@@ -78,7 +96,8 @@ class FakeApi(object):
     """Scripted AVNI: `routes` maps a path (or path prefix before `&page=`) to a JSON body.
 
     A body may be a list of pages; page N is served for `&page=N`. Unknown paths
-    raise AvniError(404). Every call is recorded in `calls`.
+    raise AvniError(404), except a slum's household listing (`households_path`),
+    which is empty unless routed. Every call is recorded in `calls`.
     """
 
     def __init__(self, routes=None):
@@ -90,6 +109,8 @@ class FakeApi(object):
         self.calls.append(path)
         base, page_number = split_page(path)
         body = self.routes.get(path, self.routes.get(base))
+        if body is None and "locationIds=" in path and "size={}".format(holders.PAGE_SIZE) in path:
+            body = page([])
         if body is None:
             raise AvniError(404, path, "not found")
         if isinstance(body, Exception):

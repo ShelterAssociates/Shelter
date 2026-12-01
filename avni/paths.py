@@ -3,16 +3,18 @@
 from urllib.parse import quote
 
 
-def list_path(endpoint, type_param, type_value, since, location_uuid=None):
+def list_path(endpoint, type_param, type_value, since, location_uuid=None, size=None):
     query = [("lastModifiedDateTime", since), (type_param, type_value)]
     if location_uuid:
         query.append(("locationIds", location_uuid))
+    if size:
+        query.append(("size", size))
     encoded = "&".join("{}={}".format(key, quote(str(value), safe="")) for key, value in query)
     return "{}?{}".format(endpoint, encoded)
 
 
-def subjects(subject_type, since, location_uuid=None):
-    return list_path("api/subjects", "subjectType", subject_type, since, location_uuid)
+def subjects(subject_type, since, location_uuid=None, size=None):
+    return list_path("api/subjects", "subjectType", subject_type, since, location_uuid, size)
 
 
 def encounters(encounter_type, since):
@@ -51,3 +53,4 @@ def program_enrolment(uuid):
 
 def locations(since):
     return "api/locations?lastModifiedDateTime=" + quote(str(since), safe="")
+

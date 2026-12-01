@@ -7,7 +7,7 @@ from django.test import TestCase
 
 from avni.jobs import duplicates as job
 from avni.provider import AvniProvider
-from avni.tests.support import FakeApi, encounter_record, make_city, make_slum
+from avni.tests.support import FakeApi, encounter_record, located, make_city, make_slum
 from avni.tests.test_member_sync import enrolment_record, follow_up_record, household_record, member_record
 from graphs.models import HouseholdData, MemberData, MemberProgramData
 from notification.models import EmailContact, EmailPurpose, EmailRecipient
@@ -19,7 +19,7 @@ from survey.store import SyncContext
 class HoldCase(TestCase):
     def setUp(self):
         self.city = make_city("Pune")
-        self.slum = make_slum(self.city)
+        self.slum = located(make_slum(self.city))
         self.api = FakeApi()
         self.context = SyncContext(AvniProvider(api=self.api))
         self.sync("subject", household_record(uuid="hh-1", number="0042"))

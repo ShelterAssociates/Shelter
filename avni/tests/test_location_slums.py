@@ -3,9 +3,10 @@ exist in two cities; and a household the survey store holds but the household ta
 
 from django.test import TestCase
 
+from avni.client import reset_client, use_client
 from avni.provider import AvniProvider
 from avni.sync import households, members, structures
-from avni.tests.support import FakeApi, make_city, make_slum, subject_record
+from avni.tests.support import FakeApi, located, make_city, make_slum, subject_record
 from avni.tests.test_member_sync import member_record
 from graphs.models import HouseholdData, MemberData
 from survey import connector, locations
@@ -15,7 +16,9 @@ from survey.store import SyncContext
 
 class LocationCase(TestCase):
     def setUp(self):
-        self.panvel = make_slum(make_city("Panvel"), name="Ganesh Nagar", code="GN1")
+        self.panvel = located(make_slum(make_city("Panvel"), name="Ganesh Nagar", code="GN1"))
+        use_client(FakeApi())
+        self.addCleanup(reset_client)
         self.ichalkaranji = make_slum(make_city("Ichalkaranji"), name="Ganesh Nagar", code="GN2")
         SlumAlias.objects.create(slum=self.ichalkaranji, provider="avni", external_id="loc-ichal", external_name="")
 

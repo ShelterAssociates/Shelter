@@ -32,7 +32,7 @@ def merged_over_visits(rows, rhs_data):
     return existing
 
 
-def save_structure_record(record):
+def save_structure_record(record, context=None):
     observations = record.get("observations") or {}
     if not observations:
         return False
@@ -47,8 +47,13 @@ def save_structure_record(record):
         logger.error("Record %s has no slum", rhs_data.get("rhs_uuid"))
         return False
     slum_id, city_id = slum_and_city_ids(slum_name, location_id=record.get("Location ID"))
-    households.retire_stale_rows(rhs_data["rhs_uuid"], slum_id, city_id, number)
+    households.retire_stale_rows(rhs_data["rhs_uuid"], slum_id, city_id, number, context)
     rows = HouseholdData.objects.filter(household_number=number, slum_id=slum_id, city_id=city_id)
+    state, holder = households.holder_of(rows, rhs_data["rhs_uuid"], slum_id, number, context)
+    if households.held_by_another(rows, rhs_data["rhs_uuid"], slum_id, city_id, number, state):
+        return False
+    if state == households.VOIDED:
+        households.forget_voided_holder(rows, holder)
     rhs_data = merged_over_visits(rows, rhs_data)
     fields = {
         "rhs_data": rhs_data,
@@ -62,6 +67,8 @@ def save_structure_record(record):
     for row_id in rows.values_list("id", flat=True):
         households.note_subject_row(rhs_data["rhs_uuid"], row_id)
     household_checks.flag(rows.first())
+    if state in (households.VOIDED, households.MOVED):
+        households.save_onto_taken_row(rhs_data["rhs_uuid"], context)
     return True
 
 

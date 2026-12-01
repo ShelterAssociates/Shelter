@@ -165,6 +165,10 @@ AVNI_REQUEST_TIMEOUT = 60
 # with 503. Set a long random value per environment in local_settings.py and
 # the same value in the app's config.
 AVNI_GIS_API_KEY = ""
+# A household registration voided in AVNI on or after this date takes the family factsheet and toilet
+# progress saved from its own AVNI records out of the mastersheet with it; an earlier void (or None)
+# only its RHS answers.
+AVNI_VOID_REMOVES_ALL_FROM = "2026-12-02"
 # Form cache older than this counts as stale in the console.
 AVNI_FORM_CACHE_MAX_AGE_HOURS = 48
 # Subject explorer: how many subjects one page previews live from AVNI. The

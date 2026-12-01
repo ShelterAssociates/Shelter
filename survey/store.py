@@ -50,6 +50,9 @@ class SyncContext(object):
         self.duplicate_households = None
         self.renumbered = set()
         self.resave = []
+        self.location_households = {}
+        self.survivors = []
+        self.in_full = set()
         self.save_unchanged = False
         self.counts = OrderedDict((name, 0) for name in COUNTERS)
 

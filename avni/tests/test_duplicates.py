@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from avni.jobs import duplicates as job
 from avni.provider import AvniProvider
-from avni.tests.support import FakeApi, make_city, make_slum, program_encounter_record
+from avni.tests.support import FakeApi, located, make_city, make_slum, program_encounter_record
 from avni.tests.test_member_sync import household_record
 from graphs.models import HouseholdData
 from notification.models import EmailContact, EmailPurpose, EmailRecipient
@@ -20,7 +20,7 @@ from survey.store import SyncContext
 class DuplicateCase(TestCase):
     def setUp(self):
         self.city = make_city("Pune")
-        self.slum = make_slum(self.city)
+        self.slum = located(make_slum(self.city))
         self.api = FakeApi()
         self.context = SyncContext(AvniProvider(api=self.api))
 
