@@ -396,9 +396,38 @@ function initMap12() {
                 }
             });
 
+            if (FIT_CITY_BOUNDS.indexOf(city_name) > -1) { showCity(); }
+            areaLevelShown("city", Number(city_id));
             $(".overlay").hide();
         }
     });
+}
+
+/* Cities whose city view fits their wards to the map (whole zoom levels, so it suits any screen); others open at zoom 12. */
+var FIT_CITY_BOUNDS = ["Ichalkaranji"];
+var cityCenter = null;
+
+function cityZoom() {
+    return 12;
+}
+
+function cityBounds() {
+    var bounds = null;
+    $.each(parse_data, function (name, ward) {
+        var b = ward.obj.shape.getBounds();
+        bounds = bounds ? bounds.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast());
+    });
+    return bounds;
+}
+
+/* The city view: fitted to its wards where listed in FIT_CITY_BOUNDS, else the starting centre at zoom 12. */
+function showCity() {
+    var bounds = FIT_CITY_BOUNDS.indexOf($("#city_name").val()) > -1 ? cityBounds() : null;
+    if (bounds && bounds.isValid()) {
+        fitWhole(bounds, 18);
+    } else {
+        map.setView(cityCenter || map.getCenter(), cityZoom());
+    }
 }
 
 function initMap() {
@@ -414,20 +443,21 @@ function initMap() {
         "Pune District": new L.LatLng(18.57054718, 74.07657987),
         "Mohanlalganj City": new L.LatLng(26.66998253, 80.98541311),
         "Nilgiri District": new L.LatLng(11.45878141, 76.64049998),
-        "Ichalkaranji": new L.LatLng(16.68803567359255, 74.46583551598165),
+        "Ichalkaranji": new L.LatLng(16.68767082, 74.47317051),
         "Banthara Town": new L.LatLng(26.68906000, 80.81704000),
         "RamSanehi Ghat Nagar Panchayat": new L.LatLng(26.80700000, 81.52600000),
     };
 
     var cityName = $("#city_name").val();
     var pos = center_data[cityName] || new L.LatLng(18.640083, 73.825560);
+    cityCenter = pos;
 
     /* Canvas instead of one SVG <path> per feature: a slum's Structure layer can
        be 11k+ polygons. Markers stay in the DOM either way. Set to false to go
        back to SVG if rendering or hover behaviour ever looks wrong. */
     map = new L.Map("map", {
         center: pos,
-        zoom: 12,
+        zoom: cityZoom(),
         zoomSnap: 0.25,
         markerZoomAnimation: false,
         preferCanvas: MAP_PREFER_CANVAS
@@ -445,6 +475,7 @@ function initMap() {
         }
     });
     addLegend(map);
+    HeatMap.init();
     initMap12();
 }
 

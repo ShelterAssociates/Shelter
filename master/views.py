@@ -32,6 +32,8 @@ from django.contrib.auth.models import User, Group
 from component.cipher import *
 from component.view3d import can_view_3d
 from component.views import HIDE_SBM_CITY_IDS
+from component.area_summary import enabled_levels
+from component.models import HeatMapLayer
 from utils.utils_permission import access_right
 import urllib
 import numpy as np
@@ -680,6 +682,8 @@ def city_wise_map(request, key, slumname=None, flag=True):
         context['city_id'] = city.id
         context['city_name'] = city.name.city_name
         context['hide_sbm'] = city.id in HIDE_SBM_CITY_IDS
+        context['area_summary_levels'] = ",".join(enabled_levels(city.id))
+        context['has_heat_map'] = HeatMapLayer.objects.filter(city=city, published=True).exists()
     else:
         context['error'] = "URL incorrect"
 
