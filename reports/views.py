@@ -8,11 +8,9 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
 from .services.rim_compare import compare
 from .services.rim_factsheet import rim_factsheet_view
-from reports.models import (
-    SponsorProjectMonthlyReportDetails,
-    SponsorProjectReportDetails,
-)
-from reports.services.monthly_report_service import monthly_report_details
+from reports.models import SponsorProjectReportDetails
+from reports.services import donor_setup
+from sponsor.models import SponsorProject
 from survey import versioning
 
 
@@ -94,7 +92,11 @@ def report_view(request):
     # the cities this user may see.
     from component.views import build_slum_search_index
 
-    context = {"slum_search_index": build_slum_search_index(request.user)}
+    context = {
+        "slum_search_index": build_slum_search_index(request.user),
+        "donor_projects": donor_setup.project_overviews(SponsorProjectReportDetails.objects.order_by("-id")),
+        "donor_sponsor_projects": SponsorProject.objects.exclude(project_reports__isnull=False).order_by("name"),
+    }
 
     if request.method == "POST":
         slum_id = request.POST.get("slum_id")
@@ -316,108 +318,3 @@ def rim_factsheet_pdf_fetch(request, slum_id):
 
     except requests.exceptions.Timeout:
         return HttpResponse("PDF fetch timed out", status=504)
-
-
-# ====================== Donar Report Views ======================
-
-
-# Trigger PDF generation for monthly donor report
-@staff_member_required
-def monthly_donor_report_pdf_generation(request, report_id):
-    """Generates PDF for monthly donor report and sends to PDF service."""
-    cache_key = f"monthly_report_{report_id}"
-    context = cache.get(cache_key)
-
-    if context is None:
-        data = monthly_report_details(request, report_id)
-        context = {"data": data, "base_url": request.build_absolute_uri("/")[:-1]}
-        cache.set(cache_key, context, timeout=120)
-
-    if not context.get("data"):
-        return HttpResponse("No data available for PDF generation", status=405)
-
-    html = render_to_string("reports/donor_report/monthly_report_pdf.html", context)
-    data = context.get("data")
-
-    try:
-        resp = requests.post(
-            settings.PDF_SERVICE_URL,
-            headers={"X-PDF-KEY": settings.PDF_SECRET_KEY},
-            json={
-                "html": html,
-                "report_id": report_id,
-                "file_name": f"Donor_Monthly_Report_{data['project']['sponsor_name'].replace(' ', '_')}_{data['month'].replace(' ', '_')}",
-                "force_generate": True,
-                "report_type": "donor_report",
-            },
-            timeout=120,
-        )
-
-        if resp.status_code == 200:
-            return HttpResponse("PDF generated and saved successfully", status=202)
-
-        return HttpResponse("PDF generation failed", status=500)
-
-    except requests.exceptions.Timeout:
-        return HttpResponse("PDF generation timed out", status=504)
-
-
-# Download generated monthly donor report PDF
-@staff_member_required
-def monthly_donor_report_pdf_fetch(request, report_id):
-    """Fetches and forces download of generated monthly donor report PDF."""
-    try:
-        resp = requests.get(
-            f"{settings.PDF_FETCH_URL}?report_id={report_id}&report_type=donor_report",
-            headers={"X-PDF-KEY": settings.PDF_SECRET_KEY},
-            timeout=30,
-        )
-
-        if resp.status_code == 200:
-            response = HttpResponse(resp.content, content_type="application/pdf")
-            content_disposition = resp.headers.get("Content-Disposition")
-
-            if content_disposition:
-                response["Content-Disposition"] = content_disposition
-            else:
-                response["Content-Disposition"] = (
-                    f'attachment; filename="report_{report_id}.pdf"'
-                )
-
-            response["Content-Length"] = len(resp.content)
-            return response
-
-        return HttpResponse("PDF not ready", status=404)
-
-    except requests.exceptions.Timeout:
-        return HttpResponse("PDF fetch timed out", status=504)
-
-
-# Get all donor projects
-@staff_member_required
-def donor_projects(request):
-    """Retrieves list of all donor projects with IDs and names."""
-    projects = SponsorProjectReportDetails.objects.select_related(
-        "sponsor_project"
-    ).all()
-
-    data = []
-    for project in projects:
-        data.append({"id": project.id, "name": str(project.sponsor_project)})
-
-    return JsonResponse({"projects": data})
-
-
-# Get report months for a specific project
-@staff_member_required
-def project_months(request, project_id):
-    """Retrieves completed monthly reports for a specific project."""
-    monthly_reports = SponsorProjectMonthlyReportDetails.objects.filter(
-        project_report_id=project_id, status="completed"
-    ).order_by("month")
-
-    data = []
-    for report in monthly_reports:
-        data.append({"id": report.id, "month": report.month.strftime("%B %Y")})
-
-    return JsonResponse({"months": data})

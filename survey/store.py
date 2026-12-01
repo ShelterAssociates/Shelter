@@ -48,6 +48,9 @@ class SyncContext(object):
         self.needed = set()
         self.household_rows = {}
         self.duplicate_households = None
+        self.renumbered = set()
+        self.resave = []
+        self.save_unchanged = False
         self.counts = OrderedDict((name, 0) for name in COUNTERS)
 
     def subject(self, subject_external_id):
@@ -192,11 +195,19 @@ def link_household(normalized, context):
 
 # -- writing ------------------------------------------------------------------
 
+def version_of(normalized, slum_id, context):
+    return versions.version_for(slum_id, parse_moment(normalized.last_modified_at) or timezone.now(), context.versions)
+
+
+def stored_number(normalized):
+    return identity.household_number_from(normalized.household_number)[:20]
+
+
 def record_fields(normalized, context):
     slum_id, city_id = slum_of(normalized, context)
     last_modified = parse_moment(normalized.last_modified_at)
     return {
-        "version": versions.version_for(slum_id, last_modified or timezone.now(), context.versions),
+        "version": version_of(normalized, slum_id, context),
         "kind": normalized.kind,
         "subject_external_id": normalized.subject_external_id or "",
         "subject_type": normalized.subject_type or "",
@@ -208,7 +219,7 @@ def record_fields(normalized, context):
         "city_id": city_id,
         "slum_name": normalized.slum_name or "",
         "household_id": household_id_for(normalized, slum_id, context),
-        "household_number": identity.household_number_from(normalized.household_number)[:20],
+        "household_number": stored_number(normalized),
         "record_datetime": parse_moment(normalized.record_datetime),
         "earliest_scheduled": parse_moment(normalized.earliest_scheduled),
         "max_scheduled": parse_moment(normalized.max_scheduled),
@@ -274,8 +285,10 @@ def on_integrity_error(normalized, context, exc, quiet):
             context.bump("failed")
             return "failed"
         raise
-    context.bump("duplicate_household")
     holder = duplicate_holder(normalized, context)
+    if holder and free_number(holder, normalized, context):
+        return upsert(normalized, context, quiet)
+    context.bump("duplicate_household")
     slum_id, city_id = slum_of(normalized, context)
     group = duplicates.remember_household(context.provider.key, slum_id, city_id, normalized.household_number,
                                           [normalized.external_id] + ([holder] if holder else []))
@@ -293,13 +306,35 @@ def duplicate_holder(normalized, context):
     slum_id, _ = slum_of(normalized, context)
     return (
         Record.objects.filter(
-            provider=context.provider.key, kind="subject", is_voided=False,
-            slum_id=slum_id, household_number=normalized.household_number,
+            provider=context.provider.key, kind="subject", is_voided=False, slum_id=slum_id,
+            household_number=stored_number(normalized), version=version_of(normalized, slum_id, context),
         )
         .exclude(external_id=normalized.external_id)
         .values_list("external_id", flat=True)
         .first()
     )
+
+
+def free_number(holder, normalized, context):
+    """When the provider has renumbered, moved or voided the household stored under this number (two numbers
+    swapped, say), take the number off its stored record and queue it to be saved again. True when freed."""
+    if holder in context.renumbered:
+        return False
+    try:
+        current = context.provider.normalize("subject", context.subject(holder))
+    except Exception as exc:
+        logger.warning("Household %s stored under number %s not read: %s", holder, normalized.household_number, exc)
+        return False
+    slum_id = slum_of(normalized, context)[0]
+    if not current.is_voided and stored_number(current) == stored_number(normalized) and slum_of(current, context)[0] == slum_id:
+        return False
+    context.renumbered.add(holder)
+    context.resave.append(holder)
+    Record.objects.filter(provider=context.provider.key, kind="subject", external_id=holder, slum_id=slum_id,
+                          household_number=stored_number(normalized)).update(household_number="")
+    logger.info("Household %s no longer has number %s in %s; the number goes to %s",
+                holder, stored_number(normalized), normalized.slum_name or "-", normalized.external_id)
+    return True
 
 
 # -- answers ------------------------------------------------------------------

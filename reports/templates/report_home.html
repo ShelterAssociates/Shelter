@@ -1,11 +1,12 @@
 {% extends "admin/base_site.html" %}
-{% load static %}
+{% load static donor_card %}
 
 {% block title %}Reports{% endblock %}
 
 {% block content %}
 
 {% include "report_styles.html" %}
+<link rel="stylesheet" href="{% fresh_static 'reports/donor_card/donor.css' %}">
 
 <!-- ================= REPORT TABS ================= -->
 <div class="reports-tabs-bar">
@@ -28,56 +29,73 @@
 <!-- ================= DONOR REPORT ================= -->
 <div id="donor_report" class="report-section" style="display:none;">
 
-	<div class="report-layout">
+	<div class="dr-wrap">
 
-		<div class="report-container">
-
-			<div class="report-header">
-				<h1>Donor Monthly Report</h1>
-				<p>Select project and month to generate donor report</p>
+		<div class="dr-top">
+			<div>
+				<h1>Donor reports</h1>
+				<p>Open a month to fill its card and watch it take shape as you type.</p>
 			</div>
+			<button type="button" class="dr-btn dr-btn-main" id="dr-new-open">New donor project</button>
+		</div>
 
-			<form id="donorForm">
-				{% csrf_token %}
-
-				<div class="report-row">
-					<label>Project</label>
-					<select id="donor_project">
-						<option value="">--- Select Project ---</option>
+		<div class="dr-new" id="dr-new" data-url="{% url 'reports:donor_project_new' %}" hidden>
+			<h2>New donor project</h2>
+			<div class="dr-new-grid">
+				<label class="dr-wide">Sponsor project
+					<select id="dr-sponsor-project">
+						<option value="">Choose a sponsor project</option>
+						{% for sponsor_project in donor_sponsor_projects %}
+						<option value="{{ sponsor_project.id }}">{{ sponsor_project.name }}</option>
+						{% endfor %}
 					</select>
+					<span class="dr-help">Not in the list? <a href="{% url 'admin:sponsor_sponsorproject_add' %}" target="_blank" rel="noopener">Create a sponsor project</a>, then reload this page.</span>
+				</label>
+				<label>First month
+					<input type="month" id="dr-start" placeholder="YYYY-MM">
+				</label>
+				<label>Last month
+					<input type="month" id="dr-end" placeholder="YYYY-MM">
+				</label>
+			</div>
+			<div class="dsp" id="dr-slums" data-url="{% url 'reports:donor_slums' %}">
+				<label for="dr-slum-search">Slums the project works in</label>
+				<input type="search" id="dr-slum-search" class="dsp-search" placeholder="Type part of a slum's name" autocomplete="off">
+				<ul class="dsp-results" hidden></ul>
+				<ul class="dsp-chosen"></ul>
+			</div>
+			<p class="dr-problem" id="dr-new-problem" role="alert" hidden></p>
+			<div class="dr-new-actions">
+				<button type="button" class="dr-btn dr-btn-main" id="dr-new-create">Create project</button>
+				<button type="button" class="dr-btn" id="dr-new-cancel">Cancel</button>
+			</div>
+		</div>
+
+		{% if donor_projects %}
+		<input type="search" id="dr-search" class="dr-search" placeholder="Search projects or donors" aria-label="Search projects or donors">
+		{% endif %}
+
+		<div id="dr-projects">
+			{% for project in donor_projects %}
+			<details class="dr-project" data-search="{{ project.name|lower }} {{ project.sponsor|lower }}"{% if forloop.first %} open{% endif %}>
+				<summary>
+					<span class="dr-project-name">{{ project.name }}</span>
+					<span class="dr-project-facts">{{ project.sponsor|default:"No sponsor" }} · {{ project.period }} · {{ project.slums|join:", " }}</span>
+					<span class="dr-project-count">{{ project.completed }} completed · {{ project.draft }} in draft · {{ project.months|length }} months</span>
+				</summary>
+				<div class="dr-months">
+					{% for month in project.months %}
+					<a class="dr-month dr-month-{{ month.kind }}" href="{% url 'reports:donor_editor' month.id %}">
+						<b>{{ month.month }}</b>
+						<span>{{ month.label }}</span>
+					</a>
+					{% endfor %}
 				</div>
-
-				<div class="report-row">
-					<label>Month</label>
-					<select id="donor_month" disabled>
-						<option value="">--- Select Month ---</option>
-					</select>
-				</div>
-
-				<div class="report-actions">
-
-					<button type="button" id="generate_donor_report" disabled>
-						Generate Report
-					</button>
-
-					<button type="button" id="download_donor_report" disabled style="opacity:0.5">
-						Download PDF
-					</button>
-
-				</div>
-
-				<div class="notes">
-					<p>
-						<strong>Note:</strong>
-						If the month you want to download is not visible here,
-						go to <a href="/accounts/reports/" target="_blank">Admin → Sponsor Files</a>
-						and fill the monthly report for that month and mark it as
-						<b>Completed</b>. Only completed reports appear here.
-					</p>
-				</div>
-
-			</form>
-
+			</details>
+			{% empty %}
+			<p class="dr-empty">No donor project yet. "New donor project" makes the first one.</p>
+			{% endfor %}
+			<p class="dr-empty" id="dr-none" hidden>No project matches that search.</p>
 		</div>
 
 	</div>

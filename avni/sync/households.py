@@ -189,7 +189,11 @@ def create_household(slum_id, city_id, record, observations):
 
 
 def update_household(existing, record, observations):
-    rhs_data = mappings.normalize_occupancy(existing.values_list("rhs_data", flat=True)[0] or {})
+    """Merge the answers into the row; a row another AVNI household left (numbers swapped) starts empty."""
+    rhs_data = existing.values_list("rhs_data", flat=True)[0] or {}
+    if rhs_data.get("rhs_uuid") not in (None, record["ID"]):
+        rhs_data = {}
+    rhs_data = mappings.normalize_occupancy(rhs_data)
     mappings.apply_household_overrides(observations)
     rhs_data = mappings.merge_rhs_keys(rhs_data, observations)
     if household_checks.in_open_group(record["ID"]):

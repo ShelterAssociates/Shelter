@@ -42,7 +42,7 @@ router.register(r"city", CityViewset)
 
 # Mirrors the nginx /media deny rules for runserver; in production nginx serves /media.
 PRIVATE_MEDIA = (
-    r"^media/(?:(?:FFReport|gis_exports|rim_exports|sponsor_project|photo_exports|shelter/attachments"
+    r"^media/(?:(?:FFReport|gis_exports|rim_exports|sponsor_projects?|photo_exports|shelter/attachments"
     r"|avni_bulk_updates|job_reports|slum_merges|plate_[^/]*|design_[^/]*)/.*|[^/]+\.zip)$"
 )
 
