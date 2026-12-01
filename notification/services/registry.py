@@ -25,6 +25,7 @@ JOBS = {
     "duplicate_digest": "avni.jobs.duplicates:run",
     "selftest": "notification.services.selftest:run",
     "design_batch": "design_studio.services.batch:run",
+    "area_summary": "component.area_summary:run",
 }
 
 

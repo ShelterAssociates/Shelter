@@ -85,23 +85,23 @@ var Breadcrumbs = (function () {
         let removeIndi = 0;
         let obj_click = city;
         let original = objBreadcrumb.val.length;
+        let target = null;
 
         if (flag) {
             let textelement = (tag.textContent).toString().trim();
             removeIndi = objBreadcrumb.val.indexOf(textelement) + 1;
             if (removeIndi < objBreadcrumb.val.length) {
                 objBreadcrumb.slice(removeIndi);
-                obj_click = parse_data[objBreadcrumb.val[0]];
+                target = parse_data[objBreadcrumb.val[0]];
                 if (objBreadcrumb.val.length == 2)
-                    obj_click = obj_click.content[objBreadcrumb.val[1]];
-
-                obj_click.obj.shape.fireEvent('click');
+                    target = target.content[objBreadcrumb.val[1]];
             }
         }
         else {
             objBreadcrumb.slice(removeIndi);
-            obj_click.shape.click();
         }
+        // Leave the slum first: unticking its layers clears every polygon on the map
+        // (checkSingleGroup), so it must run before the ward or city is drawn again.
         if (original == 3 && original > objBreadcrumb.val.length) {
             $("#compochk").find("input[type=checkbox][name=grpchk]:checked").click();
             // Clean up SRA overlays
@@ -127,6 +127,13 @@ var Breadcrumbs = (function () {
                 legendControl.addTo(map);
             }
         }
+        if (target) {
+            target.obj.shape.fireEvent('click');
+        }
+        else if (!flag) {
+            obj_click.shape.click();
+        }
+        areaLevelFromBreadcrumb();
     }
     //Datatable renderer
     Breadcrumbs.prototype.drawDatatable = function () {

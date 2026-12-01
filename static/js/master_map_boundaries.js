@@ -16,6 +16,14 @@ function escapeHtml(value) {
 }
 
 /* ── Polygon base class ──────────────────────────────────────────────────── */
+/* Whole zoom levels only (the Google layer leaves fractional zooms grey), never deeper than its imagery. */
+var SLUM_MAX_ZOOM = 19;
+
+function fitWhole(bounds, maxZoom) {
+    if (!bounds || !bounds.isValid()) { return; }
+    map.setView(bounds.getCenter(), Math.min(maxZoom || SLUM_MAX_ZOOM, Math.floor(map.getBoundsZoom(bounds))));
+}
+
 var Polygon = (function () {
     function Polygon(obj_data) {
         this.type = obj_data.type;
@@ -239,6 +247,7 @@ var Slum = (function (_super) {
 
         this.shape.on({
             click: function (event) {
+                areaLevelLeft();
                 /* Hide legend when entering slum view */
                 if (legendControl) { map.removeControl(legendControl); }
 
@@ -252,7 +261,7 @@ var Slum = (function (_super) {
 
                 _super.prototype.event_onClick.call(_this);
                 _super.prototype.show.call(_this);
-                map.fitBounds(_this.shape.getBounds());
+                fitWhole(_this.shape.getBounds(), SLUM_MAX_ZOOM);
 
                 /* Check factsheet availability using the already-loaded slum status.
                    This avoids a second /component/get_component/ request on click. */
@@ -296,7 +305,8 @@ var ElectoralWard = (function (_super) {
                     parse_data[objBreadcrumb.val[0]]["content"][_this.name]["content"],
                     function (k, v) { v.obj.show(); }
                 );
-                map.fitBounds(_this.shape.getBounds());
+                fitWhole(_this.shape.getBounds());
+                areaLevelShown("ew", _this.id);
             }
         });
     };
@@ -325,7 +335,8 @@ var AdministrativeWard = (function (_super) {
                     v.obj.show();
                     $.each(v["content"], function (key, val) { val.obj.show(); });
                 });
-                map.fitBounds(_this.shape.getBounds());
+                fitWhole(_this.shape.getBounds());
+                areaLevelShown("aw", _this.id);
             }
         });
     };
@@ -359,13 +370,14 @@ var City = (function () {
             });
         });
 
-        map.setZoom(12);
+        showCity();
         $("#maphead").html("");
         $("#mapdesc").html("");
         $("#wdhead").html("");
         $("#wdaddress").html("");
         $("#wdofficer").html("");
         $(".overlay").hide();
+        areaLevelShown("city", Number($("#city_id").val()));
     };
 
     return City;
