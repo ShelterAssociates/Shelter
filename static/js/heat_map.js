@@ -23,6 +23,7 @@ var HeatMap = (function () {
     var control = null;
     var ready = false;
     var dimmed = [];
+    var pinRenderer = null;
 
     function init() {
         if ($("#has_heat_map").val() !== "1" || !window.map) { return; }
@@ -33,6 +34,9 @@ var HeatMap = (function () {
             map.createPane("heatPane").style.zIndex = 350;
             map.getPane("heatPane").style.pointerEvents = "none";
             map.createPane("heatMarkPane").style.zIndex = 620;
+            /* Click-through: its canvas stays on the map after the heat map is off and would block slum clicks. */
+            map.getPane("heatMarkPane").style.pointerEvents = "none";
+            pinRenderer = L.svg({ pane: "heatMarkPane" });
             map.createPane("heatMaskPane").style.zIndex = 360;
             map.getPane("heatMaskPane").style.pointerEvents = "none";
             ready = true;
@@ -180,7 +184,7 @@ var HeatMap = (function () {
             L.geoJSON(geo, { pane: "heatMarkPane", interactive: false, style: { color: "#ffffff", weight: focused ? 7 : 5, opacity: 0.95, fill: false } }).addTo(marks);
             L.geoJSON(geo, { pane: "heatMarkPane", interactive: false, style: { color: focused ? "#1d2b36" : cls.colour, weight: focused ? 3.5 : 2.5, opacity: 1, fill: false } }).addTo(marks);
             var pin = L.circleMarker(poly.shape.getBounds().getCenter(), {
-                pane: "heatMarkPane", radius: focused ? 9 : 7, color: "#1d2b36", weight: 1.5,
+                pane: "heatMarkPane", renderer: pinRenderer, radius: focused ? 9 : 7, color: "#1d2b36", weight: 1.5,
                 fillColor: cls.colour, fillOpacity: 1
             }).addTo(marks);
             var label = escapeHtml(row.name) + ' <span class="heat-label-range">' + escapeHtml(cls.label + " " + layer.unit) + '</span>';
