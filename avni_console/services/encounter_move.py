@@ -1,11 +1,12 @@
-"""Move Volunteer Encounters from one Volunteer Reporting registration to another, in AVNI only.
+"""Move Volunteer Encounters from one or more Volunteer Reporting registrations to another, in AVNI only.
 
 AVNI's PUT and PATCH never change the subject of an encounter. POST does, and it
 reuses the encounter whose External ID matches the one sent. So a move gives the
 encounter an External ID (its own uuid) with PATCH, then POSTs the whole
 encounter back with that External ID and the new Subject ID.
 
-Registry job `avni_encounter_move` (params: source, target, encounters, void_source, dry_run; or source + void_only).
+Registry job `avni_encounter_move` (params: sources, target, encounters, void_source, dry_run; or sources + void_only).
+Runs queued before several FROM registrations were allowed carry `source` instead of `sources`.
 """
 
 import csv
@@ -74,13 +75,21 @@ def encounters_of(subject_uuid, api=None):
     return sorted(rows, key=lambda row: row.get("Encounter date time") or "")
 
 
-def pair_problem(source, target, known):
-    """Why encounters cannot go from `source` to `target`, or ''. `known`: {uuid: Registration}."""
-    if not source or not target:
-        return "Pick the old registration and the correct one."
-    if source == target:
-        return "The old and the correct registration are the same one."
-    for uuid in (source, target):
+def sources_of(params):
+    """The FROM registrations of a run's params, old single-`source` runs included."""
+    params = params or {}
+    if params.get("sources"):
+        return list(params["sources"])
+    return [params["source"]] if params.get("source") else []
+
+
+def move_problem(sources, target, known):
+    """Why encounters cannot go from `sources` to `target`, or ''. `known`: {uuid: Registration}."""
+    if not sources or not target:
+        return "Pick the registrations to move from and the correct one."
+    if target in sources:
+        return "The correct registration is also ticked under Move FROM."
+    for uuid in list(sources) + [target]:
         if uuid not in known:
             return "{} is not a Volunteer Reporting registration.".format(uuid)
     if known[target].voided:
@@ -92,23 +101,24 @@ def pair_problem(source, target, known):
 
 def run(recorder, params=None):
     params = params or {}
-    source, target = params.get("source") or "", params.get("target") or ""
+    sources, target = sources_of(params), params.get("target") or ""
     chosen = list(params.get("encounters") or [])
     dry_run = bool(params.get("dry_run", True))
     api = client()
     if params.get("void_only"):
-        recorder.set_window("void registration {}".format(source))
+        recorder.set_window("void registration {}".format(", ".join(sources)))
         with recorder.step("void registration") as step:
-            error = void_empty(api, source)
+            error = each_voided(sources, lambda uuid: void_empty(api, uuid))
             if error:
-                step.note_error("The registration was left as it is: {}".format(error))
+                step.note_error("Left as it is: {}".format(error))
         return
-    recorder.set_window("{}{} encounter(s) from {} to {}".format("DRY RUN: " if dry_run else "", len(chosen), source, target))
+    recorder.set_window("{}{} encounter(s) from {} registration(s) to {}".format(
+        "DRY RUN: " if dry_run else "", len(chosen), len(sources), target))
 
     with recorder.step("check") as step:
         form = metadata.form_for(SUBJECT_TYPE, "encounter", encounter_type=ENCOUNTER_TYPE)
         try:
-            problem = pair_problem(source, target, {row.uuid: row for row in registrations(api)})
+            problem = move_problem(sources, target, {row.uuid: row for row in registrations(api)})
         except AvniError as exc:
             problem = "The registrations could not be read from AVNI: {}".format(exc)
         if form is None:
@@ -119,30 +129,40 @@ def run(recorder, params=None):
 
     with recorder.step("move", loggers=[__name__]) as step:
         step.expect(len(chosen))
-        lines = move_all(api, QuestionMap(form), source, target, chosen, dry_run, backup_path(recorder.model.pk))
+        lines = move_all(api, QuestionMap(form), sources, target, chosen, dry_run, backup_path(recorder.model.pk))
         reporting.note(**counts(lines))
     write_changes(changes_path(recorder.model.pk), lines)
 
     if params.get("void_source") and not dry_run:
-        with recorder.step("void old registration") as step:
+        with recorder.step("void old registrations") as step:
             if any(line.status not in SETTLED for line in lines):
                 step.skip(reason="not every encounter moved")
             else:
-                error = void_registration(api, source)
+                error = each_voided(sources, lambda uuid: void_registration(api, uuid))
                 if error:
-                    step.note_error("The old registration was left as it is: {}".format(error))
+                    step.note_error("Left as it is: {}".format(error))
 
 
-def move_all(api, questions, source, target, chosen, dry_run, backup_file):
+def each_voided(sources, void):
+    """Void every registration in turn; '' or why some were not voided."""
+    errors = []
+    for uuid in sources:
+        error = void(uuid)
+        if error:
+            errors.append("{}: {}".format(uuid, error))
+    return "; ".join(errors)
+
+
+def move_all(api, questions, sources, target, chosen, dry_run, backup_file):
     """One Line per chosen encounter. Stops writing at the first one that does not move cleanly."""
     lines, stopped = [], ""
     for uuid in chosen:
         if stopped:
             reporting.skip(reason=stopped)
-            lines.append(Line(uuid, "", source, target, "not_attempted", stopped))
+            lines.append(Line(uuid, "", "", target, "not_attempted", stopped))
             continue
         with reporting.record(key=uuid):
-            line = move_one(api, questions, uuid, source, target, dry_run, backup_file)
+            line = move_one(api, questions, uuid, sources, target, dry_run, backup_file)
             if line.status not in SETTLED:
                 logger.warning("Encounter %s: %s", uuid, line.error)
                 reporting.fail(RuntimeError(line.error))
@@ -151,17 +171,18 @@ def move_all(api, questions, source, target, chosen, dry_run, backup_file):
     return lines
 
 
-def move_one(api, questions, uuid, source, target, dry_run, backup_file):
+def move_one(api, questions, uuid, sources, target, dry_run, backup_file):
     try:
         fetched = api.get_json(paths.encounter(uuid))
     except AvniError as exc:
-        return Line(uuid, "", source, target, "failed", str(exc))
+        return Line(uuid, "", "", target, "failed", str(exc))
     when = fetched.get("Encounter date time") or ""
     owner = fetched.get("Subject ID")
     if owner == target:
-        return Line(uuid, when, source, target, "already_moved", "")
-    if owner != source:
-        return Line(uuid, when, source, target, "failed", "belongs to another registration ({})".format(owner))
+        return Line(uuid, when, "", target, "already_moved", "")
+    if owner not in sources:
+        return Line(uuid, when, "", target, "failed", "belongs to another registration ({})".format(owner))
+    source = owner
     if fetched.get("Encounter type") != ENCOUNTER_TYPE:
         return Line(uuid, when, source, target, "failed", "is a '{}' encounter".format(fetched.get("Encounter type")))
     unknown = unwritable(fetched, questions)

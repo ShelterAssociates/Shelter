@@ -1,22 +1,25 @@
 # Moving Volunteer encounters
 
-When one volunteer has been registered twice in AVNI, their Volunteer
-Encounters end up split across two Volunteer Reporting registrations. The AVNI
-sync console can move the encounters of the old registration under the correct
-one. Volunteer Reporting is not synced into the mastersheet, so this changes
+When one volunteer has been registered more than once in AVNI, their Volunteer
+Encounters end up split across several Volunteer Reporting registrations. The
+AVNI sync console can move the encounters of the extra registrations under the
+correct one, in one run. Volunteer Reporting is not synced into the mastersheet, so this changes
 AVNI only.
 
 ## Using it
 
 AVNI sync console → **Move Volunteer encounters** (AVNI write group only).
 
-1. Pick the extra registration under **Move FROM** and the correct one under
-   **Move TO**. Both lists are read live from AVNI and can be searched. Names
-   registered more than once come first, and once the FROM side is picked the
-   same name is offered at the top of the TO side. Voided registrations stay
-   hidden until *Show voided registrations* is switched on.
-2. The next page shows both registrations and every entry (encounter) under the
-   FROM one. Untick anything that should stay.
+1. Tick the extra registrations under **Move FROM** (one or more) and the
+   correct one under **Move TO**. Both lists are read live from AVNI and can be
+   searched. Names registered more than once come first, and the names ticked
+   on the FROM side are offered at the top of the TO side. Voided registrations
+   stay hidden until *Show voided registrations* is switched on.
+2. The next page shows the registrations and every entry (encounter) under the
+   FROM ones, grouped by registration. Untick anything that should stay. An
+   entry is tagged when its date would show twice after the move: the TO
+   registration already has an entry that day, or an entry of an earlier FROM
+   registration has the same date.
 3. **Test first** reads each encounter and writes nothing. **Move in AVNI** does
    the move. Both run in the background and email the developer and data team.
 4. The run page lists every encounter with its result.
@@ -26,14 +29,14 @@ AVNI sync console → **Move Volunteer encounters** (AVNI write group only).
 A registration can be voided once no encounter is left under it. There are
 three places to do it:
 
-- on the second page, switch on *also void the registration on the left* before
-  moving;
-- on the run page of a finished move, **Void the old registration**;
-- on the first page, pick a registration with 0 entries under Move FROM and
-  press **Void this registration**.
+- on the second page, switch on *also void the registrations on the left*
+  before moving;
+- on the run page of a finished move, **Void the old registrations**;
+- on the first page, tick registrations with 0 entries under Move FROM and
+  press **Void these registrations**.
 
-AVNI is asked again each time, and the void is refused while any encounter is
-still under the registration.
+AVNI is asked again for each registration, and a registration is left as it is
+while any encounter is still under it; the others are voided.
 
 ## How an encounter is moved
 
@@ -57,8 +60,8 @@ encounter afterwards.
 
 | When | Check |
 |---|---|
-| Before anything | Both uuids are Volunteer Reporting registrations, they differ, and the correct one is not voided. |
-| Per encounter, before writing | It is a Volunteer Encounter under the old registration, and its grouped answers can be named from the form cache. |
+| Before anything | Every uuid is a Volunteer Reporting registration, the correct one is not also ticked under Move FROM, and it is not voided. |
+| Per encounter, before writing | It is a Volunteer Encounter under one of the ticked FROM registrations, and its grouped answers can be named from the form cache. |
 | After the write | AVNI returned the same encounter (not a copy), under the correct registration, with the same answers and dates. AVNI names the answers inside a group (such as *Number of People Reached*) in its reply but gives them by concept uuid on a read, so both are named before they are compared. |
 
 The first encounter that fails a check stops the run; the rest are marked
@@ -79,6 +82,8 @@ of moving.
 
 ## Undoing a move
 
-Run the move the other way: pick the correct registration as *old*, the old one
-as *correct*, and tick only the encounters listed in the run's csv. A voided
+Run the move the other way, once per original FROM registration (the
+`from_registration` column of the run's csv): tick the correct registration
+under Move FROM, that old one under Move TO, and only the encounters the csv
+lists for it. A voided
 registration has to be un-voided first (bulk update, `Voided` = no).
