@@ -229,6 +229,16 @@ HIDE_POST_SBM_SLUM_IDS = ["1971", "1972", "2023"]
 # Cities whose filter panel leaves out the SBM filters (the "post SBM" section and
 # SBM_FILTER_NAMES); the other sanitation filters stay. 19 = Ichalkaranji.
 HIDE_SBM_CITY_IDS = [19]
+
+# Cities whose shops come from the household survey ("Shop" filters) in every slum,
+# as for the slums in slum_list, instead of the "Shops" KML layer. 19 = Ichalkaranji.
+SURVEY_SHOP_CITY_IDS = [19]
+
+
+def survey_shops(slum):
+    """True when the slum's shops come from the household survey, not the "Shops" KML layer."""
+    ward = slum.electoral_ward
+    return str(slum.id) in slum_list or (ward is not None and ward.administrative_ward.city_id in SURVEY_SHOP_CITY_IDS)
 SBM_FILTER_NAMES = ["SBM Toilets"]
 
 # Map layers whose geometry is always sent inline, even in ?geom=panel mode.
@@ -612,10 +622,10 @@ def get_component(request, slum_id):
         sponsor_project_count=len(sponsor_project_detail_ids),
     )
 
-    # if slum in slum_list we fetch Shop data from mastersheet else we fetch Shops data from kml data.
+    # Survey shops ("Shop" filters) or the "Shops" KML layer, never both.
     metadata_lookup_started_at = pytime.perf_counter()
     metadata_lookup_started_queries = len(connection.queries)
-    if slum_id in slum_list:
+    if survey_shops(slum):
         metadata_qs = (
             Metadata.objects.filter(visible=True)
             .exclude(name="Shops")
@@ -631,6 +641,8 @@ def get_component(request, slum_id):
         )
     if slum_id in HIDE_POST_SBM_SLUM_IDS:
         metadata_qs = metadata_qs.exclude(section__name="Status of sanitation (post SBM)")
+    if slum.electoral_ward.administrative_ward.city_id not in CONSENT_CITY_IDS:
+        metadata_qs = metadata_qs.exclude(code__startswith=CONSENT + ":")
     if slum.electoral_ward.administrative_ward.city_id in HIDE_SBM_CITY_IDS:
         metadata_qs = metadata_qs.exclude(section__name="Status of sanitation (post SBM)").exclude(
             name__in=SBM_FILTER_NAMES
@@ -992,7 +1004,7 @@ def get_component_geometry(request, slum_id):
     Geometry is returned exactly as stored - full coordinate precision, no
     simplification.
     """
-    slum = get_object_or_404(Slum, pk=slum_id)
+    slum = get_object_or_404(Slum.objects.select_related("electoral_ward__administrative_ward"), pk=slum_id)
 
     requested = [
         name.strip()
@@ -1004,7 +1016,7 @@ def get_component_geometry(request, slum_id):
 
     # Same visibility rules as get_component, so a layer that is hidden there
     # can never be reached through this endpoint.
-    if slum_id in slum_list:
+    if survey_shops(slum):
         metadata_qs = Metadata.objects.filter(visible=True, type="C").exclude(name="Shops")
     else:
         metadata_qs = Metadata.objects.filter(visible=True, type="C").exclude(name="Shop")
@@ -2153,7 +2165,7 @@ def _build_component_data_from_db(slum, slum_id, export_selection, selected_sect
         return OrderedDict()
 
     metadata_qs = Metadata.objects.filter(visible=True)
-    if slum_id in slum_list:
+    if survey_shops(slum):
         metadata_qs = metadata_qs.exclude(name="Shops")
     else:
         metadata_qs = metadata_qs.exclude(name="Shop")
