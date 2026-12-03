@@ -23,7 +23,7 @@ from avni.models import AvniForm
 from avni_console import catalog
 from avni_console.models import BulkUpdate
 from avni_console.permissions import can_write_avni, console_required, write_required
-from avni_console.services import addresses, dry_run, encounter_move, headers, schedule, values
+from avni_console.services import addresses, dry_run, encounter_move, headers, retry, schedule, values
 from graphs.jobs.dashboard_update import ACTIVE_CITY_NAMES
 from master.models import City
 from avni.jobs import resume as resuming
@@ -220,6 +220,8 @@ def run_detail(request, pk):
         "has_changes": bool(changes), "move_lines": move_lines(job_request, changes),
         "void_source": emptied_source(job_request),
         "can_retry": resuming.can_resume(run, job_request.job_key),
+        "can_correct": bool(bulk) and not job_request.is_pending and can_write_avni(request.user)
+                       and (bulk.requested_by_id == request.user.id or request.user.is_superuser),
     }
     return render(request, "avni_console/run_detail.html", context)
 
@@ -510,12 +512,7 @@ def bulk_preview(request, pk):
         elif pending_run:
             message = "This upload is already queued (run #{}). Wait for it to finish.".format(pending_run.pk)
         else:
-            dry = request.POST["action"] == "dry_run"
-            job_request = queue.enqueue(BULK_JOB, {"bulk_update_id": bulk.pk, "dry_run": dry}, request.user)
-            bulk.job_request = job_request
-            bulk.status = "queued"
-            bulk.dry_run = dry
-            bulk.save()
+            queue_bulk(bulk, request.POST["action"] == "dry_run", request.user)
             return redirect("avni_console:bulk_detail", pk=bulk.pk)
 
     header_list, rows = excel.read_rows(bulk.file.path)
@@ -527,6 +524,13 @@ def bulk_preview(request, pk):
         "limits": limits(),
     }
     return render(request, "avni_console/bulk_preview.html", context)
+
+
+def queue_bulk(bulk, dry, user):
+    bulk.job_request = queue.enqueue(BULK_JOB, {"bulk_update_id": bulk.pk, "dry_run": dry}, user)
+    bulk.status = "queued"
+    bulk.dry_run = dry
+    bulk.save()
 
 
 def chosen_from_post(post):
@@ -551,9 +555,40 @@ def bulk_detail(request, pk):
     context = {
         "bulk": bulk, "job_request": bulk.job_request, "run": run,
         "has_changes": bool(bulk.result_file_path and os.path.exists(bulk.result_file_path)),
-        "can_write": can_write_avni(request.user),
+        "can_write": can_write_avni(request.user), "failed_rows": len(retry.failures(bulk)),
     }
     return render(request, "avni_console/bulk_detail.html", context)
+
+
+@login_required
+@write_required
+def bulk_retry(request, pk):
+    """Correct the failed rows of an upload on the page and run them again as a new upload."""
+    try:
+        bulk = own_bulk(request, pk)
+    except PermissionDeniedForBulk:
+        return HttpResponseForbidden("Not your upload.")
+    if bulk.job_request and bulk.job_request.is_pending:
+        return redirect("avni_console:bulk_detail", pk=bulk.pk)
+    header_list, rows, only_failed = retry.rows_to_retry(bulk)
+    error = ""
+    if request.method == "POST":
+        rows = retry.posted(rows, request.POST)
+        try:
+            again = retry.create(bulk, header_list, rows, request.user)
+        except ValueError as exc:
+            error = str(exc)
+        else:
+            action = request.POST.get("action")
+            resolutions = headers.resolve_headers(again.form, again.headers or [], again.header_map or {})
+            if action not in ("dry_run", "apply") or headers.problems(resolutions):
+                return redirect("avni_console:bulk_preview", pk=again.pk)
+            queue_bulk(again, action == "dry_run", request.user)
+            return redirect("avni_console:bulk_detail", pk=again.pk)
+    context = {"bulk": bulk, "headers": header_list, "only_failed": only_failed,
+               "rows": [(row, list(zip(header_list, row.cells))) for row in rows if row.editable],
+               "carried": sum(1 for row in rows if not row.editable), "error": error}
+    return render(request, "avni_console/bulk_retry.html", context)
 
 
 # -- moving Volunteer encounters ----------------------------------------------

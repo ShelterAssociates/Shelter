@@ -84,6 +84,22 @@ class PutBodyTests(TestCase):
         write = payload.build_write(self.form, "Household", "penc-1", self.fetched, {}, {"Voided": True})
         self.assertEqual(write.body["observations"]["Total Number of Members"], {"Number of Male members": 2})
 
+    def test_put_names_the_coded_answers_inside_a_group(self):
+        from avni.models import AvniFormQuestion
+
+        for uuid, concept, multi, active in (("e20", "Vendor", False, True), ("e21", "Materials", True, False)):
+            AvniFormQuestion.objects.create(form=self.form, uuid=uuid, question_name=concept, concept_name=concept, concept_uuid="c-" + uuid,
+                                            data_type="Coded", answers=["Soheb Enterprises"], is_multi_select=multi, parent_uuid="e7", is_active=active)
+        self.form.definition = {"formElementGroups": [{"formElements": [{"concept": {"name": "Vendor", "answers": [
+            {"uuid": "a-soheb", "name": "Soheb Enterprises"}, {"uuid": "a-old", "name": "Old vendor", "voided": True}]}}]}]}
+        self.form.save()
+        self.fetched["observations"]["Total Number of Members"] = {"c-e8": 2, "c-e20": "a-soheb", "c-e21": ["a-old", "a-unknown"]}
+        write = payload.build_write(self.form, "Household", "penc-1", self.fetched, {"Comment if any ?": "new"}, {})
+        self.assertEqual(write.body["observations"]["Total Number of Members"],
+                         {"Number of Male members": 2, "Vendor": "Soheb Enterprises", "Materials": ["Old vendor", "a-unknown"]})
+        self.assertEqual(payload.current_values(self.form, self.fetched, ["Vendor"])["Vendor"], "Soheb Enterprises")
+        self.assertEqual(payload.real_changes(self.form, self.fetched, {"Vendor": "Soheb Enterprises"}), {})
+
     def test_enrolment_put_path(self):
         form = make_form("ProgramEnrolment")
         fetched = {"ID": "enr-1", "Program": "Sanitation program", "Subject ID": "sub-1", "observations": {}}

@@ -1,0 +1,65 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block breadcrumbs %}{% endblock %}
+{% block extrastyle %}{% include "avni_console/partials/styles.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page">
+  <p class="ph-crumb"><a href="{% url 'avni_console:bulk_detail' bulk.pk %}">&larr; Upload #{{ bulk.pk }}</a></p>
+  <div class="ph-header">
+    <div>
+      <h1 class="ph-title">Correct and run again</h1>
+      <p class="ph-sub">
+        {{ bulk.target_label }} · {{ bulk.original_name }}.
+        {% if only_failed %}These rows failed last time. Change what is wrong and run them again; the rows that worked are not sent again.
+        {% else %}No row failed last time, so every row is shown. Change what you need and run them again.{% endif %}
+      </p>
+    </div>
+  </div>
+
+  {% if error %}<div class="ac-result ac-result--bad" style="margin-bottom:18px">{{ error }}</div>{% endif %}
+
+  <form method="post" class="ph-card">
+    {% csrf_token %}
+    <div class="ac-table-wrap">
+      <table class="ph-table ac-retry">
+        <thead><tr>{% for h in headers %}<th>{{ h }}</th>{% endfor %}<th>What went wrong</th><th>Leave out</th></tr></thead>
+        <tbody>
+        {% for row, cells in rows %}
+          <tr>
+            {% for header, cell in cells %}
+            <td><input class="ph-input{% if cell|length > 24 %} ac-retry-wide{% endif %}" type="text" name="cell_{{ row.index }}_{{ forloop.counter0 }}" value="{{ cell }}" autocomplete="off"
+                       aria-label="{{ header }}, row {{ forloop.parentloop.counter }}"></td>
+            {% endfor %}
+            <td class="ac-retry-error">{{ row.error|default:"—" }}</td>
+            <td>
+              <label class="ac-switch">
+                <input type="checkbox" name="skip_{{ row.index }}" value="1" {% if row.skip %}checked{% endif %} aria-label="Leave row {{ forloop.counter }} out">
+                <span class="ac-switch-track"></span>
+              </label>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="ph-card-body">
+      {% if carried %}<p class="ac-note" style="margin-top:0">{{ carried }} more row{{ carried|pluralize }} cannot be shown here and will be run again as {{ carried|pluralize:"it was,they were" }}. To change them, upload a corrected file.</p>{% endif %}
+      <p class="ac-note" style="margin-top:0">An empty cell means "do not change this answer". Write <span class="ac-code">__CLEAR__</span> to remove an answer. Dates as 2026-12-31.</p>
+      <div class="ac-row">
+        <button class="ph-btn" type="submit" name="action" value="dry_run">Dry run</button>
+        <button class="ph-btn ph-btn--primary" type="submit" name="action" value="apply"
+                data-confirm="Write these changes into AVNI? This cannot be undone from here.">Apply to AVNI</button>
+      </div>
+      <p class="ac-note">This is saved as a new upload; upload #{{ bulk.pk }} and its result stay as they are. Both buttons run in the background (within two minutes) and email the developer and data team.</p>
+    </div>
+  </form>
+</div>
+<script nonce="{{ csp_nonce }}">
+  document.querySelectorAll("[data-confirm]").forEach(function (button) {
+    button.addEventListener("click", function (event) {
+      if (!window.confirm(button.dataset.confirm)) event.preventDefault();
+    });
+  });
+</script>
+{% endblock %}

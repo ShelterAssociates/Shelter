@@ -31,6 +31,7 @@
         {% if has_detail_file %}<a class="ph-btn ph-btn--sm" href="{% url 'avni_console:run_detail_file' job_request.pk %}">Download detail file</a>{% endif %}
         {% if has_changes %}<a class="ph-btn ph-btn--sm" href="{% url 'avni_console:run_changes_csv' job_request.pk %}">Download changes.csv</a>{% endif %}
         {% if bulk %}<a class="ph-btn ph-btn--sm" href="{% url 'avni_console:bulk_detail' bulk.pk %}">Upload #{{ bulk.pk }}</a>{% endif %}
+        {% if bulk and can_correct %}<a class="ph-btn ph-btn--sm" href="{% url 'avni_console:bulk_retry' bulk.pk %}">Correct and run again</a>{% endif %}
         {% if can_retry %}<button class="ph-btn ph-btn--sm ph-btn--primary" type="button" id="retry">Retry from where it stopped</button>{% endif %}
       </div>
       {% if can_retry %}
