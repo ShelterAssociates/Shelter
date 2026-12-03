@@ -20,6 +20,7 @@ urlpatterns = [
     url(r"^bulk/new/$", views.bulk_new, name="bulk_new"),
     url(r"^bulk/(?P<pk>[0-9]+)/preview/$", views.bulk_preview, name="bulk_preview"),
     url(r"^bulk/(?P<pk>[0-9]+)/$", views.bulk_detail, name="bulk_detail"),
+    url(r"^bulk/(?P<pk>[0-9]+)/retry/$", views.bulk_retry, name="bulk_retry"),
     url(r"^volunteer-encounters/move/$", views.encounter_move_new, name="encounter_move"),
     url(r"^volunteer-encounters/move/queue/$", views.encounter_move_queue, name="encounter_move_queue"),
     url(r"^volunteer-encounters/void/$", views.encounter_move_void, name="encounter_move_void"),

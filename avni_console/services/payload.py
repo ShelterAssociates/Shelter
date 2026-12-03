@@ -5,9 +5,9 @@ one, "Voided" is honoured, so only the changed keys are sent. Program
 encounters and enrolments have PUT only: observations are replaced, so the
 fetched body is re-sent with the edits applied.
 
-Question groups come back from GET keyed by child concept *uuid* but must be
-written keyed by child concept *name* (the server resolves names), so every
-group is remapped before a write.
+Question groups come back from GET keyed by child concept *uuid*, with coded
+answers as answer *uuids*, but must be written with concept and answer *names*
+(the server resolves names), so every group is remapped before a write.
 """
 
 from collections import namedtuple
@@ -33,19 +33,47 @@ class QuestionMap(object):
     """Concept-name and uuid lookups for one form, including group parents."""
 
     def __init__(self, form):
-        self.questions = {q.concept_name: q for q in form.questions.filter(is_active=True)}
+        everything = list(form.questions.all())
+        self.questions = {q.concept_name: q for q in everything if q.is_active}
         by_uuid = {q.uuid: q for q in self.questions.values()}
         self.parent_of = {
             q.concept_name: by_uuid[q.parent_uuid].concept_name
             for q in self.questions.values() if q.parent_uuid and q.parent_uuid in by_uuid
         }
-        self.name_by_concept_uuid = {q.concept_uuid: q.concept_name for q in self.questions.values() if q.concept_uuid}
+        # Old records still hold answers to questions since removed from the form, so those are named too.
+        ordered = sorted(everything, key=lambda q: q.is_active)
+        self.name_by_concept_uuid = {q.concept_uuid: q.concept_name for q in ordered if q.concept_uuid}
+        self.coded = {q.concept_name for q in everything if q.data_type == "Coded"}
+        self.answer_names = answer_names(form.definition)
 
     def group_by_name(self, group_value):
-        """{child uuid or name: value} -> {child name: value}; unknown uuids are kept as they are."""
+        """{child uuid or name: value} -> {child name: value}; unknown uuids are kept as they are.
+
+        AVNI returns a group's coded answers as answer uuids and takes them back by name.
+        """
         if not isinstance(group_value, dict):
             return group_value
-        return {self.name_by_concept_uuid.get(key, key): value for key, value in group_value.items()}
+        named = {}
+        for key, value in group_value.items():
+            name = self.name_by_concept_uuid.get(key, key)
+            named[name] = self.answer_by_name(value) if name in self.coded else value
+        return named
+
+    def answer_by_name(self, value):
+        if isinstance(value, list):
+            return [self.answer_by_name(item) for item in value]
+        return self.answer_names.get(value, value) if isinstance(value, str) else value
+
+
+def answer_names(definition):
+    """{answer concept uuid: answer name} for every coded question of a form export, voided answers included."""
+    names = {}
+    for group in (definition or {}).get("formElementGroups") or ():
+        for element in group.get("formElements") or ():
+            for answer in (element.get("concept") or {}).get("answers") or ():
+                if answer.get("uuid") and answer.get("name"):
+                    names[answer["uuid"]] = answer["name"]
+    return names
 
 
 def build_write(form, subject_type, record_uuid, fetched, changes, top_level):

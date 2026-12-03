@@ -24,7 +24,10 @@
       </dl>
       <div class="ac-row">
         {% if has_changes and job_request %}<a class="ph-btn ph-btn--primary" href="{% url 'avni_console:run_changes_csv' job_request.pk %}">Download changes.csv</a>{% endif %}
-        {% if bulk.status != "queued" and bulk.status != "running" %}<a class="ph-btn" href="{% url 'avni_console:bulk_preview' bulk.pk %}">Back to preview (dry run again / apply)</a>{% endif %}
+        {% if bulk.status != "queued" and bulk.status != "running" %}
+        <a class="ph-btn" href="{% url 'avni_console:bulk_retry' bulk.pk %}">{% if failed_rows %}Correct the failed row{{ failed_rows|pluralize }} and run again{% else %}Change the values and run again{% endif %}</a>
+        <a class="ph-btn" href="{% url 'avni_console:bulk_preview' bulk.pk %}">Back to preview (dry run again / apply)</a>
+        {% endif %}
       </div>
       {% if bulk.status == "queued" or bulk.status == "running" %}<p class="ac-note">Refresh this page in a minute or two; you will also receive an email.</p>{% endif %}
       <p class="ac-note">The local mastersheet is not updated by a bulk update. Run the matching sync from the console if you need the change locally today.</p>
