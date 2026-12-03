@@ -93,8 +93,10 @@
 
   function level() { return document.querySelector("input[name=level]:checked").value; }
   function fill(select, values) {
+    var kept = select.value;
     select.innerHTML = "";
     values.forEach(function (v) { var o = document.createElement("option"); o.value = v; o.textContent = v; select.appendChild(o); });
+    if (values.indexOf(kept) !== -1) select.value = kept;
   }
   function uniq(list) { return list.filter(function (v, i) { return list.indexOf(v) === i; }); }
 
