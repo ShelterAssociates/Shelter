@@ -109,6 +109,12 @@ LEGACY_TWIN_TYPES = {
     "Electricity INP": "Electricity",
 }
 
+# DSES visit concepts whose form label asks something else: the answer moves to the label.
+# Water INP labels "What is the source of drinking water ?" as the source of water for other use.
+LEGACY_TWIN_RENAMES = {
+    "Water": {"What is the source of drinking water ?": "What is the source of water for other use?"},
+}
+
 # DSES visit question -> its Household twin's question, the one the map filters are fed from.
 LEGACY_TWIN_QUESTIONS = {
     "Water": {"What is the source of drinking water": "Type of water connection ?"},
@@ -234,6 +240,9 @@ def drop_occupancy_only_keys(existing):
 def twin_observations(encounter_type, observations):
     """A DSES visit's answers, also copied under its Household twin's questions (LEGACY_TWIN_QUESTIONS)."""
     data = dict(observations)
+    for concept, label in LEGACY_TWIN_RENAMES.get(encounter_type, {}).items():
+        if concept in data:
+            data[label] = data.pop(concept)
     if encounter_type == "Sanitation":
         if data.get("Do you have a toilet at home?") == "Yes":
             data["Final current place of defecation"] = "Own toilet"

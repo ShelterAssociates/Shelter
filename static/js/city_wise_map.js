@@ -479,14 +479,61 @@ function initMap() {
     initMap12();
 }
 
+/* Legend rows in the order shown: [kind, border class, label]. The kind follows the
+   slum outline colours in master_map_boundaries.js (Polygon constructor). */
+var LEGEND_ROWS = [
+    ["associated", "red-border", "Household data available"],
+    ["none", "blue-border", "Household data not available"],
+    ["in_redevelopment", "orange-border", "In process of slum redevelopment"],
+    ["sra", "yellow-border", "Now in Slum redevlopment (Previously surveyed)"]
+];
+var legendCounts = {};
+var legendRefreshPending = false;
+
+function slumLegendKind(data) {
+    if (data.current_status === "sra" || data.current_status === "in_redevelopment") { return data.current_status; }
+    return data.associated ? "associated" : "none";
+}
+
+/* Slums are shown one by one; count once after the batch. */
+function scheduleLegendRefresh() {
+    if (legendRefreshPending) { return; }
+    legendRefreshPending = true;
+    setTimeout(refreshLegend, 0);
+}
+
+function refreshLegend() {
+    legendRefreshPending = false;
+    var seen = {};
+    legendCounts = {};
+    $.each(arr_poly_disp, function (i, poly) {
+        if (!poly.legendKind || seen[poly.slumId]) { return; }
+        seen[poly.slumId] = true;
+        legendCounts[poly.legendKind] = (legendCounts[poly.legendKind] || 0) + 1;
+    });
+    var div = legendControl && legendControl.getContainer();
+    if (div) { renderLegend(div); }
+}
+
+/* Count of the slums on the map per row; a row with none is left out. */
+function renderLegend(div) {
+    var $div = $(div).empty();
+    $.each(LEGEND_ROWS, function (i, row) {
+        var count = legendCounts[row[0]] || 0;
+        if (!count) { return; }
+        $("<div class='legend-item'>")
+            .append($("<span class='legend-box'>").addClass(row[1]))
+            .append($("<span>").text(row[2] + " (" + count + ")"))
+            .appendTo($div);
+    });
+    $div.toggle($div.children().length > 0);
+}
+
 function addLegend(map) {
     legendControl = L.control({ position: "topright" });
     legendControl.onAdd = function () {
         var div = L.DomUtil.create("div", "map-legend");
-        div.innerHTML =
-            '<div class="legend-item"><span class="legend-box red-border"></span><span>Household data available</span></div>' +
-            '<div class="legend-item"><span class="legend-box blue-border"></span><span>Household data not available</span></div>' +
-            '<div class="legend-item"><span class="legend-box yellow-border"></span><span>Now in Slum redevlopment (Previously surveyed)</span></div>';
+        renderLegend(div);
         return div;
     };
     legendControl.addTo(map);

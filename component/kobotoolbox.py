@@ -63,6 +63,15 @@ def answer_parts(data, whole_answers):
 OCCUPANCY = "Type_of_structure_occupancy"
 HOME_WITH_SHOP = "Individual home + shop"
 
+# Cities where a household that refused consent at registration has its own filter in
+# "Type of structure occupancy" and is not counted as "Data Not Available". 19 = Ichalkaranji.
+CONSENT = "Are you willing to share the household information ?"
+CONSENT_CITY_IDS = [19]
+
+
+def consent_refused(record, city_id):
+    return city_id in CONSENT_CITY_IDS and record.get(CONSENT) == "No"
+
 
 def occupancy_values(record):
     """The occupancy values a household counts under: its own, and "Individual home + shop" (filter #289)
@@ -692,6 +701,7 @@ def get_household_analysis_data(city, slum_code, question_fields, kobo_survey=""
             elif (
                 "Type_of_structure_occupancy" in record
                 and record["Type_of_structure_occupancy"] == "Occupied house"
+                and not consent_refused(record, city)
                 and field
                 in [
                     "group_el9cl08/Type_of_water_connection",
