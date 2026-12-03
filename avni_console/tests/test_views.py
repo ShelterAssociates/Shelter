@@ -226,6 +226,53 @@ class BulkFlowTests(ConsoleTestCase):
         self.assertEqual(JobRequest.objects.count(), 1)
         self.assertEqual(again.status_code, 200)
 
+    RECORD = "3f2b8c1e-0a4d-4c7e-9b1a-2d5e6f708192"
+
+    def single(self, rows, record=RECORD):
+        data = {"mode": "single", "subject_type": "Household", "level": "registration", "uuid": record,
+                "row": [str(n) for n in range(len(rows))]}
+        for n, (concept, value, clear) in enumerate(rows):
+            data["concept_{}".format(n)] = concept
+            data["value_{}".format(n)] = value
+            if clear:
+                data["clear_{}".format(n)] = "1"
+        return self.client.post(reverse("avni_console:bulk_new"), data)
+
+    def test_single_update_becomes_one_row_sheet_that_resolves(self):
+        from avni import excel
+
+        response = self.single([
+            ("Do you have a toilet at home?", "yes", False),
+            ("Use of toilet", ["Men", "Children, girls"], False),
+            ("Date of Survey", "2026-12-03", False),
+            ("Comment if any ?", "", True),
+        ])
+        bulk = BulkUpdate.objects.get()
+        preview = reverse("avni_console:bulk_preview", args=[bulk.pk])
+        self.assertRedirects(response, preview, fetch_redirect_response=False)
+        self.assertEqual((bulk.status, bulk.row_count, bulk.requested_by), ("draft", 1, self.writer))
+        header_list, rows = excel.read_rows(bulk.file.path)
+        self.assertEqual(header_list, ["uuid", "Do you have a toilet at home?", "Use of toilet", "Date of Survey", "Comment if any ?"])
+        self.assertEqual(rows, [{"uuid": self.RECORD, "Do you have a toilet at home?": "yes",
+                                 "Use of toilet": "Men; Children, girls", "Date of Survey": "2026-12-03",
+                                 "Comment if any ?": "__CLEAR__"}])
+        self.assertTrue(self.client.get(preview).context["can_run"])
+
+    def test_single_update_refuses_bad_input_without_saving(self):
+        cases = [
+            (dict(rows=[("Aadhaar number", "1", False)], record="sub-1"), "not a valid AVNI uuid"),
+            (dict(rows=[]), "at least one question"),
+            (dict(rows=[("Nope", "1", False)]), "not a question of this form"),
+            (dict(rows=[("Family Photo", "x", False)]), "not a question of this form"),
+            (dict(rows=[("Do you have a toilet at home?", "Maybe", False)]), "not one of the allowed answers"),
+            (dict(rows=[("Aadhaar number", "", False)]), "Give a value"),
+            (dict(rows=[("Aadhaar number", "1", False), ("Aadhaar number", "2", False)]), "listed twice"),
+        ]
+        for kwargs, message in cases:
+            response = self.single(**kwargs)
+            self.assertContains(response, message, msg_prefix=message)
+        self.assertEqual(BulkUpdate.objects.count(), 0)
+
     def test_sync_user_cannot_open_someone_elses_bulk(self):
         self.upload([["uuid", "Aadhaar number"], ["sub-1", 1]])
         bulk = BulkUpdate.objects.get()

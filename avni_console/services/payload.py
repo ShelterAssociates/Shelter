@@ -13,7 +13,7 @@ group is remapped before a write.
 from collections import namedtuple
 
 from avni import paths
-from avni_console.services import values
+from avni_console.services import addresses, values
 
 Write = namedtuple("Write", "method path body")
 
@@ -109,8 +109,13 @@ def current_values(form, fetched, concepts, top_level_fields=()):
         else:
             current[concept] = questions.group_by_name(observations.get(parent) or {}).get(concept)
     for field in top_level_fields:
-        current[field] = fetched.get(field)
+        current[field] = top_level_value(fetched, field)
     return current
+
+
+def top_level_value(fetched, field):
+    """What a top-level field holds today; the address is spelled the way it is written back."""
+    return addresses.current(fetched) if field == addresses.FIELD else fetched.get(field)
 
 
 def real_changes(form, fetched, changes):

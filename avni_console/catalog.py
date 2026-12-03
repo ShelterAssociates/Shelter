@@ -315,12 +315,14 @@ def describe(job_key, params):
         "slum_ids": "{} slum(s)", "include_toilets": "with toilets", "city_ids": "{} city/cities",
         "dry_run": "DRY RUN", "bulk_update_id": "upload #{}", "kind": "{}", "path": "{}",
         "subject_ids": "{} subject(s)", "resume_run": "resumes run #{}",
+        "encounters": "{} encounter(s)", "source": "from {}", "target": "to {}", "void_source": "then void the old registration",
+        "void_only": "void the empty registration",
     }
     for key, value in params.items():
         label = labels.get(key)
         if label is None or value in (False, None, ""):
             continue
         if isinstance(value, list):
-            value = len(value) if key in ("slum_ids", "city_ids", "subject_ids") else ", ".join(str(v) for v in value)
+            value = len(value) if key in ("slum_ids", "city_ids", "subject_ids", "encounters") else ", ".join(str(v) for v in value)
         parts.append(label.format(value) if "{}" in label else label)
     return "; ".join(parts)

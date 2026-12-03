@@ -17,6 +17,10 @@ FAILURE_PURPOSE = "job_failure"
 ACTIVITY_PURPOSE = "avni_console_activity"
 BULK_PURPOSE = "avni_bulk_update"
 BULK_JOB_KEY = "avni_bulk_update"
+MOVE_JOB_KEY = "avni_encounter_move"
+# Jobs that change data in AVNI itself: reported to the bulk purpose with their change list attached.
+AVNI_WRITE_JOB_KEYS = (BULK_JOB_KEY, MOVE_JOB_KEY)
+WRITE_JOB_TITLES = {BULK_JOB_KEY: "Bulk update into AVNI", MOVE_JOB_KEY: "Move Volunteer encounters"}
 # Jobs that send their own emails (design_studio/services/email.py), not the AVNI activity report.
 SILENT_JOB_KEYS = ("design_batch",)
 INLINE_CHANGE_ROWS = 200
@@ -332,7 +336,7 @@ def send_activity_report(request, run):
     """
     if request.job_key in SILENT_JOB_KEYS:
         return None
-    is_bulk = request.job_key == BULK_JOB_KEY
+    is_bulk = request.job_key in AVNI_WRITE_JOB_KEYS
     to, cc, bcc = contacts.recipients_for(BULK_PURPOSE if is_bulk else ACTIVITY_PURPOSE)
     if not to:
         logger.error("Activity report not sent: no recipients for job request %s", request.pk)
@@ -381,7 +385,7 @@ def job_title(job_key):
             return job.title
     except ImportError:
         pass
-    return "Bulk update into AVNI" if job_key == BULK_JOB_KEY else job_key.replace("_", " ")
+    return WRITE_JOB_TITLES.get(job_key) or job_key.replace("_", " ")
 
 
 def describe_params(job_key, params):
@@ -413,11 +417,14 @@ def run_url(request):
 
 
 def changes_file_for(request):
-    """Path of the bulk update's changes.csv, or None."""
+    """Path of the change list a bulk update or an encounter move wrote, or None."""
     try:
         from avni_console.models import BulkUpdate
+        from avni_console.services import encounter_move
     except ImportError:
         return None
+    if request.job_key == MOVE_JOB_KEY:
+        return encounter_move.changes_path(request.job_run_id) if request.job_run_id else None
     bulk = BulkUpdate.objects.filter(job_request=request).first()
     return bulk.result_file_path if bulk and bulk.result_file_path else None
 

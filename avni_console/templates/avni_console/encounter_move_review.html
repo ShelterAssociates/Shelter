@@ -1,0 +1,121 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block breadcrumbs %}{% endblock %}
+{% block extrastyle %}{% include "avni_console/partials/styles.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page">
+  <p class="ph-crumb"><a href="{% url 'avni_console:encounter_move' %}">&larr; Choose other registrations</a></p>
+  <div class="ph-header">
+    <div>
+      <h1 class="ph-title">Move Volunteer encounters</h1>
+      <p class="ph-sub">The ticked entries leave the registration on the left and are added to the one on the right. Their dates and answers stay the same.</p>
+    </div>
+  </div>
+
+  <ol class="ac-steps">
+    <li>1. Choose the two registrations</li>
+    <li class="is-current">2. Check the entries</li>
+    <li>3. Move</li>
+  </ol>
+
+  <div class="ac-move-pair">
+    <div class="ph-card">
+      <div class="ph-card-head"><h2 class="ph-card-title">Move FROM</h2></div>
+      <div class="ph-card-body">{% include "avni_console/partials/registration.html" with r=source registered=source_registered %}</div>
+    </div>
+    <div class="ac-move-arrow" aria-hidden="true">&rarr;</div>
+    <div class="ph-card">
+      <div class="ph-card-head"><h2 class="ph-card-title">Move TO</h2></div>
+      <div class="ph-card-body">{% include "avni_console/partials/registration.html" with r=target registered=target_registered %}</div>
+    </div>
+  </div>
+
+  {% if encounters %}
+  <form class="ph-card" method="post" action="{% url 'avni_console:encounter_move_queue' %}" style="margin-top:18px">
+    {% csrf_token %}
+    <input type="hidden" name="source" value="{{ source.uuid }}">
+    <input type="hidden" name="target" value="{{ target.uuid }}">
+    <div class="ph-card-head"><h2 class="ph-card-title">Entries to move</h2></div>
+    <div class="ph-card-body">
+      <div class="ac-row" style="margin-top:0">
+        <span id="ticked" style="font-weight:650"></span>
+        <button class="ph-btn ph-btn--sm" type="button" data-tick="all">Tick all</button>
+        <button class="ph-btn ph-btn--sm" type="button" data-tick="none">Untick all</button>
+        {% if same_day_count %}<button class="ph-btn ph-btn--sm" type="button" data-tick="new">Untick the {{ same_day_count }} with a date already on the right</button>{% endif %}
+      </div>
+      {% if same_day_count %}
+      <p class="ac-note"><b>{{ same_day_count }} entr{{ same_day_count|pluralize:"y,ies" }}</b> ha{{ same_day_count|pluralize:"s,ve" }} a date that the Move TO registration already has an entry on.
+        If you move {{ same_day_count|pluralize:"it,them" }}, that date will show twice there; AVNI keeps both and does not merge them.</p>
+      {% endif %}
+      <div class="ac-table-wrap" style="margin-top:10px">
+        <table class="ph-table">
+          <thead><tr><th>Move</th><th>Date</th><th>Community / slum</th><th>Type of work</th></tr></thead>
+          <tbody>
+          {% for e in encounters %}
+            <tr>
+              <td><input type="checkbox" name="encounters" value="{{ e.uuid }}" checked {% if e.same_day %}data-same-day="1"{% endif %} aria-label="Move the entry of {{ e.day }}"></td>
+              <td title="{{ e.uuid }}">{{ e.day }}{% if e.voided %}<span class="ac-pick-tag">voided</span>{% endif %}{% if e.same_day %}<span class="ac-pick-tag">date already on the right</span>{% endif %}</td>
+              <td>{{ e.slum }}</td>
+              <td>{{ e.work }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <p style="margin:18px 0 8px">
+        <label class="ac-switch">
+          <input type="checkbox" name="void_source" value="1">
+          <span class="ac-switch-track"></span>
+          <span>Also void the registration on the left once it is empty</span>
+        </label>
+      </p>
+      <p class="ac-note"><b>First time:</b> tick only one entry, move it, and look at both volunteers in AVNI before moving the rest. Voided entries move too and stay voided.</p>
+
+      <div class="ac-row" style="margin-top:16px">
+        <button class="ph-btn" type="submit" name="action" value="dry_run">Test first (nothing changes)</button>
+        <button class="ph-btn ph-btn--primary" type="submit" name="action" value="apply"
+                data-confirm="Move the ticked entries in AVNI now?">Move in AVNI</button>
+      </div>
+      <p class="ac-note">Both run in the background, within two minutes. The next page shows the result for each entry, and the developer and data team get an email with your name.</p>
+    </div>
+  </form>
+  {% else %}
+  <form class="ph-card" method="post" action="{% url 'avni_console:encounter_move_void' %}" style="margin-top:18px">
+    {% csrf_token %}
+    <input type="hidden" name="source" value="{{ source.uuid }}">
+    <div class="ph-card-body">
+      The registration on the left has no entries, so there is nothing to move.
+      {% if not source.voided %}
+      <div class="ac-row"><button class="ph-btn" type="submit" data-confirm="Void this registration in AVNI? It has no entries.">Void this registration</button></div>
+      {% endif %}
+    </div>
+  </form>
+  {% endif %}
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var boxes = Array.from(document.querySelectorAll("input[name=encounters]"));
+  var ticked = document.getElementById("ticked");
+  function count() { if (ticked) ticked.textContent = boxes.filter(function (box) { return box.checked; }).length + " of " + boxes.length + " ticked"; }
+  boxes.forEach(function (box) { box.addEventListener("change", count); });
+  document.querySelectorAll("[data-tick]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      boxes.forEach(function (box) {
+        if (button.dataset.tick === "new") { if (box.dataset.sameDay) box.checked = false; }
+        else box.checked = button.dataset.tick === "all";
+      });
+      count();
+    });
+  });
+  document.querySelectorAll("[data-confirm]").forEach(function (button) {
+    button.addEventListener("click", function (event) {
+      if (!window.confirm(button.dataset.confirm)) event.preventDefault();
+    });
+  });
+  count();
+})();
+</script>
+{% endblock %}

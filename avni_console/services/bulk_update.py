@@ -20,7 +20,7 @@ from avni import excel
 from avni.client import AvniError, client
 from avni.models import AvniForm
 from avni_console.models import BulkUpdate
-from avni_console.services import headers, payload, values
+from avni_console.services import addresses, headers, payload, values
 from notification.services import reporting
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ Line = namedtuple("Line", "uuid field old new status error")
 RowResult = namedtuple("RowResult", "uuid lines failed error")
 
 CSV_COLUMNS = ("uuid", "field", "old", "new", "status", "error")
+NOT_MOVED = "not_moved"
 
 
 class Plan(object):
@@ -107,21 +108,44 @@ def process_row(bulk, plan, row, api, dry_run):
         fetched = api.get_json(payload.PATH_BUILDERS[bulk.form.form_type](uuid))
         changes, top_level = row_changes(plan, row)
         changes = payload.real_changes(bulk.form, fetched, changes)
-        top_level = {field: value for field, value in top_level.items() if not payload.same(fetched.get(field), value)}
+        top_level = {field: value for field, value in top_level.items()
+                     if not payload.same(payload.top_level_value(fetched, field), value)}
+        address = top_level.pop(addresses.FIELD, None)
+        move = addresses.plan_move(api, uuid, fetched, address) if address else None
     except (AvniError, values.CellError) as exc:
         return RowResult(uuid, [Line(uuid, "", "", "", "failed", str(exc))], True, str(exc))
-    if not changes and not top_level:
+    if not changes and not top_level and not move:
         return RowResult(uuid, [Line(uuid, "", "", "", "unchanged", "")], False, "")
 
+    status = "would_update" if dry_run else "updated"
     old = payload.current_values(bulk.form, fetched, list(changes), list(top_level))
-    lines = [Line(uuid, field, show(old.get(field)), show(value), "would_update" if dry_run else "updated", "")
+    lines = [Line(uuid, field, show(old.get(field)), show(value), status, "")
              for field, value in list(changes.items()) + list(top_level.items())]
+    moving = move_lines(uuid, fetched, address, move, status) if move else []
     if dry_run:
-        return RowResult(uuid, lines, False, "")
-    error = send_write(bulk, uuid, fetched, changes, top_level, api)
+        return RowResult(uuid, lines + moving, False, "")
+    error = send_write(bulk, uuid, fetched, changes, top_level, api) if lines else ""
     if error:
-        return RowResult(uuid, [line._replace(status="failed", error=error) for line in lines], True, error)
-    return RowResult(uuid, lines, False, "")
+        return RowResult(uuid, [failed(line, error) for line in lines + moving], True, error)
+    if move:
+        errors = addresses.move(api, [uuid] + move.followers, move.source, move.target)
+        moving = [failed(line, errors[line.uuid]) if line.uuid in errors else line for line in moving]
+        error = next(iter(errors.values()), "")
+    return RowResult(uuid, lines + moving, bool(error), error)
+
+
+def move_lines(uuid, fetched, address, move, status):
+    """The record's own slum change, one line per member that follows it and one per member left where it is."""
+    old = payload.top_level_value(fetched, addresses.FIELD)
+    lines = [Line(uuid, addresses.FIELD, old, address, status, "")]
+    lines += [Line(member, addresses.MEMBER_FIELD, old, address, status, "") for member in move.followers]
+    lines += [Line(member, addresses.MEMBER_FIELD, addresses.text_of(location), "", NOT_MOVED, "registered in another slum")
+              for member, location in move.left]
+    return lines
+
+
+def failed(line, error):
+    return line if line.status == NOT_MOVED else line._replace(status="failed", error=error)
 
 
 def row_changes(plan, row):

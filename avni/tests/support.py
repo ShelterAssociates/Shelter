@@ -142,6 +142,10 @@ class FakeApi(object):
         self.writes.append(("PATCH", path, body))
         return FakeResponse(200, body)
 
+    def post(self, path, body, timeout=None):
+        self.writes.append(("POST", path, body))
+        return FakeResponse(200, body)
+
 
 class FakeResponse(object):
     def __init__(self, status_code, body):
