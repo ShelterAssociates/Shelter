@@ -197,7 +197,7 @@ def repoint(api, questions, uuid, fetched, target):
         return "failed", void_copy(api, saved, fetched)
     if saved.get("Subject ID") != target:
         return "failed", "AVNI kept the encounter under {}".format(saved.get("Subject ID"))
-    differences = changed_fields(fetched, saved)
+    differences = changed_fields(fetched, saved, questions)
     if differences:
         return "moved_with_differences", "moved, but these came back different: {}".format(", ".join(differences))
     return "moved", ""
@@ -235,12 +235,16 @@ def void_copy(api, saved, fetched):
     return "AVNI created a copy ({}) instead of moving the encounter; {}. This AVNI server cannot move encounters this way".format(copy, outcome)
 
 
-def changed_fields(fetched, saved):
-    """Names of answers and top-level fields that differ between the two copies."""
+def changed_fields(fetched, saved, questions):
+    """Names of answers and top-level fields that differ between the two copies.
+
+    GET gives a group's children by concept uuid, the POST reply by name, so both are named before comparing.
+    """
     names = []
     for key in ("observations", "cancelObservations"):
         old, new = fetched.get(key) or {}, saved.get(key) or {}
-        names.extend(name for name in sorted(set(old) | set(new)) if not same_value(old.get(name), new.get(name)))
+        names.extend(name for name in sorted(set(old) | set(new))
+                     if not same_value(questions.group_by_name(old.get(name)), questions.group_by_name(new.get(name))))
     names.extend(field for field in COMPARED_FIELDS if fetched.get(field) != saved.get(field))
     return names
 

@@ -59,7 +59,7 @@ encounter afterwards.
 |---|---|
 | Before anything | Both uuids are Volunteer Reporting registrations, they differ, and the correct one is not voided. |
 | Per encounter, before writing | It is a Volunteer Encounter under the old registration, and its grouped answers can be named from the form cache. |
-| After the write | AVNI returned the same encounter (not a copy), under the correct registration, with the same answers and dates. |
+| After the write | AVNI returned the same encounter (not a copy), under the correct registration, with the same answers and dates. AVNI names the answers inside a group (such as *Number of People Reached*) in its reply but gives them by concept uuid on a read, so both are named before they are compared. |
 
 The first encounter that fails a check stops the run; the rest are marked
 `not_attempted`. An encounter already under the correct registration is
