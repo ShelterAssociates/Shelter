@@ -348,6 +348,22 @@ class LegacyDispatchTests(TestCase):
         self.assertEqual(rhs["group_el9cl08/Type_of_water_connection"], "Individual connection")
         self.assertEqual(rhs["What is the source of drinking water"], "Household connection")
 
+    def test_a_dses_other_use_water_source_is_kept_under_its_form_label(self):
+        rhs = self.save_dses_visit("Water INP", {
+            "What is the source of drinking water": "Household connection",
+            "What is the source of drinking water ?": "Borewell water standpost"})
+        self.assertEqual(rhs["What is the source of water for other use?"], "Borewell water standpost")
+        self.assertNotIn("What is the source of drinking water ?", rhs)
+        self.assertEqual(rhs["group_el9cl08/Type_of_water_connection"], "Individual connection")
+
+    def test_a_household_water_visit_keeps_its_drinking_water_source(self):
+        self.with_subject(subject_record())
+        raw = encounter_record(encounter_type="Water", observations={"What is the source of drinking water ?": "Shared connection"})
+        self.provider.legacy_save("encounter", raw, self.context)
+        rhs = HouseholdData.objects.get(household_number="42").rhs_data
+        self.assertEqual(rhs["What is the source of drinking water ?"], "Shared connection")
+        self.assertNotIn("What is the source of water for other use?", rhs)
+
     def test_a_dses_waste_answer_feeds_the_waste_filters(self):
         rhs = self.save_dses_visit("Waste INP", {"How do you dispose your solid waste": "Door to door Ghanta Gaadi"})
         self.assertEqual(rhs["group_el9cl08/Facility_of_solid_waste_collection"], "Door to door waste collection")

@@ -19,6 +19,7 @@ SLUM_STATUS_CHOICES = [
     ("Active", "Active"),
     ("sra", "Gone for SRA"),
     ("road_widening", "Gone for Road Widening"),
+    ("in_redevelopment", "In process of redevelopment"),
 ]
 
 

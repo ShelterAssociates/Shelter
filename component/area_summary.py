@@ -74,6 +74,7 @@ OPEN_DRAINS = ("Open Gutter", "Location of Kutcha Open Nali (Gutter)", "Location
 GARBAGE_BINS = ("Location of the Garbage bins",)
 LIGHT_POLES = ("Location of the Light pole", "Location of the Supply Cum Light Pole")
 SHOPS = ("Shops",)
+CLASSIFICATION = "Classification of the structure"
 
 
 class Layers(object):
@@ -159,7 +160,7 @@ KEY_NUMBERS = OrderedDict([
                      lambda l: l.total(ELECTRICITY), None)),
     ("poles", ("Light poles per 100 houses", "per100", lambda l: l.named(LIGHT_POLES), lambda l: l.named(("Structure",)),
                lambda l: l.named(LIGHT_POLES) > 0 and l.named(("Structure",)) > 0)),
-    ("shops", ("Shops on the map", "count", lambda l: l.named(SHOPS), None, None)),
+    ("shops", ("Shops on the map", "count", lambda l: l.named(SHOPS) + l.get(CLASSIFICATION, ("Shop",)), None, None)),
 ])
 
 

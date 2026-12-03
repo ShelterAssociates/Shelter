@@ -41,6 +41,10 @@ var Polygon = (function () {
             slum_bgColor = "#FFA3A3";
             slum_borderColor = "#FF0000";
         }
+        if (obj_data.current_status === "in_redevelopment") {
+            slum_bgColor = "#ffc48a";
+            slum_borderColor = "#ff7f00";
+        }
         if (obj_data.current_status === "sra") {
             slum_bgColor = "#fbff00";
             slum_borderColor = "#ffd000";
@@ -90,6 +94,7 @@ var Polygon = (function () {
         map.addLayer(this.shape);
         if (this.type === "Slum") { this.shape.bringToFront(); }
         arr_poly_disp.push(this);
+        scheduleLegendRefresh();
     };
 
     Polygon.prototype.hide = function () {
@@ -148,6 +153,7 @@ var Slum = (function (_super) {
 
     function Slum(obj_data) {
         this.slumId = obj_data.id;
+        this.legendKind = slumLegendKind(obj_data);
         _super.call(this, obj_data);
         _super.prototype.show.call(this);
         /* NOTE: we do NOT check factsheet availability at construction time.
