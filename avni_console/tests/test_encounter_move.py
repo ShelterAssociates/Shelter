@@ -62,10 +62,14 @@ def visit(number, owner, voided=False, group=None):
 
 
 class FakeAvni(FakeApi):
-    """AVNI as its server code behaves: PATCH keeps an External ID, POST reuses the encounter that has it."""
+    """AVNI as its server code behaves: PATCH keeps an External ID, POST reuses the encounter that has it.
+
+    The reply to a POST names a group's children; a GET gives them by concept uuid.
+    """
 
     reuses_external_id = True
     drops_answer = ""
+    miscounts_men_by = 0
 
     def __init__(self, volunteers, visits):
         super().__init__()
@@ -107,11 +111,11 @@ class FakeAvni(FakeApi):
             self.visits[record["ID"]] = record
         record.update({key: value for key, value in body.items() if key != "observations"})
         record["Subject type"] = "Volunteer Reporting"
-        record["observations"] = {
-            name: ({MEN: value["Total number of Men"]} if isinstance(value, dict) else value)
-            for name, value in body["observations"].items() if name != self.drops_answer
-        }
-        return FakeResponse(200, json.loads(json.dumps(record)))
+        kept = {name: value for name, value in body["observations"].items() if name != self.drops_answer}
+        men = {name: value["Total number of Men"] + self.miscounts_men_by for name, value in kept.items() if isinstance(value, dict)}
+        record["observations"] = {name: {MEN: men[name]} if name in men else value for name, value in kept.items()}
+        answer = dict(record, observations={name: {"Total number of Men": men[name]} if name in men else value for name, value in kept.items()})
+        return FakeResponse(200, json.loads(json.dumps(answer)))
 
 
 class CopyingAvni(FakeAvni):
@@ -120,6 +124,10 @@ class CopyingAvni(FakeAvni):
 
 class ForgetfulAvni(FakeAvni):
     drops_answer = "Community/Slum Name"
+
+
+class MiscountingAvni(FakeAvni):
+    miscounts_men_by = 1
 
 
 class MoveTestCase(TestCase):
@@ -256,6 +264,15 @@ class ForgetfulServerTests(MoveTestCase):
         run, lines = self.move(numbers=(1, 2))
         self.assertEqual([line["status"] for line in lines], ["moved_with_differences", "not_attempted"])
         self.assertIn("Community/Slum Name", lines[0]["error"])
+
+
+class MiscountingServerTests(MoveTestCase):
+    api_class = MiscountingAvni
+
+    def test_a_group_answer_that_comes_back_changed_is_reported(self):
+        run, lines = self.move(numbers=(1, 2))
+        self.assertEqual([line["status"] for line in lines], ["moved_with_differences", "not_attempted"])
+        self.assertIn("Number of People Reached", lines[0]["error"])
 
 
 class MoveViewTests(MoveTestCase):
