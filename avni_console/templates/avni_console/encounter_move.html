@@ -10,7 +10,7 @@
     <div>
       <h1 class="ph-title">Move Volunteer encounters</h1>
       <p class="ph-sub">
-        For a volunteer who was registered twice. Their daily activity entries are moved from the extra registration to the correct one.
+        For a volunteer who was registered more than once. Their daily activity entries are moved from the extra registrations to the correct one.
         Nothing changes in AVNI until the last step.
       </p>
     </div>
@@ -18,7 +18,7 @@
   </div>
 
   <ol class="ac-steps">
-    <li class="is-current">1. Choose the two registrations</li>
+    <li class="is-current">1. Choose the registrations</li>
     <li>2. Check the entries</li>
     <li>3. Move</li>
   </ol>
@@ -38,11 +38,11 @@
     </p>
     {% endif %}
     <div class="ac-pick">
-      {% include "avni_console/partials/registration_list.html" with field="source" picked=source title="Move FROM" hint="The extra registration. Its entries will leave it." %}
+      {% include "avni_console/partials/registration_list.html" with field="source" picked=sources title="Move FROM" hint="The extra registrations: tick one or more. Their entries will leave them." %}
       {% include "avni_console/partials/registration_list.html" with field="target" picked=target title="Move TO" hint="The correct registration. The entries will be added to it." %}
     </div>
     <div class="ac-move-bar">
-      <p id="sentence">Choose one volunteer on the left and one on the right.</p>
+      <p id="sentence">Choose the extra registrations on the left and the correct one on the right.</p>
       <span class="ac-row" style="margin-top:0;flex-wrap:nowrap">
         <button class="ph-btn" type="submit" id="void" formaction="{% url 'avni_console:encounter_move_void' %}" hidden
                 data-confirm="Void this registration in AVNI? It has no entries.">Void this registration</button>
@@ -50,7 +50,7 @@
       </span>
     </div>
   </form>
-  <p class="ac-note">The lists are read live from AVNI. A registration with no entries left can be voided here: pick it on the left.</p>
+  <p class="ac-note">The lists are read live from AVNI. Registrations with no entries left can be voided here: tick them on the left.</p>
   {% endif %}
 </div>
 
@@ -65,7 +65,7 @@
   var original = Array.from(lists.target.querySelector(".ac-pick-rows").children);
 
   function rows(field) { return Array.from(lists[field].querySelectorAll(".ac-pick-row")); }
-  function picked(field) { return lists[field].querySelector(".ac-pick-row input:checked"); }
+  function picked(field) { return Array.from(lists[field].querySelectorAll(".ac-pick-row input:checked")); }
   function label(input) { return input.closest(".ac-pick-row"); }
 
   function filter(field) {
@@ -81,20 +81,23 @@
     lists[field].querySelector(".ac-pick-empty").hidden = shown > 0;
   }
 
-  /* After the FROM volunteer is chosen, the same name is offered first on the TO side. */
+  /* The names ticked on the FROM side are offered first on the TO side; the ticked registrations themselves are greyed out. */
   function suggest() {
     var from = picked("source");
     var box = lists.target.querySelector(".ac-pick-rows"), heading = lists.target.querySelector("[data-suggested]");
-    var name = from ? label(from).dataset.name : "";
+    var uuids = from.map(function (input) { return input.value; });
+    var names = from.map(function (input) { return label(input).dataset.name; }).filter(Boolean);
     var same = [];
     original.forEach(function (node) { box.appendChild(node); });
     rows("target").forEach(function (row) {
-      var own = from && row.querySelector("input").value === from.value;
-      row.classList.toggle("is-off", !!own);
-      row.querySelector("input").disabled = !!own;
-      if (own && row.querySelector("input").checked) row.querySelector("input").checked = false;
-      if (!own && name && row.dataset.name === name) same.push(row);
+      var input = row.querySelector("input");
+      var own = uuids.indexOf(input.value) !== -1;
+      row.classList.toggle("is-off", own);
+      input.disabled = own;
+      if (own && input.checked) input.checked = false;
+      if (!own && names.indexOf(row.dataset.name) !== -1) same.push(row);
     });
+    heading.textContent = "Same name as the " + (from.length > 1 ? "ones" : "one") + " on the left";
     heading.hidden = !same.length;
     same.reverse().forEach(function (row) { box.insertBefore(row, heading.nextSibling); });
     if (same.length) lists.target.querySelector(".ac-pick-list").scrollTop = 0;
@@ -102,21 +105,26 @@
 
   function describe(input) {
     var row = label(input);
-    return row.dataset.label + " (registered " + row.dataset.registered + ", " + row.dataset.count + " entries)";
+    return row.dataset.label + " (registered " + row.dataset.registered + ", " + row.dataset.count + (row.dataset.count === "1" ? " entry)" : " entries)");
   }
 
   function refresh() {
     ["source", "target"].forEach(function (field) {
       rows(field).forEach(function (row) { row.classList.toggle("is-picked", row.querySelector("input").checked); });
     });
-    var from = picked("source"), to = picked("target");
-    if (from && to) sentence.textContent = "Entries will move from " + describe(from) + " to " + describe(to) + ".";
-    else if (from) sentence.textContent = "From " + describe(from) + ". Now choose the correct registration on the right.";
-    else sentence.textContent = "Choose one volunteer on the left and one on the right.";
-    button.disabled = !(from && to);
-    var empty = from && label(from).dataset.count === "0" && !label(from).dataset.voided;
+    var from = picked("source"), to = picked("target")[0];
+    var one = from.length === 1;
+    var entries = from.reduce(function (sum, input) { return sum + Number(label(input).dataset.count); }, 0);
+    var what = one ? describe(from[0]) : from.length + " registrations (" + entries + " entries)";
+    if (from.length && to) sentence.textContent = "Entries will move from " + what + " to " + describe(to) + ".";
+    else if (from.length) sentence.textContent = "From " + what + ". Now choose the correct registration on the right.";
+    else sentence.textContent = "Choose the extra registrations on the left and the correct one on the right.";
+    button.disabled = !(from.length && to);
+    var empty = from.length > 0 && from.every(function (input) { return label(input).dataset.count === "0" && !label(input).dataset.voided; });
     voidButton.hidden = !empty;
-    if (empty && !to) sentence.textContent = describe(from) + " has no entries. It can be voided.";
+    voidButton.textContent = one ? "Void this registration" : "Void these registrations";
+    voidButton.dataset.confirm = one ? "Void this registration in AVNI? It has no entries." : "Void these " + from.length + " registrations in AVNI? They have no entries.";
+    if (empty && !to) sentence.textContent = one ? describe(from[0]) + " has no entries. It can be voided." : "These " + from.length + " registrations have no entries. They can be voided.";
   }
 
   ["source", "target"].forEach(function (field) {

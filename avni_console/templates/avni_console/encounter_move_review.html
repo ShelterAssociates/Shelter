@@ -9,20 +9,24 @@
   <div class="ph-header">
     <div>
       <h1 class="ph-title">Move Volunteer encounters</h1>
-      <p class="ph-sub">The ticked entries leave the registration on the left and are added to the one on the right. Their dates and answers stay the same.</p>
+      <p class="ph-sub">The ticked entries leave the registration{{ groups|pluralize }} on the left and are added to the one on the right. Their dates and answers stay the same.</p>
     </div>
   </div>
 
   <ol class="ac-steps">
-    <li>1. Choose the two registrations</li>
+    <li>1. Choose the registrations</li>
     <li class="is-current">2. Check the entries</li>
     <li>3. Move</li>
   </ol>
 
   <div class="ac-move-pair">
     <div class="ph-card">
-      <div class="ph-card-head"><h2 class="ph-card-title">Move FROM</h2></div>
-      <div class="ph-card-body">{% include "avni_console/partials/registration.html" with r=source registered=source_registered %}</div>
+      <div class="ph-card-head"><h2 class="ph-card-title">Move FROM{% if groups|length > 1 %} ({{ groups|length }} registrations){% endif %}</h2></div>
+      <div class="ph-card-body">
+        {% for group in groups %}
+        <div class="ac-move-from">{% include "avni_console/partials/registration.html" with r=group.registration registered=group.registered %}</div>
+        {% endfor %}
+      </div>
     </div>
     <div class="ac-move-arrow" aria-hidden="true">&rarr;</div>
     <div class="ph-card">
@@ -31,34 +35,37 @@
     </div>
   </div>
 
-  {% if encounters %}
+  {% if entry_count %}
   <form class="ph-card" method="post" action="{% url 'avni_console:encounter_move_queue' %}" style="margin-top:18px">
     {% csrf_token %}
-    <input type="hidden" name="source" value="{{ source.uuid }}">
-    <input type="hidden" name="target" value="{{ target.uuid }}">
+    {% for group in groups %}<input type="hidden" name="source" value="{{ group.registration.uuid }}">
+    {% endfor %}<input type="hidden" name="target" value="{{ target.uuid }}">
     <div class="ph-card-head"><h2 class="ph-card-title">Entries to move</h2></div>
     <div class="ph-card-body">
       <div class="ac-row" style="margin-top:0">
         <span id="ticked" style="font-weight:650"></span>
         <button class="ph-btn ph-btn--sm" type="button" data-tick="all">Tick all</button>
         <button class="ph-btn ph-btn--sm" type="button" data-tick="none">Untick all</button>
-        {% if same_day_count %}<button class="ph-btn ph-btn--sm" type="button" data-tick="new">Untick the {{ same_day_count }} with a date already on the right</button>{% endif %}
+        {% if repeat_count %}<button class="ph-btn ph-btn--sm" type="button" data-tick="new">Untick the {{ repeat_count }} whose date would show twice</button>{% endif %}
       </div>
-      {% if same_day_count %}
-      <p class="ac-note"><b>{{ same_day_count }} entr{{ same_day_count|pluralize:"y,ies" }}</b> ha{{ same_day_count|pluralize:"s,ve" }} a date that the Move TO registration already has an entry on.
-        If you move {{ same_day_count|pluralize:"it,them" }}, that date will show twice there; AVNI keeps both and does not merge them.</p>
+      {% if repeat_count %}
+      <p class="ac-note"><b>{{ repeat_count }} entr{{ repeat_count|pluralize:"y,ies" }}</b> ha{{ repeat_count|pluralize:"s,ve" }} a date that the Move TO registration already has an entry on, or that another entry being moved has.
+        If you move {{ repeat_count|pluralize:"it,them" }}, that date will show twice there; AVNI keeps both and does not merge them.</p>
       {% endif %}
       <div class="ac-table-wrap" style="margin-top:10px">
         <table class="ph-table">
           <thead><tr><th>Move</th><th>Date</th><th>Community / slum</th><th>Type of work</th></tr></thead>
           <tbody>
-          {% for e in encounters %}
+          {% for group in groups %}
+            {% if groups|length > 1 %}<tr class="ac-group-row"><td colspan="4">{{ group.registration.name|default:"(no name)" }}, {{ group.registration.slum|default:group.registration.city }} · registered {{ group.registered }} · {{ group.encounters|length }} entr{{ group.encounters|length|pluralize:"y,ies" }}</td></tr>{% endif %}
+            {% for e in group.encounters %}
             <tr>
-              <td><input type="checkbox" name="encounters" value="{{ e.uuid }}" checked {% if e.same_day %}data-same-day="1"{% endif %} aria-label="Move the entry of {{ e.day }}"></td>
-              <td title="{{ e.uuid }}">{{ e.day }}{% if e.voided %}<span class="ac-pick-tag">voided</span>{% endif %}{% if e.same_day %}<span class="ac-pick-tag">date already on the right</span>{% endif %}</td>
+              <td><input type="checkbox" name="encounters" value="{{ e.uuid }}" checked {% if e.repeat %}data-repeat="1"{% endif %} aria-label="Move the entry of {{ e.day }}"></td>
+              <td title="{{ e.uuid }}">{{ e.day }}{% if e.voided %}<span class="ac-pick-tag">voided</span>{% endif %}{% if e.same_day %}<span class="ac-pick-tag">date already on the right</span>{% endif %}{% if e.shared_day %}<span class="ac-pick-tag">same date as another entry being moved</span>{% endif %}</td>
               <td>{{ e.slum }}</td>
               <td>{{ e.work }}</td>
             </tr>
+            {% endfor %}
           {% endfor %}
           </tbody>
         </table>
@@ -68,7 +75,7 @@
         <label class="ac-switch">
           <input type="checkbox" name="void_source" value="1">
           <span class="ac-switch-track"></span>
-          <span>Also void the registration on the left once it is empty</span>
+          <span>Also void the registration{{ groups|pluralize }} on the left once {{ groups|pluralize:"it is,they are" }} empty</span>
         </label>
       </p>
       <p class="ac-note"><b>First time:</b> tick only one entry, move it, and look at both volunteers in AVNI before moving the rest. Voided entries move too and stay voided.</p>
@@ -84,11 +91,12 @@
   {% else %}
   <form class="ph-card" method="post" action="{% url 'avni_console:encounter_move_void' %}" style="margin-top:18px">
     {% csrf_token %}
-    <input type="hidden" name="source" value="{{ source.uuid }}">
+    {% for group in groups %}<input type="hidden" name="source" value="{{ group.registration.uuid }}">
+    {% endfor %}
     <div class="ph-card-body">
-      The registration on the left has no entries, so there is nothing to move.
-      {% if not source.voided %}
-      <div class="ac-row"><button class="ph-btn" type="submit" data-confirm="Void this registration in AVNI? It has no entries.">Void this registration</button></div>
+      The registration{{ groups|pluralize:" on the left has,s on the left have" }} no entries, so there is nothing to move.
+      {% if not all_voided %}
+      <div class="ac-row"><button class="ph-btn" type="submit" data-confirm="Void {{ groups|pluralize:'this registration,these registrations' }} in AVNI? {{ groups|pluralize:'It has,They have' }} no entries.">Void {{ groups|pluralize:"this registration,these registrations" }}</button></div>
       {% endif %}
     </div>
   </form>
@@ -104,7 +112,7 @@
   document.querySelectorAll("[data-tick]").forEach(function (button) {
     button.addEventListener("click", function () {
       boxes.forEach(function (box) {
-        if (button.dataset.tick === "new") { if (box.dataset.sameDay) box.checked = false; }
+        if (button.dataset.tick === "new") { if (box.dataset.repeat) box.checked = false; }
         else box.checked = button.dataset.tick === "all";
       });
       count();

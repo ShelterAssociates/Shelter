@@ -23,6 +23,7 @@ OLD = "11111111-1111-4111-8111-111111111111"
 RIGHT = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
 GONE = "44444444-4444-4444-8444-444444444444"
+THIRD = "55555555-5555-4555-8555-555555555555"
 MEN = "c-men"
 WRITE_GROUP = "AVNI Writers"
 
@@ -140,8 +141,8 @@ class MoveTestCase(TestCase):
         make_volunteer_form()
         self.api = self.api_class(
             [volunteer(OLD, "Asha Pawar"), volunteer(RIGHT, "Asha Pawar", slum="Slum B"), volunteer(OTHER, "Meena"),
-             volunteer(GONE, "Rekha", voided=True)],
-            [visit(1, OLD), visit(2, OLD), visit(3, OLD, voided=True), visit(4, OTHER)],
+             volunteer(GONE, "Rekha", voided=True), volunteer(THIRD, "Asha Pawar", slum="Slum C")],
+            [visit(1, OLD), visit(2, OLD), visit(3, OLD, voided=True), visit(4, OTHER), visit(5, THIRD)],
         )
         use_client(self.api)
 
@@ -150,9 +151,9 @@ class MoveTestCase(TestCase):
         self.settings_override.disable()
         shutil.rmtree(self.media, ignore_errors=True)
 
-    def move(self, numbers=(1, 2, 3), dry_run=False, source=OLD, target=RIGHT, void_source=False):
+    def move(self, numbers=(1, 2, 3), dry_run=False, sources=(OLD,), target=RIGHT, void_source=False):
         recorder = reporting.start(encounter_move.JOB_KEY, trigger="manual")
-        encounter_move.run(recorder, {"source": source, "target": target, "dry_run": dry_run, "void_source": void_source,
+        encounter_move.run(recorder, {"sources": list(sources), "target": target, "dry_run": dry_run, "void_source": void_source,
                                       "encounters": [encounter_uuid(number) for number in numbers]})
         run = recorder.finish()
         try:
@@ -163,7 +164,7 @@ class MoveTestCase(TestCase):
         return run, lines
 
     def owners(self):
-        return {number: self.api.visits[encounter_uuid(number)]["Subject ID"] for number in (1, 2, 3, 4)}
+        return {number: self.api.visits[encounter_uuid(number)]["Subject ID"] for number in (1, 2, 3, 4, 5)}
 
 
 class MoveJobTests(MoveTestCase):
@@ -176,7 +177,7 @@ class MoveJobTests(MoveTestCase):
     def test_move_sets_external_id_then_posts_the_whole_encounter_to_the_new_registration(self):
         run, lines = self.move()
         self.assertEqual([line["status"] for line in lines], ["moved"] * 3)
-        self.assertEqual(self.owners(), {1: RIGHT, 2: RIGHT, 3: RIGHT, 4: OTHER})
+        self.assertEqual(self.owners(), {1: RIGHT, 2: RIGHT, 3: RIGHT, 4: OTHER, 5: THIRD})
         first = encounter_uuid(1)
         self.assertEqual(self.api.writes[0], ("PATCH", "api/encounter/" + first, {"Encounter type": "Volunteer Encounter", "External ID": first}))
         method, path, body = self.api.writes[1]
@@ -206,12 +207,13 @@ class MoveJobTests(MoveTestCase):
         run, lines = self.move(numbers=(1, 4, 2))
         self.assertEqual([line["status"] for line in lines], ["moved", "failed", "not_attempted"])
         self.assertIn("belongs to another registration", lines[1]["error"])
-        self.assertEqual(self.owners(), {1: RIGHT, 2: OLD, 3: OLD, 4: OTHER})
+        self.assertEqual(self.owners(), {1: RIGHT, 2: OLD, 3: OLD, 4: OTHER, 5: THIRD})
         self.assertIn(run.status, ("partial", "failed"))
 
-    def test_pair_is_checked_before_any_encounter_is_read(self):
-        for source, target, message in ((OLD, OLD, "same one"), (OLD, GONE, "voided"), (OLD, encounter_uuid(9), "not a Volunteer Reporting")):
-            run, lines = self.move(source=source, target=target)
+    def test_move_is_checked_before_any_encounter_is_read(self):
+        for sources, target, message in (((OLD,), OLD, "also ticked under Move FROM"), ((OLD,), GONE, "voided"),
+                                         ((OLD,), encounter_uuid(9), "not a Volunteer Reporting"), ((), RIGHT, "Pick")):
+            run, lines = self.move(sources=sources, target=target)
             self.assertEqual(lines, [])
             self.assertIn(message, run.steps.get(name="check").error)
         self.assertEqual(self.api.writes, [])
@@ -234,11 +236,48 @@ class MoveJobTests(MoveTestCase):
         self.api.visits = {uuid: row for uuid, row in self.api.visits.items() if row["Subject ID"] != OTHER}
         for source, voided in ((OTHER, True), (OLD, False)):
             recorder = reporting.start(encounter_move.JOB_KEY, trigger="manual")
-            encounter_move.run(recorder, {"source": source, "void_only": True, "dry_run": False})
+            encounter_move.run(recorder, {"sources": [source], "void_only": True, "dry_run": False})
             run = recorder.finish()
             self.assertEqual(self.api.volunteers[source]["Voided"], voided)
         self.assertIn("3 encounter(s) are still under it", run.steps.get(name="void registration").error)
         self.assertEqual([write[0:2] for write in self.api.writes], [("PATCH", "api/subject/" + OTHER)])
+
+    def test_entries_from_two_registrations_move_into_one(self):
+        run, lines = self.move(numbers=(1, 5), sources=(OLD, THIRD))
+        self.assertEqual([line["status"] for line in lines], ["moved", "moved"])
+        self.assertEqual([line["from_registration"] for line in lines], [OLD, THIRD])
+        self.assertEqual((self.owners()[1], self.owners()[5]), (RIGHT, RIGHT))
+
+    def test_entry_of_a_registration_not_ticked_fails(self):
+        run, lines = self.move(numbers=(5,), sources=(OLD,))
+        self.assertEqual([line["status"] for line in lines], ["failed"])
+        self.assertIn("belongs to another registration", lines[0]["error"])
+        self.assertEqual(self.api.writes, [])
+
+    def test_void_voids_each_emptied_registration_and_refuses_one_still_holding_entries(self):
+        run, lines = self.move(numbers=(1, 2, 5), sources=(OLD, THIRD), void_source=True)
+        self.assertTrue(self.api.volunteers[THIRD]["Voided"])
+        self.assertFalse(self.api.volunteers[OLD]["Voided"])
+        self.assertIn("1 encounter(s) are still under it", run.steps.get(name="void old registrations").error)
+
+    def test_params_saved_with_one_source_still_run(self):
+        recorder = reporting.start(encounter_move.JOB_KEY, trigger="manual")
+        encounter_move.run(recorder, {"source": OLD, "target": RIGHT, "encounters": [encounter_uuid(1)], "dry_run": False})
+        recorder.finish()
+        self.assertEqual(self.owners()[1], RIGHT)
+
+    def test_void_only_takes_several_registrations(self):
+        self.api.visits = {uuid: row for uuid, row in self.api.visits.items() if row["Subject ID"] not in (OTHER, THIRD)}
+        recorder = reporting.start(encounter_move.JOB_KEY, trigger="manual")
+        encounter_move.run(recorder, {"sources": [OTHER, THIRD], "void_only": True, "dry_run": False})
+        recorder.finish()
+        self.assertTrue(self.api.volunteers[OTHER]["Voided"])
+        self.assertTrue(self.api.volunteers[THIRD]["Voided"])
+
+    def test_sources_of_reads_old_and_new_params(self):
+        self.assertEqual(encounter_move.sources_of({"sources": [OLD, THIRD]}), [OLD, THIRD])
+        self.assertEqual(encounter_move.sources_of({"source": OLD}), [OLD])
+        self.assertEqual(encounter_move.sources_of({}), [])
 
     def test_dry_run_never_voids(self):
         self.move(dry_run=True, void_source=True)
@@ -291,34 +330,35 @@ class MoveViewTests(MoveTestCase):
     def test_pick_page_lists_registrations_and_flags_shared_names(self):
         response = self.client.get(self.pick)
         shown = {item["row"].uuid: item["same_name"] for item in response.context["rows"]}
-        self.assertEqual(shown, {OLD: True, RIGHT: True, OTHER: False}, "a voided registration with no encounters is left out")
+        self.assertEqual(shown, {OLD: True, RIGHT: True, OTHER: False, THIRD: True}, "a voided registration with no encounters is left out")
         self.assertEqual(response.context["voided_count"], 0)
 
     def test_review_lists_the_old_registrations_encounters(self):
         response = self.client.post(self.pick, {"source": OLD, "target": RIGHT})
         self.assertTemplateUsed(response, "avni_console/encounter_move_review.html")
-        self.assertEqual([row["uuid"] for row in response.context["encounters"]], [encounter_uuid(n) for n in (1, 2, 3)])
-        self.assertEqual(response.context["encounters"][0]["day"], "01 Aug 2026")
+        entries = response.context["groups"][0]["encounters"]
+        self.assertEqual([row["uuid"] for row in entries], [encounter_uuid(n) for n in (1, 2, 3)])
+        self.assertEqual(entries[0]["day"], "01 Aug 2026")
         self.assertEqual(self.api.writes, [])
 
     def test_review_flags_a_date_the_correct_registration_already_has(self):
         self.api.visits["there"] = dict(visit(2, RIGHT), ID="there")
         response = self.client.post(self.pick, {"source": OLD, "target": RIGHT})
-        self.assertEqual([row["same_day"] for row in response.context["encounters"]], [False, True, False])
-        self.assertEqual(response.context["same_day_count"], 1)
+        self.assertEqual([row["repeat"] for row in response.context["groups"][0]["encounters"]], [False, True, False])
+        self.assertEqual(response.context["repeat_count"], 1)
         self.assertContains(response, "date already on the right")
 
     def test_bad_pair_goes_back_to_the_pick_page(self):
-        response = self.client.post(self.pick, {"source": OLD, "target": OLD})
+        response = self.client.post(self.pick, {"source": [OLD, RIGHT], "target": RIGHT})
         self.assertTemplateUsed(response, "avni_console/encounter_move.html")
-        self.assertContains(response, "same one")
+        self.assertContains(response, "also ticked under Move FROM")
 
     def test_queue_records_who_what_and_whether_it_is_a_dry_run(self):
         chosen = [encounter_uuid(1), encounter_uuid(2)]
         response = self.client.post(self.queue_url, {"source": OLD, "target": RIGHT, "encounters": chosen, "action": "dry_run", "void_source": "1"})
         request = JobRequest.objects.get()
         self.assertRedirects(response, reverse("avni_console:run_detail", args=[request.pk]), fetch_redirect_response=False)
-        self.assertEqual(request.params, {"source": OLD, "target": RIGHT, "encounters": chosen, "dry_run": True, "void_source": False})
+        self.assertEqual(request.params, {"sources": [OLD], "target": RIGHT, "encounters": chosen, "dry_run": True, "void_source": False})
         self.assertEqual((request.job_key, request.requested_by), (encounter_move.JOB_KEY, self.writer))
 
         busy = self.client.post(self.queue_url, {"source": OLD, "target": RIGHT, "encounters": chosen, "action": "apply"})
@@ -336,7 +376,7 @@ class MoveViewTests(MoveTestCase):
         response = self.client.post(void_url, {"source": OTHER})
         request = JobRequest.objects.get()
         self.assertRedirects(response, reverse("avni_console:run_detail", args=[request.pk]), fetch_redirect_response=False)
-        self.assertEqual(request.params, {"source": OTHER, "void_only": True, "dry_run": False})
+        self.assertEqual(request.params, {"sources": [OTHER], "void_only": True, "dry_run": False})
         queue.run(queue.claim_next())
         self.assertTrue(self.api.volunteers[OTHER]["Voided"])
 
@@ -344,8 +384,70 @@ class MoveViewTests(MoveTestCase):
         self.client.post(self.queue_url, {"source": OLD, "target": RIGHT, "encounters": [encounter_uuid(1)], "action": "apply"})
         request = queue.run(queue.claim_next())
         response = self.client.get(reverse("avni_console:run_detail", args=[request.pk]))
-        self.assertEqual(response.context["void_source"], OLD)
+        self.assertEqual(response.context["void_sources"], [OLD])
         self.assertContains(response, "Void the old registration")
+
+    def test_review_groups_entries_by_registration(self):
+        response = self.client.post(self.pick, {"source": [OLD, THIRD], "target": RIGHT})
+        groups = response.context["groups"]
+        self.assertEqual([group["registration"].uuid for group in groups], [OLD, THIRD])
+        self.assertEqual([[row["uuid"] for row in group["encounters"]] for group in groups],
+                         [[encounter_uuid(n) for n in (1, 2, 3)], [encounter_uuid(5)]])
+        self.assertContains(response, 'name="source" value="{}"'.format(THIRD))
+
+    def test_review_flags_a_date_shared_by_two_registrations_on_the_left(self):
+        self.api.visits["also"] = dict(visit(2, THIRD), ID="also")
+        response = self.client.post(self.pick, {"source": [OLD, THIRD], "target": RIGHT})
+        flagged = [row["uuid"] for group in response.context["groups"] for row in group["encounters"] if row["repeat"]]
+        self.assertEqual(flagged, ["also"])
+        self.assertEqual(response.context["repeat_count"], 1)
+        self.assertContains(response, "same date as another entry being moved")
+
+    def test_queue_records_every_registration(self):
+        chosen = [encounter_uuid(1), encounter_uuid(5)]
+        self.client.post(self.queue_url, {"source": [OLD, THIRD], "target": RIGHT, "encounters": chosen, "action": "dry_run"})
+        self.assertEqual(JobRequest.objects.get().params["sources"], [OLD, THIRD])
+        busy = self.client.post(self.queue_url, {"source": [THIRD], "target": OTHER, "encounters": [encounter_uuid(5)], "action": "dry_run"})
+        self.assertEqual(busy.status_code, 409)
+
+    def test_pending_old_style_run_blocks_a_new_one(self):
+        queue.enqueue(encounter_move.JOB_KEY, {"source": OLD, "target": RIGHT, "encounters": [encounter_uuid(1)], "dry_run": True}, self.writer)
+        busy = self.client.post(self.queue_url, {"source": [OLD], "target": OTHER, "encounters": [encounter_uuid(1)], "action": "dry_run"})
+        self.assertEqual(busy.status_code, 409)
+
+    def test_void_is_queued_for_several_empty_registrations(self):
+        void_url = reverse("avni_console:encounter_move_void")
+        self.api.visits = {uuid: row for uuid, row in self.api.visits.items() if row["Subject ID"] not in (OTHER, THIRD)}
+        self.client.post(void_url, {"source": [OTHER, THIRD]})
+        self.assertEqual(JobRequest.objects.get().params, {"sources": [OTHER, THIRD], "void_only": True, "dry_run": False})
+
+    def test_void_of_several_leaves_one_still_holding_entries_and_voids_the_rest(self):
+        void_url = reverse("avni_console:encounter_move_void")
+        self.api.visits = {uuid: row for uuid, row in self.api.visits.items() if row["Subject ID"] != THIRD}
+        self.client.post(void_url, {"source": [OLD, THIRD, GONE]})
+        self.assertEqual(JobRequest.objects.get().params["sources"], [OLD, THIRD], "an already voided one is dropped")
+        request = queue.run(queue.claim_next())
+        self.assertTrue(self.api.volunteers[THIRD]["Voided"])
+        self.assertFalse(self.api.volunteers[OLD]["Voided"])
+        self.assertIn("still under it", request.job_run.steps.get(name="void registration").error)
+
+    def test_void_is_refused_when_nothing_could_be_voided(self):
+        void_url = reverse("avni_console:encounter_move_void")
+        refused = self.client.post(void_url, {"source": [OLD, GONE]})
+        self.assertContains(refused, "still holds 3 entries", status_code=400)
+        refused = self.client.post(void_url, {"source": [OLD, "nope"]})
+        self.assertContains(refused, "Pick the registration", status_code=400)
+        self.assertEqual(JobRequest.objects.count(), 0)
+
+    def test_run_page_offers_to_void_every_old_registration(self):
+        chosen = [encounter_uuid(1), encounter_uuid(5)]
+        self.client.post(self.queue_url, {"source": [OLD, THIRD], "target": RIGHT, "encounters": chosen, "action": "apply"})
+        request = queue.run(queue.claim_next())
+        response = self.client.get(reverse("avni_console:run_detail", args=[request.pk]))
+        self.assertEqual(response.context["void_sources"], [OLD, THIRD])
+        self.assertContains(response, 'name="source" value="{}"'.format(THIRD))
+        self.assertContains(response, "Void the old registrations")
+        self.assertIn("from 2 registration(s)", response.context["describe"])
 
     def test_queue_refuses_nothing_ticked_and_bad_ids(self):
         for encounters in ([], ["../subject/x"]):

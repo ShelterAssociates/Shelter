@@ -183,14 +183,14 @@ def changes_file(job_request, bulk):
     return path if path and os.path.exists(path) else ""
 
 
-def emptied_source(job_request):
-    """The FROM registration of a finished real move that did not void it, so the run page can offer to."""
+def emptied_sources(job_request):
+    """The FROM registrations of a finished real move that did not void them, so the run page can offer to."""
     params = job_request.params or {}
     if job_request.job_key != MOVE_JOB or job_request.status != "done":
-        return ""
+        return []
     if params.get("dry_run") or params.get("void_source") or params.get("void_only"):
-        return ""
-    return params.get("source") or ""
+        return []
+    return encounter_move.sources_of(params)
 
 
 def move_lines(job_request, path):
@@ -218,7 +218,7 @@ def run_detail(request, pk):
         "describe": catalog.describe(job_request.job_key, job_request.params),
         "has_detail_file": bool(run and run.detail_file_path and os.path.exists(run.detail_file_path)),
         "has_changes": bool(changes), "move_lines": move_lines(job_request, changes),
-        "void_source": emptied_source(job_request),
+        "void_sources": emptied_sources(job_request),
         "can_retry": resuming.can_resume(run, job_request.job_key),
         "can_correct": bool(bulk) and not job_request.is_pending and can_write_avni(request.user)
                        and (bulk.requested_by_id == request.user.id or request.user.is_superuser),
@@ -607,7 +607,7 @@ def local_day(text):
     return moment.strftime("%d %b %Y")
 
 
-def move_pick_context(rows, error="", source="", target=""):
+def move_pick_context(rows, error="", sources=(), target=""):
     """Registrations for the two pick lists: names registered more than once come first."""
     listed = [row for row in rows if not row.voided or row.encounter_count]
     names = [row.name.casefold() for row in listed if row.name and not row.voided]
@@ -619,13 +619,13 @@ def move_pick_context(rows, error="", source="", target=""):
     shown.sort(key=lambda item: not item["same_name"])
     return {"rows": shown, "repeated": sum(1 for item in shown if item["same_name"]),
             "voided_count": sum(1 for row in listed if row.voided),
-            "error": error, "source": source, "target": target}
+            "error": error, "sources": list(sources), "target": [target] if target else []}
 
 
 @login_required
 @write_required
 def encounter_move_new(request):
-    """Pick the old and the correct Volunteer registration; a POST shows what would move."""
+    """Pick the old Volunteer registrations and the correct one; a POST shows what would move."""
     try:
         rows = encounter_move.registrations()
     except AvniError as exc:
@@ -634,24 +634,29 @@ def encounter_move_new(request):
     if request.method != "POST":
         return render(request, "avni_console/encounter_move.html", move_pick_context(rows))
 
-    source, target = request.POST.get("source", "").strip(), request.POST.get("target", "").strip()
+    sources, target = unique(request.POST.getlist("source")), request.POST.get("target", "").strip()
     known = {row.uuid: row for row in rows}
-    error = encounter_move.pair_problem(source, target, known)
-    encounters, taken_days = [], set()
+    error = encounter_move.move_problem(sources, target, known)
+    held, taken_days = {}, set()
     if not error:
         try:
-            encounters = encounter_move.encounters_of(source)
+            held = {uuid: encounter_move.encounters_of(uuid) for uuid in sources}
             taken_days = {encounter_day(record) for record in encounter_move.encounters_of(target) if not record.get("Voided")}
         except AvniError as exc:
             error = "The encounters could not be read from AVNI: {}".format(exc)
     if error:
-        return render(request, "avni_console/encounter_move.html", move_pick_context(rows, error, source, target))
+        return render(request, "avni_console/encounter_move.html", move_pick_context(rows, error, sources, target))
+    groups, moving_days = [], set()
+    for uuid in sources:
+        summaries = [encounter_summary(record, taken_days, moving_days) for record in held[uuid]]
+        moving_days.update(row["day"] for row in summaries if not row["voided"])
+        groups.append({"registration": known[uuid], "registered": local_day(known[uuid].registered_on), "encounters": summaries})
     context = {
-        "source": known[source], "target": known[target],
-        "source_registered": local_day(known[source].registered_on), "target_registered": local_day(known[target].registered_on),
-        "encounters": [encounter_summary(record, taken_days) for record in encounters],
+        "groups": groups, "target": known[target], "target_registered": local_day(known[target].registered_on),
+        "all_voided": all(known[uuid].voided for uuid in sources),
+        "entry_count": sum(len(group["encounters"]) for group in groups),
+        "repeat_count": sum(1 for group in groups for row in group["encounters"] if row["repeat"]),
     }
-    context["same_day_count"] = sum(1 for row in context["encounters"] if row["same_day"])
     return render(request, "avni_console/encounter_move_review.html", context)
 
 
@@ -659,15 +664,24 @@ def encounter_day(record):
     return local_day((record.get("observations") or {}).get("date") or record.get("Encounter date time"))
 
 
-def encounter_summary(record, taken_days=()):
-    """One row of the review table; `same_day` marks a date the correct registration already has an entry on."""
+def encounter_summary(record, taken_days=(), moving_days=()):
+    """One row of the review table.
+
+    `same_day`: the correct registration already has an entry on that date; `shared_day`: an entry of an
+    earlier FROM registration has it. Either makes the date show twice after the move (`repeat`).
+    """
     observations = record.get("observations") or {}
     work = observations.get("Type of Work") or []
     day = encounter_day(record)
+    live = not record.get("Voided")
+    same_day = live and day in taken_days
+    shared_day = live and not same_day and day in moving_days
     return {
         "uuid": record.get("ID"),
         "day": day,
-        "same_day": not record.get("Voided") and day in taken_days,
+        "same_day": same_day,
+        "shared_day": shared_day,
+        "repeat": same_day or shared_day,
         "slum": observations.get("Community/Slum Name") or "",
         "work": ", ".join(work) if isinstance(work, list) else str(work),
         "voided": bool(record.get("Voided")),
@@ -679,10 +693,10 @@ def encounter_summary(record, taken_days=()):
 @require_POST
 def encounter_move_queue(request):
     """Queue the dry run or the real move of the ticked encounters."""
-    source, target = request.POST.get("source", "").strip(), request.POST.get("target", "").strip()
+    sources, target = unique(request.POST.getlist("source")), request.POST.get("target", "").strip()
     try:
         chosen = [str(uuid_module.UUID(value)) for value in unique(request.POST.getlist("encounters"))]
-        error = encounter_move.pair_problem(source, target, {row.uuid: row for row in encounter_move.registrations()})
+        error = encounter_move.move_problem(sources, target, {row.uuid: row for row in encounter_move.registrations()})
     except ValueError:
         error = "One of the ticked encounters is not a valid AVNI uuid."
     except AvniError as exc:
@@ -693,12 +707,11 @@ def encounter_move_queue(request):
         return render(request, "avni_console/encounter_move.html", move_pick_context([], error=error), status=400)
 
     dry = request.POST.get("action") != "apply"
-    params = {"source": source, "target": target, "encounters": chosen, "dry_run": dry,
+    params = {"sources": sources, "target": target, "encounters": chosen, "dry_run": dry,
               "void_source": bool(request.POST.get("void_source")) and not dry}
-    pending = [row for row in queue.pending(MOVE_JOB) if (row.params or {}).get("source") in (source, target)
-               or (row.params or {}).get("target") in (source, target)]
+    pending = busy_with(set(sources) | {target})
     if pending:
-        error = "Run #{} is already working on one of these registrations. Wait for it to finish.".format(pending[0].pk)
+        error = "Run #{} is already working on one of these registrations. Wait for it to finish.".format(pending.pk)
         return render(request, "avni_console/encounter_move.html", move_pick_context([], error=error), status=409)
     job_request = queue.enqueue(MOVE_JOB, params, request.user)
     return redirect("avni_console:run_detail", pk=job_request.pk)
@@ -708,26 +721,47 @@ def encounter_move_queue(request):
 @write_required
 @require_POST
 def encounter_move_void(request):
-    """Queue voiding a Volunteer registration that holds no encounters any more."""
-    source = request.POST.get("source", "").strip()
+    """Queue voiding Volunteer registrations that hold no encounters any more."""
+    sources = unique(request.POST.getlist("source"))
     try:
         known = {row.uuid: row for row in encounter_move.registrations()}
     except AvniError as exc:
         error = "The registrations could not be read from AVNI: {}".format(exc)
         return render(request, "avni_console/encounter_move.html", move_pick_context([], error=error), status=400)
-    row = known.get(source)
-    if row is None:
-        error = "Pick the registration to void."
-    elif row.voided:
-        error = "{} is already voided in AVNI.".format(row.name or source)
-    elif row.encounter_count:
-        error = "{} still holds {} entr{}; move them first.".format(row.name or source, row.encounter_count, "y" if row.encounter_count == 1 else "ies")
-    elif any((pending.params or {}).get("source") == source for pending in queue.pending(MOVE_JOB)):
-        error = "A run is already working on this registration. Wait for it to finish."
-    else:
-        job_request = queue.enqueue(MOVE_JOB, {"source": source, "void_only": True, "dry_run": False}, request.user)
+    live, error = voidable(sources, known)
+    if not error and busy_with(set(live)):
+        error = "A run is already working on one of these registrations. Wait for it to finish."
+    if not error:
+        job_request = queue.enqueue(MOVE_JOB, {"sources": live, "void_only": True, "dry_run": False}, request.user)
         return redirect("avni_console:run_detail", pk=job_request.pk)
-    return render(request, "avni_console/encounter_move.html", move_pick_context(known.values(), error, source), status=400)
+    return render(request, "avni_console/encounter_move.html", move_pick_context(known.values(), error, sources), status=400)
+
+
+def voidable(sources, known):
+    """(live registrations to queue, error). Already voided ones are dropped; the job leaves any that still hold entries.
+
+    Refused only when nothing could be voided: an unknown uuid, all voided already, or every live one holds entries.
+    """
+    if not sources or any(uuid not in known for uuid in sources):
+        return [], "Pick the registration to void."
+    live = [uuid for uuid in sources if not known[uuid].voided]
+    if not live:
+        row = known[sources[0]]
+        return [], "{} is already voided in AVNI.".format(row.name or row.uuid)
+    if all(known[uuid].encounter_count for uuid in live):
+        row = known[live[0]]
+        count = row.encounter_count
+        return [], "{} still holds {} entr{}; move them first.".format(row.name or row.uuid, count, "y" if count == 1 else "ies")
+    return live, ""
+
+
+def busy_with(uuids):
+    """The first pending move or void that touches any of these registrations, or None."""
+    for row in queue.pending(MOVE_JOB):
+        touched = set(encounter_move.sources_of(row.params)) | {(row.params or {}).get("target")}
+        if touched & uuids:
+            return row
+    return None
 
 
 # -- subject explorer ---------------------------------------------------------

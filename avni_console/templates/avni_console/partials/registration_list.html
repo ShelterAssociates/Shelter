@@ -12,7 +12,7 @@
         <label class="ac-pick-row" {% if r.voided %}data-voided="1"{% endif %} data-name="{{ r.name|lower }}" data-count="{{ r.encounter_count }}" data-registered="{{ item.registered }}"
                data-label="{{ r.name|default:'(no name)' }}, {{ r.slum|default:r.city }}"
                data-text="{{ r.name|lower }} {{ r.slum|lower }} {{ r.city|lower }} {{ r.mobile }} {{ r.uuid }}">
-          <input type="radio" name="{{ field }}" value="{{ r.uuid }}" {% if r.uuid == picked %}checked{% endif %}>
+          <input type="{% if field == "source" %}checkbox{% else %}radio{% endif %}" name="{{ field }}" value="{{ r.uuid }}" {% if r.uuid in picked %}checked{% endif %}>
           <span class="ac-pick-name">{{ r.name|default:"(no name)" }}{% if r.voided %}<span class="ac-pick-tag">voided</span>{% endif %}</span>
           <span class="ac-pick-meta">{{ r.slum|default:"No slum" }}{% if r.city %}, {{ r.city }}{% endif %}</span>
           <span class="ac-pick-meta"><b>{{ r.encounter_count }}</b> entr{{ r.encounter_count|pluralize:"y,ies" }} · registered {{ item.registered }}{% if r.mobile %} · {{ r.mobile }}{% endif %}</span>

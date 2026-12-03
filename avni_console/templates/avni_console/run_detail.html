@@ -41,13 +41,14 @@
     </div>
   </div>
 
-  {% if void_source %}
+  {% if void_sources %}
   <form class="ph-card" method="post" action="{% url 'avni_console:encounter_move_void' %}" style="margin-top:18px">
     {% csrf_token %}
-    <input type="hidden" name="source" value="{{ void_source }}">
+    {% for uuid in void_sources %}<input type="hidden" name="source" value="{{ uuid }}">
+    {% endfor %}
     <div class="ph-card-body">
-      If the registration the entries were moved from is empty now, it can be voided. AVNI is checked first: it is refused while any entry is still under it.
-      <div class="ac-row"><button class="ph-btn" type="submit" id="void-source">Void the old registration</button></div>
+      If the registration{{ void_sources|pluralize:" the entries were moved from is,s the entries were moved from are" }} empty now, {{ void_sources|pluralize:"it,they" }} can be voided. AVNI is checked for each one: a registration that still has an entry under it is left as it is, the others are voided.
+      <div class="ac-row"><button class="ph-btn" type="submit" id="void-source" data-confirm="Void the old registration{{ void_sources|pluralize }} in AVNI?">Void the old registration{{ void_sources|pluralize }}</button></div>
     </div>
   </form>
   {% endif %}
@@ -104,7 +105,7 @@
 (function () {
   var voidSource = document.getElementById("void-source");
   if (voidSource) voidSource.addEventListener("click", function (event) {
-    if (!window.confirm("Void the old registration in AVNI?")) event.preventDefault();
+    if (!window.confirm(voidSource.dataset.confirm)) event.preventDefault();
   });
   var button = document.getElementById("retry");
   if (!button) return;
