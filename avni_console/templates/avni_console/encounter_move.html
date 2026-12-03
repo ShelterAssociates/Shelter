@@ -1,0 +1,143 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block breadcrumbs %}{% endblock %}
+{% block extrastyle %}{% include "avni_console/partials/styles.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page">
+  <p class="ph-crumb"><a href="{% url 'avni_console:index' %}">&larr; AVNI sync console</a></p>
+  <div class="ph-header">
+    <div>
+      <h1 class="ph-title">Move Volunteer encounters</h1>
+      <p class="ph-sub">
+        For a volunteer who was registered twice. Their daily activity entries are moved from the extra registration to the correct one.
+        Nothing changes in AVNI until the last step.
+      </p>
+    </div>
+    <div class="ac-row"><a class="ph-btn" href="{% url 'avni_console:runs' %}">My runs</a></div>
+  </div>
+
+  <ol class="ac-steps">
+    <li class="is-current">1. Choose the two registrations</li>
+    <li>2. Check the entries</li>
+    <li>3. Move</li>
+  </ol>
+
+  {% if error %}<div class="ac-result ac-result--bad" style="margin-bottom:18px">{{ error }}</div>{% endif %}
+
+  {% if rows %}
+  <form method="post" action="{% url 'avni_console:encounter_move' %}" id="pick">
+    {% csrf_token %}
+    {% if voided_count %}
+    <p style="margin:0 0 14px">
+      <label class="ac-switch">
+        <input type="checkbox" id="show-voided">
+        <span class="ac-switch-track"></span>
+        <span>Show voided registrations ({{ voided_count }} still hold entries)</span>
+      </label>
+    </p>
+    {% endif %}
+    <div class="ac-pick">
+      {% include "avni_console/partials/registration_list.html" with field="source" picked=source title="Move FROM" hint="The extra registration. Its entries will leave it." %}
+      {% include "avni_console/partials/registration_list.html" with field="target" picked=target title="Move TO" hint="The correct registration. The entries will be added to it." %}
+    </div>
+    <div class="ac-move-bar">
+      <p id="sentence">Choose one volunteer on the left and one on the right.</p>
+      <span class="ac-row" style="margin-top:0;flex-wrap:nowrap">
+        <button class="ph-btn" type="submit" id="void" formaction="{% url 'avni_console:encounter_move_void' %}" hidden
+                data-confirm="Void this registration in AVNI? It has no entries.">Void this registration</button>
+        <button class="ph-btn ph-btn--primary" type="submit" id="continue" disabled>Check the entries &rarr;</button>
+      </span>
+    </div>
+  </form>
+  <p class="ac-note">The lists are read live from AVNI. A registration with no entries left can be voided here: pick it on the left.</p>
+  {% endif %}
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var form = document.getElementById("pick");
+  if (!form) return;
+  var sentence = document.getElementById("sentence"), button = document.getElementById("continue");
+  var voidButton = document.getElementById("void"), showVoided = document.getElementById("show-voided");
+  var lists = { source: form.querySelector("[data-list=source]"), target: form.querySelector("[data-list=target]") };
+
+  var original = Array.from(lists.target.querySelector(".ac-pick-rows").children);
+
+  function rows(field) { return Array.from(lists[field].querySelectorAll(".ac-pick-row")); }
+  function picked(field) { return lists[field].querySelector(".ac-pick-row input:checked"); }
+  function label(input) { return input.closest(".ac-pick-row"); }
+
+  function filter(field) {
+    var words = lists[field].querySelector(".ac-pick-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    var shown = 0;
+    rows(field).forEach(function (row) {
+      var allowed = !row.dataset.voided || (showVoided && showVoided.checked);
+      var match = row.classList.contains("is-picked") || (allowed && words.every(function (word) { return row.dataset.text.indexOf(word) !== -1; }));
+      row.hidden = !match;
+      if (match) shown++;
+    });
+    lists[field].querySelectorAll(".ac-pick-group:not([data-suggested])").forEach(function (group) { group.hidden = words.length > 0; });
+    lists[field].querySelector(".ac-pick-empty").hidden = shown > 0;
+  }
+
+  /* After the FROM volunteer is chosen, the same name is offered first on the TO side. */
+  function suggest() {
+    var from = picked("source");
+    var box = lists.target.querySelector(".ac-pick-rows"), heading = lists.target.querySelector("[data-suggested]");
+    var name = from ? label(from).dataset.name : "";
+    var same = [];
+    original.forEach(function (node) { box.appendChild(node); });
+    rows("target").forEach(function (row) {
+      var own = from && row.querySelector("input").value === from.value;
+      row.classList.toggle("is-off", !!own);
+      row.querySelector("input").disabled = !!own;
+      if (own && row.querySelector("input").checked) row.querySelector("input").checked = false;
+      if (!own && name && row.dataset.name === name) same.push(row);
+    });
+    heading.hidden = !same.length;
+    same.reverse().forEach(function (row) { box.insertBefore(row, heading.nextSibling); });
+    if (same.length) lists.target.querySelector(".ac-pick-list").scrollTop = 0;
+  }
+
+  function describe(input) {
+    var row = label(input);
+    return row.dataset.label + " (registered " + row.dataset.registered + ", " + row.dataset.count + " entries)";
+  }
+
+  function refresh() {
+    ["source", "target"].forEach(function (field) {
+      rows(field).forEach(function (row) { row.classList.toggle("is-picked", row.querySelector("input").checked); });
+    });
+    var from = picked("source"), to = picked("target");
+    if (from && to) sentence.textContent = "Entries will move from " + describe(from) + " to " + describe(to) + ".";
+    else if (from) sentence.textContent = "From " + describe(from) + ". Now choose the correct registration on the right.";
+    else sentence.textContent = "Choose one volunteer on the left and one on the right.";
+    button.disabled = !(from && to);
+    var empty = from && label(from).dataset.count === "0" && !label(from).dataset.voided;
+    voidButton.hidden = !empty;
+    if (empty && !to) sentence.textContent = describe(from) + " has no entries. It can be voided.";
+  }
+
+  ["source", "target"].forEach(function (field) {
+    lists[field].querySelector(".ac-pick-search").addEventListener("input", function () { filter(field); });
+    lists[field].querySelector(".ac-pick-search").addEventListener("keydown", function (event) { if (event.key === "Enter") event.preventDefault(); });
+    rows(field).forEach(function (row) {
+      row.querySelector("input").addEventListener("change", function () {
+        if (field === "source") suggest();
+        refresh();
+        filter(field);
+      });
+    });
+  });
+  if (showVoided) showVoided.addEventListener("change", function () { filter("source"); filter("target"); });
+  voidButton.addEventListener("click", function (event) {
+    if (!window.confirm(voidButton.dataset.confirm)) event.preventDefault();
+  });
+  suggest();
+  refresh();
+  filter("source");
+  filter("target");
+})();
+</script>
+{% endblock %}

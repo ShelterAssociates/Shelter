@@ -20,6 +20,7 @@ JOBS = {
     "file_import": "avni.jobs.manual_sync:file_import",
     "avni_form_cache_refresh": "avni.jobs.form_cache_refresh:run",
     "avni_bulk_update": "avni_console.services.bulk_update:run",
+    "avni_encounter_move": "avni_console.services.encounter_move:run",
     "dashboard_update": "graphs.jobs.dashboard_update:run",
     "member_summary": "graphs.jobs.member_summary:run",
     "duplicate_digest": "avni.jobs.duplicates:run",

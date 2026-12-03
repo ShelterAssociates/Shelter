@@ -40,6 +40,38 @@
     </div>
   </div>
 
+  {% if void_source %}
+  <form class="ph-card" method="post" action="{% url 'avni_console:encounter_move_void' %}" style="margin-top:18px">
+    {% csrf_token %}
+    <input type="hidden" name="source" value="{{ void_source }}">
+    <div class="ph-card-body">
+      If the registration the entries were moved from is empty now, it can be voided. AVNI is checked first: it is refused while any entry is still under it.
+      <div class="ac-row"><button class="ph-btn" type="submit" id="void-source">Void the old registration</button></div>
+    </div>
+  </form>
+  {% endif %}
+
+  {% if move_lines %}
+  <div class="ph-card" style="margin-top:18px">
+    <div class="ph-card-head"><h2 class="ph-card-title">Encounters</h2></div>
+    <div class="ac-table-wrap">
+      <table class="ph-table">
+        <thead><tr><th>Date</th><th>Encounter</th><th>Result</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for line in move_lines %}
+          <tr>
+            <td>{{ line.day }}</td>
+            <td class="ac-code">{{ line.encounter }}</td>
+            <td>{% if line.status == "moved" or line.status == "would_move" or line.status == "already_moved" %}<span class="ph-badge ac-badge-ok">{{ line.status }}</span>{% elif line.status == "not_attempted" %}<span class="ph-badge ac-badge-warn">{{ line.status }}</span>{% else %}<span class="ph-badge ac-badge-bad">{{ line.status }}</span>{% endif %}</td>
+            <td>{{ line.error }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   {% for step in steps %}
   <div class="ph-card" style="margin-top:18px">
     <div class="ph-card-head">
@@ -69,6 +101,10 @@
 </div>
 <script nonce="{{ csp_nonce }}" id="retry-script">
 (function () {
+  var voidSource = document.getElementById("void-source");
+  if (voidSource) voidSource.addEventListener("click", function (event) {
+    if (!window.confirm("Void the old registration in AVNI?")) event.preventDefault();
+  });
   var button = document.getElementById("retry");
   if (!button) return;
   var box = document.getElementById("retry-result");

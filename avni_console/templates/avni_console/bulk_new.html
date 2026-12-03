@@ -34,11 +34,11 @@
           </select>
         </div>
 
-        <div class="ph-field ac-checks" id="levels" hidden>
-          <span class="ph-label">Update…</span><br>
-          <label><input type="radio" name="level" value="registration" checked> the subject itself (registration form)</label><br>
-          <label id="level-enrolment" hidden><input type="radio" name="level" value="enrolment"> a program enrolment</label><br>
-          <label id="level-program_encounter" hidden><input type="radio" name="level" value="program_encounter"> a program encounter (e.g. Daily Reporting)</label><br>
+        <div class="ph-field ac-checks ac-checks--stack" id="levels" hidden>
+          <span class="ph-label">Update…</span>
+          <label><input type="radio" name="level" value="registration" checked> the subject itself (registration form)</label>
+          <label id="level-enrolment" hidden><input type="radio" name="level" value="enrolment"> a program enrolment</label>
+          <label id="level-program_encounter" hidden><input type="radio" name="level" value="program_encounter"> a program encounter (e.g. Daily Reporting)</label>
           <label id="level-encounter" hidden><input type="radio" name="level" value="encounter"> a general encounter (Sanitation, Water, …)</label>
         </div>
 
@@ -51,10 +51,31 @@
           <select class="ph-select" name="encounter_type" id="encounter_type"></select>
         </div>
 
-        <div class="ph-field">
-          <label class="ph-label">Spreadsheet (.xlsx)</label>
-          <input class="ph-input" type="file" name="file" accept=".xlsx,.xlsm" required>
+        <div class="ph-field ac-checks">
+          <span class="ph-label">How?</span><br>
+          <label><input type="radio" name="mode" value="file" checked> Upload a spreadsheet (many records)</label>
+          <label><input type="radio" name="mode" value="single"> Type in one record</label>
         </div>
+
+        <div class="ph-field" id="file-field">
+          <label class="ph-label">Spreadsheet (.xlsx)</label>
+          <input class="ph-input" type="file" name="file" id="file" accept=".xlsx,.xlsm" required>
+        </div>
+
+        <div id="single-field" hidden>
+          <div class="ph-field">
+            <label class="ph-label" for="uuid">Record uuid</label>
+            <input class="ph-input ac-code" type="text" name="uuid" id="uuid" placeholder="e.g. 3f2b8c1e-0a4d-4c7e-9b1a-2d5e6f708192" autocomplete="off">
+          </div>
+          <div class="ph-field">
+            <label class="ph-label" for="add-question">What to change</label>
+            <select class="ph-select" id="add-question" disabled><option value="">Pick a subject type and level first</option></select>
+            <div id="single-rows"></div>
+            <p class="ac-note">Only what is added here is touched; everything else on the record stays as it is. A registration can also be moved to another slum: add "Slum".</p>
+          </div>
+          <div class="ac-result ac-result--bad" id="single-error" hidden></div>
+        </div>
+
         <div class="ac-row">
           <button class="ph-btn ph-btn--primary" type="submit" id="upload" disabled>Upload and preview</button>
           <a class="ph-btn ph-btn--sm" id="template" href="#" hidden>Download template .xlsx</a>
@@ -89,7 +110,14 @@
   var encounterField = document.getElementById("encounter-field"), encounterSelect = document.getElementById("encounter_type");
   var upload = document.getElementById("upload"), templateLink = document.getElementById("template");
   var formName = document.getElementById("form-name"), table = document.getElementById("questions"), reserved = document.getElementById("reserved");
-  var levels = null;
+  var picker = document.getElementById("picker"), fileField = document.getElementById("file-field"), fileInput = document.getElementById("file");
+  var singleField = document.getElementById("single-field"), uuidInput = document.getElementById("uuid");
+  var addQuestion = document.getElementById("add-question"), singleRows = document.getElementById("single-rows"), singleError = document.getElementById("single-error");
+  var levels = null, questionList = [], reservedList = [], loadedFormId = null, rowCount = 0;
+  var addressesUrl = "{% url 'avni_console:addresses_json' %}", slumList = null, slumRequest = null;
+  var ADDRESS = "Address", SLUMS_SHOWN = 40;
+  var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  var INPUT_TYPES = { Numeric: "number", Date: "date", DateTime: "datetime-local" };
 
   function level() { return document.querySelector("input[name=level]:checked").value; }
   function fill(select, values) {
@@ -109,11 +137,167 @@
     return (levels.encounters.filter(function (e) { return e.encounter_type === encounterSelect.value; })[0]) || null;
   }
 
+  function isSingle() { return document.querySelector("input[name=mode]:checked").value === "single"; }
+
+  function setMode() {
+    var single = isSingle();
+    fileField.hidden = single; singleField.hidden = !single;
+    fileInput.required = !single; fileInput.disabled = single;
+    templateLink.hidden = single || !loadedFormId;
+    upload.textContent = single ? "Preview this change" : "Upload and preview";
+  }
+
+  function element(tag, className) { var node = document.createElement(tag); if (className) node.className = className; return node; }
+  function hiddenInput(name, value) { var node = element("input"); node.type = "hidden"; node.name = name; node.value = value; return node; }
+  function addedConcepts() { return Array.from(singleRows.querySelectorAll("[data-concept]")).map(function (row) { return row.dataset.concept; }); }
+
+  function refreshPicker() {
+    var added = addedConcepts();
+    var open = questionList.filter(function (q) { return q.supported && added.indexOf(q.concept_name) === -1; });
+    addQuestion.innerHTML = "";
+    var first = element("option"); first.value = "";
+    first.textContent = !loadedFormId ? "Pick a subject type and level first" : (open.length ? "+ Add a question…" : "Every question is added");
+    addQuestion.appendChild(first);
+    var slumOpen = reservedList.indexOf(ADDRESS) !== -1 && added.indexOf(ADDRESS) === -1;
+    if (slumOpen) {
+      var slumOption = element("option"); slumOption.value = ADDRESS;
+      slumOption.textContent = "Slum (move this record to another slum)";
+      addQuestion.appendChild(slumOption);
+    }
+    if (slumOpen && !open.length) first.textContent = "+ Add…";
+    open.forEach(function (q) {
+      var option = element("option"); option.value = q.concept_name;
+      option.textContent = q.question_name + (q.question_name === q.concept_name ? "" : " (" + q.concept_name + ")");
+      addQuestion.appendChild(option);
+    });
+    addQuestion.disabled = !open.length && !slumOpen;
+  }
+
+  function loadSlums() {
+    if (!slumRequest) {
+      slumRequest = fetch(addressesUrl, { credentials: "same-origin" }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error(j.error || "The slum list could not be read.");
+          slumList = j.addresses.map(function (item) {
+            return { address: item.address, slum: item.slum, within: item.within, text: (item.slum + " " + item.within).toLowerCase() };
+          });
+        });
+      }).catch(function (error) { slumRequest = null; throw error; });
+    }
+    return slumRequest;
+  }
+
+  /* Search box over AVNI's slums; the picked slum's full address goes into the hidden value. */
+  function slumControl(name) {
+    var wrap = element("div", "ph-field"), search = element("input", "ph-input"), chosen = hiddenInput(name, "");
+    var list = element("div", "ac-pick-list"), note = element("p", "ac-note");
+    search.type = "text"; search.placeholder = "Type the slum name"; search.autocomplete = "off";
+    list.hidden = true;
+    function show() {
+      var words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      list.innerHTML = "";
+      list.hidden = !slumList || !words.length;
+      if (list.hidden) return;
+      var matches = slumList.filter(function (item) { return words.every(function (word) { return item.text.indexOf(word) !== -1; }); });
+      var inName = function (item) { return words.every(function (word) { return item.slum.toLowerCase().indexOf(word) !== -1; }) ? 0 : 1; };
+      matches.sort(function (a, b) { return inName(a) - inName(b); });
+      matches.slice(0, SLUMS_SHOWN).forEach(function (item) {
+        var option = element("button", "ac-pick-row"), slum = element("span", "ac-pick-name"), within = element("span", "ac-pick-meta");
+        option.type = "button"; slum.textContent = item.slum; within.textContent = item.within;
+        option.append(slum, within);
+        option.addEventListener("click", function () {
+          chosen.value = item.address;
+          note.textContent = "The record will move to: " + item.address + ". Members registered under it in the same slum (a household's family members) move with it.";
+          search.value = ""; list.hidden = true;
+        });
+        list.appendChild(option);
+      });
+      if (!matches.length || matches.length > SLUMS_SHOWN) {
+        var more = element("div", "ac-pick-empty");
+        more.textContent = matches.length ? "Showing the first " + SLUMS_SHOWN + " of " + matches.length + ". Type more of the name." : "No slum matches.";
+        list.appendChild(more);
+      }
+    }
+    search.addEventListener("input", show);
+    search.addEventListener("keydown", function (event) { if (event.key === "Enter") event.preventDefault(); });
+    note.textContent = "Loading the slum list from AVNI…";
+    loadSlums().then(function () { if (!chosen.value) note.textContent = "Type a slum name and pick it from the list."; show(); },
+                     function (error) { note.textContent = error.message; });
+    wrap.append(search, list, note, chosen);
+    return wrap;
+  }
+
+  function valueControl(q, name) {
+    var wrap = element("div", "ph-field");
+    if (q.data_type === "Coded" && q.multi) {
+      wrap.className += " ac-checks";
+      q.answers.forEach(function (answer) {
+        var label = element("label"), box = element("input");
+        box.type = "checkbox"; box.name = name; box.value = answer;
+        label.append(box, " " + answer);
+        wrap.appendChild(label);
+      });
+    } else if (q.data_type === "Coded") {
+      var select = element("select", "ph-select"); select.name = name;
+      fill(select, [""].concat(q.answers));
+      select.options[0].textContent = "— choose the new answer —";
+      wrap.appendChild(select);
+    } else {
+      var input = element("input", "ph-input"); input.name = name;
+      input.type = INPUT_TYPES[q.data_type] || "text";
+      if (input.type === "number") input.step = "any";
+      wrap.appendChild(input);
+    }
+    return wrap;
+  }
+
+  function addRow(q) {
+    var n = String(rowCount++);
+    var row = element("div", "ac-single-row"); row.dataset.concept = q.concept_name;
+    var head = element("div", "ac-single-head"), name = element("span", "ac-single-name"), remove = element("button", "ac-single-remove");
+    name.textContent = q.question_name + (q.multi ? " (pick one or more)" : "");
+    remove.type = "button"; remove.textContent = "Remove";
+    remove.addEventListener("click", function () { row.remove(); refreshPicker(); });
+    head.append(name, remove);
+    var isSlum = q.concept_name === ADDRESS;
+    var control = isSlum ? slumControl("value_" + n) : valueControl(q, "value_" + n);
+    var clearWrap = element("div", "ac-checks"), clearLabel = element("label"), clear = element("input");
+    clear.type = "checkbox"; clear.name = "clear_" + n; clear.value = "1";
+    clear.addEventListener("change", function () {
+      control.querySelectorAll("input, select").forEach(function (field) { field.disabled = clear.checked; });
+    });
+    clearLabel.append(clear, " Clear this value (remove the answer in AVNI)");
+    clearWrap.appendChild(clearLabel);
+    row.append(head, hiddenInput("row", n), hiddenInput("concept_" + n, q.concept_name), control);
+    if (!isSlum) row.appendChild(clearWrap);
+    singleRows.appendChild(row);
+    refreshPicker();
+  }
+
+  function singleProblem() {
+    if (!UUID_PATTERN.test(uuidInput.value.trim())) return "Enter the record's uuid (36 characters, like 3f2b8c1e-0a4d-4c7e-9b1a-2d5e6f708192).";
+    var rows = singleRows.querySelectorAll("[data-concept]");
+    if (!rows.length) return "Add at least one question to update.";
+    for (var i = 0; i < rows.length; i++) {
+      var clear = rows[i].querySelector("input[name^=clear_]"), cleared = clear && clear.checked;
+      if (rows[i].dataset.concept === ADDRESS && !rows[i].querySelector("[name^=value_]").value) return "Pick the slum to move the record to.";
+      var filled = Array.from(rows[i].querySelectorAll("[name^=value_]")).some(function (field) {
+        return field.type === "checkbox" ? field.checked : field.value.trim() !== "";
+      });
+      if (!cleared && !filled) return "Give a value for '" + rows[i].querySelector(".ac-single-name").textContent + "', or tick 'Clear this value'.";
+    }
+    return "";
+  }
+
   function renderQuestions(form) {
     var tbody = table.querySelector("tbody");
     tbody.innerHTML = "";
+    var formId = form ? form.form_id : null;
+    if (formId !== loadedFormId) { loadedFormId = null; questionList = []; reservedList = []; singleRows.innerHTML = ""; refreshPicker(); }
     if (!form) { table.hidden = true; reserved.hidden = true; templateLink.hidden = true; upload.disabled = true; formName.textContent = "No form for this choice."; return; }
     fetch(questionsUrlTemplate.replace("0", form.form_id), { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+      loadedFormId = formId; questionList = j.questions; reservedList = j.reserved;
+      refreshPicker();
       formName.textContent = "Form: " + j.form.name + " (cached " + j.fetched_on.slice(0, 10) + ")";
       j.questions.forEach(function (q) {
         var tr = document.createElement("tr");
@@ -128,7 +312,7 @@
       });
       reserved.textContent = "Also accepted as columns: uuid (required), " + j.reserved.join(", ") + ".";
       table.hidden = false; reserved.hidden = false;
-      templateLink.href = templateUrlTemplate.replace("0", form.form_id); templateLink.hidden = false;
+      templateLink.href = templateUrlTemplate.replace("0", form.form_id); templateLink.hidden = isSingle();
       upload.disabled = false;
     });
   }
@@ -161,6 +345,19 @@
   document.querySelectorAll("input[name=level]").forEach(function (r) { r.addEventListener("change", updateFields); });
   programSelect.addEventListener("change", updateFields);
   encounterSelect.addEventListener("change", function () { renderQuestions(currentForm()); });
+  document.querySelectorAll("input[name=mode]").forEach(function (r) { r.addEventListener("change", setMode); });
+  addQuestion.addEventListener("change", function () {
+    var q = questionList.filter(function (item) { return item.concept_name === addQuestion.value; })[0];
+    if (addQuestion.value === ADDRESS) q = { concept_name: ADDRESS, question_name: "Slum (address)" };
+    if (q) addRow(q);
+  });
+  picker.addEventListener("submit", function (event) {
+    if (!isSingle()) return;
+    var problem = singleProblem();
+    singleError.textContent = problem; singleError.hidden = !problem;
+    if (problem) event.preventDefault();
+  });
+  setMode();
 })();
 </script>
 {% endblock %}

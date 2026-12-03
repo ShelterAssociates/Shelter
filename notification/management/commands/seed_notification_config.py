@@ -81,7 +81,7 @@ PURPOSES = [
     {
         "key": "avni_bulk_update",
         "display_name": "AVNI bulk update report",
-        "description": "Every spreadsheet pushed into AVNI (dry runs included): who did it and the full list of changes. Developer and data team only.",
+        "description": "Every spreadsheet pushed into AVNI and every Volunteer encounter move (dry runs included): who did it and the full list of changes. Developer and data team only.",
         "to": ["developer", "data"],
         "cc": [],
     },
@@ -160,6 +160,8 @@ JOBS = [
     # Reported on their own, never in the digest: bulk updates mail developer + data
     # team as they happen (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,
+     "include_in_digest": False},
+    {"key": "avni_encounter_move", "display_name": "AVNI Volunteer encounter move", "expected_times": "", "max_runtime_minutes": 120,
      "include_in_digest": False},
     {"key": "selftest", "display_name": "Notification self test", "expected_times": "", "max_runtime_minutes": 10,
      "include_in_digest": False, "alert_on_failure": False},

@@ -1,0 +1,5 @@
+<p style="margin:0 0 2px"><span class="ac-pick-name" style="font-size:16px">{{ r.name|default:"(no name)" }}{% if r.voided %}<span class="ac-pick-tag">voided</span>{% endif %}</span></p>
+<p class="ac-pick-meta" style="margin:0">{{ r.slum|default:"No slum" }}{% if r.city %}, {{ r.city }}{% endif %}</p>
+<p class="ac-pick-meta" style="margin:0">Registered {{ registered }}{% if r.mobile %} · {{ r.mobile }}{% endif %}</p>
+<p style="margin:10px 0 0"><b style="font-size:18px">{{ r.encounter_count }}</b> entr{{ r.encounter_count|pluralize:"y,ies" }} now</p>
+<p class="ac-note ac-code" style="margin-top:8px">{{ r.uuid }}</p>
