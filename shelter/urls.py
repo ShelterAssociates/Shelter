@@ -29,12 +29,14 @@ from master.views import (
     dashboard_view,
 )
 from rest_framework import urls
+from utils.admin_export import export_selected_xlsx
 from master.api import CityViewset
 from component.api import MetadataViewSet
 from rest_framework import routers
 from rest_framework.authtoken.views import obtain_auth_token
 
 admin.autodiscover()
+admin.site.add_action(export_selected_xlsx, "export_selected_xlsx")
 
 router = routers.DefaultRouter()
 router.register(r"metadata", MetadataViewSet)
