@@ -226,6 +226,141 @@ class BulkFlowTests(ConsoleTestCase):
         self.assertEqual(JobRequest.objects.count(), 1)
         self.assertEqual(again.status_code, 200)
 
+    def finished(self, rows, failed=(), header_map=None):
+        """An upload whose run is over, with these uuids reported as failed."""
+        from datetime import date
+
+        self.upload(rows)
+        bulk = BulkUpdate.objects.get()
+        bulk.result_file_path = bulk.file.path + ".changes.csv"
+        with open(bulk.result_file_path, "w") as handle:
+            handle.write("uuid,field,old,new,status,error\n")
+            handle.write("".join("{},,,,failed,AVNI returned 404\n".format(uuid) for uuid in failed))
+            handle.write("sub-ok,Aadhaar number,1,2,updated,\n")
+        self.addCleanup(os.remove, bulk.result_file_path)
+        bulk.status, bulk.header_map = "done", header_map or {}
+        bulk.save()
+        return bulk, reverse("avni_console:bulk_retry", args=[bulk.pk])
+
+    def test_failed_rows_are_corrected_on_the_page_and_run_again_as_a_new_upload(self):
+        from datetime import datetime
+
+        from avni import excel
+
+        bulk, url = self.finished([["uuid", "Aadhar numbr", "Date of Survey"], ["sub-ok", 2, None], ["sub-bad", 7, datetime(2026, 12, 3)]],
+                                  failed=["sub-bad"], header_map={"Aadhar numbr": "Aadhaar number"})
+        self.assertContains(self.client.get(reverse("avni_console:bulk_detail", args=[bulk.pk])), "Correct the failed row and run again")
+        page_shown = self.client.get(url)
+        self.assertTrue(page_shown.context["only_failed"])
+        (row, cells), = page_shown.context["rows"]
+        self.assertEqual((row.index, row.error, cells), (1, "AVNI returned 404", [("uuid", "sub-bad"), ("Aadhar numbr", "7"), ("Date of Survey", "2026-12-03")]))
+
+        response = self.client.post(url, {"cell_1_0": " sub-right ", "cell_1_1": "8", "cell_1_2": "", "action": "dry_run"})
+        again = BulkUpdate.objects.exclude(pk=bulk.pk).get()
+        self.assertRedirects(response, reverse("avni_console:bulk_detail", args=[again.pk]), fetch_redirect_response=False)
+        self.assertEqual(excel.read_rows(again.file.path), (["uuid", "Aadhar numbr", "Date of Survey"],
+                                                           [{"uuid": "sub-right", "Aadhar numbr": "8", "Date of Survey": None}]))
+        self.assertEqual((again.original_name, again.header_map, again.row_count, again.status, again.form, again.requested_by),
+                         ("retry-{}-fix.xlsx".format(bulk.pk), {"Aadhar numbr": "Aadhaar number"}, 1, "queued", bulk.form, self.writer))
+        self.assertEqual(JobRequest.objects.get().params, {"bulk_update_id": again.pk, "dry_run": True})
+        bulk.refresh_from_db()
+        self.assertEqual((bulk.status, bulk.job_request), ("done", None))
+
+    def test_with_no_failed_row_every_row_can_be_changed_and_rows_can_be_left_out(self):
+        bulk, url = self.finished([["uuid", "Aadhaar number"], ["sub-1", 1], ["sub-2", 2]])
+        self.assertContains(self.client.get(reverse("avni_console:bulk_detail", args=[bulk.pk])), "Change the values and run again")
+        shown = self.client.get(url)
+        self.assertFalse(shown.context["only_failed"])
+        self.assertEqual(len(shown.context["rows"]), 2)
+
+        cells = {"cell_0_0": "sub-1", "cell_0_1": "5", "cell_1_0": "", "cell_1_1": "9"}
+        refused = self.client.post(url, dict(cells, action="apply"))
+        self.assertContains(refused, "Every row needs a uuid")
+        self.assertEqual(refused.context["rows"][1][1], [("uuid", ""), ("Aadhaar number", "9")], "what was typed is kept")
+        self.assertContains(self.client.post(url, dict(cells, skip_0="1", skip_1="1", action="apply")), "nothing to run")
+        self.assertEqual((BulkUpdate.objects.count(), JobRequest.objects.count()), (1, 0))
+
+        self.client.post(url, dict(cells, skip_1="1", action="apply"))
+        again = BulkUpdate.objects.exclude(pk=bulk.pk).get()
+        self.assertEqual((again.row_count, again.dry_run, JobRequest.objects.get().params["dry_run"]), (1, False, False))
+        JobRequest.objects.update(status="done")
+        chained = self.client.post(reverse("avni_console:bulk_retry", args=[again.pk]), {"cell_0_0": "sub-1", "cell_0_1": "6"})
+        newest = BulkUpdate.objects.order_by("-pk").first()
+        self.assertEqual((newest.original_name, newest.status), ("retry-{}-fix.xlsx".format(again.pk), "draft"))
+        self.assertRedirects(chained, reverse("avni_console:bulk_preview", args=[newest.pk]), fetch_redirect_response=False)
+
+    def test_rows_beyond_the_page_are_carried_over_unchanged(self):
+        from unittest import mock
+
+        from avni import excel
+        from avni_console.services import retry
+
+        bulk, url = self.finished([["uuid", "Aadhaar number"], ["sub-1", 1], ["sub-2", 2]], failed=["sub-1", "sub-2"])
+        with mock.patch.object(retry, "EDITABLE_CELLS", 2):
+            shown = self.client.get(url)
+            self.assertEqual((len(shown.context["rows"]), shown.context["carried"]), (1, 1))
+            self.client.post(url, {"cell_0_0": "sub-1", "cell_0_1": "4", "cell_1_0": "tampered", "action": "dry_run"})
+        again = BulkUpdate.objects.exclude(pk=bulk.pk).get()
+        self.assertEqual(excel.read_rows(again.file.path)[1], [{"uuid": "sub-1", "Aadhaar number": "4"}, {"uuid": "sub-2", "Aadhaar number": "2"}])
+
+    def test_retry_is_for_the_owner_and_not_while_a_run_is_pending(self):
+        bulk, url = self.finished([["uuid", "Aadhaar number"], ["sub-1", 1]], failed=["sub-1"])
+        self.client.post(reverse("avni_console:bulk_preview", args=[bulk.pk]), {"action": "dry_run"})
+        self.assertRedirects(self.client.get(url), reverse("avni_console:bulk_detail", args=[bulk.pk]), fetch_redirect_response=False)
+        other = User.objects.create_user("writer2", password="x")
+        other.groups.add(Group.objects.get(name=WRITE_GROUP))
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.sync_user)
+        self.assertNotEqual(self.client.get(url).status_code, 200)
+
+    RECORD = "3f2b8c1e-0a4d-4c7e-9b1a-2d5e6f708192"
+
+    def single(self, rows, record=RECORD):
+        data = {"mode": "single", "subject_type": "Household", "level": "registration", "uuid": record,
+                "row": [str(n) for n in range(len(rows))]}
+        for n, (concept, value, clear) in enumerate(rows):
+            data["concept_{}".format(n)] = concept
+            data["value_{}".format(n)] = value
+            if clear:
+                data["clear_{}".format(n)] = "1"
+        return self.client.post(reverse("avni_console:bulk_new"), data)
+
+    def test_single_update_becomes_one_row_sheet_that_resolves(self):
+        from avni import excel
+
+        response = self.single([
+            ("Do you have a toilet at home?", "yes", False),
+            ("Use of toilet", ["Men", "Children, girls"], False),
+            ("Date of Survey", "2026-12-03", False),
+            ("Comment if any ?", "", True),
+        ])
+        bulk = BulkUpdate.objects.get()
+        preview = reverse("avni_console:bulk_preview", args=[bulk.pk])
+        self.assertRedirects(response, preview, fetch_redirect_response=False)
+        self.assertEqual((bulk.status, bulk.row_count, bulk.requested_by), ("draft", 1, self.writer))
+        header_list, rows = excel.read_rows(bulk.file.path)
+        self.assertEqual(header_list, ["uuid", "Do you have a toilet at home?", "Use of toilet", "Date of Survey", "Comment if any ?"])
+        self.assertEqual(rows, [{"uuid": self.RECORD, "Do you have a toilet at home?": "yes",
+                                 "Use of toilet": "Men; Children, girls", "Date of Survey": "2026-12-03",
+                                 "Comment if any ?": "__CLEAR__"}])
+        self.assertTrue(self.client.get(preview).context["can_run"])
+
+    def test_single_update_refuses_bad_input_without_saving(self):
+        cases = [
+            (dict(rows=[("Aadhaar number", "1", False)], record="sub-1"), "not a valid AVNI uuid"),
+            (dict(rows=[]), "at least one question"),
+            (dict(rows=[("Nope", "1", False)]), "not a question of this form"),
+            (dict(rows=[("Family Photo", "x", False)]), "not a question of this form"),
+            (dict(rows=[("Do you have a toilet at home?", "Maybe", False)]), "not one of the allowed answers"),
+            (dict(rows=[("Aadhaar number", "", False)]), "Give a value"),
+            (dict(rows=[("Aadhaar number", "1", False), ("Aadhaar number", "2", False)]), "listed twice"),
+        ]
+        for kwargs, message in cases:
+            response = self.single(**kwargs)
+            self.assertContains(response, message, msg_prefix=message)
+        self.assertEqual(BulkUpdate.objects.count(), 0)
+
     def test_sync_user_cannot_open_someone_elses_bulk(self):
         self.upload([["uuid", "Aadhaar number"], ["sub-1", 1]])
         bulk = BulkUpdate.objects.get()

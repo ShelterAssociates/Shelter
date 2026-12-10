@@ -4,8 +4,9 @@ from django.test import TestCase
 from django.utils import timezone
 
 from avni import paths, window
+from avni.client import reset_client, use_client
 from avni.sync import households
-from avni.tests.support import FakeApi, make_city, make_slum, page, subject_record
+from avni.tests.support import FakeApi, located, make_city, make_slum, page, subject_record
 from graphs.models import HouseholdData
 from notification.services import reporting
 
@@ -187,11 +188,14 @@ class HouseholdByUuidTests(TestCase):
 
 
 class SubjectIdentityTests(TestCase):
-    """HouseholdData is keyed by number, AVNI by uuid: renumbers, moves and voids must not leave ghosts."""
+    """HouseholdData is keyed by number, AVNI by uuid: renumbers, moves and voids must not leave ghosts.
+    AVNI here lists no other household under these numbers (see test_holders for when it does)."""
 
     def setUp(self):
         self.city = make_city()
-        self.slum = make_slum(self.city)
+        self.slum = located(make_slum(self.city))
+        use_client(FakeApi())
+        self.addCleanup(reset_client)
 
     def row(self, number, uuid="sub-1", slum=None):
         return HouseholdData.objects.create(
@@ -212,7 +216,7 @@ class SubjectIdentityTests(TestCase):
         self.assertEqual(list(HouseholdData.objects.values_list("pk", flat=True)), [keep.pk])
 
     def test_subject_moved_to_another_slum_leaves_no_row_behind(self):
-        other = make_slum(self.city, name="Other Nagar", code="ON1")
+        other = located(make_slum(self.city, name="Other Nagar", code="ON1"))
         self.row("5", slum=other)
         households.save_household(subject_record(number="5"))
         row = HouseholdData.objects.get()

@@ -67,6 +67,7 @@ def recheck(from_date=None, context=None):
             connector.sync_record("subject", record, context)
         counts["released"] = counts.get("released", 0) + release_held(group, context)
         counts["resolved"] += 1
+    counts["voided_removed"] = households.recheck_voided(context)
     counts["encounters_closed"] = duplicates.recheck_encounters(PROVIDER)
     counts["possible_closed"] = household_checks.recheck()
     return counts

@@ -208,6 +208,8 @@ class SyncDuplicateAdmin(admin.ModelAdmin):
     search_fields = ("household_number", "key", "external_ids")
     readonly_fields = ("first_seen", "last_seen", "resolved_on", "notified_on")
     actions = ["keep_out_of_mail", "put_back_in_mail"]
+    export_fields = ("kind", "city", "slum", "household_number", "encounter_type", "status", "in_mail", "external_ids",
+                     "details", "resolution", "first_seen", "last_seen", "resolved_on", "notified_on")
 
     def keep_out_of_mail(self, request, queryset):
         self.message_user(request, "{} kept out of the weekly mail.".format(queryset.update(in_mail=False)))

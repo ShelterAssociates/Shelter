@@ -6,6 +6,7 @@ import tempfile
 from django.test import TestCase
 
 from avni import paths
+from avni.client import reset_client, use_client
 from avni.sync import by_uuid, structures
 from avni.tests.support import FakeApi, encounter_record, make_city, make_slum, page, program_encounter_record, subject_record
 from graphs.models import HouseholdData
@@ -99,9 +100,11 @@ class StructureTests(TestCase):
         self.assertEqual(rhs["How do you dispose your solid waste"], "Open space")
         self.assertEqual(rhs["Select Ward"], "13")
 
-    def test_resave_drops_answers_of_another_subject_on_the_same_number(self):
+    def test_resave_drops_answers_of_another_subject_that_left_the_number(self):
         HouseholdData.objects.create(household_number="7", slum=self.slum, city=self.city, submission_date="2026-01-01",
                                      rhs_data={"rhs_uuid": "someone-else", "Old visit": "x"})
+        use_client(FakeApi({paths.subject("someone-else"): self.structure("someone-else", number="0099")}))
+        self.addCleanup(reset_client)
         structures.save_structure_record(self.structure())
         rhs = HouseholdData.objects.get(household_number="7").rhs_data
         self.assertNotIn("Old visit", rhs)

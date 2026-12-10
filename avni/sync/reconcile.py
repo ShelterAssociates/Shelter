@@ -43,7 +43,11 @@ def factsheet_number_mismatches():
 
 def run(apply=False, api=None, out=print):
     """Reconcile duplicated subjects against AVNI, then fix factsheet numbers. Returns counts."""
+    from avni.provider import sync_context
+    from survey import connector
+
     api = api or client()
+    context = sync_context(api)
     counts = Counter()
 
     for uuid, rows in sorted(duplicated_subjects().items()):
@@ -59,7 +63,8 @@ def run(apply=False, api=None, out=print):
                 out("DELETE slum %s hh %s (subject %s voided in AVNI)" % (row.slum_id, row.household_number, uuid))
             counts["delete"] += len(rows)
             if apply:
-                households.remove_voided_household(record)
+                households.remove_voided_household(record, context)
+                connector.save_survivors(context)
             continue
 
         household = households.household_from_record(record)
@@ -77,7 +82,8 @@ def run(apply=False, api=None, out=print):
             out("DELETE slum %s hh %s (subject %s is now hh %s in slum %s)" % (row.slum_id, row.household_number, uuid, household.number, slum_id))
         counts["delete"] += len(delete)
         if apply:
-            households.save_household_record(record)
+            households.save_household_record(record, context)
+            connector.save_survivors(context)
 
     for row, inner in factsheet_number_mismatches():
         out("FF-NUM slum %s hh %s: form says %r -> %r" % (row.slum_id, row.household_number, inner, row.household_number))

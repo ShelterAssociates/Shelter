@@ -47,6 +47,10 @@ def coerce_reserved(field, cell):
         return special
     if field == "Voided":
         return boolean(cell)
+    if field == "Address":
+        from avni_console.services import addresses
+
+        return addresses.canonical(cell)
     if field in ("First name", "Last name"):
         return text(cell)
     if field == "Registration date":

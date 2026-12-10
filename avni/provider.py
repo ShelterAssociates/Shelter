@@ -16,7 +16,7 @@ from avni import mappings, metadata, paths
 from avni.client import AvniError, client, page_path
 from avni.models import AvniForm, AvniFormMapping
 from avni.locations import slum_id_for_name
-from avni.sync import encounters, households, members, mobilization, program_encounters, structures
+from avni.sync import encounters, holders, households, members, mobilization, program_encounters, structures
 from graphs.models import HouseholdData, MemberData, MemberEncounterData, MemberProgramData
 from notification.services import reporting
 from survey import contracts, identity, switches
@@ -489,6 +489,9 @@ class AvniProvider(contracts.Provider):
             return ()
         return (household.record["ID"],)
 
+    def save_in_full(self, subject_external_id, context):
+        return holders.save_in_full(subject_external_id, context)
+
     def legacy_missing(self, kind, raw):
         """A record the legacy tables should hold and do not: a household with no row under its
         slum and number, or a Family Member record - the member, her household number when AVNI
@@ -533,7 +536,7 @@ class AvniProvider(contracts.Provider):
         """A record voided in AVNI leaves the legacy tables; a household takes its members along."""
         try:
             if kind == "subject" and raw.get("Subject type") in LEGACY_HOUSEHOLD_TYPES:
-                return households.remove_voided_household(raw)
+                return households.remove_voided_household(raw, context)
             if kind == "subject" and raw.get("Subject type") == MEMBER_SUBJECT_TYPE:
                 return members.remove_voided_member(raw["ID"])
             if kind == "enrolment":
@@ -565,6 +568,8 @@ class AvniProvider(contracts.Provider):
             if subject_type == MEMBER_SUBJECT_TYPE:
                 return members.save_member_from_record(raw, self.member_household_number(raw, context) or None)
             writer = LEGACY_SUBJECT_WRITERS.get(subject_type)
+            if subject_type in LEGACY_HOUSEHOLD_TYPES:
+                return writer(raw, context)
             return writer(raw) if writer else False
         if subject_type == MEMBER_SUBJECT_TYPE:
             return self.save_member_child(kind, raw)

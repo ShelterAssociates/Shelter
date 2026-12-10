@@ -3,15 +3,17 @@
 import logging
 from collections import namedtuple
 
+from django.conf import settings
 from django.utils import timezone
 
 from avni import mappings, paths
-from avni.sync import household_checks
+from avni.sync import holders, household_checks
 from avni.client import AvniError, client
 from avni.locations import slum_and_city_ids
 from graphs.models import FollowupData, HouseholdData
+from mastersheet.models import ToiletConstruction
 from notification.services import reporting
-from survey import versioning
+from survey import duplicates, versioning
 from survey.store import parse_moment
 
 logger = logging.getLogger(__name__)
@@ -40,7 +42,7 @@ def fetch_household(subject_uuid, api=None):
     return household_from_record(fetch_subject(subject_uuid, api))
 
 
-def save_household(record):
+def save_household(record, context=None):
     """Create or update the HouseholdData row for one subject record."""
     observations = mappings.normalize_occupancy(dict(record.get("observations") or {}))
     household = household_from_record(record)
@@ -52,12 +54,19 @@ def save_household(record):
             logger.info("Household %s in %s belongs to a frozen version; live tables left alone",
                         household.number, household.slum)
             return False
-        retire_stale_rows(record["ID"], slum_id, city_id, household.number)
+        retire_stale_rows(record["ID"], slum_id, city_id, household.number, context)
         existing = HouseholdData.objects.filter(
             household_number=household.number, city_id=city_id, slum_id=slum_id
         )
         if existing.exists():
+            state, holder = holder_of(existing, record["ID"], slum_id, household.number, context)
+            if held_by_another(existing, record["ID"], slum_id, city_id, household.number, state):
+                return False
+            if state == VOIDED:
+                forget_voided_holder(existing, holder)
             update_household(existing, record, observations)
+            if state in (VOIDED, MOVED):
+                save_onto_taken_row(record["ID"], context)
         else:
             create_household(slum_id, city_id, record, observations)
         household_checks.flag(existing.first())
@@ -132,8 +141,132 @@ def plan_stale_rows(subject_uuid, slum_id, number):
     return stale[0], stale[1:]
 
 
-def retire_stale_rows(subject_uuid, slum_id, city_id, number):
+def survivors_of(row, leaving, context, location_ids=()):
+    """Ids of the other live AVNI households that hold this row's slum and number."""
+    number = mappings.household_number_from(row.household_number)
+    others = holders.live_households(row.slum_id, number, context, besides=(leaving,), location_ids=location_ids)
+    return [other["ID"] for other in others]
+
+
+def save_survivors(ids, context, own_context):
+    """Queue the survivors to be saved in full; a caller outside the sync loop saves them now."""
+    from survey import connector
+
+    context.survivors.extend(ids)
+    if own_context:
+        connector.save_survivors(context)
+
+
+def removes_all(record):
+    """A registration voided on or after settings.AVNI_VOID_REMOVES_ALL_FROM takes everything AVNI holds
+    under it along; an earlier void (or no date set) only its answers."""
+    start = getattr(settings, "AVNI_VOID_REMOVES_ALL_FROM", None)
+    voided_on = ((record.get("audit") or {}).get("Last modified at") or "")[:10]
+    return bool(start) and bool(record.get("Voided")) and voided_on >= str(start)[:10]
+
+
+def remove_records_under(record, row):
+    """The family factsheet and toilet progress saved from a voided registration's own AVNI records leave
+    with it. A record with no such AVNI id - KoboToolbox era, typed in the mastersheet - stays."""
+    from survey.models import Record
+
+    ids = set(Record.objects.filter(provider=household_checks.PROVIDER, kind="program_encounter",
+                                    subject_external_id=record["ID"]).values_list("external_id", flat=True))
+    if not ids:
+        return
+    if (row.ff_data or {}).get("ff_uuid") in ids:
+        HouseholdData.objects.filter(id=row.id).update(ff_data=None)
+        logger.info("Household %s in slum %s: factsheet of voided %s removed", row.household_number, row.slum_id, record["ID"])
+    toilets = ToiletConstruction.objects.filter(slum_id=row.slum_id, household_number=row.household_number, source_uuid__in=ids)
+    if toilets.exists():
+        toilets.delete()
+        logger.info("Household %s in slum %s: toilet progress of voided %s removed", row.household_number, row.slum_id, record["ID"])
+
+
+OWN, STILL_THERE, VOIDED, MOVED = "own", "still there", "voided", "moved"
+
+
+def holder_of(rows, subject_uuid, slum_id, number, context=None):
+    """(state, holder's AVNI record) for a household about to be saved onto a row: the row is its OWN (or
+    nobody's), or another household's that AVNI has STILL_THERE under this slum and number, has VOIDED,
+    or has MOVED elsewhere."""
+    holder = (rows.values_list("rhs_data", flat=True).first() or {}).get("rhs_uuid")
+    if holder in (None, subject_uuid):
+        return OWN, None
+    try:
+        record = holders.run_context(context).subject(holder)
+    except Exception as exc:
+        raise holders.NotConfirmed("household {} holding the row not read: {}".format(holder, exc))
+    if record.get("Voided"):
+        return VOIDED, record
+    here = (holders.number_of(record), holders.slum_of(record)) == (number, slum_id)
+    return (STILL_THERE if here else MOVED), record
+
+
+def forget_voided_holder(rows, holder):
+    """No answer of a voided household stays on the row its survivor takes: its sanitation follow-ups go
+    here, its registration and visit answers in update_household, and (removes_all) the records under it."""
+    for row in rows:
+        FollowupData.objects.filter(slum_id=row.slum_id, household_number=row.household_number).delete()
+        if removes_all(holder):
+            remove_records_under(holder, row)
+
+
+def save_onto_taken_row(subject_uuid, context=None):
+    """A household that has taken a row another one left starts from its registration alone, so its
+    visits and factsheet are read again too (once: not while it is already being saved in full)."""
+    own_context = context is None
+    context = holders.run_context(context)
+    if subject_uuid not in context.in_full:
+        save_survivors([subject_uuid], context, own_context)
+
+
+def held_by_another(rows, subject_uuid, slum_id, city_id, number, state):
+    """True when the row is another household's and AVNI still has it there: the two are flagged as a
+    duplicate and the row is left as it is."""
+    if state != STILL_THERE:
+        return False
+    holder = (rows.values_list("rhs_data", flat=True).first() or {}).get("rhs_uuid")
+    duplicates.remember_household(household_checks.PROVIDER, slum_id, city_id, number, [subject_uuid, holder])
+    logger.warning("Household %s in slum %s not saved for %s: %s still holds the number in AVNI (duplicate)",
+                   number, slum_id, subject_uuid, holder)
+    reporting.skip(reason="duplicate household")
+    return True
+
+
+def carry_toilet_record(subject_uuid, old_slum_id, old_number, slum_id, number):
+    """The toilet progress saved from a household's own Daily Reporting follows it to its new slum and
+    number, unless that number has a toilet record already. Returns True when it moved."""
+    from survey.models import Record
+
+    ids = Record.objects.filter(provider=household_checks.PROVIDER, kind="program_encounter",
+                                subject_external_id=subject_uuid).values_list("external_id", flat=True)
+    toilets = ToiletConstruction.objects.filter(slum_id=old_slum_id, household_number=old_number, source_uuid__in=list(ids))
+    if not toilets.exists() or ToiletConstruction.objects.filter(slum_id=slum_id, household_number=number).exists():
+        return False
+    toilets.update(slum_id=slum_id, household_number=number)
+    logger.info("Toilet progress of household %s in slum %s moved to %s in slum %s (subject %s)",
+                old_number, old_slum_id, number, slum_id, subject_uuid)
+    return True
+
+
+def retire_stale_rows(subject_uuid, slum_id, city_id, number, context=None):
+    """A renumbered or moved household takes its row and its toilet progress along; another live household
+    AVNI still has under the old slum and number is saved again, onto a row of its own."""
     rename, delete = plan_stale_rows(subject_uuid, slum_id, number)
+    left = [row for row in ([rename] if rename is not None else []) + delete]
+    own_context = context is None and bool(left)
+    survivors = []
+    if left:
+        context = holders.run_context(context)
+        for row in left:
+            try:
+                survivors.extend(survivors_of(row, subject_uuid, context))
+            except holders.NotConfirmed as exc:
+                logger.warning("Household %s in slum %s: who else holds the number not checked: %s",
+                               row.household_number, row.slum_id, exc)
+    for row in left:
+        carry_toilet_record(subject_uuid, row.slum_id, row.household_number, slum_id, number)
     if rename is not None:
         logger.info("Household %s in slum %s renamed to %s (subject %s)", rename.household_number, rename.slum_id, number, subject_uuid)
         rename.household_number, rename.slum_id, rename.city_id = number, slum_id, city_id
@@ -141,15 +274,38 @@ def retire_stale_rows(subject_uuid, slum_id, city_id, number):
     for row in delete:
         logger.info("Household %s in slum %s removed: subject %s is now %s in slum %s", row.household_number, row.slum_id, subject_uuid, number, slum_id)
         row.delete()
+    if survivors:
+        save_survivors(sorted(set(survivors)), context, own_context)
     return len(delete) + int(rename is not None)
 
 
-def remove_voided_household(record):
+def remove_voided_household(record, context=None):
     """A subject voided in AVNI takes its HouseholdData rows with it (matched by uuid, never by number),
-    and with each row its members (with their enrolments, follow-ups and summary rows) and follow-up data."""
+    and with each row its members (with their enrolments, follow-ups and summary rows) and follow-up data.
+    A row whose slum and number another live AVNI household holds stays and that household is saved onto
+    it, keeping no answer of the voided one; a row stays too when AVNI could not be asked. From
+    settings.AVNI_VOID_REMOVES_ALL_FROM on, the records under the voided registration go as well."""
     from avni.sync import members
 
-    rows = rows_for_subject(record["ID"])
+    rows = []
+    own_context = context is None
+    context = holders.run_context(context)
+    context.subjects[record["ID"]] = record
+    for row in rows_for_subject(record["ID"]):
+        own_location = [record.get("Location ID")] if holders.slum_of(record) == row.slum_id else []
+        try:
+            survivors = survivors_of(row, record["ID"], context, own_location)
+        except holders.NotConfirmed as exc:
+            logger.error("Household %s in slum %s kept though %s is voided: %s", row.household_number, row.slum_id, record["ID"], exc)
+            continue
+        if removes_all(record):
+            remove_records_under(record, row)
+        if survivors:
+            logger.info("Household %s in slum %s kept: %s is voided, %s still holds it in AVNI",
+                        row.household_number, row.slum_id, record["ID"], ", ".join(survivors))
+            save_survivors(survivors, context, own_context)
+        else:
+            rows.append(row)
     for row in rows:
         logger.info("Household %s in slum %s removed: subject %s voided", row.household_number, row.slum_id, record["ID"])
         linked = members.linked_member_uuids(row.id)
@@ -158,6 +314,36 @@ def remove_voided_household(record):
         FollowupData.objects.filter(slum_id=row.slum_id, household_number=row.household_number).delete()
         logger.info("Household %s in slum %s: %s member(s) removed with it", row.household_number, row.slum_id, removed)
     return len(rows)
+
+
+def recheck_voided(context=None):
+    """Rows still carrying a household the survey store knows as voided - kept while AVNI could not be
+    asked who else holds the number - are checked against AVNI again. Only voids from
+    settings.AVNI_VOID_REMOVES_ALL_FROM on: rows of earlier voids are left as they are. Returns the rows removed."""
+    from survey import connector
+    from survey.models import Record
+
+    start = getattr(settings, "AVNI_VOID_REMOVES_ALL_FROM", None)
+    if not start:
+        return 0
+    voided = Record.objects.filter(provider=household_checks.PROVIDER, kind="subject", is_voided=True,
+                                   subject_type__in=holders.HOUSEHOLD_SUBJECT_TYPES,
+                                   last_modified_at__gte=registration_datetime(str(start)))
+    if not voided.exists():
+        return 0
+    context = holders.run_context(context)
+    held = build_subject_index()
+    removed = 0
+    for subject_uuid in sorted({uuid for uuid in voided.values_list("external_id", flat=True) if uuid in held}):
+        try:
+            record = context.subject(subject_uuid)
+        except Exception as exc:
+            logger.warning("Voided household %s not read again: %s", subject_uuid, exc)
+            continue
+        if record.get("Voided"):
+            removed += remove_voided_household(record, context)
+            connector.save_survivors(context)
+    return removed
 
 
 def registration_fields(record):
@@ -189,7 +375,8 @@ def create_household(slum_id, city_id, record, observations):
 
 
 def update_household(existing, record, observations):
-    """Merge the answers into the row; a row another AVNI household left (numbers swapped) starts empty."""
+    """Merge the answers into the row; a row another AVNI household left (voided, or numbers swapped)
+    starts empty."""
     rhs_data = existing.values_list("rhs_data", flat=True)[0] or {}
     if rhs_data.get("rhs_uuid") not in (None, record["ID"]):
         rhs_data = {}
@@ -221,16 +408,16 @@ def sync_households(subject_type, from_date=None, api=None, context=None, locati
     )
 
 
-def save_household_record(record):
+def save_household_record(record, context=None):
     """Record one listed subject against the active job step; voided ones are skipped."""
     slum = (record.get("location") or {}).get("Slum")
     if record.get("Voided"):
         reporting.skip(slum=slum, reason="voided")
-        remove_voided_household(record)
+        remove_voided_household(record, context)
         return False
     number = (record.get("observations") or {}).get("First name")
     with reporting.record(slum=slum, household=number, key=record.get("ID")):
-        return save_household(record)
+        return save_household(record, context)
 
 
 def sync_household_by_uuid(subject_uuid, api=None):

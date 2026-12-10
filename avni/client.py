@@ -155,6 +155,9 @@ class AvniClient(object):
     def patch(self, path, body, timeout=None):
         return self.request("PATCH", path, body=body, timeout=timeout)
 
+    def post(self, path, body, timeout=None):
+        return self.request("POST", path, body=body, timeout=timeout)
+
     def get_json(self, path, timeout=None):
         response = self.get(path, timeout=timeout)
         if response.status_code != 200:

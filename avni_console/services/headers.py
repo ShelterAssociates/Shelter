@@ -17,7 +17,7 @@ VOIDED = "Voided"
 
 # Top-level (non-observation) fields the API accepts, per form type.
 RESERVED_BY_FORM_TYPE = {
-    "IndividualProfile": {"First name", "Last name", "Registration date"},
+    "IndividualProfile": {"First name", "Last name", "Registration date", "Address"},
     "ProgramEnrolment": {"Enrolment datetime", "Exit datetime"},
     "ProgramEncounter": {"Encounter date time", "Cancel date time"},
     "Encounter": {"Encounter date time", "Cancel date time"},

@@ -1,7 +1,7 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 from django.conf.urls import include, url
-from . import avni_map, views, get_component_api, get_ward_wise_data_api
+from . import area_summary, avni_map, views, get_component_api, get_ward_wise_data_api
 
 base64_pattern = r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
 
@@ -22,6 +22,8 @@ urlpatterns = [
         get_component_api.get_3d_view_data_api,
         name="get_3d_view_data",
     ),
+    url(r"^area-summary/$", area_summary.area_summary_view, name="area_summary"),
+    url(r"^heat-maps/(?P<city_id>\d+)/$", area_summary.heat_maps_view, name="heat_maps"),
     url(r"^delete_component/$", views.delete_component, name="delete_component"),
     # Avni mobile app map picker (component/avni_map.py)
     url(r"^get_structures_for_avni/$", avni_map.get_structures_for_avni, name="get_structures_for_avni"),

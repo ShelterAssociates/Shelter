@@ -7,14 +7,14 @@ from django.test import TestCase
 
 from avni import paths
 from avni.sync import reconcile
-from avni.tests.support import FakeApi, make_city, make_slum, subject_record
+from avni.tests.support import FakeApi, located, make_city, make_slum, subject_record
 from graphs.models import HouseholdData
 
 
 class ReconcileTests(TestCase):
     def setUp(self):
         self.city = make_city()
-        self.slum = make_slum(self.city)
+        self.slum = located(make_slum(self.city))
         self.lines = []
 
     def row(self, number, uuid="sub-1", ff_data=None, slum=None):
