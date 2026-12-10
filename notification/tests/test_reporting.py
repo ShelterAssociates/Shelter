@@ -165,6 +165,13 @@ class ContactsTests(TestCase):
     def test_settings_fallback_when_empty(self):
         self.assertEqual(contacts.recipients_for("kml_change")[0], ["fb@example.org"])
 
+    @override_settings(KML_CHANGE_NOTIFY_EMAILS=["fb@example.org"])
+    def test_switched_off_purpose_sends_nothing_not_even_the_fallback(self):
+        purpose = EmailPurpose.objects.create(key="kml_change", display_name="K", is_active=False)
+        a = EmailContact.objects.create(name="A", email="a@example.org")
+        EmailRecipient.objects.create(purpose=purpose, contact=a, kind="to")
+        self.assertEqual(contacts.recipients_for("kml_change"), ([], [], []))
+
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class DevRedirectTests(TestCase):
@@ -440,6 +447,16 @@ class SeedTests(TestCase):
             self.assertFalse(JobDefinition.objects.get(key=key).include_in_digest, key)
         self.assertFalse(JobDefinition.objects.get(key="selftest").alert_on_failure)
         self.assertTrue(JobDefinition.objects.get(key="dashboard_update").include_in_digest)
+
+    def test_seed_sets_up_the_9am_emails(self):
+        from django.core.management import call_command
+
+        call_command("seed_notification_config", stdout=StringIO())
+        self.assertEqual(JobDefinition.objects.get(key="job_digest").expected_times, "09:00")
+        self.assertEqual(JobDefinition.objects.get(key="morning_digest").expected_times, "09:00")
+        self.assertEqual(sorted(contacts.recipients_for("job_digest")[1]),
+                         ["dhana@shelter-associates.org", "info@shelter-associates.org"])
+        self.assertFalse(EmailPurpose.objects.get(key="design_studio_batch").is_active)
 
     def test_seed_switches_the_digest_off_for_jobs_already_created_on_first_sight(self):
         from django.core.management import call_command

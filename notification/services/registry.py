@@ -27,6 +27,7 @@ JOBS = {
     "selftest": "notification.services.selftest:run",
     "design_batch": "design_studio.services.batch:run",
     "area_summary": "component.area_summary:run",
+    "morning_digest": "notification.services.morning_digest:run",
 }
 
 

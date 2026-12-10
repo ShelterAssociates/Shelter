@@ -206,6 +206,27 @@ class SubjectStructureMappingAdmin(admin.ModelAdmin):
 admin.site.register(SubjectStructureMapping, SubjectStructureMappingAdmin)
 
 
+class ComponentChangeAdmin(admin.ModelAdmin):
+    """Read-only history of KML uploads, deletes and metric changes."""
+
+    list_display = ("created_on", "kind", "component_name", "slum", "city", "changed_by")
+    list_filter = ("kind",)
+    search_fields = ("component_name", "slum__name", "changed_by__username", "reason")
+    date_hierarchy = "created_on"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+admin.site.register(ComponentChange, ComponentChangeAdmin)
+
+
 class AreaSummarySettingAdmin(admin.ModelAdmin):
     list_display = ("city", "city_level", "admin_ward_level", "electoral_ward_level", "survey_in_progress", "updated_at")
     list_editable = ("city_level", "admin_ward_level", "electoral_ward_level", "survey_in_progress")

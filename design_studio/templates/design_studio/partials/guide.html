@@ -93,7 +93,7 @@
 <p>After you confirm, the batch is <b>queued</b> and you get an email. The server picks it up within about 2 minutes and makes the plates one by one. The batch page shows progress every 100 plates and refreshes by itself. You can have one queued or running batch at a time.</p>
 
 <h3>4.5 Download</h3>
-<p>When the batch is done, the address you gave gets an email "Design Studio batch ready" with a <b>Download zip</b> button (you are asked to log in). The developer gets a copy of every batch email. You can also download from <b>Design Studio &rarr; Batches</b>: finished batches have a <b>Download</b> button in their row, and clicking anywhere on a row opens the batch page. The list can be searched, filtered by status and sorted by any column. The zip contains:</p>
+<p>When the batch is done, the address you gave gets an email "Design Studio batch ready" with a <b>Download zip</b> button (you are asked to log in). You can also download from <b>Design Studio &rarr; Batches</b>: finished batches have a <b>Download</b> button in their row, and clicking anywhere on a row opens the batch page. The list can be searched, filtered by status and sorted by any column. The zip contains:</p>
 <ul>
   <li><code>images/</code>: one PNG per plate, named code_house-number, e.g. <code>4J6M8286K8_1.png</code> or <code>7J8PMFV5+5RCH_1.png</code>.</li>
   <li><code>plates.xlsx</code>: the <b>Plates</b> sheet has every uploaded column in the original order, then <b>Image file name</b>, <b>Status</b> (made or skipped), <b>Reason</b>, <b>Code on plate</b> and <b>QR link</b>. The <b>Batch</b> sheet records the template and version, size, DPI, drill holes, side panel, and who asked for and confirmed it, and when.</li>
@@ -113,7 +113,7 @@
 </table>
 <p><b>How long a zip is kept.</b> Zips are deleted only by the nightly cleanup at 05:00 (India time), and only once they are at least 24 hours old, so a zip is available for 24 to 48 hours. The exact time is shown on the batch page and in the email, for example "Available until 28 Nov 2026, 05:00". After that the page says "This download has been deleted by the nightly cleanup. Generate it again from the batch page."</p>
 <p><b>Generate again</b> makes a new draft from the stored Excel file, with the same template version. You check the demo plates and confirm again. The uploaded Excel is kept for 180 days.</p>
-<p><b>Emails</b> are sent when a batch is queued, done, failed or cancelled, to the address given when confirming, with a copy to the contacts of the <b>Design Studio batch copy</b> purpose in the email address book (Admin &rarr; Email purposes; seeded with the developer). Only <code>@shelter-associates.org</code> addresses. They never contain a file, only links to pages that need a login.</p>
+<p><b>Emails</b> are sent when a batch is queued, done, failed or cancelled, to the address given when confirming. A copy goes to the contacts of the <b>Design Studio batch copy</b> purpose in the email address book only while that purpose is switched on (Admin &rarr; Email purposes; seeded switched off, with the developer). Only <code>@shelter-associates.org</code> addresses. They never contain a file, only links to pages that need a login.</p>
 <h3>Reasons a row is skipped</h3>
 <table>
   <tr><th>Reason</th><th>What to do</th></tr>
@@ -219,7 +219,7 @@
   <li>nginx: the <code>location ^~ /media/plate_ { deny all; return 403; }</code> rule (in deploy/nginx/prod.conf and uat.conf), then <code>nginx -t</code> and reload.</li>
   <li>Cron: <code>deploy/JOB_QUEUE_RUNNER.sh</code> every 2 minutes and <code>deploy/CLEANUP_GENERATED_FILES.sh</code> at 05:00 (the cleanup now also removes design_exports and runs cleanup_design_uploads).</li>
   <li>Settings in local_settings.py if needed: DESIGN_STUDIO_GROUPS, DESIGN_STUDIO_TEMPLATE_GROUPS.</li>
-  <li><code>python manage.py seed_notification_config</code>: adds the <b>Design Studio batch copy</b> email purpose (developer gets a copy of every batch email). Change its recipients in Admin &rarr; Email purposes.</li>
+  <li><code>python manage.py seed_notification_config</code>: adds the <b>Design Studio batch copy</b> email purpose, switched off. Switch it on in Admin &rarr; Email purposes for the developer to get a copy of every batch email.</li>
   <li>Add the users to the group, restart the app, make one single plate of each type, print at 100% scale, measure 5 x 1.5 in and scan the QR with phones.</li>
 </ol>
 <h3>7.3 Settings</h3>

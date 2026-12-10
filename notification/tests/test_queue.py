@@ -105,7 +105,7 @@ class SweepTests(QueueTestCase):
 
 
 class RunTests(QueueTestCase):
-    def test_successful_run_links_job_run_and_emails(self):
+    def test_successful_run_links_job_run_and_waits_for_9am_email(self):
         request = queue.claim_next() or queue.enqueue("fake", {"items": ["1", "2"]}, self.user)
         request = queue.claim_next()
         queue.run(request)
@@ -115,7 +115,15 @@ class RunTests(QueueTestCase):
         self.assertEqual(request.job_run.trigger, "manual")
         self.assertEqual(request.job_run.records_ok, 2)
         self.assertIn("2 ok", request.summary)
-        self.send.assert_called_once_with(request, request.job_run)
+        self.send.assert_not_called()
+
+    def test_failed_dry_run_sends_nothing(self):
+        queue.enqueue("failing", {"dry_run": True}, self.user)
+        request = queue.claim_next()
+        queue.run(request)
+        request.refresh_from_db()
+        self.assertEqual(request.status, "failed")
+        self.send.assert_not_called()
 
     def test_partial_run_is_done_with_failure_in_summary(self):
         queue.enqueue("fake", {"items": ["1", "bad"]}, self.user)
@@ -138,11 +146,12 @@ class RunTests(QueueTestCase):
 
     def test_email_failure_never_breaks_the_run(self):
         self.send.side_effect = RuntimeError("smtp down")
-        queue.enqueue("fake", {}, self.user)
+        queue.enqueue("failing", {}, self.user)
         request = queue.claim_next()
         queue.run(request)
         request.refresh_from_db()
-        self.assertEqual(request.status, "done")
+        self.assertEqual(request.status, "failed")
+        self.assertIsNotNone(request.finished_on)
 
     def test_definition_created_on_first_run_and_inactive_definition_skips(self):
         queue.enqueue("fake", {}, self.user)
@@ -209,9 +218,9 @@ class DigestQueueHealthTests(QueueTestCase):
 
 
 class ShellManualRunTests(QueueTestCase):
-    """run_job --trigger manual is recorded as a request and mailed like a console run."""
+    """run_job --trigger manual is recorded as a request like a console run: failures mailed at once, the rest at 9 AM."""
 
-    def test_manual_shell_run_gets_a_request_and_an_activity_mail(self):
+    def test_manual_shell_run_gets_a_request_and_no_immediate_mail(self):
         from io import StringIO
 
         from django.core.management import call_command
@@ -223,6 +232,19 @@ class ShellManualRunTests(QueueTestCase):
         self.assertEqual(request.params, {"items": ["1"]})
         self.assertEqual(request.job_run.trigger, "manual")
         self.assertIn("1 ok", request.summary)
+        self.send.assert_not_called()
+
+    def test_failed_manual_shell_run_is_mailed_at_once(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            call_command("run_job", "failing", "--trigger", "manual", stdout=StringIO(), stderr=StringIO())
+        request = JobRequest.objects.get(job_key="failing")
+        self.assertEqual(request.status, "failed")
         self.send.assert_called_once_with(request, request.job_run)
 
     def test_cron_run_creates_no_request(self):

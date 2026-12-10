@@ -6,6 +6,7 @@ from django.contrib.gis.db import models
 from jsonfield import JSONField
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 
@@ -127,8 +128,8 @@ class ComponentMetric(models.Model):
     instead of ever being hardcoded.
 
     A "reason" is required to create/update this (enforced in the view),
-    same as component delete, but — also same as delete — the reason is
-    only ever emailed, never stored here.
+    same as component delete; the reason is kept on the ComponentChange
+    row written with it, not here.
     """
 
     slum = models.ForeignKey(
@@ -150,6 +151,34 @@ class ComponentMetric(models.Model):
         return "{} - {}: {} {}".format(
             self.slum.name, self.metadata.name, self.value, self.unit
         )
+
+
+class ComponentChange(models.Model):
+    """One KML upload, component delete or metric change, kept for the 9 AM summary email (morning_digest). Internal only."""
+
+    UPLOAD = "upload"
+    DELETE = "delete"
+    METRIC = "metric"
+    KINDS = ((UPLOAD, "KML uploaded"), (DELETE, "Component deleted"), (METRIC, "Metric set"))
+
+    kind = models.CharField(max_length=10, choices=KINDS)
+    level = models.CharField(max_length=10, blank=True)
+    city = models.ForeignKey("master.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    slum = models.ForeignKey("master.Slum", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    place = JSONField(default=dict, blank=True)
+    component_name = models.CharField(max_length=512, blank=True)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    reason = models.TextField(blank=True)
+    details = JSONField(default=dict, blank=True)
+    created_on = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ("created_on",)
+
+    def __str__(self):
+        return "{} {} {}".format(self.get_kind_display(), self.component_name, self.created_on)
 
 
 class SubjectStructureMapping(models.Model):

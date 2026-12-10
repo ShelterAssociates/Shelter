@@ -24,10 +24,15 @@ SETTINGS_FALLBACK = {
 
 
 def recipients_for(purpose_key):
-    """Return (to, cc, bcc) lists of addresses for a purpose key."""
-    from notification.models import EmailRecipient
+    """Return (to, cc, bcc) lists of addresses for a purpose key.
+
+    A purpose switched off in admin sends nothing: no settings fallback, no error logged.
+    """
+    from notification.models import EmailPurpose, EmailRecipient
 
     buckets = {"to": [], "cc": [], "bcc": []}
+    if EmailPurpose.objects.filter(key=purpose_key, is_active=False).exists():
+        return [], [], []
     rows = (
         EmailRecipient.objects.filter(
             purpose__key=purpose_key,

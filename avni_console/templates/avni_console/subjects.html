@@ -140,7 +140,7 @@
   }
   button.addEventListener("click", function () {
     var ids = card.getAttribute("data-ids").split(",").filter(Boolean);
-    if (!confirm("Sync " + ids.length + " subject(s) now? Registration and every done form under each will be written into the mastersheet and the survey tables. The developer and data team will be emailed with your name.")) return;
+    if (!confirm("Sync " + ids.length + " subject(s) now? Registration and every done form under each will be written into the mastersheet and the survey tables. It will be listed with your name in the developer and data team's 9 AM summary email.")) return;
     button.disabled = true;
     show("Queueing…");
     fetch("{% url 'avni_console:subject_sync_queue' %}", {

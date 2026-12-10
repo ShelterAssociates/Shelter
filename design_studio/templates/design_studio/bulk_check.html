@@ -92,7 +92,7 @@
       <div class="ds-field" style="max-width:420px">
         <label class="ds-label" for="notify_email">Send emails to <span class="ds-required" title="Required">*</span></label>
         <input class="ds-input" type="email" name="email" id="notify_email" value="{{ default_email }}" required maxlength="254" placeholder="name@shelter-associates.org">
-        <p class="ds-help">You get an email when the batch is queued and when the zip is ready, with a Download zip button. The developer gets a copy. Only @shelter-associates.org addresses.</p>
+        <p class="ds-help">You get an email when the batch is queued and when the zip is ready, with a Download zip button. Only @shelter-associates.org addresses.</p>
       </div>
       <label class="ds-check-line"><input type="checkbox" name="checked_demo" value="yes" id="checked_demo"{% if not checked.made %} disabled{% endif %}> <span>I have checked the demo plates</span></label>
       <p class="ds-help">The plates are made as PNG files in a zip, with plates.xlsx listing every row.</p>

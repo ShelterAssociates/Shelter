@@ -328,11 +328,20 @@ def _send(to, cc, bcc, subject, template, context, attachments, thread_message_i
 
 
 
-def send_activity_report(request, run):
-    """Who ran what from the console / shell, and everything it changed. Returns the Message-ID or None.
+def is_dry_run(request):
+    return bool((request.params or {}).get("dry_run"))
 
-    Syncs go to the activity purpose with the requester in CC; bulk updates into
-    AVNI go to the bulk purpose only (developer + data team).
+
+def reports_now(request):
+    """A failed request is emailed at once; dry runs never; the rest go into the 9 AM email (morning_digest)."""
+    return request.status == "failed" and not is_dry_run(request) and request.job_key not in SILENT_JOB_KEYS
+
+
+def send_activity_report(request, run):
+    """Immediate email for a failed console / shell request. Returns the Message-ID or None.
+
+    Syncs go to the activity purpose; bulk updates into AVNI go to the bulk
+    purpose only (developer + data team).
     """
     if request.job_key in SILENT_JOB_KEYS:
         return None
@@ -341,15 +350,15 @@ def send_activity_report(request, run):
     if not to:
         logger.error("Activity report not sent: no recipients for job request %s", request.pk)
         return None
-    requester_email = getattr(request.requested_by, "email", "") or ""
-    if not is_bulk and requester_email and requester_email not in to and requester_email not in cc:
-        cc = list(cc) + [requester_email]
 
     params = request.params or {}
     dry_run = bool(params.get("dry_run")) if is_bulk else False
     status = run.status if run else request.status
     title = job_title(request.job_key)
-    subject = "[Shelter] {}{} by {} - {}".format("DRY RUN " if dry_run else "", title, requester_name(request), status)
+    subject = "[Shelter] {}{}{} by {} - {}".format(
+        "FAILED: " if request.status == "failed" else "", "DRY RUN " if dry_run else "",
+        title, requester_name(request), status,
+    )
 
     changes_total = len(change_rows(changes_file_for(request))) if is_bulk else 0
     context = {

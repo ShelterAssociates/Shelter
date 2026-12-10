@@ -1,7 +1,8 @@
 """The JobRequest queue: how console / admin / shell requests become JobRuns.
 
 Cron runs `manage.py run_job_queue` every two minutes; it claims the oldest due
-request, executes it, links the JobRun, and emails an activity report. Cron
+request, executes it and links the JobRun. A failed request is emailed at once;
+the rest are listed in the 9 AM email (morning_digest). Cron
 rather than request threads because a deploy's gunicorn restart would kill a
 thread silently; a row survives and the orphan sweep reports it.
 """
@@ -127,6 +128,9 @@ def finish(request, status, summary=None, error=None):
 
 
 def report(request):
+    """Email a failed request at once; everything else waits for the 9 AM email."""
+    if not job_email.reports_now(request):
+        return
     try:
         job_email.send_activity_report(request, request.job_run)
     except Exception:  # noqa: BLE001 - email must never break the queue

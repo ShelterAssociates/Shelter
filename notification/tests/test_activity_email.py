@@ -35,12 +35,12 @@ class ActivityReportTests(TestCase):
         self.request = JobRequest.objects.create(job_key="rhs_sync", params={"from_date": "2026-01-01", "subject_types": ["Household"]},
                                                  requested_by=self.user, status="done", summary="success: 3 ok", job_run=self.run)
 
-    def test_sync_report_goes_to_team_with_requester_in_cc(self):
+    def test_sync_report_goes_to_team_only(self):
         job_email.send_activity_report(self.request, self.run)
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(sorted(message.to), [self.data.email, self.developer.email])
-        self.assertEqual(message.cc, [self.user.email])
+        self.assertEqual(message.cc, [])
         self.assertIn("priya", message.subject)
         self.assertIn("RHS registration", message.subject)
         body = message.alternatives[0][0]
@@ -98,8 +98,17 @@ class ActivityReportTests(TestCase):
             self.assertIsNone(job_email.send_activity_report(self.request, self.run))
         self.assertEqual(len(mail.outbox), 0)
 
-    def test_requester_not_duplicated_when_already_a_recipient(self):
-        self.user.email = self.developer.email
-        self.user.save()
+    def test_failed_report_subject_says_failed(self):
+        self.request.status = "failed"
+        self.request.save()
         job_email.send_activity_report(self.request, self.run)
-        self.assertEqual(mail.outbox[0].cc, [])
+        self.assertTrue(mail.outbox[0].subject.startswith("[Shelter] FAILED: "))
+
+    def test_only_failed_non_dry_requests_are_emailed_at_once(self):
+        self.assertFalse(job_email.reports_now(self.request))
+        self.request.status = "failed"
+        self.assertTrue(job_email.reports_now(self.request))
+        self.request.params = {"dry_run": True}
+        self.assertFalse(job_email.reports_now(self.request))
+        self.request.params, self.request.job_key = {}, "design_batch"
+        self.assertFalse(job_email.reports_now(self.request))

@@ -731,11 +731,7 @@ $(document).ready(function () {
                     if (res.unparsed && res.unparsed.length) {
                         detailParts.push("Unparsed: " + res.unparsed.join(", "));
                     }
-                    if (res.email_sent === true) {
-                        detailParts.push("Notification email sent successfully.");
-                    } else if (res.email_sent === false) {
-                        detailParts.push("Upload succeeded, but the notification email failed to send.");
-                    }
+                    detailParts.push("The GIS team will see it in tomorrow's 9 AM email.");
                     showUploadResult(true, "KML uploaded successfully", detailParts.join(" — "));
 
                     updateComponentListTitle();
