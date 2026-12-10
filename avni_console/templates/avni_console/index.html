@@ -10,7 +10,7 @@
       <h1 class="ph-title">AVNI sync console</h1>
       <p class="ph-sub">
         Pull data from AVNI into the mastersheet, or push corrections back into AVNI.
-        Every run is recorded and emailed to the developer and data team with your name and the full list of changes.
+        Every run is recorded here and listed in the next 9 AM summary email to the developer and data team, with your name and the full list of changes. A failed run is emailed at once.
       </p>
     </div>
     <div class="ac-row">
@@ -199,7 +199,7 @@
       button.addEventListener("click", function () {
         var action = button.getAttribute("data-action");
         var data = collect(card);
-        if (action === "queue" && !confirm("Queue '" + card.querySelector(".ph-card-title").textContent + "' now? The developer and data team will be emailed with your name.")) return;
+        if (action === "queue" && !confirm("Queue '" + card.querySelector(".ph-card-title").textContent + "' now? It will be listed with your name in the developer and data team's 9 AM summary email.")) return;
         button.disabled = true;
         show(card, action === "dry-run" ? "Counting… AVNI can take a minute for wide windows." : "Queueing…");
         var url = action === "dry-run" ? dryRunUrl : queueUrlTemplate.replace("jobkey", key);

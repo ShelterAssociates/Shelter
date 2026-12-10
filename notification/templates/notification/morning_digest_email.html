@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin:0; padding:0; background:#eef1f5; font-family:Arial, Helvetica, sans-serif; }
+      .wrapper { padding:40px 0; }
+      .card { width:760px; background:#fbfcfd; border-radius:12px; overflow:hidden; box-shadow:0 6px 20px rgba(0,0,0,.10); }
+      .header { color:#f4f7fa; background:#3d6a96; padding:26px 36px; }
+      .header h2 { margin:0; font-size:22px; font-weight:600; }
+      .header p { margin:6px 0 0; opacity:.9; font-size:14px; }
+      .body-content { padding:26px 36px; color:#333; font-size:14px; line-height:1.55; }
+      h3 { margin:26px 0 6px; font-size:16px; color:#3d6a96; }
+      h3:first-child { margin-top:0; }
+      table.data { width:100%; border-collapse:collapse; margin-top:6px; font-size:13px; }
+      table.data th { text-align:left; background:#eef3f8; padding:7px 9px; border-bottom:2px solid #d5e0ec; font-size:12px; color:#44546a; }
+      table.data td { padding:7px 9px; border-bottom:1px solid #e8ecf1; vertical-align:top; word-break:break-word; }
+      .muted { color:#6b7280; }
+      .reason { display:block; margin-top:3px; color:#55606e; font-size:12.5px; }
+      .error { display:block; margin-top:3px; color:#b3261e; font-size:12.5px; }
+      .status { font-weight:600; }
+      .footer { padding:20px 36px; background:#f3f5f8; border-top:1px solid #e3e7ec; color:#6b7280; font-size:12px; }
+    </style>
+  </head>
+  <body>
+    <table width="100%" cellpadding="0" cellspacing="0" class="wrapper">
+      <tr><td align="center">
+        <table cellpadding="0" cellspacing="0" class="card">
+          <tr><td class="header">
+            <h2>Shelter daily summary</h2>
+            <p>{{ day }} &middot; {{ since }} &rarr; {{ until }}</p>
+          </td></tr>
+          <tr><td class="body-content">
+
+            {% if kml %}
+              <h3>KML changes ({{ kml|length }})</h3>
+              <table class="data">
+                <tr><th>When</th><th>Who</th><th>Where</th><th>What</th></tr>
+                {% for item in kml %}
+                  <tr>
+                    <td>{{ item.when }}</td>
+                    <td>{{ item.who }}</td>
+                    <td>{{ item.place|default:"-" }}</td>
+                    <td>{{ item.what }}{% if item.reason %}<span class="reason">Reason: {{ item.reason }}</span>{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </table>
+            {% endif %}
+
+            {% if runs %}
+              <h3>Runs from the console and shell ({{ runs|length }})</h3>
+              <table class="data">
+                <tr><th>Finished</th><th>What</th><th>Who</th><th>Outcome</th></tr>
+                {% for item in runs %}
+                  <tr>
+                    <td>{{ item.finished }}</td>
+                    <td>{{ item.title }}{% if item.params_text %}<span class="reason">{{ item.params_text }}</span>{% endif %}</td>
+                    <td>{{ item.who }}</td>
+                    <td>
+                      <span class="status" style="color:{{ item.colour }};">{{ item.status }}</span>{% if item.counts %}, {{ item.counts }}{% endif %}
+                      {% if item.error %}<span class="error">{{ item.error }}</span>{% endif %}
+                      {% if item.emailed_at_once %}<span class="reason">Failure email sent at the time.</span>{% endif %}
+                      <span class="reason"><a href="{{ item.url }}">Open run</a></span>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </table>
+            {% endif %}
+
+            {% if writes %}
+              <h3>Data written into AVNI ({{ writes|length }})</h3>
+              <table class="data">
+                <tr><th>Finished</th><th>What</th><th>Who</th><th>Outcome</th></tr>
+                {% for item in writes %}
+                  <tr>
+                    <td>{{ item.finished }}</td>
+                    <td>{{ item.title }}{% if item.params_text %}<span class="reason">{{ item.params_text }}</span>{% endif %}</td>
+                    <td>{{ item.who }}</td>
+                    <td>
+                      <span class="status" style="color:{{ item.colour }};">{{ item.status }}</span>{% if item.counts %}, {{ item.counts }}{% endif %}
+                      {% if item.error %}<span class="error">{{ item.error }}</span>{% endif %}
+                      {% if item.changes_total %}<span class="reason">{{ item.changes_total }} change line{{ item.changes_total|pluralize }}{% if item.attachment %}, attached as {{ item.attachment.0 }}{% elif item.too_large %}, too large to attach: open the run{% endif %}</span>{% endif %}
+                      {% if item.emailed_at_once %}<span class="reason">Failure email sent at the time.</span>{% endif %}
+                      <span class="reason"><a href="{{ item.url }}">Open run</a></span>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </table>
+            {% endif %}
+
+          </td></tr>
+          <tr><td class="footer">
+            One email each morning instead of one per change. You see the sections whose email purpose lists you; recipients are managed under Admin &rarr; Job Notifications &rarr; Email purposes. Dry runs are not listed.
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>

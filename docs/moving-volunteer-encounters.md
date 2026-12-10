@@ -21,7 +21,9 @@ AVNI sync console → **Move Volunteer encounters** (AVNI write group only).
    registration already has an entry that day, or an entry of an earlier FROM
    registration has the same date.
 3. **Test first** reads each encounter and writes nothing. **Move in AVNI** does
-   the move. Both run in the background and email the developer and data team.
+   the move. Both run in the background. A move is listed, with its change
+   list attached, in the developer and data team's 9 AM summary email (at once
+   if it fails); a test run is not emailed.
 4. The run page lists every encounter with its result.
 
 ## Voiding the emptied registration

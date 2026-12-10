@@ -1,7 +1,7 @@
 #!/bin/bash
 # Daily digest of every scheduled job run. Install as:
 #
-#0 6 * * * bash /srv/Shelter/deploy/JOB_DIGEST.sh
+#0 9 * * * bash /srv/Shelter/deploy/JOB_DIGEST.sh
 
 set -e
 

@@ -1,8 +1,8 @@
 """Runs a registered job, records what it did, and reports it.
 
-Cron runs mail only on failure (the nightly digest covers success). A manual
-run from the shell is recorded as a JobRequest and mailed on every outcome, the
-same activity report the console queue sends, so it is never silent.
+Cron runs mail only on failure (the 9 AM status digest covers success). A manual
+run from the shell is recorded as a JobRequest like a console run: emailed at
+once if it failed, otherwise listed in the 9 AM summary email (morning_digest).
 """
 
 import json
@@ -53,7 +53,7 @@ class Command(BaseCommand):
             raise CommandError(run.error)
 
     def record_request(self, run, params, suppressed):
-        """A shell run gets a JobRequest like a console run: listed in the console, mailed as it finishes."""
+        """A shell run gets a JobRequest like a console run: listed in the console, emailed at once if it failed, else at 9 AM."""
         request = JobRequest.objects.create(
             job_key=run.job_key, params=params or {}, requested_by=None, status="running",
             job_run=run, scheduled_for=run.started_on, created_on=run.started_on, started_on=run.started_on,

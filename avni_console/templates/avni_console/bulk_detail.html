@@ -28,7 +28,7 @@
         <a class="ph-btn" href="{% url 'avni_console:bulk_preview' bulk.pk %}">Back to preview (dry run again / apply)</a>
         {% endif %}
       </div>
-      {% if bulk.status == "queued" or bulk.status == "running" %}<p class="ac-note">Refresh this page in a minute or two; you will also receive an email.</p>{% endif %}
+      {% if bulk.status == "queued" or bulk.status == "running" %}<p class="ac-note">Refresh this page in a minute or two to see the result.</p>{% endif %}
       <p class="ac-note">The local mastersheet is not updated by a bulk update. Run the matching sync from the console if you need the change locally today.</p>
     </div>
   </div>

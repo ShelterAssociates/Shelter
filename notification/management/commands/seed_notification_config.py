@@ -39,7 +39,7 @@ PURPOSES = [
     {
         "key": "job_digest",
         "display_name": "Scheduled job daily digest",
-        "description": "Morning summary of every scheduled job run.",
+        "description": "9 AM summary of every scheduled job run.",
         "to": ["developer", "data"],
         "cc": ["info", "dhana"],
     },
@@ -60,7 +60,7 @@ PURPOSES = [
     {
         "key": "kml_change",
         "display_name": "KML component change notification",
-        "description": "KML upload, delete and metric changes.",
+        "description": "Readers of the KML changes section of the 9 AM summary email (uploads, deletes, metric changes).",
         "to": ["gis"],
         "cc": ["developer"],
     },
@@ -74,23 +74,24 @@ PURPOSES = [
     {
         "key": "avni_console_activity",
         "display_name": "AVNI console activity",
-        "description": "Every sync someone queues from the AVNI console or the shell: who, what, and the records touched. The requester is CC'd automatically.",
+        "description": "Readers of the console and shell runs section of the 9 AM summary email; a failed run is also emailed at once.",
         "to": ["developer", "data"],
         "cc": [],
     },
     {
         "key": "avni_bulk_update",
         "display_name": "AVNI bulk update report",
-        "description": "Every spreadsheet pushed into AVNI and every Volunteer encounter move (dry runs included): who did it and the full list of changes. Developer and data team only.",
+        "description": "Readers of the data written into AVNI section of the 9 AM summary email (bulk updates and Volunteer encounter moves, changes.csv attached; dry runs left out); a failed one is also emailed at once. Developer and data team only.",
         "to": ["developer", "data"],
         "cc": [],
     },
     {
         "key": "design_studio_batch",
         "display_name": "Design Studio batch copy",
-        "description": "Copy of every Design Studio batch email (queued, ready, failed, cancelled). The person who confirmed the batch gets the original.",
+        "description": "Copy of every Design Studio batch email (queued, ready, failed, cancelled). The person who confirmed the batch gets the original. Off by default; switch on to receive copies.",
         "to": ["developer"],
         "cc": [],
+        "is_active": False,
     },
     {
         "key": "dev_redirect",
@@ -154,11 +155,18 @@ JOBS = [
     {
         "key": "job_digest",
         "display_name": "Job digest mailer",
-        "expected_times": "06:00",
+        "expected_times": "09:00",
         "max_runtime_minutes": 30,
     },
-    # Reported on their own, never in the digest: bulk updates mail developer + data
-    # team as they happen (avni_bulk_update purpose); selftest is a smoke test.
+    {
+        "key": "morning_digest",
+        "display_name": "9 AM summary email",
+        "expected_times": "09:00",
+        "max_runtime_minutes": 30,
+        "steps": ["morning_digest"],
+    },
+    # Never in the status digest: bulk updates and moves are in the 9 AM summary email
+    # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,
      "include_in_digest": False},
     {"key": "avni_encounter_move", "display_name": "AVNI Volunteer encounter move", "expected_times": "", "max_runtime_minutes": 120,
@@ -202,6 +210,7 @@ class Command(BaseCommand):
                 defaults={
                     "display_name": spec["display_name"],
                     "description": spec["description"],
+                    "is_active": spec.get("is_active", True),
                 },
             )
             self.stdout.write("{} purpose {}".format(

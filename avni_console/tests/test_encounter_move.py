@@ -470,8 +470,15 @@ class MoveViewTests(MoveTestCase):
         download = self.client.get(reverse("avni_console:run_changes_csv", args=[request.pk]))
         self.assertEqual(download.status_code, 200)
 
+        self.assertEqual(mail.outbox, [], "a successful move waits for the 9 AM email")
+        from notification.services import morning_digest, reporting
+
+        recorder = reporting.start(morning_digest.JOB_KEY, trigger="cron")
+        morning_digest.run(recorder)
+        recorder.finish()
         message = mail.outbox[-1]
         self.assertEqual(message.to, [to.email])
-        self.assertIn("Move Volunteer encounters", message.subject)
-        self.assertIn("changes.csv", [name for name, content, kind in message.attachments])
+        self.assertIn("1 AVNI update", message.subject)
+        self.assertIn("Move Volunteer encounters", message.alternatives[0][0])
+        self.assertIn("avni_encounter_move-request{}.csv".format(request.pk), [name for name, content, kind in message.attachments])
         self.assertEqual(job_email.changes_file_for(request), encounter_move.changes_path(request.job_run_id))

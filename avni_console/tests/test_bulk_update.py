@@ -182,7 +182,7 @@ class ApplyFileTests(BulkUpdateTestCase):
         self.assertEqual(bulk.job_request.status, "done")
         self.assertEqual(bulk.job_request.job_run.job_key, "avni_bulk_update")
         self.assertEqual(len(self.api.writes), 1)
-        send.assert_called_once()
+        send.assert_not_called()  # a successful run waits for the 9 AM email
 
     def test_apply_file_honours_max_rows(self):
         handle, path = tempfile.mkstemp(suffix=".xlsx")

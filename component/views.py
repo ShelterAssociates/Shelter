@@ -40,7 +40,7 @@ from utils.utils_permission import (
     deco_rhs_permission,
 )
 from django.core.exceptions import PermissionDenied
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 from django.db.models import F
 from django.db.models import Q
 from django.db.models import Max
@@ -52,7 +52,8 @@ from helpers.validators import validate_shelter_email
 from django.utils import timezone
 from mastersheet.models import ToiletConstruction
 from xml.sax.saxutils import escape
-from component.models import Component, ComponentMetric
+from component.models import Component, ComponentChange, ComponentMetric
+from component import changes as component_changes
 from component.services.helper import (
     _get_ward_children,
     _get_ward_wise_data,
@@ -64,7 +65,6 @@ from component.services.helper import (
 
 from graphs.models import HouseholdData
 from helpers.services.send_email import send_email
-from notification.services import contacts
 
 logger = logging.getLogger(__name__)
 
@@ -383,8 +383,6 @@ def kml_upload(request):
                     add_message(request, upload_message)
 
                 city = form.cleaned_data.get("City")
-                admin_ward = form.cleaned_data.get("AdministrativeWard")
-                electoral_ward = form.cleaned_data.get("ElectoralWard")
                 slum = form.cleaned_data.get("slum_name")
 
                 # ---- Optional inline metric (slum-level uploads only — a
@@ -436,49 +434,22 @@ def kml_upload(request):
                         and metadata.id not in existing_metric_ids
                     ]
 
-                upload_context = {
-                    "level": form.cleaned_data["level"],
-                    "city_name": city.name.city_name if city else "N/A",
-                    "administrative_ward": admin_ward.name if admin_ward else "N/A",
-                    "electoral_ward": electoral_ward.name if electoral_ward else "N/A",
-                    "slum_name": slum.name if slum else "N/A",
-                    "uploaded_by": request.user.username,
-                    "parsed": context_data["parsed"],
-                    "unparsed": context_data["unparsed"],
-                    "timestamp": DateTime.now(),
-                    "metric": metric_info,
-                }
-                # Only notify on a real, fully-saved upload — a failed/
-                # partial upload (unparsed folders present) sends no email.
-                email_sent = None
-                kml_to, kml_cc, kml_bcc = contacts.recipients_for("kml_change")
-                if upload_ok and kml_to:
-                    try:
-                        send_email(
-                            kml_to,
-                            "KML uploaded: {}".format(
-                                upload_context["slum_name"]
-                                if upload_context["level"] == "Slum"
-                                else upload_context["city_name"]
-                            ),
-                            "helpers/kml_component_upload_email.html",
-                            upload_context,
-                            "{} uploaded a KML file ({}).".format(
-                                request.user.username,
-                                upload_context["slum_name"]
-                                if upload_context["level"] == "Slum"
-                                else upload_context["city_name"],
-                            ),
-                            cc=kml_cc,
-                            bcc=kml_bcc,
-                        )
-                        email_sent = True
-                    except Exception as email_err:
-                        email_sent = False
-                        logger.error(
-                            "Failed to send KML upload notification email: %s",
-                            email_err,
-                        )
+                # Only a real, fully-saved upload is recorded for the 9 AM email.
+                if upload_ok:
+                    component_changes.record(
+                        ComponentChange.UPLOAD,
+                        request.user,
+                        slum=slum,
+                        city=city,
+                        level=form.cleaned_data["level"],
+                        component_name=", ".join(context_data["parsed"]),
+                        reason=(metric_info or {}).get("reason", ""),
+                        details={
+                            "parsed": context_data["parsed"],
+                            "metric": metric_info,
+                            "replaced": bool(form.cleaned_data.get("delete_flag")),
+                        },
+                    )
 
                 if is_ajax:
                     return JsonResponse(
@@ -487,7 +458,6 @@ def kml_upload(request):
                             "message": upload_message,
                             "parsed": context_data["parsed"],
                             "unparsed": context_data["unparsed"],
-                            "email_sent": email_sent,
                             "needs_metric": needs_metric,
                             "object_id": slum.id if slum else None,
                         }
@@ -1383,70 +1353,17 @@ def delete_component(request):
             )
 
         slum = Slum.objects.filter(pk=object_id).first()
-        location_context = {
-            "city_name": (
-                slum.electoral_ward.administrative_ward.city.name.city_name
-                if slum
-                else "Unknown"
-            ),
-            "administrative_ward": (
-                slum.electoral_ward.administrative_ward.name if slum else "Unknown"
-            ),
-            "electoral_ward": slum.electoral_ward.name if slum else "Unknown",
-            "slum_name": slum.name if slum else "Unknown",
-        }
-
-        email_context = {
-            "comp_name": comp_name,
-            "deleted_count": deleted_count,
-            "deleted_by": request.user.username,
-            "reason": reason,
-            "timestamp": DateTime.now(),
-            **location_context,
-        }
-
-        kml_to, kml_cc, kml_bcc = contacts.recipients_for("kml_change")
-        if not kml_to:
-            logger.error(
-                "No kml_change recipients configured; blocking component delete"
+        # The record and the delete stand or fall together: no delete without its entry in the 9 AM email.
+        with transaction.atomic():
+            component_changes.record(
+                ComponentChange.DELETE,
+                request.user,
+                slum=slum,
+                component_name=comp_name,
+                reason=reason,
+                details={"deleted_count": deleted_count, "object_id": object_id},
             )
-            return JsonResponse(
-                {
-                    "success": False,
-                    "message": "Notification recipients are not configured, so the component was not deleted.",
-                },
-                status=500,
-            )
-
-        try:
-            send_email(
-                kml_to,
-                'KML component "{}" deleted in {}'.format(
-                    comp_name, location_context["slum_name"]
-                ),
-                "helpers/kml_component_delete_email.html",
-                email_context,
-                '{} deleted component "{}" ({} feature(s)) from slum {}. Reason: {}'.format(
-                    request.user.username,
-                    comp_name,
-                    deleted_count,
-                    location_context["slum_name"],
-                    reason,
-                ),
-                cc=kml_cc,
-                bcc=kml_bcc,
-            )
-        except Exception as e:
-            logger.error("Failed to send KML delete notification email: %s", e)
-            return JsonResponse(
-                {
-                    "success": False,
-                    "message": "Could not send the notification email, so the component was not deleted. Please try again.",
-                },
-                status=500,
-            )
-
-        comp.delete()
+            comp.delete()
         return JsonResponse(
             {
                 "success": True,
@@ -1463,8 +1380,7 @@ def delete_component(request):
 def set_component_metric(request):
     """Create/update the manual metric (length, count, etc.) for one
     component type within one slum. Mirrors delete_component: a reason is
-    required, and the save is blocked if the notification email can't be
-    sent.
+    required, and the change is recorded for the 9 AM email with the save.
     """
     if request.method != "POST":
         return JsonResponse(
@@ -1511,85 +1427,34 @@ def set_component_metric(request):
         )
 
     try:
-        location_context = {
-            "city_name": slum.electoral_ward.administrative_ward.city.name.city_name,
-            "administrative_ward": slum.electoral_ward.administrative_ward.name,
-            "electoral_ward": slum.electoral_ward.name,
-            "slum_name": slum.name,
-        }
-
         existing = ComponentMetric.objects.filter(slum=slum, metadata=metadata).first()
-
-        email_context = {
-            "comp_name": comp_name,
-            "value": value,
-            "unit": unit,
-            "unit_label": unit_label,
-            "old_value": existing.value if existing else None,
-            "old_unit": existing.unit if existing else None,
-            "old_unit_label": existing.unit_label if existing else None,
-            "updated_by": request.user.username,
-            "reason": reason,
-            "timestamp": DateTime.now(),
-            **location_context,
-        }
-
-        kml_to, kml_cc, kml_bcc = contacts.recipients_for("kml_change")
-        if not kml_to:
-            logger.error(
-                "No kml_change recipients configured; blocking metric update"
-            )
-            return JsonResponse(
-                {
-                    "success": False,
-                    "message": "Notification recipients are not configured, so the metric was not saved.",
+        # The record and the save stand or fall together: no change without its entry in the 9 AM email.
+        with transaction.atomic():
+            component_changes.record(
+                ComponentChange.METRIC,
+                request.user,
+                slum=slum,
+                component_name=comp_name,
+                reason=reason,
+                details={
+                    "value": str(value),
+                    "unit": unit,
+                    "unit_label": unit_label,
+                    "old_value": str(existing.value) if existing else None,
+                    "old_unit": existing.unit if existing else None,
+                    "old_unit_label": existing.unit_label if existing else None,
                 },
-                status=500,
             )
-
-        change_summary = (
-            "{} {} -> {} {}".format(existing.value, existing.unit, value, unit)
-            if existing
-            else "{} {} (new)".format(value, unit)
-        )
-        try:
-            send_email(
-                kml_to,
-                'KML component metric updated: "{}" in {}'.format(
-                    comp_name, location_context["slum_name"]
-                ),
-                "helpers/kml_component_metric_email.html",
-                email_context,
-                '{} set the metric for "{}" ({}) in slum {}. Reason: {}'.format(
-                    request.user.username,
-                    comp_name,
-                    change_summary,
-                    location_context["slum_name"],
-                    reason,
-                ),
-                cc=kml_cc,
-                bcc=kml_bcc,
-            )
-        except Exception as e:
-            logger.error("Failed to send KML metric notification email: %s", e)
-            return JsonResponse(
-                {
-                    "success": False,
-                    "message": "Could not send the notification email, so the metric was not saved. Please try again.",
+            ComponentMetric.objects.update_or_create(
+                slum=slum,
+                metadata=metadata,
+                defaults={
+                    "value": value,
+                    "unit": unit,
+                    "unit_label": unit_label,
+                    "updated_by": request.user,
                 },
-                status=500,
             )
-
-        ComponentMetric.objects.update_or_create(
-            slum=slum,
-            metadata=metadata,
-            defaults={
-                "value": value,
-                "unit": unit,
-                "unit_label": unit_label,
-                "updated_by": request.user,
-            },
-        )
         return JsonResponse(
             {
                 "success": True,
