@@ -1,5 +1,5 @@
 /* Donor report card editor. Colours come from the tokens in donor.css. */
-.dc-body #content { padding: 14px 18px 24px 18px; background: var(--dc-page); }
+.dc-body #content, body.dc-body #shelter-nav ~ .page-wrapper #content { padding: 14px 18px 24px 18px; background: var(--dc-page); }
 .dc-page { color: var(--dc-ink); font-size: 14px; line-height: 1.4; }
 .dc-page *, .dc-page *::before, .dc-page *::after { box-sizing: border-box; }
 .dc-page [hidden] { display: none !important; }
@@ -50,7 +50,7 @@
 .dc-tab-on { color: var(--dc-accent); border-bottom-color: var(--dc-accent); }
 .dc-columns { display: flex; gap: 16px; align-items: flex-start; }
 .dc-fields { flex: 0 0 420px; max-width: 420px; }
-.dc-preview { flex: 1 1 auto; min-width: 0; position: sticky; top: 8px; }
+.dc-preview { flex: 1 1 auto; min-width: 0; position: sticky; top: calc(var(--shell-top, 0px) + 8px); }
 
 /* boxes */
 .dc-box { background: var(--dc-card); border: 1px solid var(--dc-line); border-radius: 10px; margin-bottom: 10px; }
@@ -107,7 +107,7 @@
 .dc-toolbar-note { color: var(--dc-muted); font-size: 12.5px; }
 .dc-zoom { color: var(--dc-muted); font-size: 12.5px; }
 .dc-zoom select { margin-left: 6px; padding: 4px 6px; border: 1px solid var(--dc-line-strong); border-radius: 6px; background: var(--dc-card); color: var(--dc-ink); font: inherit; }
-.dc-stage { max-height: calc(100vh - 150px); overflow: auto; padding: 16px; background: var(--dc-stage); border: 1px solid var(--dc-line); border-radius: 10px; }
+.dc-stage { max-height: calc(100vh - var(--shell-top, 0px) - 120px); overflow: auto; padding: 16px; background: var(--dc-stage); border: 1px solid var(--dc-line); border-radius: 10px; }
 .dc-sheet { margin: 0 auto; overflow: hidden; box-shadow: 0 1px 6px var(--dc-shadow); background: var(--dc-field); }
 #card-frame { display: block; width: 794px; height: 1123px; border: 0; transform-origin: 0 0; background: var(--dc-field); }
 .dc-modes { display: flex; gap: 18px; border-bottom: 1px solid var(--dc-line); }
