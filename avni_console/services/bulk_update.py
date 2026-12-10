@@ -20,7 +20,7 @@ from avni import excel
 from avni.client import AvniError, client
 from avni.models import AvniForm
 from avni_console.models import BulkUpdate
-from avni_console.services import addresses, headers, payload, values
+from avni_console.services import addresses, headers, locks, payload, values
 from notification.services import reporting
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ def run(recorder, params=None):
             mark(bulk, "failed", summary="Columns could not be resolved: {}".format(exc))
             return
 
-    with recorder.step("update", loggers=[__name__]) as step:
+    with recorder.step("update", loggers=[__name__, locks.__name__]) as step:
         step.expect(len(rows))
         results = process_rows(bulk, plan, rows, dry_run, workers)
         lines = record_results(results)
@@ -108,11 +108,12 @@ def process_row(bulk, plan, row, api, dry_run):
         fetched = api.get_json(payload.PATH_BUILDERS[bulk.form.form_type](uuid))
         changes, top_level = row_changes(plan, row)
         changes = payload.real_changes(bulk.form, fetched, changes)
+        changes = locks.sync_lock_fields(bulk.form, fetched, changes, uuid)
         top_level = {field: value for field, value in top_level.items()
                      if not payload.same(payload.top_level_value(fetched, field), value)}
         address = top_level.pop(addresses.FIELD, None)
         move = addresses.plan_move(api, uuid, fetched, address) if address else None
-    except (AvniError, values.CellError) as exc:
+    except (AvniError, ValueError) as exc:
         return RowResult(uuid, [Line(uuid, "", "", "", "failed", str(exc))], True, str(exc))
     if not changes and not top_level and not move:
         return RowResult(uuid, [Line(uuid, "", "", "", "unchanged", "")], False, "")
