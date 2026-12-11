@@ -21,6 +21,7 @@ NIGHTLY_LISTINGS = (
     paths.subjects("Household", SINCE), paths.subjects("Structure", SINCE),
     paths.subjects("Detailed Socio Economic Survey", SINCE),
     paths.program_encounters("Daily Reporting", SINCE), paths.program_encounters("Family factsheet", SINCE),
+    paths.program_encounters("Toilet Material & Construction Tracking", SINCE),
     paths.subjects("New_Mobilization_Form", SINCE),
 )
 NIGHTLY_STEPS = [name for name, _, _, _ in daily_sync.STEPS]
@@ -65,7 +66,7 @@ class DailySyncTests(JobTestCase):
         self.assertEqual([name for name, _ in names], NIGHTLY_STEPS)
         self.assertEqual(NIGHTLY_STEPS, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
-            "duplicates", "daily_reporting", "family_factsheets", "mobilization", "household_encounters", "members",
+            "duplicates", "daily_reporting", "toilet_tracking", "family_factsheets", "mobilization", "household_encounters", "members",
             "duplicate_alerts", "member_summary", "dashboard_figures",
         ])
         self.assertEqual(dict(names)["households:Household"], "failed")
@@ -364,9 +365,11 @@ class ProgramEncounterJobTests(JobTestCase):
     def test_family_factsheet_and_daily_reporting_jobs_run(self):
         self.api.routes[paths.program_encounters("Family factsheet", SINCE)] = page([])
         self.api.routes[paths.program_encounters("Daily Reporting", SINCE)] = page([])
-        for key, step in (("family_factsheet_sync", "family_factsheets"), ("daily_reporting_sync", "daily_reporting")):
+        self.api.routes[paths.program_encounters("Toilet Material & Construction Tracking", SINCE)] = page([])
+        for key, steps in (("family_factsheet_sync", ["family_factsheets"]),
+                           ("daily_reporting_sync", ["daily_reporting", "toilet_tracking"])):
             run = self.run_job(key, {"from_date": "2026-01-01"})
-            self.assertEqual([s.name for s in run.steps.all()], [step])
+            self.assertEqual([s.name for s in run.steps.all()], steps)
             self.assertEqual(run.status, "success")
 
 

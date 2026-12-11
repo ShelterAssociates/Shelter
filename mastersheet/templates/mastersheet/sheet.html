@@ -1,0 +1,187 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+
+{% block bodyclass %}ms-body{% endblock %}
+{% block extrastyle %}{% include "mastersheet/partials/sheet_styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/jquery.dataTables.min.js" %}"></script>
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "mastersheet/sheet.js" %}" defer></script>
+{% endblock %}
+
+{% block page_tools %}
+<div class="ms-tools">
+  <div class="ms-search">
+    <input type="search" id="ms-slum-input" placeholder="Find a slum by name" autocomplete="off" aria-label="Find a slum">
+    <div class="ms-slum-search-results" id="ms-slum-results" role="listbox"></div>
+  </div>
+  <button type="button" class="ms-btn" id="ms-stop" hidden>Stop loading</button>
+  <span class="ms-place" id="ms-place"></span>
+  <span class="ms-updated" id="ms-updated"></span>
+  <div class="ms-menu" id="ms-actions" hidden>
+    <button type="button" class="ms-btn" id="ms-actions-toggle" aria-haspopup="true" aria-expanded="false">Actions</button>
+    <div class="ms-menu-list" role="menu">
+      <button type="button" data-action="refresh">Reload from the database</button>
+      {% if allowed.export %}<button type="button" data-action="export-view">Download this view (Excel)</button>
+      <button type="button" data-action="export-all">Download all columns (Excel)</button>{% endif %}
+      {% if allowed.upload %}<button type="button" data-action="upload">Upload an Excel update</button>{% endif %}
+      {% if allowed.sync %}<button type="button" data-action="sync">Sync RIM and toilet blocks from AVNI</button>{% endif %}
+      {% if allowed.sponsor %}<button type="button" data-action="sponsor">Assign a sponsor to ticked households</button>{% endif %}
+      {% if allowed.gis %}<button type="button" data-action="gis">Download GIS data for this slum</button>{% endif %}
+      {% if allowed.add_toilet or allowed.add_sbm or allowed.add_mobilisation or allowed.add_invoice %}<hr>{% endif %}
+      {% if allowed.add_toilet %}<button type="button" data-popup="/accounts/mastersheet/toiletconstruction/add/">Add toilet progress</button>{% endif %}
+      {% if allowed.add_sbm %}<button type="button" data-popup="/accounts/mastersheet/sbmupload/add/">Add SBM record</button>{% endif %}
+      {% if allowed.add_mobilisation %}<button type="button" data-popup="/accounts/mastersheet/communitymobilization/add/">Add mobilisation activity</button>{% endif %}
+      {% if allowed.add_invoice %}<button type="button" data-popup="/accounts/mastersheet/invoice/add/">Add invoice</button>{% endif %}
+      <hr>
+      {% if allowed.reports %}<a href="{% url 'render_report' %}">Mastersheet reports</a>{% endif %}
+      {% if allowed.accounts %}<a href="{% url 'accounts_home' %}">Invoices overview (all slums)</a>{% endif %}
+      <a href="{% url 'renderMastersheet' %}">Old Progress tracking page</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="ms-page" id="ms-page">
+  <div class="ms-empty" id="ms-start">
+    <h2>Pick a slum to open its mastersheet</h2>
+    <p>Type a slum name in the box above. Every household, its toilet journey, monitoring, challans and invoices load together.</p>
+  </div>
+
+  <div class="ms-skeleton" id="ms-skeleton" hidden aria-busy="true" aria-label="Loading the slum">
+    <div class="ms-bone ms-bone-bar"></div>
+    <div class="ms-bone-ladder">{% for i in "12345678" %}<div class="ms-bone ms-bone-step"></div>{% endfor %}</div>
+    <div class="ms-bone ms-bone-line"></div>
+    <div class="ms-bone ms-bone-tabs"></div>
+    {% for i in "1234567" %}<div class="ms-bone ms-bone-row"></div>{% endfor %}
+  </div>
+
+  <div id="ms-sheet" hidden>
+    <div class="ms-scope" id="ms-scope">
+      <label for="ms-from">Agreements from</label>
+      <input type="date" id="ms-from" class="ms-date">
+      <label for="ms-to">to</label>
+      <input type="date" id="ms-to" class="ms-date">
+      <button type="button" class="ms-link" id="ms-since-monitoring" hidden></button>
+      <label for="ms-houses">Household numbers</label>
+      <input type="search" id="ms-houses" class="ms-houses" placeholder="e.g. 12, 40-75" autocomplete="off">
+      <button type="button" class="ms-btn" id="ms-apply">Apply</button>
+      <button type="button" class="ms-link" id="ms-reset" hidden>Clear</button>
+      <span class="ms-grow"></span>
+      <button type="button" class="ms-btn" id="ms-journey-toggle" aria-expanded="true" aria-controls="ms-journey">Hide journey</button>
+    </div>
+
+    <section class="ms-journey" id="ms-journey" aria-labelledby="ms-journey-title">
+      <div class="ms-journey-head">
+        <h2 id="ms-journey-title">Toilet journey</h2>
+        <span id="ms-journey-note">Click a stage to list its households, or the number under it to list those still waiting</span>
+      </div>
+      <div class="ms-ladder" id="ms-ladder"></div>
+      <div class="ms-facts" id="ms-facts"></div>
+    </section>
+
+    <nav class="ms-tabs" id="ms-tabs" aria-label="Views"></nav>
+
+    <div class="ms-panel">
+      <div id="ms-grid-view">
+        <div class="ms-bar">
+          <span id="ms-filters"></span>
+          <input type="search" class="ms-find" id="ms-find" placeholder="Search these households" aria-label="Search households">
+          <span class="ms-grow"></span>
+          <span class="ms-shown" id="ms-shown"></span>
+          <button type="button" class="ms-btn" id="ms-columns-toggle" aria-expanded="false">Columns</button>
+        </div>
+        <div class="ms-legend" id="ms-legend" aria-label="Highlight legend: tick to list those households"></div>
+        <div class="ms-columns" id="ms-columns"></div>
+        <table id="ms-grid" class="display" width="100%"></table>
+      </div>
+
+      <div id="ms-checks-view" hidden>
+        <p class="ms-note">Each card counts households whose data needs a look. Click one to list them.</p>
+        <div class="ms-checks" id="ms-checks"></div>
+      </div>
+
+      <div id="ms-accounts-view" hidden>
+        <div class="ms-bar">
+          <div class="ms-subtabs" id="ms-account-tabs">
+            <button type="button" class="ms-tab is-on" data-grid="accounts">Households by phase</button>
+            <button type="button" class="ms-tab" data-grid="challans">Challans</button>
+          </div>
+          <span class="ms-grow"></span>
+          <button type="button" class="ms-btn" id="ms-account-export">Download (Excel)</button>
+        </div>
+        <p class="ms-note" id="ms-account-note">Each phase shows the delivery, its challans from the Material Delivery Register, the invoices covering the house, payment, and whether a toilet monitoring visit has covered it.</p>
+        <table id="ms-accounts" class="display" width="100%"></table>
+      </div>
+
+      <div id="ms-members-view" hidden>
+        <div class="ms-bar">
+          <span class="ms-grow"></span>
+          <button type="button" class="ms-btn" id="ms-members-export">Download (Excel)</button>
+        </div>
+        <table id="ms-members" class="display" width="100%"></table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="ms-scrim" id="ms-scrim"></div>
+<aside class="ms-drawer" id="ms-drawer" aria-label="Household details" aria-hidden="true">
+  <div class="ms-drawer-top">
+    <div><h3 id="ms-drawer-title"></h3><p id="ms-drawer-sub"></p></div>
+    <div class="ms-drawer-nav">
+      <button type="button" class="ms-btn" data-step="-1" aria-label="Previous household">&uarr;</button>
+      <button type="button" class="ms-btn" data-step="1" aria-label="Next household">&darr;</button>
+      <button type="button" class="ms-btn" id="ms-drawer-close">Close</button>
+    </div>
+  </div>
+  <div class="ms-drawer-body" id="ms-drawer-body"></div>
+</aside>
+
+{% if allowed.upload %}
+<div class="ms-dialog" id="ms-upload" role="dialog" aria-modal="true" aria-labelledby="ms-upload-title">
+  <form class="ms-dialog-box" id="ms-upload-form" enctype="multipart/form-data">
+    <h3 id="ms-upload-title">Upload an Excel update</h3>
+    <p>Same file layout as the old Progress tracking upload: the first column is the household number, then SBM, mobilisation and toilet construction columns.</p>
+    <label for="ms-upload-file">Excel file (.xls or .xlsx)</label>
+    <input type="file" name="file" id="ms-upload-file" accept=".xls,.xlsx">
+    <div class="ms-result" id="ms-upload-result"></div>
+    <div class="ms-dialog-foot">
+      <button type="button" class="ms-btn" data-close>Close</button>
+      <button type="submit" class="ms-btn ms-btn-main">Upload</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+{% if allowed.sponsor %}
+<div class="ms-dialog" id="ms-sponsor" role="dialog" aria-modal="true" aria-labelledby="ms-sponsor-title">
+  <form class="ms-dialog-box" id="ms-sponsor-form">
+    <h3 id="ms-sponsor-title">Assign a sponsor</h3>
+    <p id="ms-sponsor-count"></p>
+    {{ form_sponsor.as_p }}
+    <div class="ms-result" id="ms-sponsor-result"></div>
+    <div class="ms-dialog-foot">
+      <button type="button" class="ms-btn" data-close>Close</button>
+      <button type="submit" class="ms-btn ms-btn-main">Assign sponsor</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+{% if allowed.gis %}
+<form id="ms-gis-form" method="post" action="/mastersheet/gisDataDownload/" hidden>{% csrf_token %}
+  <input type="hidden" name="gisdata_slumname" id="ms-gis-slum">
+</form>
+{% endif %}
+
+<form id="ms-export-form" method="post" action="{% url 'sheet_export' %}" hidden>{% csrf_token %}
+  <input type="hidden" name="slum"><input type="hidden" name="grid"><input type="hidden" name="keys">
+  <input type="hidden" name="view"><input type="hidden" name="from"><input type="hidden" name="to">
+  <input type="hidden" name="houses"><input type="hidden" name="search"><input type="hidden" name="legend">
+</form>
+
+{{ slum_index|json_script:"ms-slum-index" }}
+{{ page_config|json_script:"ms-config" }}
+{% endblock %}

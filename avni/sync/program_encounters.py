@@ -1,4 +1,5 @@
-"""Program encounters: Family factsheet -> ff_data, Daily Reporting -> ToiletConstruction."""
+"""Program encounters: Family factsheet -> ff_data; Daily Reporting and the
+Toilet Material & Construction Tracking form -> ToiletConstruction."""
 
 import logging
 
@@ -17,6 +18,12 @@ logger = logging.getLogger(__name__)
 FAMILY_FACTSHEET = "Family factsheet"
 DAILY_REPORTING = "Daily Reporting"
 DAILY_REPORTING_TYPES = (DAILY_REPORTING, "Household Level Daily Reporting")
+TRACKING = "Toilet Material & Construction Tracking"
+TRACKING_STATUS = {
+    "Toilet completed": 6,
+    "Under construction": 5,
+    "Agreement cancelled": 2,
+}
 
 PHASE_ONE_MATERIALS = [
     "Date on which bricks are given",
@@ -100,6 +107,7 @@ def save_daily_reporting(observations, slum_name, household_number, source_uuid=
     fields = toilet_construction_fields(observations)
     if fields is None or len(observations) <= 1:
         return False
+    fields["source_form"] = ToiletConstruction.FORM_DAILY_REPORTING
     rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
     if rows.exists():
         if source_uuid:
@@ -110,6 +118,61 @@ def save_daily_reporting(observations, slum_name, household_number, source_uuid=
             household_number=household_number, slum_id=slum_id, source_uuid=source_uuid, **fields
         )
     return True
+
+
+# -- toilet material & construction tracking --------------------------------
+
+def sync_tracking(from_date=None, api=None):
+    return sync_program_encounters(TRACKING, from_date, api)
+
+
+def save_tracking(observations, slum_name, household_number, source_uuid=None):
+    """Upsert ToiletConstruction from one Tracking form visit. A date already held is never blanked."""
+    slum_id, city_id = slum_and_city_ids(slum_name)
+    fields = tracking_fields(observations)
+    if fields is None:
+        return False
+    fields["source_form"] = ToiletConstruction.FORM_TRACKING
+    if source_uuid:
+        fields["source_uuid"] = source_uuid
+    rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
+    if rows.exists():
+        rows.update(**{key: value for key, value in fields.items() if value is not None})
+    else:
+        ToiletConstruction.objects.create(household_number=household_number, slum_id=slum_id, **fields)
+    return True
+
+
+def tracking_fields(data):
+    """ToiletConstruction columns from the Tracking form, or None when the material left the slum."""
+    if data.get("Is the material is shifted ?") == "Yes, Outside the Slum" or len(data) <= 1:
+        return None
+    cancelled = "Date on which agreement is cancelled" in data
+    fields = {
+        "agreement_date": parse_date(data.get("Date of agreement")),
+        "agreement_cancelled": cancelled,
+        "septic_tank_date": None if cancelled else parse_date(data.get("Date on which septic tank is given")),
+        "phase_one_material_date": None if cancelled else parse_date(data.get("Phase 1 delivery date (latest)")),
+        "phase_two_material_date": None if cancelled else parse_date(data.get("Phase 2 delivery date (latest)")),
+        "phase_three_material_date": None if cancelled else parse_date(data.get("Date on which door is given")),
+        "completion_date": parse_date(data.get("Date on which toilet construction is complete")),
+        "toilet_connected_to": parse_date(data.get("Date on whcih toilet is connected to drainage line")),
+        "comment": data.get("Comment if any ?"),
+        "material_support_type": data.get("Type of material support provided"),
+    }
+    fields["status"] = tracking_status(data.get("Construction status"), fields)
+    return fields
+
+
+def tracking_status(answer, fields):
+    """The form's own status when it gives one; else the same rule as Daily Reporting."""
+    if fields["completion_date"] is not None:
+        return STATUS_COMPLETED
+    if fields["agreement_cancelled"]:
+        return STATUS_AGREEMENT_CANCELLED
+    if answer in TRACKING_STATUS:
+        return TRACKING_STATUS[answer]
+    return construction_status(fields)
 
 
 def toilet_construction_fields(data):
@@ -181,6 +244,8 @@ def save_program_encounter(record, household):
         return True
     if encounter_type in DAILY_REPORTING_TYPES:
         return save_daily_reporting(record["observations"], household.slum, household.number, record.get("ID"))
+    if encounter_type == TRACKING:
+        return save_tracking(record["observations"], household.slum, household.number, record.get("ID"))
     raise LookupError("Program encounter type {} has no handler".format(encounter_type))
 
 

@@ -26,7 +26,10 @@ VOIDED_REASON = "voided"
 EMPTY_REASON = "voided or empty observations"
 
 # Program encounter types with their own nightly step; sync_kinds leaves them out.
-NIGHTLY_EXCLUDED = ("Daily Reporting", "Household Level Daily Reporting", "Family factsheet")
+NIGHTLY_EXCLUDED = (
+    "Daily Reporting", "Household Level Daily Reporting", "Family factsheet",
+    "Toilet Material & Construction Tracking",
+)
 
 HOUSEHOLD_SUBJECT_TYPES = ("Household", "Structure", "Detailed Socio Economic Survey")
 DOWN_KINDS = ("enrolment", "encounter", "program_encounter")

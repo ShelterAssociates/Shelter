@@ -102,6 +102,9 @@ def daily_reporting_sync(recorder, params=None):
     set_since_window(recorder, from_date)
     run_step(recorder, "daily_reporting", program_encounters.sync_daily_reporting,
              resume=resuming.from_params(params), from_date=from_date)
+    if switches.is_enabled("Household", "program_encounter", "", program_encounters.TRACKING):
+        run_step(recorder, "toilet_tracking", program_encounters.sync_tracking,
+                 resume=resuming.from_params(params), from_date=from_date)
 
 
 def encounter_sync(recorder, params=None):
