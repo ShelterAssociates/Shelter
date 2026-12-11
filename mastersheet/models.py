@@ -256,10 +256,22 @@ class ToiletConstruction(models.Model):
     toilet_connected_to = models.DateField(null=True, blank=True)
     factsheet_done = models.DateField(null=True, blank=True)
     source_uuid = models.CharField(max_length=100, null=True, blank=True)
+    FORM_DAILY_REPORTING = "daily_reporting"
+    FORM_TRACKING = "tracking"
+    SOURCE_FORMS = (
+        (FORM_DAILY_REPORTING, "Daily Reporting"),
+        (FORM_TRACKING, "Toilet Material & Construction Tracking"),
+    )
+    source_form = models.CharField(
+        max_length=20, choices=SOURCE_FORMS, blank=True, default="",
+        help_text="AVNI form the row was last saved from; blank for Kobo, upload and admin rows",
+    )
+    material_support_type = models.CharField(max_length=100, null=True, blank=True)
 
     class Meta:
         permissions = (
             ("can_view_mastersheet", "Can view the mastersheet"),
+            ("can_view_mastersheet_members", "Can view family members on the mastersheet"),
             ("can_sync_toilet_status", "Can sync toilet status"),
             ("can_upload_mastersheet", "Can upload mastersheet"),
             ("can_delete_kobo_record", "Can delete kobo record"),

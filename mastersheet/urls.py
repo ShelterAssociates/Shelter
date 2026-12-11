@@ -3,8 +3,16 @@ from django.contrib import admin
 from django.contrib.auth import views as auth_views
 
 from mastersheet.views import *
+from mastersheet import sheet_views
 
 urlpatterns = [
+    url(r"^sheet/$", sheet_views.sheet_page, name="sheet_page"),
+    url(r"^sheet/data/$", sheet_views.sheet_data, name="sheet_data"),
+    url(r"^sheet/rows/$", sheet_views.sheet_rows, name="sheet_rows"),
+    url(r"^sheet/household/$", sheet_views.sheet_household, name="sheet_household"),
+    url(r"^sheet/accounts/$", sheet_views.sheet_accounts, name="sheet_accounts"),
+    url(r"^sheet/members/$", sheet_views.sheet_members, name="sheet_members"),
+    url(r"^sheet/export/$", sheet_views.sheet_export, name="sheet_export"),
     url(
         r"^report_table_cm_activity_count/$",
         report_table_cm_activity_count,

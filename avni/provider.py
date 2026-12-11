@@ -83,7 +83,7 @@ def group_ids(member_raw):
     """Household ids a member is listed under ("Groups": uuids, or inlined records in some AVNI versions)."""
     return tuple(entry.get("ID") if isinstance(entry, dict) else entry for entry in member_raw.get("Groups") or () if entry)
 LEGACY_PROGRAM_ENCOUNTER_TYPES = (
-    program_encounters.FAMILY_FACTSHEET,
+    program_encounters.FAMILY_FACTSHEET, program_encounters.TRACKING,
 ) + program_encounters.DAILY_REPORTING_TYPES
 
 DATE_KEYS = {

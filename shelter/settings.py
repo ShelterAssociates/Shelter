@@ -339,6 +339,10 @@ AUTHENTICATION_BACKENDS = ["shelter.auth_throttle.ThrottledModelBackend"]
 # Sponsor records that are schemes rather than funders; left out of "Who made it possible" on the staff home page.
 HOME_EXCLUDED_FUNDERS = ["SBM Toilets"]
 
+# New mastersheet: toilet monitoring visits are compulsory for material delivered on or after this day;
+# phases delivered earlier show "Not required" instead of "Due" (unless a visit was made anyway).
+MASTERSHEET_MONITORING_FROM = "2026-10-31"
+
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
     "auth_throttle": {
@@ -351,6 +355,14 @@ CACHES = {
         "LOCATION": os.path.join(PARENT_DIR, "cache", "design_preview"),
         "TIMEOUT": 30 * 24 * 3600,
         "OPTIONS": {"MAX_ENTRIES": 500},
+    },
+    # New mastersheet: one generation number per slum (never rows or personal data), so a reload in one
+    # worker makes every worker rebuild that slum. The rows themselves live only in each worker's memory.
+    "mastersheet": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": os.path.join(PARENT_DIR, "cache", "mastersheet"),
+        "TIMEOUT": None,
+        "OPTIONS": {"MAX_ENTRIES": 5000},
     },
     # Staff home page figures (aggregates only), shared by every worker.
     "home_insights": {

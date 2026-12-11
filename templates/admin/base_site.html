@@ -80,6 +80,9 @@
               <a class="side-item" href="/graphs/covid_data" title="Covid data"><svg class="side-icon" aria-hidden="true"><use href="#icon-activity"></use></svg><span class="side-text">Covid data</span></a>
               <a class="side-item" href="/graphs/member_data" title="Member data"><svg class="side-icon" aria-hidden="true"><use href="#icon-user"></use></svg><span class="side-text">Member data</span></a>
             {% endif %}
+            {% if perms.mastersheet.can_view_mastersheet %}
+              <a class="side-item" href="/mastersheet/sheet/" title="Mastersheet (new, trial)"><svg class="side-icon" aria-hidden="true"><use href="#icon-table"></use></svg><span class="side-text">Mastersheet (new, trial)</span></a>
+            {% endif %}
             {% if user.is_staff %}
               <a class="side-item" href="/admin/report/" title="Factsheet reports (old)"><svg class="side-icon" aria-hidden="true"><use href="#icon-book"></use></svg><span class="side-text">Factsheet reports (old)</span></a>
               <a class="side-item" href="/helpers/photo-upload/" title="Photo upload"><svg class="side-icon" aria-hidden="true"><use href="#icon-camera"></use></svg><span class="side-text">Photo upload</span></a>

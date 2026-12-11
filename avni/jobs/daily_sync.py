@@ -46,6 +46,8 @@ STEPS = (
     ("duplicates", duplicate_records.recheck, {}, None),
     ("daily_reporting", program_encounters.sync_daily_reporting, {},
      ("Household", "program_encounter", "", program_encounters.DAILY_REPORTING)),
+    ("toilet_tracking", program_encounters.sync_tracking, {},
+     ("Household", "program_encounter", "", program_encounters.TRACKING)),
     ("family_factsheets", program_encounters.sync_family_factsheets, {},
      ("Household", "program_encounter", "", program_encounters.FAMILY_FACTSHEET)),
     ("mobilization", mobilization.sync_mobilization, {},

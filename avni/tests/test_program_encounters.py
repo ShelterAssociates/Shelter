@@ -175,3 +175,66 @@ class ProgramEncounterSyncTests(TestCase):
             self.assertFalse(pe.sync_program_encounter_by_uuid("penc-1", api=api))
         step = recorder.finish().steps.get()
         self.assertEqual(step.records_failed, 1)
+
+
+class TrackingFormTests(TestCase):
+    """The Toilet Material & Construction Tracking form writes the same ToiletConstruction row."""
+
+    def setUp(self):
+        self.city = make_city()
+        self.slum = make_slum(self.city)
+
+    def test_fields_come_from_the_new_questions(self):
+        fields = pe.tracking_fields({
+            "Date of agreement": "2026-01-05",
+            "Phase 1 delivery date (latest)": "2026-01-10",
+            "Phase 2 delivery date (latest)": "2026-01-20",
+            "Date on which door is given": "2026-01-25",
+            "Date on which septic tank is given": "2026-01-22",
+            "Type of material support provided": "Type A - 3 walls and 1 door wall",
+            "Construction status": "Under construction",
+        })
+        self.assertEqual(fields["phase_one_material_date"], date(2026, 1, 10))
+        self.assertEqual(fields["phase_two_material_date"], date(2026, 1, 20))
+        self.assertEqual(fields["phase_three_material_date"], date(2026, 1, 25))
+        self.assertEqual(fields["septic_tank_date"], date(2026, 1, 22))
+        self.assertEqual(fields["material_support_type"], "Type A - 3 walls and 1 door wall")
+        self.assertEqual(fields["status"], pe.STATUS_UNDER_CONSTRUCTION)
+
+    def test_completion_date_and_cancellation_set_the_status(self):
+        done = pe.tracking_fields({"Date of agreement": "2026-01-05",
+                                   "Date on which toilet construction is complete": "2026-02-01",
+                                   "Construction status": "Under construction"})
+        self.assertEqual(done["status"], pe.STATUS_COMPLETED)
+        cancelled = pe.tracking_fields({"Date of agreement": "2026-01-05",
+                                        "Date on which agreement is cancelled": "2026-01-07",
+                                        "Phase 1 delivery date (latest)": "2026-01-06"})
+        self.assertEqual(cancelled["status"], pe.STATUS_AGREEMENT_CANCELLED)
+        self.assertIsNone(cancelled["phase_one_material_date"])
+
+    def test_material_moved_out_of_the_slum_records_nothing(self):
+        self.assertIsNone(pe.tracking_fields({"Is the material is shifted ?": "Yes, Outside the Slum", "x": 1}))
+
+    def test_a_later_visit_never_blanks_a_held_date(self):
+        pe.save_daily_reporting({"Date of agreement": "2026-01-05", "Date on which bricks are given": "2026-01-10"},
+                                "Lokmanya Nagar", "42", "dr-1")
+        row = ToiletConstruction.objects.get(household_number="42", slum=self.slum)
+        self.assertEqual(row.source_form, ToiletConstruction.FORM_DAILY_REPORTING)
+
+        self.assertTrue(pe.save_tracking({"Date of agreement": "2026-01-05",
+                                          "Phase 2 delivery date (latest)": "2026-01-20"},
+                                         "Lokmanya Nagar", "42", "tr-1"))
+        row.refresh_from_db()
+        self.assertEqual(row.phase_one_material_date, date(2026, 1, 10))
+        self.assertEqual(row.phase_two_material_date, date(2026, 1, 20))
+        self.assertEqual(row.source_form, ToiletConstruction.FORM_TRACKING)
+        self.assertEqual(row.source_uuid, "tr-1")
+        self.assertEqual(ToiletConstruction.objects.count(), 1)
+
+    def test_dispatch_routes_the_tracking_encounter(self):
+        household = type("Household", (), {"slum": "Lokmanya Nagar", "number": "7"})()
+        record = {"Encounter type": pe.TRACKING, "ID": "tr-2",
+                  "observations": {"Date of agreement": "2026-03-01", "Construction status": "Not started yet"}}
+        self.assertTrue(pe.save_program_encounter(record, household))
+        row = ToiletConstruction.objects.get(household_number="7")
+        self.assertEqual(row.status, str(pe.STATUS_MATERIAL_NOT_GIVEN))

@@ -196,6 +196,7 @@ class SignedOutVisitorTests(AccessControlCase):
         "/mastersheet/show/mastersheet/",
         "/mastersheet/report/",
         "/mastersheet/show/summery/",
+        "/mastersheet/sheet/",
         "/photos/",
         "/photos/slum/1/",
         "/photos/slum/1/household/101/",
