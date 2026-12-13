@@ -6,7 +6,7 @@
 <link rel = "stylesheet" type="text/css" href = "{% static "css/jquery.dataTables.min.css" %}">
 <link rel = "stylesheet" type="text/css" href = "{% static "admin/css/forms.css" %}">
 <link rel = "stylesheet" type="text/css" href = "{% static "css/mastersheet_stylesheet.css" %}">
-<link rel = "stylesheet" type="text/css" href = "{% static "css/bootstrap-datepicker3.min.css" %}">
+<link rel = "stylesheet" type="text/css" href = "{% static "css/bootstrap-datepicker3-1.10.1.standalone.min.css" %}">
 
 {%endblock%}
 {% block extrahead %}
@@ -18,7 +18,7 @@
 <script src = "{% static "js/jszip-3.10.1.min.js" %}"></script>
 <script src = "{% static "admin/js/admin/RelatedObjectLookups.js" %}"></script>
 <script src = "{% static "js/load_datatable.js" %}"></script>
-<script src = "{% static "js/bootstrap-datepicker.js" %}"></script>
+<script src = "{% static "js/bootstrap-datepicker-1.10.1.min.js" %}"></script>
 <script nonce="{{ csp_nonce }}">
      $(document).ready(function() {
         $(function() {
@@ -67,7 +67,7 @@
         <button type="button" id="btnSync" class="btn btn-success"><span class="glyphicon glyphicon-cloud"></span> Sync</button>
         {%endif%}
         {% if perms.mastersheet.can_upload_mastersheet%}
-        <button type="button" id="btnUpload" class="btn btn-success"  data-target="#myModal"><span class="glyphicon glyphicon-upload"></span> Upload</button><!-- data-toggle="modal" -->
+        <button type="button" id="btnUpload" class="btn btn-success"  data-bs-target="#myModal"><span class="glyphicon glyphicon-upload"></span> Upload</button>
         {%endif%}
         <input type="hidden" class="hide" id="slum_code" value="{{slum_code}}"/>
 
@@ -79,7 +79,7 @@
       <div class="modal-dialog" role="document">
         <div class="modal-content">
           <div class="modal-header">
-            <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
             <h4 class="modal-title" id="myModalLabel">Upload Excel file</h4>
           </div>
           <form id="upload_file" method = "POST" enctype="multipart/form-data" action="">{% csrf_token %}
@@ -98,7 +98,7 @@
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
+            <button type="button" class="btn btn-default" data-bs-dismiss="modal">Close</button>
             <button id = "upload_file_1" type="button" class="btn btn-primary">Upload</button>
           </div>
           </form>

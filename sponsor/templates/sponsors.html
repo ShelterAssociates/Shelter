@@ -23,12 +23,12 @@
 		{# ================= CAROUSEL (ONLY IF IMAGES EXIST) ================= #}
 		{% if entry.images and entry.images|length > 0 %}
 
-		<div id="myCarousel_{{ forloop.counter }}" class="carousel slide" data-ride="carousel">
+		<div id="myCarousel_{{ forloop.counter }}" class="carousel slide" data-bs-ride="carousel">
 
 			<ol class="carousel-indicators">
 				{% for img in entry.images %}
-				<li data-target="#myCarousel_{{ forloop.parentloop.counter }}"
-				    data-slide-to="{{ forloop.counter0 }}"
+				<li data-bs-target="#myCarousel_{{ forloop.parentloop.counter }}"
+				    data-bs-slide-to="{{ forloop.counter0 }}"
 				    class="{% if forloop.first %}active{% endif %}">
 				</li>
 				{% endfor %}
@@ -40,7 +40,7 @@
 					max-width: 100%;
 					border-radius: 4px;
 				}
-				.item > img {
+				.carousel-item > img {
 					height: 400px !important;
 					object-fit: contain;
 					margin: 0 auto;
@@ -49,7 +49,7 @@
 
 			<div class="carousel-inner">
 				{% for img in entry.images %}
-				<div class="item {% if forloop.first %}active{% endif %}">
+				<div class="carousel-item {% if forloop.first %}active{% endif %}">
 					<img src="{% url 'sponsor_project_file' 'image' img.pk %}">
 				</div>
 				{% endfor %}
@@ -57,13 +57,13 @@
 
 			<a class="left carousel-control"
 			   href="#myCarousel_{{ forloop.counter }}"
-			   data-slide="prev">
+			   role="button" data-bs-slide="prev">
 				<span class="glyphicon glyphicon-chevron-left"></span>
 			</a>
 
 			<a class="right carousel-control"
 			   href="#myCarousel_{{ forloop.counter }}"
-			   data-slide="next">
+			   role="button" data-bs-slide="next">
 				<span class="glyphicon glyphicon-chevron-right"></span>
 			</a>
 

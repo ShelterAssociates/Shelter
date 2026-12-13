@@ -9,7 +9,7 @@
 <link rel="stylesheet" type="text/css" href="{% static "css/searchBuilder.dataTables.min.css" %}">
 <link rel="stylesheet" type="text/css" href="{% static "css/buttons.dataTables.min.css" %}">
 <link rel="stylesheet" type="text/css" href="{% static "css/stateRestore.dataTables.min.css" %}">
-<link rel = "stylesheet" type="text/css" href = "{% static "css/bootstrap-datepicker3.min.css" %}">
+<link rel = "stylesheet" type="text/css" href = "{% static "css/bootstrap-datepicker3-1.10.1.standalone.min.css" %}">
 
 {%endblock%}
 {% block extrahead %}
@@ -20,7 +20,7 @@
 <script src="{% static "js/jszip-3.10.1.min.js" %}"></script>
 <script src="{% static "admin/js/admin/RelatedObjectLookups.js" %}"></script>
 <script src="{% static "js/load_datatable.js" %}"></script>
-<script src="{% static "js/bootstrap-datepicker.js" %}"></script>
+<script src="{% static "js/bootstrap-datepicker-1.10.1.min.js" %}"></script>
 <script src="{% static "js/dataTables.searchBuilder.min.js" %}"></script>
 <script src="{% static "js/dataTables.stateRestore.min.js" %}"></script>
 
@@ -60,7 +60,7 @@
   <div class="modal-dialog" role="document">
     <div class="modal-content">
       <div class="modal-header">
-        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span
+        <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close"><span
             aria-hidden="true">&times;</span></button>
         <h4 class="modal-title" id="GISModal_myModalLabel">Download GIS Data</h4>
       </div>
@@ -74,7 +74,7 @@
         <div id='GISModal_error_log'>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
+          <button type="button" class="btn btn-default" data-bs-dismiss="modal">Close</button>
           <button type="button" id="downloadGIS" class="btn btn-primary">Download Excel</button>
         </div>
       </form>
@@ -87,7 +87,7 @@
   <div class="modal-dialog" role="document">
     <div class="modal-content">
       <div class="modal-header">
-        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span
+        <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close"><span
             aria-hidden="true">&times;</span></button>
         <h4 class="modal-title" id="SponsorModel_myModalLabel">Select Sponsor Details</h4>
       </div>
@@ -101,7 +101,7 @@
         <div id='SponsorModel_error_log'>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
+          <button type="button" class="btn btn-default" data-bs-dismiss="modal">Close</button>
           <button type="button" id="addSponsor" class="btn btn-primary">Add Sponsor</button>
         </div>
       </form>

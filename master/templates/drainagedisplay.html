@@ -4,13 +4,10 @@
 {% load static %}
 
 <meta charset="utf-8">
-<link rel="stylesheet"  type="text/css" href="{% static "css/bootstrap-3.4.1.min.css" %}"/>
-<script src="{% static "js/jquery-3.7.1.min.js" %}"></script>
-<script src="{% static "js/csrf.js" %}" data-token="{{ csrf_token }}"></script>
-<script src="{% static "js/bootstrap-3.4.1.js" %}"></script>
+{% include "partials/bootstrap_css.html" %}
 <script nonce="{{ csp_nonce }}">
 	$(document).ready(function() {
-		$('[data-toggle="tooltip"]').tooltip();
+		$('[data-bs-toggle="tooltip"]').tooltip();
 	});
 
 	$(document).ready(function() {
@@ -100,7 +97,7 @@
 						<input id={{i.id}} type="checkbox" name="selectcheckbox" value={{i.id}}>
 						</td>
 
-						<td ><a href="{% url 'master:drainageedit' i.id %}" data-toggle="tooltip" title="edit"> {{ i.slum_name }} </a></td>
+						<td ><a href="{% url 'master:drainageedit' i.id %}" data-bs-toggle="tooltip" title="edit"> {{ i.slum_name }} </a></td>
 
 					
 						<td > {{ i.drainage_image }} </td>

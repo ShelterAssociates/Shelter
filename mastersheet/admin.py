@@ -29,7 +29,7 @@ INVOICE_RANGES = {
 #     def add_custom_button(self, obj):
 #         print 'hello there'
 #         return format_html(
-#                 '<button type="button" class="btn btn-success btn-sm"  data-target="#kmlModal" href="{}">Copy above</button>'
+#                 '<button type="button" class="btn btn-success btn-sm"  data-bs-target="#kmlModal" href="{}">Copy above</button>'
 #             )
 
 

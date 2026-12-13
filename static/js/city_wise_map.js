@@ -663,7 +663,7 @@ function generate_RIM(result) {
 
         $("div.panel-collapse[name='" + modelsection[k] + "']").prepend(
             '<div name="div_group">&nbsp;&nbsp;&nbsp;' +
-            '<span><a style="cursor:pointer;color:darkred;" data-toggle="modal" data-target="#' + k + '">View Tabular Data</a></span>' +
+            '<span><a style="cursor:pointer;color:darkred;" data-bs-toggle="modal" data-bs-target="#' + k + '">View Tabular Data</a></span>' +
             "</div>"
         );
     });
@@ -762,10 +762,10 @@ function generate_filter(globalJsonData, slumId, result) {
         panel_component +=
             '<div name="div_group" class="panel panel-default panel-heading">' +
             '<input class="chk" name="grpchk" type="checkbox">' +
-            '&nbsp;&nbsp;<a name="chk_group" data-toggle="collapse" data-parent="#compochk" href="#' + counter + '">' +
+            '&nbsp;&nbsp;<a name="chk_group" data-bs-toggle="collapse" href="#' + counter + '">' +
             "<b><span>" + escapeHtml(label) + "</span></b></a><br>";
 
-        panel_component += '<div id="' + counter + '" class="panel-collapse collapse" name="' + escapeHtml(k) + '">';
+        panel_component += '<div id="' + counter + '" class="panel-collapse collapse" data-bs-parent="#compochk" name="' + escapeHtml(k) + '">';
 
         $.each(v, function (k1, v1) {
             var chkcolor = v1["blob"]["polycolor"];
@@ -906,12 +906,12 @@ function checkAllGroup(grpchk) {
     try {
         if ($(grpchk).is(":checked")) {
             $(grpchk).parent().find("[name=chk1]:not(:checked)").click();
-            if ($(grpchk).parent().find("div.in").length === 0) {
+            if ($(grpchk).parent().find("div.collapse.show").length === 0) {
                 $(grpchk).parent().find("a[name=chk_group]").click();
             }
         } else {
             $(grpchk).parent().find("[name=chk1]:checked").click();
-            if ($(grpchk).parent().find("div.in").length > 0) {
+            if ($(grpchk).parent().find("div.collapse.show").length > 0) {
                 $(grpchk).parent().find("a[name=chk_group]").click();
             }
         }

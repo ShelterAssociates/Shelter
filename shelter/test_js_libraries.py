@@ -12,7 +12,7 @@ LIBRARIES = [
     ("jQuery UI", re.compile(r"jQuery UI - v([0-9.]+)|\.ui\.version=\"([0-9.]+)\"|ui\.version = \"([0-9.]+)\""), "1.13.2"),
     ("jQuery", re.compile(r"jQuery (?:JavaScript Library )?v([0-9.]+)"), "3.5.0"),
     ("datepicker", re.compile(r"Datepicker for Bootstrap v([0-9.]+)"), "0"),
-    ("Bootstrap", re.compile(r"Bootstrap v([0-9.]+)"), "3.4.1"),
+    ("Bootstrap", re.compile(r"Bootstrap\s+v([0-9.]+)"), "5.3.9"),
     ("JSZip", re.compile(r"JSZip v([0-9.]+)"), "3.8.0"),
     ("SheetJS", re.compile(r"SheetJS[\s\S]*?\.version=\"([0-9.]+)\""), "0.20.2"),
 ]
@@ -66,11 +66,12 @@ class PublishedLibraryTests(SimpleTestCase):
         published = {path for path, _ in published_files()}
         self.assertEqual(sorted(set(PENDING) - published), [])
 
-    def test_bootstrap_ships_without_the_button_plugin(self):
-        source = open(finders.find("js/bootstrap-3.4.1.js"), encoding="utf-8").read()
-        self.assertIn("Bootstrap v3.4.1", source)
-        self.assertNotIn("$.fn.button", source)
-        self.assertNotIn("data-loading-text", source)
+    def test_bootstrap_is_version_5(self):
+        for path in ("js/bootstrap-5.3.9.bundle.min.js", "css/bootstrap-5.3.9.min.css"):
+            self.assertRegex(open(finders.find(path), encoding="utf-8").read(3000), r"Bootstrap\s+v5\.3\.9")
+
+    def test_no_bootstrap_3_file_is_published(self):
+        self.assertEqual([path for path, _ in published_files() if re.search(r"bootstrap-3|bootstrap-datepicker\.js$", path)], [])
 
 
 class PageLinkTests(SimpleTestCase):
@@ -85,6 +86,33 @@ class PageLinkTests(SimpleTestCase):
         self.assertEqual(loose, [])
 
     def test_pages_use_the_current_files(self):
-        old_names = re.compile(r"js/bootstrap\.min\.js|css/bootstrap\.min\.css|js/jszip\.min\.js|admin/js/jquery(\.min)?\.js")
+        old_names = re.compile(r"js/bootstrap\.min\.js|css/bootstrap\.min\.css|bootstrap-3\.|js/jszip\.min\.js|admin/js/jquery(\.min)?\.js")
         self.assertEqual([path for path, text in templates().items()
                           if "rest_framework" not in path and old_names.search(text)], [])
+
+    def test_bootstrap_is_loaded_only_by_the_partials(self):
+        direct = re.compile(r"bootstrap-5\.[0-9][^\"']*\.(?:js|css)|sa-bs5-compat\.css")
+        self.assertEqual(sorted(path for path, text in templates().items()
+                                if direct.search(text) and not path.startswith("templates/partials/")), [])
+
+
+# Bootstrap 3 markup that Bootstrap 5 ignores (a button that silently does nothing).
+BS3_MARKUP = re.compile(r"\bdata-(?:toggle|target|dismiss|parent|ride|slide|slide-to|spy)\s*=")
+
+
+def source_files():
+    files = subprocess.check_output(["git", "ls-files", "*.html", "*.js", "*.py"], universal_newlines=True).split()
+    skip = re.compile(r"\.min\.js$|^static/admin/|rest_framework|/migrations/|test_js_libraries\.py$|"
+                      r"static/js/(?:jquery|leaflet|bootstrap|maplabel|xlsx|jszip|dataTables|buttons|pivot)")
+    for path in files:
+        if not skip.search(path):
+            try:
+                yield path, open(path, encoding="utf-8").read()
+            except (OSError, UnicodeDecodeError):
+                continue
+
+
+class Bootstrap5MarkupTests(SimpleTestCase):
+    def test_no_bootstrap_3_data_attributes(self):
+        found = [(path, match.group(0)) for path, text in source_files() for match in BS3_MARKUP.finditer(COMMENTS.sub("", text))]
+        self.assertEqual(found, [])

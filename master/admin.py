@@ -79,10 +79,10 @@ class UploadKMLBase(admin.ModelAdmin):
 
     def kml_upload_actions(self, obj):
         return format_html(
-            '<button type="button" class="btn btn-success btn-sm"  data-target="#kmlModal" href="{}">City</button>&nbsp;&nbsp;'
-            '<button type="button" class="btn btn-success btn-sm"  data-target="#kmlModal" href="{}">Administrative Ward</button>&nbsp;&nbsp;'
-            '<button type="button" class="btn btn-success btn-sm"  data-target="#kmlModal" href="{}">Electoral Ward</button>&nbsp;&nbsp;'
-            '<button type="button" class="btn btn-success btn-sm"  data-target="#kmlModal" href="{}">Slum</button>',
+            '<button type="button" class="btn btn-success btn-sm"  data-bs-target="#kmlModal" href="{}">City</button>&nbsp;&nbsp;'
+            '<button type="button" class="btn btn-success btn-sm"  data-bs-target="#kmlModal" href="{}">Administrative Ward</button>&nbsp;&nbsp;'
+            '<button type="button" class="btn btn-success btn-sm"  data-bs-target="#kmlModal" href="{}">Electoral Ward</button>&nbsp;&nbsp;'
+            '<button type="button" class="btn btn-success btn-sm"  data-bs-target="#kmlModal" href="{}">Slum</button>',
             reverse("admin:city-kml-upload", args=[obj.pk]),
             reverse("admin:adminward-kml-upload", args=[obj.pk]),
             reverse("admin:electoralward-kml-upload", args=[obj.pk]),

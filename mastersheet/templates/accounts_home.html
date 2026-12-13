@@ -7,7 +7,7 @@
 <link rel="stylesheet" type="text/css" href="{% static "admin/css/forms.css" %}">
 <link rel="stylesheet" type="text/css" href="{% static "css/mastersheet_stylesheet.css" %}">
 <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/pivottable@2.23.0/dist/pivot.min.css">
-<link rel="stylesheet" type="text/css" href="{% static "css/bootstrap-datepicker3.min.css" %}">
+<link rel="stylesheet" type="text/css" href="{% static "css/bootstrap-datepicker3-1.10.1.standalone.min.css" %}">
 <style>
   .accounts-intro { color: #555; max-width: 720px; margin-bottom: 20px; }
   .accounts-filter-row {
@@ -38,7 +38,7 @@
 <script src="https://cdn.jsdelivr.net/npm/jquery-ui-dist@1.13.2/jquery-ui.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pivottable@2.23.0/dist/pivot.min.js"></script>
 <script src="{% static 'js/xlsx-0.20.3.full.min.js' %}"></script>
-<script src="{% static "js/bootstrap-datepicker.js" %}"></script>
+<script src="{% static "js/bootstrap-datepicker-1.10.1.min.js" %}"></script>
 <script nonce="{{ csp_nonce }}">
   $(document).ready(function () {
     $(".datepicker").datepicker({
@@ -124,8 +124,8 @@
 </div>
 
 <ul class="nav nav-tabs accounts-tabs" id="accountsTabs">
-  <li class="active"><a href="#accountsPreviewTab" data-toggle="tab">Preview</a></li>
-  <li><a href="#accountsPivotTab" data-toggle="tab">Pivot Table</a></li>
+  <li class="nav-item"><a class="nav-link active" href="#accountsPreviewTab" data-bs-toggle="tab">Preview</a></li>
+  <li class="nav-item"><a class="nav-link" href="#accountsPivotTab" data-bs-toggle="tab">Pivot Table</a></li>
 </ul>
 
 <div class="tab-content">
@@ -153,16 +153,16 @@
     </p>
     <div id="accountsPivotPresets" style="display:none;">
       <div class="btn-group">
-        <button type="button" class="btn btn-sm btn-default dropdown-toggle" data-toggle="dropdown">
+        <button type="button" class="btn btn-sm btn-default dropdown-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
           Quick views <span class="caret"></span>
         </button>
         <ul class="dropdown-menu" id="pivotPresetMenu">
-          <li><a href="#" data-preset="vendorMonth">Vendor &times; Month &mdash; sum of Amount</a></li>
-          <li><a href="#" data-preset="slumTransport">Slum &mdash; sum of Transport Charges</a></li>
-          <li><a href="#" data-preset="vendorTotal">Vendor &mdash; total Amount</a></li>
-          <li><a href="#" data-preset="donorTotal">Donor / Funder &mdash; total Amount</a></li>
-          <li><a href="#" data-preset="materialTotal">Material type &mdash; total Amount</a></li>
-          <li><a href="#" data-preset="cityMaterial">City &times; Material &mdash; sum of Gross Amount</a></li>
+          <li><a class="dropdown-item" href="#" data-preset="vendorMonth">Vendor &times; Month &mdash; sum of Amount</a></li>
+          <li><a class="dropdown-item" href="#" data-preset="slumTransport">Slum &mdash; sum of Transport Charges</a></li>
+          <li><a class="dropdown-item" href="#" data-preset="vendorTotal">Vendor &mdash; total Amount</a></li>
+          <li><a class="dropdown-item" href="#" data-preset="donorTotal">Donor / Funder &mdash; total Amount</a></li>
+          <li><a class="dropdown-item" href="#" data-preset="materialTotal">Material type &mdash; total Amount</a></li>
+          <li><a class="dropdown-item" href="#" data-preset="cityMaterial">City &times; Material &mdash; sum of Gross Amount</a></li>
         </ul>
       </div>
       <button type="button" class="btn btn-sm btn-success" id="btnPivotDownload" title="Download the pivot table exactly as shown, including any custom rows/columns you've dragged in">

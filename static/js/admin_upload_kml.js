@@ -34,7 +34,7 @@ $(document).ready(function(){
       <div class="modal-dialog" role="document">
         <div class="modal-content">
           <div class="modal-header">
-            <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
             <h4 class="modal-title" id="kmlModalLabel">Upload KML file</h4>
           </div>
           <form id="upload_file" method = "POST" enctype="multipart/form-data" action="">
@@ -57,7 +57,7 @@ $(document).ready(function(){
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
+            <button type="button" class="btn btn-default" data-bs-dismiss="modal">Close</button>
             <button id = "btn_upload_file" type="button" class="btn btn-primary">Upload</button>
           </div>
           </form>
@@ -67,7 +67,7 @@ $(document).ready(function(){
     $('body').append(modal_upload);
 
 
-    $("button[data-target='#kmlModal']").click(function(){
+    $("button[data-bs-target='#kmlModal']").click(function(){
         $("input[name=file]").val('');
         $("input[name=chkdelete]")[0].checked = false;
         $("#kmlModal").modal('show');
