@@ -165,7 +165,7 @@ $.fn.dataTable.defaults.column.mRender = $.fn.dataTable.render.text();
 					return data;
 				},
 				complete: function(data){
-					$("div.dt-buttons>button").addClass("pull-left");
+					$("div.dt-buttons>button").addClass("float-start");
 
 				}
 			},

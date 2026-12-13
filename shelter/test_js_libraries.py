@@ -97,7 +97,8 @@ class PageLinkTests(SimpleTestCase):
 
 
 # Bootstrap 3 markup that Bootstrap 5 ignores (a button that silently does nothing).
-BS3_MARKUP = re.compile(r"\bdata-(?:toggle|target|dismiss|parent|ride|slide|slide-to|spy)\s*=")
+BS3_MARKUP = re.compile(r"\bdata-(?:toggle|target|dismiss|parent|ride|slide|slide-to|spy)\s*=|"
+                        r"\b(?:pull-left|pull-right)\b|class=\"(?:[^\"]* )?(?:hide|hidden)(?: [^\"]*)?\"|Class\(['\"](?:hide|hidden)['\"]\)")
 
 
 def source_files():

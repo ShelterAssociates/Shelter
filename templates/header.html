@@ -32,20 +32,20 @@
 		<a style="padding-top: 10px;">
 		{% if user.is_authenticated %}
 			<a style="margin-top:5px;" href="{% url 'logout' %}?next={{ request.path }}">
-				<button type="button" class="btn btn-default pull-right" style="margin-top:10px;" >logout</button> 
+				<button type="button" class="btn btn-default float-end" style="margin-top:10px;" >logout</button> 
 			</a>
-			<div class="pull-right" style="padding:10px;"> <h5>Welcome {{user}} </h5> </div>
+			<div class="float-end" style="padding:10px;"> <h5>Welcome {{user}} </h5> </div>
 			{% if user.is_staff %}
                         <a style="margin-top:5px;" href="/admin">
-                                <button type="button" class="btn btn-default pull-right" style="margin-top:10px;" >Admin</button> 
+                                <button type="button" class="btn btn-default float-end" style="margin-top:10px;" >Admin</button> 
                         </a>
                         <a style="margin-top:5px;" href="/">
-                                <button type="button" class="btn btn-default pull-right" style="margin-top:10px;" >Home</button> 
+                                <button type="button" class="btn btn-default float-end" style="margin-top:10px;" >Home</button> 
                         </a>
 			{% endif %}
 		{% else %}
 			<a style="margin-top:5px;" href = "/accounts/login/?next={{ request.path }}">
-				<button id="loggedin" type="button" class="btn btn-default pull-right" >login</button></a>
+				<button id="loggedin" type="button" class="btn btn-default float-end" >login</button></a>
 		{% endif %}	
 		</div >	
 	</div>

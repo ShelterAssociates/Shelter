@@ -108,7 +108,7 @@ function display_cards(names, level) {
         // section_card.style.backgroundColor = 'Yellow';
         section_card = $(section_card)
           .attr("name", "section_card")
-          .removeClass("hide");
+          .removeClass("d-none");
         section_card.find("span")[0].textContent = value;
         section_card.find("span")[1].innerHTML = Object.values(
           card_data["metadata"]["Cards"][section][key]
@@ -403,7 +403,7 @@ $(document).ready(function () {
         parseInt(card_data["city"][names]["scores"]["totalscore_percentile"])
       );
       $("#total_score_text").text("Overall score for " + names + " City");
-      $(".overall-score").removeClass("hide");
+      $(".overall-score").removeClass("d-none");
       //          $("#levels_tag").trigger('change');
       display_cards(selected_name, set_level);
     },

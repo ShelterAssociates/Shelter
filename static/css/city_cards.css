@@ -279,7 +279,7 @@ a:focus {
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-.city-card.hide {
+.city-card.d-none {
   display: none;
 }
 

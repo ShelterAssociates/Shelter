@@ -46,7 +46,7 @@
         {% if request.user|has_group:"GIS" == True or request.user|has_group:"Data" == True or request.user.is_superuser %}
         <button type="button" id="btnFetchGisTab" class="btn btn-primary"><span
             class="glyphicon glyphicon-search"></span> Download GIS Data</button>
-        <input type="hidden" class="hide" id="slum_code" value="{{slum_code}}" />
+        <input type="hidden" class="d-none" id="slum_code" value="{{slum_code}}" />
         {%endif%}
       </form>
     </div>

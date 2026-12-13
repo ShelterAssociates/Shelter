@@ -42,7 +42,7 @@ $(document).ready(function(){
 
     //Used for add/edit for sponsor project details page
     if ($("#id_sponsor option:selected").text() != "SBM Toilets" && $("#id_sponsor").val() != ""){
-        $("textArea[name=household_code], div.field-household_code p.help").addClass('hide');
+        $("textArea[name=household_code], div.field-household_code p.help").addClass('d-none');
         var household = $("textArea[name=household_code]").val();
         $("textArea[name=household_code]").parent().append($('<p class="householdcode">').text(household));
         $("input[name=_save]").click(function(){

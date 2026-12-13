@@ -60,8 +60,8 @@
 <div class="overlay">
     <div id="loading-img"></div>
 </div>
-<input type="text" class="hide" id="city_id" value="{{city_id}}"/>
-<input type="text" class="hide" id="city_name" value="{{city_name}}"/>
+<input type="text" class="d-none" id="city_id" value="{{city_id}}"/>
+<input type="text" class="d-none" id="city_name" value="{{city_name}}"/>
   <!--Content starts here-->
 
   <div class="row">
@@ -116,9 +116,9 @@
             <p class="average-val-label">
               <span class="average-val" id="score_val">60</span>
               <span class="average-label">Total Percentile Score</span>
-              <span class="average-label hide">Above Average</span>
+              <span class="average-label d-none">Above Average</span>
             </p>
-            <p class="result-text hide">70 in previous period</p>
+            <p class="result-text d-none">70 in previous period</p>
           </div> {% endcomment %}
 
           <div id="section_cards">
@@ -127,7 +127,7 @@
             <div class="skeleton-card" aria-hidden="true"></div>
             <div class="skeleton-card" aria-hidden="true"></div>
           </div>
-          <div name="section_card_clone" class="first-card cards-bg hide">
+          <div name="section_card_clone" class="first-card cards-bg d-none">
             <p class="average-img">
               <img width="60px" src="" />
             </p>
@@ -135,10 +135,10 @@
               <span class="average-val"></span>
               <span class="average-label"></span>
             </p>
-            <p class="result-text positive hide">800 in previous period</p>
+            <p class="result-text positive d-none">800 in previous period</p>
           </div>
 
-          {% comment %} <div class="overall-score hide">
+          {% comment %} <div class="overall-score d-none">
             <div class="overall-cnt-1">
               <span class="overall-cnt" id="total_score" ></span>
             </div>
@@ -147,7 +147,7 @@
           </div> {% endcomment %}
 
 
-          <!-- <div class="overall-score hide">
+          <!-- <div class="overall-score d-none">
 
             <span class="overall-cnt" id="total_score" style="padding-right: 10px;"></span>
           <span class="overall-text" id="total_score_text"></span>

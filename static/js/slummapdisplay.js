@@ -38,7 +38,7 @@ $(document).ready(function () {
 
             var cardEl = template.cloneNode(true);
             cardEl.setAttribute('name', 'card');
-            cardEl.classList.remove('hide');
+            cardEl.classList.remove('d-none');
 
             var cityNameEl = cardEl.querySelector('.city_name');
             var slumsEl = cardEl.querySelector('.number-of-slums');

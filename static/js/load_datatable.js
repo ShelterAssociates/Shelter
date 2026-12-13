@@ -1000,7 +1000,7 @@ $(document).ready(function () {
       });
       $("#add_table_btn").show();
       //For excel button alignment.
-      $("div.dt-buttons>button").addClass("pull-left");
+      $("div.dt-buttons>button").addClass("float-start");
     }
   }
 
@@ -1127,7 +1127,7 @@ $(document).ready(function () {
           { data: "factsheetAssignStatus", title: "Factsheet Assign Status" },
         ]),
       });
-      $("div.dt-buttons>button").addClass("pull-left");
+      $("div.dt-buttons>button").addClass("float-start");
       add_search_box();
       $(report_short_datatable.table().container()).on(
         "keyup ",
@@ -1353,7 +1353,7 @@ $(document).ready(function () {
           { data: "What Type of disablity ?", title: "Select the type of disablity ?" },
         ]),
       });
-      $("div.dt-buttons>button").addClass("pull-left");
+      $("div.dt-buttons>button").addClass("float-start");
       add_search_box();
       $(report_member_datatable.table().container()).on(
         "keyup ",
