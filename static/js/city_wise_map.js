@@ -590,6 +590,7 @@ function slum_data_fetch(slumId) {
     if (canView3D) { render3DViewToggle(true); }
 
     /* Clear existing highlight and reset search input when switching slum */
+    stopTimelineAutoplay();
     fullResetHouseholdSearch();
     closeZoomList();
 
@@ -1758,8 +1759,10 @@ function _collectHousesTillCutoff(rows, cutoffDate) {
     Build:
     - Jan YYYY  => cumulative till 31 Dec previous year
     - Mid YYYY  => cumulative till 30 Jun YYYY
-    We also build one extra year beyond the last data year so the slider can
-    show the next Jan/Mid around the last visible point.
+    - latest    => every month so far; replaces the last year's Mid stop when
+                   the latest data month is Jan..Jun (see below)
+    We also build one extra year beyond the last data year so the list can end
+    on "Jan <next year>" when the latest data month is Jul..Dec.
 */
 function _buildTimelineStops(rows) {
     if (!rows || rows.length === 0) {
@@ -1818,32 +1821,38 @@ function _buildTimelineStops(rows) {
         }
     }
 
-    /* 🔥 FIX LAST NODE LOGIC */
+    /* Last stop.
+       - Latest data month Jul..Dec: "Jan <next year>" already holds every
+         month so far and is always shown, so the list ends there.
+       - Latest data month Jan..Jun: "Mid <year>" would hold every month, but
+         Mid stops are hidden in the pill row unless next to the active stop,
+         so the row seemed to end at "Jan <year>" and lose Jan..Jun. That Mid
+         stop is replaced by an always-shown "latest" stop, labelled with the
+         latest data month, that holds every month so far. */
+    var lastRow = rows[rows.length - 1];
+    var finalIndex;
 
-    var lastDate = rows[rows.length - 1].date;
-    var lastMonth = lastDate.getMonth(); // 0–11
-    var lastYear = lastDate.getFullYear();
-
-    /* determine final allowed stop */
-    var finalType;
-    var finalYear;
-
-    if (lastMonth <= 5) {
-        // Jan–June → Mid same year
-        finalType = "mid";
-        finalYear = lastYear;
+    if (lastDate.getMonth() <= 5) {
+        var midIndex = stops.findIndex(function (s) {
+            return s.type === "mid" && s.year === lastYear;
+        });
+        var latest = {
+            type: "latest",
+            year: lastYear,
+            label: lastRow.month || ("Jun " + lastYear),
+            cutoff: lastDate,
+            cutoffTime: lastDate.getTime()
+        };
+        latest.house_numbers = _collectHousesTillCutoff(rows, lastDate);
+        latest.total = latest.house_numbers.length;
+        stops[midIndex] = latest;
+        finalIndex = midIndex;
     } else {
-        // July–Dec → Jan next year
-        finalType = "jan";
-        finalYear = lastYear + 1;
+        finalIndex = stops.findIndex(function (s) {
+            return s.type === "jan" && s.year === lastYear + 1;
+        });
     }
 
-    /* find index of this final stop */
-    var finalIndex = stops.findIndex(function (s) {
-        return s.type === finalType && s.year === finalYear;
-    });
-
-    /* cut extra stops after this */
     if (finalIndex !== -1) {
         stops = stops.slice(0, finalIndex + 1);
     }
@@ -1972,8 +1981,8 @@ function renderMapTimeline() {
         /* ✅ VISIBILITY RULE */
         var show = false;
 
-        // ALWAYS show JAN
-        if (stop.type === "jan") show = true;
+        // ALWAYS show JAN and the latest stop
+        if (stop.type !== "mid") show = true;
 
         // show prev + next MID
         if (k === prevMid || k === nextMid) show = true;
@@ -2044,28 +2053,136 @@ function goToTimelineStop(index, source) {
     renderMapTimeline();
 }
 
+/* ---------- CONTROLS + AUTOPLAY ---------- */
+
+var TIMELINE_AUTOPLAY_MS = 1500;
+var _timelineAutoplayTimer = null;
+/* Bumped on every slum load so a late response for an earlier slum is ignored. */
+var _timelineRequestSeq = 0;
+
+function _setTimelinePlayButton(playing) {
+    var btn = document.getElementById("timelinePlayBtn");
+    if (!btn) return;
+    btn.textContent = playing ? "Stop" : "Start";
+    btn.classList.toggle("playing", !!playing);
+    btn.setAttribute("aria-pressed", playing ? "true" : "false");
+}
+
+function stopTimelineAutoplay() {
+    if (_timelineAutoplayTimer !== null) {
+        clearInterval(_timelineAutoplayTimer);
+        _timelineAutoplayTimer = null;
+    }
+    _setTimelinePlayButton(false);
+}
+
+function startTimelineAutoplay() {
+    stopTimelineAutoplay();
+    if (_timelineAllStops.length < 2) return;
+
+    var maxIndex = _timelineAllStops.length - 1;
+    if (maxIndex <= _timelineStartIndex) return;
+
+    /* Start at the end replays from the beginning. */
+    if (_timelineActiveIndex >= maxIndex) {
+        goToTimelineStop(_timelineStartIndex, "autoplay");
+    }
+
+    _setTimelinePlayButton(true);
+    _timelineAutoplayTimer = setInterval(function () {
+        var last = _timelineAllStops.length - 1;
+        if (_timelineActiveIndex >= last) {
+            stopTimelineAutoplay();
+            return;
+        }
+        goToTimelineStop(_timelineActiveIndex + 1, "autoplay");
+        if (_timelineActiveIndex >= last) {
+            stopTimelineAutoplay();
+        }
+    }, TIMELINE_AUTOPLAY_MS);
+}
+
+function _setTimelineControlsEnabled(enabled) {
+    var slider = document.getElementById("timelineSlider");
+    if (slider) slider.disabled = !enabled;
+    var btn = document.getElementById("timelinePlayBtn");
+    if (btn) btn.disabled = !enabled;
+    $("#map-timeline-container").toggleClass("tl-no-data", !enabled);
+}
+
+/* Drop everything held for the previous slum: stops, highlighted houses,
+   slider position and pills. */
+function _clearTimelineState() {
+    stopTimelineAutoplay();
+    clearTimelineLayers();
+    _timelineRows = [];
+    _timelineAllStops = [];
+    _timelineStartIndex = 0;
+    _timelineActiveIndex = 0;
+    CURRENT_INDEX = 0;
+
+    var slider = document.getElementById("timelineSlider");
+    if (slider) slider.value = 0;
+    var readout = document.getElementById("sliderReadout");
+    if (readout) readout.textContent = "—";
+    $("#map-timeline").empty();
+}
+
+function _showTimelineNoData() {
+    _clearTimelineState();
+    _setTimelineControlsEnabled(false);
+
+    var readout = document.getElementById("sliderReadout");
+    if (readout) readout.textContent = "No data";
+    $("#map-timeline").html('<span class="tl-no-data-msg">No data</span>');
+
+    $("#timeline-toggle-note").text("No data for this slum.");
+    $("#timeline-toggle-slot").show();
+}
+
 /* ---------- INIT ---------- */
 
 function initToiletTimeline(slumId) {
     if (!slumId) return;
 
+    var requestSeq = ++_timelineRequestSeq;
+    _clearTimelineState();
+    _setTimelineControlsEnabled(false);
+
     $("#sponsor-pinned").show();
 
+    var containerVisible = $("#map-timeline-container").is(":visible");
     $("#timeline-toggle-slot").html(
-        '<div style="font-size:11px;font-weight:600;margin-top:2px;margin-bottom:6px;color:#2471a3;">' +
+        '<div id="timeline-toggle-note" style="font-size:11px;font-weight:600;margin-top:2px;margin-bottom:6px;color:#2471a3;">' +
         'Explore toilet construction impact over time.</div>' +
-        '<button id="toggleTimeline" class="action-btn">Show Impact Over Time</button>'
+        '<button id="toggleTimeline" class="action-btn">' +
+        (containerVisible ? "Hide Impact Over Time" : "Show Impact Over Time") +
+        '</button>'
     );
 
     fetch("/component/household-month-dates/?slum_id=" + encodeURIComponent(slumId))
-        .then(function (res) { return res.json(); })
+        .then(function (res) {
+            if (res.status === 403 || res.status === 404) {
+                return { noData: true };
+            }
+            if (!res.ok) {
+                throw new Error("Timeline request failed: " + res.status);
+            }
+            return res.json();
+        })
         .then(function (data) {
-            if (!data || !data.monthly_data || data.monthly_data.length === 0) {
-                $("#timeline-toggle-slot").hide();
+            if (requestSeq !== _timelineRequestSeq) return;
+
+            if (data && data.noData) {
+                _showTimelineNoData();
                 return;
             }
 
-            $("#timeline-toggle-slot").show();
+            if (!data || !data.monthly_data || data.monthly_data.length === 0) {
+                $("#map-timeline-container").hide();
+                $("#timeline-toggle-slot").hide();
+                return;
+            }
 
             var scope = String(data.scope || "").toLowerCase();
             _timelineHighlightColor = (scope === "all") ? "#FFD700" : "#eb349e";
@@ -2077,9 +2194,13 @@ function initToiletTimeline(slumId) {
             _timelineStartIndex = typeof built.startIndex === "number" ? built.startIndex : 0;
 
             if (!_timelineAllStops.length) {
+                $("#map-timeline-container").hide();
                 $("#timeline-toggle-slot").hide();
                 return;
             }
+
+            $("#timeline-toggle-slot").show();
+            _setTimelineControlsEnabled(true);
 
             _timelineActiveIndex = _timelineStartIndex;
 
@@ -2100,6 +2221,9 @@ function initToiletTimeline(slumId) {
             goToTimelineStop(_timelineStartIndex);
         })
         .catch(function () {
+            if (requestSeq !== _timelineRequestSeq) return;
+            _clearTimelineState();
+            $("#map-timeline-container").hide();
             $("#timeline-toggle-slot").hide();
         });
 }
@@ -2107,6 +2231,7 @@ function initToiletTimeline(slumId) {
 /* ---------- RESET ---------- */
 
 function _resetTimeline() {
+    stopTimelineAutoplay();
     clearTimelineLayers();
 
     if (_timelineAllStops.length) {
@@ -2129,17 +2254,29 @@ $(document).off("click.timelineWindow click.timelinePill click.timeline", ".tl-y
     .on("click.timelineWindow", ".tl-year, .tl-month", function () {
         var idx = parseInt($(this).data("stop"), 10);
         if (!isNaN(idx)) {
+            stopTimelineAutoplay();
             goToTimelineStop(idx, "click");
         }
     });
 
 $(document).off("input.timelineWindow input.timelineSlider input.timeline", "#timelineSlider")
     .on("input.timelineWindow", "#timelineSlider", function () {
+        stopTimelineAutoplay();
         var val = parseFloat(this.value) || 0;
         var idx = _timelineSliderToIndex(val);
         goToTimelineStop(idx, "slider");
     });
 
+/* Start/Stop autoplay */
+$(document).off("click.timelinePlay", "#timelinePlayBtn")
+    .on("click.timelinePlay", "#timelinePlayBtn", function () {
+        if (this.disabled) return;
+        if (_timelineAutoplayTimer !== null) {
+            stopTimelineAutoplay();
+        } else {
+            startTimelineAutoplay();
+        }
+    });
 
 /* Toggle timeline show/hide */
 $(document).off("click.toggleTimeline", "#toggleTimeline")

@@ -714,6 +714,34 @@
       white-space: nowrap;
     }
     
+    #timelinePlayBtn {
+      font-size: 12px;
+      font-weight: 600;
+      min-width: 56px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid #2563eb;
+      background: #2563eb;
+      color: #ffffff;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    #timelinePlayBtn.playing {
+      background: #ffffff;
+      color: #2563eb;
+    }
+    #timelinePlayBtn:disabled,
+    #timelineSlider:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .tl-no-data-msg {
+      font-size: 12px;
+      font-weight: 600;
+      color: #64748b;
+      padding: 6px 0;
+    }
+
     /* ── REFRESH CONFIRM DROPDOWN ────────────────────────── */
     .refresh-confirm-box {
       display: none;
@@ -1074,6 +1102,7 @@
               <input type="range" id="timelineSlider" min="0" value="0" step="1" />
               <span class="tl-slider-label right">End</span>
               <span id="sliderReadout">—</span>
+              <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline one stop every 1.5 seconds">Start</button>
             </div>
           </div>
         </div>
