@@ -6,6 +6,7 @@ from master.models import City, Slum
 from graphs.models import *
 from jsonfield import JSONField
 import datetime
+import re
 from datetime import date
 import pandas
 import django.dispatch
@@ -85,6 +86,41 @@ class VendorHouseholdInvoiceDetail(models.Model):
 def household_list(value):
     """InvoiceItems.household_numbers as a list; anything else stored there counts as no households."""
     return value if isinstance(value, list) else []
+
+
+HOUSE_NUMBER = re.compile(r"^[0-9]+[A-Z]*$")
+
+
+def household_key(value):
+    """A household number as a comparison key: 415, "415" and "0415" are one house, and so are "565a" and "565A"."""
+    return str(value).strip().upper().lstrip("0") or "0"
+
+
+def stored_household_number(value):
+    """A typed household number as it is stored: 415 for a plain number, "565A" for one with a letter.
+
+    Raises ValueError for anything that is not digits with an optional letter after them.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError(value)
+    if not HOUSE_NUMBER.match(str(value).strip().upper()):
+        raise ValueError(value)
+    key = household_key(value)
+    return int(key) if key.isdigit() else key
+
+
+def repeated_households(slum, material_type, household_numbers, exclude_id=None):
+    """[(invoice item, [house, ...])]: the other items of this slum and material that already list one of these houses."""
+    wanted = {household_key(number) for number in household_list(household_numbers)}
+    others = InvoiceItems.objects.filter(slum=slum, material_type=material_type).select_related("invoice__vendor")
+    if exclude_id is not None:
+        others = others.exclude(id=exclude_id)
+    found = []
+    for other in others:
+        common = wanted.intersection(household_key(number) for number in household_list(other.household_numbers))
+        if common:
+            found.append((other, sorted(common, key=lambda house: (len(house), house))))
+    return found
 
 
 def item_total(household_numbers, quantity, rate, tax):
@@ -607,43 +643,16 @@ def handle_shifted_material(sender, instance, **kwargs):
 
 @receiver(pre_save, sender=InvoiceItems)
 def check_duplicate_house(sender, instance, **kwargs):
+    """A house gets a material once per slum; the admin form says the same before the save gets here."""
     if not isinstance(instance.household_numbers, list):
         raise ValidationError("household_numbers must be a list of household numbers.")
-    errors = []
-    if instance.id is not None:
-        all_records = InvoiceItems.objects.filter(slum=instance.slum).exclude(
-            id=instance.id
-        )
-    else:
-        all_records = InvoiceItems.objects.filter(slum=instance.slum)
-
-    for record in all_records:
-        if record.material_type == instance.material_type:
-            common_households = list(
-                set(household_list(record.household_numbers)).intersection(instance.household_numbers)
-            )
-            if len(common_households) != 0:
-                errors.append(
-                    "Slum : "
-                    + str(record.slum)
-                    + "("
-                    + str(record.slum.id)
-                    + "), household numbers "
-                    + str(common_households)
-                    + " are repeated in "
-                    + str(record.invoice)
-                    + " and "
-                    + str(instance.invoice)
-                )
-                # raise Exception("household numbers "+str(common_households)+ " are repeated in " +str(record.invoice)+ " and "+str(instance.invoice))
-                # messages.error(request, "household numbers "+str(common_households)+ " are repeated in " +str(record.vendor.name)+ " and "+instance.vendor.name)
-
-    if len(errors) != 0:
-        raise Exception(errors)
-    else:
-        pass
-
-        # return Exception("household numbers "+str(common_households)+ " are repeated in " +str(record.vendor.name)+ " and "+instance.vendor.name)
+    repeats = repeated_households(instance.slum, instance.material_type, instance.household_numbers, instance.id)
+    if repeats:
+        raise ValidationError([
+            "Slum : %s(%s), household numbers %s are repeated in %s and %s"
+            % (instance.slum, instance.slum_id, ", ".join(houses), other.invoice, instance.invoice)
+            for other, houses in repeats
+        ])
 
 
 def check_bool(s):
