@@ -705,7 +705,7 @@
       font-size: 12px;
       font-weight: 600;
       color: #1e40af;
-      min-width: 72px;
+      min-width: 120px;
       text-align: center;
       background: #eff6ff;
       border: 1px solid #bfdbfe;
@@ -1098,11 +1098,10 @@
           <div id="map-timeline-container">
             <div id="map-timeline"></div>
             <div class="tl-slider-row">
-              <span class="tl-slider-label">Start</span>
-              <input type="range" id="timelineSlider" min="0" value="0" step="1" />
+              <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline one stop every 1.5 seconds">Start</button>
+              <input type="range" id="timelineSlider" min="0" value="0" step="1" aria-label="Impact over time" />
               <span class="tl-slider-label right">End</span>
               <span id="sliderReadout">—</span>
-              <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline one stop every 1.5 seconds">Start</button>
             </div>
           </div>
         </div>

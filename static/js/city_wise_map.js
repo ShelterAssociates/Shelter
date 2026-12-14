@@ -1684,30 +1684,50 @@ function pinSponsorToBottom(slumId) {
     initToiletTimeline(slumId);
 }
 /* ── CLEAN TOILET TIMELINE ─────────────────────────────────────────────── */
+/*
+    Stops, left to right:
+    - "Start"      always first, 0 toilets.
+    - per year with work, split into Jan..Jun and Jul..Dec:
+        both halves have work -> "Mid YYYY" (running total to 30 Jun) and
+                                 "YYYY" (running total to 31 Dec)
+        one half has work     -> just "YYYY"
+      Years with no work get no stop.
+    - the unfinished current year's year stop is named after its latest
+      month, e.g. "Mar 2026".
+    Every total is a running (cumulative) count of toilets.
+*/
 
 var _timelineRows = [];
 var _timelineAllStops = [];
-var _timelineStartIndex = 0;
 var _timelineActiveIndex = 0;
 var _timelineLayers = [];
 var _timelineHighlightColor = "#eb349e";
 
-/* ---------- DATE HELPERS ---------- */
+/* Slider units per stop: the thumb glides through these between stops. */
+var TIMELINE_UNITS_PER_STOP = 100;
+/* One autoplay step = glide + pause = 1.5 s. */
+var TIMELINE_GLIDE_MS = 700;
+var TIMELINE_PAUSE_MS = 800;
+var TIMELINE_SETTLE_MS = 200;
 
-function _parseTimelineDate(value) {
-    var d = new Date(value);
-    return isNaN(d.getTime()) ? null : d;
-}
+var _TIMELINE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function _cutoffJan(year) {
-    return new Date(year, 0, 1, 23, 59, 59, 999);
-}
-
-function _cutoffMid(year) {
-    return new Date(year, 5, 30, 23, 59, 59, 999);
+/* Today; a function so it can be pinned in tests. */
+function _timelineNow() {
+    return new Date();
 }
 
 /* ---------- DATA NORMALIZATION ---------- */
+
+/* "YYYY-MM-DD" read as a local date, so the month never shifts with the
+   browser's time zone. */
+function _parseTimelineDate(value) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ""));
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+    var d = new Date(value);
+    return isNaN(d.getTime()) ? null : d;
+}
 
 function _normalizeTimelineRows(monthlyData) {
     var rows = [];
@@ -1720,8 +1740,7 @@ function _normalizeTimelineRows(monthlyData) {
             date: d,
             month: item.month || "",
             month_end_date: item.month_end_date,
-            house_numbers: Array.isArray(item.house_numbers) ? item.house_numbers.slice() : [],
-            total: typeof item.total === "number" ? item.total : (Array.isArray(item.house_numbers) ? item.house_numbers.length : 0)
+            house_numbers: Array.isArray(item.house_numbers) ? item.house_numbers.slice() : []
         });
     });
 
@@ -1732,134 +1751,69 @@ function _normalizeTimelineRows(monthlyData) {
     return rows;
 }
 
-/* ---------- CUMULATIVE HOUSE COLLECTION ---------- */
+/* ---------- STOP BUILDER ---------- */
 
-function _collectHousesTillCutoff(rows, cutoffDate) {
+function _buildTimelineStops(rows) {
+    if (!rows || rows.length === 0) return [];
+
+    var currentYear = _timelineNow().getFullYear();
+    var stops = [{ type: "start", label: "Start", house_numbers: [], total: 0 }];
     var seen = {};
-    var out = [];
+    var running = [];
 
-    for (var i = 0; i < rows.length; i++) {
-        if (rows[i].date > cutoffDate) break;
-
-        var nums = rows[i].house_numbers || [];
-        for (var j = 0; j < nums.length; j++) {
-            var h = String(nums[j]);
+    function addHouses(list) {
+        for (var i = 0; i < list.length; i++) {
+            var h = String(list[i]);
             if (!seen[h]) {
                 seen[h] = true;
-                out.push(h);
+                running.push(h);
             }
         }
     }
 
-    return out;
-}
-
-/* ---------- STOP BUILDER ---------- */
-/*
-    Build:
-    - Jan YYYY  => cumulative till 31 Dec previous year
-    - Mid YYYY  => cumulative till 30 Jun YYYY
-    - latest    => every month so far; replaces the last year's Mid stop when
-                   the latest data month is Jan..Jun (see below)
-    We also build one extra year beyond the last data year so the list can end
-    on "Jan <next year>" when the latest data month is Jul..Dec.
-*/
-function _buildTimelineStops(rows) {
-    if (!rows || rows.length === 0) {
-        return { all: [], startIndex: 0 };
-    }
-
-    var firstDate = rows[0].date;
-    var lastDate = rows[rows.length - 1].date;
-
-    var firstYear = firstDate.getFullYear();
-    var lastYear = lastDate.getFullYear();
-
-    var stops = [];
-    var y;
-
-    for (y = firstYear; y <= lastYear + 1; y++) {
-        var janCutoff = _cutoffJan(y);
+    function pushStop(type, label) {
         stops.push({
-            type: "jan",
-            year: y,
-            label: "Jan " + y,
-            cutoff: janCutoff,
-            cutoffTime: janCutoff.getTime()
-        });
-
-        var midCutoff = _cutoffMid(y);
-        stops.push({
-            type: "mid",
-            year: y,
-            label: "Mid " + y,
-            cutoff: midCutoff,
-            cutoffTime: midCutoff.getTime()
+            type: type,
+            label: label,
+            house_numbers: running.slice(),
+            total: running.length
         });
     }
 
-    stops.sort(function (a, b) {
-        return a.cutoffTime - b.cutoffTime;
+    /* Group by year, then by half. */
+    var years = [];
+    var byYear = {};
+    rows.forEach(function (r) {
+        var y = r.date.getFullYear();
+        if (!byYear[y]) {
+            byYear[y] = { h1: [], h2: [], lastDate: r.date };
+            years.push(y);
+        }
+        var half = r.date.getMonth() <= 5 ? "h1" : "h2";
+        byYear[y][half] = byYear[y][half].concat(r.house_numbers);
+        if (r.date > byYear[y].lastDate) byYear[y].lastDate = r.date;
+    });
+    years.sort(function (a, b) { return a - b; });
+
+    years.forEach(function (y) {
+        var g = byYear[y];
+        if (!g.h1.length && !g.h2.length) return;
+
+        if (g.h1.length && g.h2.length) {
+            addHouses(g.h1);
+            pushStop("mid", "Mid " + y);
+            addHouses(g.h2);
+        } else {
+            addHouses(g.h1.length ? g.h1 : g.h2);
+        }
+
+        var label = (y === currentYear)
+            ? _TIMELINE_MONTHS[g.lastDate.getMonth()] + " " + y
+            : String(y);
+        pushStop("year", label);
     });
 
-    for (var i = 0; i < stops.length; i++) {
-        stops[i].house_numbers = _collectHousesTillCutoff(rows, stops[i].cutoff);
-        stops[i].total = stops[i].house_numbers.length;
-    }
-
-    /* First visible node:
-       - if first data month is Jan..Jun -> show Jan of that year
-       - if first data month is Jul..Dec -> show Mid of that year
-    */
-    var firstType = (firstDate.getMonth() <= 5) ? "jan" : "mid";
-    var startIndex = 0;
-
-    for (var k = 0; k < stops.length; k++) {
-        if (stops[k].type === firstType && stops[k].year === firstYear) {
-            startIndex = k;
-            break;
-        }
-    }
-
-    /* Last stop.
-       - Latest data month Jul..Dec: "Jan <next year>" already holds every
-         month so far and is always shown, so the list ends there.
-       - Latest data month Jan..Jun: "Mid <year>" would hold every month, but
-         Mid stops are hidden in the pill row unless next to the active stop,
-         so the row seemed to end at "Jan <year>" and lose Jan..Jun. That Mid
-         stop is replaced by an always-shown "latest" stop, labelled with the
-         latest data month, that holds every month so far. */
-    var lastRow = rows[rows.length - 1];
-    var finalIndex;
-
-    if (lastDate.getMonth() <= 5) {
-        var midIndex = stops.findIndex(function (s) {
-            return s.type === "mid" && s.year === lastYear;
-        });
-        var latest = {
-            type: "latest",
-            year: lastYear,
-            label: lastRow.month || ("Jun " + lastYear),
-            cutoff: lastDate,
-            cutoffTime: lastDate.getTime()
-        };
-        latest.house_numbers = _collectHousesTillCutoff(rows, lastDate);
-        latest.total = latest.house_numbers.length;
-        stops[midIndex] = latest;
-        finalIndex = midIndex;
-    } else {
-        finalIndex = stops.findIndex(function (s) {
-            return s.type === "jan" && s.year === lastYear + 1;
-        });
-    }
-
-    if (finalIndex !== -1) {
-        stops = stops.slice(0, finalIndex + 1);
-    }
-    return {
-        all: stops,
-        startIndex: startIndex
-    };
+    return stops.length > 1 ? stops : [];
 }
 
 /* ---------- MAP LAYERS ---------- */
@@ -1919,113 +1873,58 @@ function highlightMultipleHouses(houseList) {
     _timelineLayers.push(layer);
 }
 
+
 /* ---------- SLIDER HELPERS ---------- */
-function _timelineSliderToIndex(value) {
-    if (!_timelineAllStops.length) return 0;
 
-    var maxIndex = _timelineAllStops.length - 1;
-    var span = maxIndex - _timelineStartIndex;
-
-    if (span <= 0) return _timelineStartIndex;
-
-    /* 🔥 FIX: use FLOOR instead of ROUND */
-    var i = _timelineStartIndex + Math.floor((value / 100) * (span + 1));
-
-    if (i > maxIndex) i = maxIndex;
-    if (i < _timelineStartIndex) i = _timelineStartIndex;
-
-    return i;
+function _timelineSlider() {
+    return document.getElementById("timelineSlider");
 }
 
 function _timelineIndexToSliderValue(index) {
+    return index * TIMELINE_UNITS_PER_STOP;
+}
+
+function _timelineSliderToIndex(value) {
     if (!_timelineAllStops.length) return 0;
+    var i = Math.round((parseFloat(value) || 0) / TIMELINE_UNITS_PER_STOP);
+    return Math.max(0, Math.min(_timelineAllStops.length - 1, i));
+}
 
-    var maxIndex = _timelineAllStops.length - 1;
-    var span = maxIndex - _timelineStartIndex;
-
-    if (span <= 0) return 0;
-
-    return Math.round(((index - _timelineStartIndex) / span) * 100);
+function _timelineToiletsText(stop) {
+    return stop.total + (stop.total === 1 ? " toilet" : " toilets");
 }
 
 /* ---------- RENDER ---------- */
-function renderMapTimeline() {
-    var html = "";
 
+function renderMapTimeline() {
     if (!_timelineAllStops.length) return;
 
-    var active = _timelineActiveIndex;
-
-    /* 🔍 find previous MID */
-    var prevMid = -1;
-    for (var i = active - 1; i >= 0; i--) {
-        if (_timelineAllStops[i].type === "mid") {
-            prevMid = i;
-            break;
-        }
-    }
-
-    /* 🔍 find next MID */
-    var nextMid = -1;
-    for (var j = active + 1; j < _timelineAllStops.length; j++) {
-        if (_timelineAllStops[j].type === "mid") {
-            nextMid = j;
-            break;
-        }
-    }
-
-    for (var k = _timelineStartIndex; k < _timelineAllStops.length; k++) {
-
+    var html = "";
+    for (var k = 0; k < _timelineAllStops.length; k++) {
         var stop = _timelineAllStops[k];
+        var isMid = stop.type === "mid";
+        var activeClass = (k === _timelineActiveIndex) ? (isMid ? " active" : " active-year") : "";
 
-        /* ✅ VISIBILITY RULE */
-        var show = false;
-
-        // ALWAYS show JAN and the latest stop
-        if (stop.type !== "mid") show = true;
-
-        // show prev + next MID
-        if (k === prevMid || k === nextMid) show = true;
-
-        // 🔥 IMPORTANT: ALWAYS show ACTIVE NODE
-        if (k === active) show = true;
-
-        if (!show) continue;
-
-        /* ✅ ACTIVE HIGHLIGHT */
-        var isActive = (k === active);
-        var activeClass = "";
-
-        if (isActive) {
-            activeClass = (stop.type === "mid") ? " active" : " active-year";
-        }
-
-        html += '<span class="' +
-            (stop.type === "mid" ? "tl-month" : "tl-year") +
-            activeClass +
+        if (k > 0) html += '<span class="tl-dash">—</span>';
+        html += '<span class="' + (isMid ? "tl-month" : "tl-year") + activeClass +
             '" data-stop="' + escapeHtml(k) + '">' +
             escapeHtml(stop.label) +
             '<small>' + escapeHtml(stop.total) + '</small>' +
             '</span>';
-
-        html += '<span class="tl-dash">—</span>';
-    }
-
-    /* remove last dash safely */
-    if (html.endsWith('—</span>')) {
-        html = html.slice(0, -8);
     }
 
     $("#map-timeline").html(html);
 }
+
 /* ---------- NAVIGATION ---------- */
 
+/* Show a stop on the map. The slider thumb is only moved when
+   source is not "slider" (a drag or glide already placed it). */
 function goToTimelineStop(index, source) {
     if (!_timelineAllStops.length) return;
 
     var maxIndex = _timelineAllStops.length - 1;
-
-    if (index < _timelineStartIndex) index = _timelineStartIndex;
+    if (index < 0) index = 0;
     if (index > maxIndex) index = maxIndex;
 
     _timelineActiveIndex = index;
@@ -2034,31 +1933,79 @@ function goToTimelineStop(index, source) {
     var stop = _timelineAllStops[index];
 
     clearTimelineLayers();
-
-    if (stop && stop.house_numbers && stop.house_numbers.length) {
+    if (stop.house_numbers && stop.house_numbers.length) {
         highlightMultipleHouses(stop.house_numbers);
     }
-    var slider = document.getElementById("timelineSlider");
 
-    /* 🔥 IMPORTANT: only update slider if NOT coming from slider */
+    var slider = _timelineSlider();
     if (slider && source !== "slider") {
         slider.value = _timelineIndexToSliderValue(index);
     }
 
     var readout = document.getElementById("sliderReadout");
     if (readout) {
-        readout.textContent = stop ? stop.label : "Start";
+        readout.textContent = stop.label + ": " + _timelineToiletsText(stop);
     }
 
     renderMapTimeline();
 }
 
-/* ---------- CONTROLS + AUTOPLAY ---------- */
+/* ---------- GLIDE + AUTOPLAY ---------- */
 
-var TIMELINE_AUTOPLAY_MS = 1500;
-var _timelineAutoplayTimer = null;
+var _timelineGlideFrame = null;
+var _timelinePauseTimer = null;
+var _timelinePlaying = false;
 /* Bumped on every slum load so a late response for an earlier slum is ignored. */
 var _timelineRequestSeq = 0;
+
+function _timelineReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+function _cancelTimelineMotion() {
+    if (_timelineGlideFrame !== null) {
+        cancelAnimationFrame(_timelineGlideFrame);
+        _timelineGlideFrame = null;
+    }
+    if (_timelinePauseTimer !== null) {
+        clearTimeout(_timelinePauseTimer);
+        _timelinePauseTimer = null;
+    }
+}
+
+/* Glide the thumb to a stop; the map updates on arrival. */
+function _glideToTimelineStop(index, duration, onArrive) {
+    _cancelTimelineMotion();
+    var slider = _timelineSlider();
+    var target = _timelineIndexToSliderValue(index);
+
+    function arrive() {
+        _timelineGlideFrame = null;
+        if (slider) slider.value = target;
+        goToTimelineStop(index, "slider");
+        if (onArrive) onArrive();
+    }
+
+    var from = slider ? (parseFloat(slider.value) || 0) : target;
+    if (!slider || from === target || duration <= 0 || _timelineReducedMotion()) {
+        arrive();
+        return;
+    }
+
+    var t0 = null;
+    function frame(ts) {
+        if (t0 === null) t0 = ts;
+        var p = Math.min(1, (ts - t0) / duration);
+        var eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        slider.value = from + (target - from) * eased;
+        if (p < 1) {
+            _timelineGlideFrame = requestAnimationFrame(frame);
+        } else {
+            arrive();
+        }
+    }
+    _timelineGlideFrame = requestAnimationFrame(frame);
+}
 
 function _setTimelinePlayButton(playing) {
     var btn = document.getElementById("timelinePlayBtn");
@@ -2069,41 +2016,48 @@ function _setTimelinePlayButton(playing) {
 }
 
 function stopTimelineAutoplay() {
-    if (_timelineAutoplayTimer !== null) {
-        clearInterval(_timelineAutoplayTimer);
-        _timelineAutoplayTimer = null;
-    }
+    _timelinePlaying = false;
+    _cancelTimelineMotion();
     _setTimelinePlayButton(false);
+}
+
+function _timelineAutoplayStep() {
+    if (!_timelinePlaying) return;
+    var last = _timelineAllStops.length - 1;
+    if (_timelineActiveIndex >= last) {
+        stopTimelineAutoplay();
+        return;
+    }
+    _glideToTimelineStop(_timelineActiveIndex + 1, TIMELINE_GLIDE_MS, function () {
+        if (!_timelinePlaying) return;
+        if (_timelineActiveIndex >= last) {
+            stopTimelineAutoplay();
+            return;
+        }
+        _timelinePauseTimer = setTimeout(_timelineAutoplayStep, TIMELINE_PAUSE_MS);
+    });
 }
 
 function startTimelineAutoplay() {
     stopTimelineAutoplay();
     if (_timelineAllStops.length < 2) return;
 
-    var maxIndex = _timelineAllStops.length - 1;
-    if (maxIndex <= _timelineStartIndex) return;
+    _timelinePlaying = true;
+    _setTimelinePlayButton(true);
 
     /* Start at the end replays from the beginning. */
-    if (_timelineActiveIndex >= maxIndex) {
-        goToTimelineStop(_timelineStartIndex, "autoplay");
+    if (_timelineActiveIndex >= _timelineAllStops.length - 1) {
+        goToTimelineStop(0);
+        _timelinePauseTimer = setTimeout(_timelineAutoplayStep, TIMELINE_PAUSE_MS);
+    } else {
+        _timelineAutoplayStep();
     }
-
-    _setTimelinePlayButton(true);
-    _timelineAutoplayTimer = setInterval(function () {
-        var last = _timelineAllStops.length - 1;
-        if (_timelineActiveIndex >= last) {
-            stopTimelineAutoplay();
-            return;
-        }
-        goToTimelineStop(_timelineActiveIndex + 1, "autoplay");
-        if (_timelineActiveIndex >= last) {
-            stopTimelineAutoplay();
-        }
-    }, TIMELINE_AUTOPLAY_MS);
 }
 
+/* ---------- CONTROLS ---------- */
+
 function _setTimelineControlsEnabled(enabled) {
-    var slider = document.getElementById("timelineSlider");
+    var slider = _timelineSlider();
     if (slider) slider.disabled = !enabled;
     var btn = document.getElementById("timelinePlayBtn");
     if (btn) btn.disabled = !enabled;
@@ -2117,12 +2071,14 @@ function _clearTimelineState() {
     clearTimelineLayers();
     _timelineRows = [];
     _timelineAllStops = [];
-    _timelineStartIndex = 0;
     _timelineActiveIndex = 0;
     CURRENT_INDEX = 0;
 
-    var slider = document.getElementById("timelineSlider");
-    if (slider) slider.value = 0;
+    var slider = _timelineSlider();
+    if (slider) {
+        slider.max = 0;
+        slider.value = 0;
+    }
     var readout = document.getElementById("sliderReadout");
     if (readout) readout.textContent = "—";
     $("#map-timeline").empty();
@@ -2178,20 +2134,11 @@ function initToiletTimeline(slumId) {
                 return;
             }
 
-            if (!data || !data.monthly_data || data.monthly_data.length === 0) {
-                $("#map-timeline-container").hide();
-                $("#timeline-toggle-slot").hide();
-                return;
-            }
-
-            var scope = String(data.scope || "").toLowerCase();
+            var scope = String((data && data.scope) || "").toLowerCase();
             _timelineHighlightColor = (scope === "all") ? "#FFD700" : "#eb349e";
 
-            _timelineRows = _normalizeTimelineRows(data.monthly_data);
-
-            var built = _buildTimelineStops(_timelineRows);
-            _timelineAllStops = built.all || [];
-            _timelineStartIndex = typeof built.startIndex === "number" ? built.startIndex : 0;
+            _timelineRows = _normalizeTimelineRows(data && data.monthly_data);
+            _timelineAllStops = _buildTimelineStops(_timelineRows);
 
             if (!_timelineAllStops.length) {
                 $("#map-timeline-container").hide();
@@ -2202,23 +2149,15 @@ function initToiletTimeline(slumId) {
             $("#timeline-toggle-slot").show();
             _setTimelineControlsEnabled(true);
 
-            _timelineActiveIndex = _timelineStartIndex;
-
-            var slider = document.getElementById("timelineSlider");
+            var slider = _timelineSlider();
             if (slider) {
                 slider.min = 0;
-                slider.max = 100;
+                slider.max = _timelineIndexToSliderValue(_timelineAllStops.length - 1);
                 slider.step = 1;
                 slider.value = 0;
             }
 
-            var readout = document.getElementById("sliderReadout");
-            if (readout) {
-                readout.textContent = _timelineAllStops[_timelineStartIndex].label;
-            }
-
-            renderMapTimeline();
-            goToTimelineStop(_timelineStartIndex);
+            goToTimelineStop(0);
         })
         .catch(function () {
             if (requestSeq !== _timelineRequestSeq) return;
@@ -2235,14 +2174,14 @@ function _resetTimeline() {
     clearTimelineLayers();
 
     if (_timelineAllStops.length) {
-        _timelineActiveIndex = _timelineStartIndex;
-        CURRENT_INDEX = _timelineStartIndex;
+        _timelineActiveIndex = 0;
+        CURRENT_INDEX = 0;
 
-        var slider = document.getElementById("timelineSlider");
+        var slider = _timelineSlider();
         if (slider) slider.value = 0;
 
         var readout = document.getElementById("sliderReadout");
-        if (readout) readout.textContent = _timelineAllStops[_timelineStartIndex].label;
+        if (readout) readout.textContent = _timelineAllStops[0].label + ": " + _timelineToiletsText(_timelineAllStops[0]);
     }
 
     renderMapTimeline();
@@ -2255,23 +2194,32 @@ $(document).off("click.timelineWindow click.timelinePill click.timeline", ".tl-y
         var idx = parseInt($(this).data("stop"), 10);
         if (!isNaN(idx)) {
             stopTimelineAutoplay();
-            goToTimelineStop(idx, "click");
+            _glideToTimelineStop(idx, TIMELINE_GLIDE_MS);
         }
     });
 
+/* While dragging, the map follows the nearest stop; on release the thumb
+   settles on it. */
 $(document).off("input.timelineWindow input.timelineSlider input.timeline", "#timelineSlider")
     .on("input.timelineWindow", "#timelineSlider", function () {
         stopTimelineAutoplay();
-        var val = parseFloat(this.value) || 0;
-        var idx = _timelineSliderToIndex(val);
-        goToTimelineStop(idx, "slider");
+        var idx = _timelineSliderToIndex(this.value);
+        if (idx !== _timelineActiveIndex) {
+            goToTimelineStop(idx, "slider");
+        }
+    });
+
+$(document).off("change.timelineSettle", "#timelineSlider")
+    .on("change.timelineSettle", "#timelineSlider", function () {
+        if (_timelinePlaying || !_timelineAllStops.length) return;
+        _glideToTimelineStop(_timelineSliderToIndex(this.value), TIMELINE_SETTLE_MS);
     });
 
 /* Start/Stop autoplay */
 $(document).off("click.timelinePlay", "#timelinePlayBtn")
     .on("click.timelinePlay", "#timelinePlayBtn", function () {
         if (this.disabled) return;
-        if (_timelineAutoplayTimer !== null) {
+        if (_timelinePlaying) {
             stopTimelineAutoplay();
         } else {
             startTimelineAutoplay();
