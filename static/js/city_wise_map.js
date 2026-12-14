@@ -1712,9 +1712,13 @@ var TIMELINE_SETTLE_MS = 200;
 var _TIMELINE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/* Server's date ("as_of" in the API reply), so a wrong clock on the
+   viewer's computer cannot change which year counts as unfinished. */
+var _timelineAsOf = null;
+
 /* Today; a function so it can be pinned in tests. */
 function _timelineNow() {
-    return new Date();
+    return _timelineAsOf || new Date();
 }
 
 /* ---------- DATA NORMALIZATION ---------- */
@@ -1739,7 +1743,9 @@ function _normalizeTimelineRows(monthlyData) {
             date: d,
             month: item.month || "",
             month_end_date: item.month_end_date,
-            house_numbers: Array.isArray(item.house_numbers) ? item.house_numbers.slice() : []
+            house_numbers: Array.isArray(item.house_numbers) ? item.house_numbers.slice() : [],
+            completion_dates: (item.completion_dates && typeof item.completion_dates === "object")
+                ? item.completion_dates : {}
         });
     });
 
@@ -1839,14 +1845,16 @@ function _buildTimelineStops(rows) {
 
 /* ---------- HOUSES BY MONTH ---------- */
 /*
-    The API gives each house only the month its toilet was completed
-    (month_end_date), so a month is the finest step the map can show.
+    The slider resolves to months: a house lights up in the month its toilet
+    was completed. The exact day (completion_dates, when the API sends it)
+    is shown in the house's popup.
     _timelineHouses is every house once, at its first month, sorted by
     month. For a month M the lit houses are always a prefix of that list, so
     moving the slider only adds or removes the houses that cross M.
 */
 
 var _timelineHouses = [];
+var _timelineHouseDates = {};
 var _timelineLit = 0;
 var _timelineLayerCache = {};
 var _timelineMissing = {};
@@ -1863,6 +1871,7 @@ function _timelineMonthName(m) {
 function _buildTimelineHouses(rows) {
     var seen = {};
     var out = [];
+    _timelineHouseDates = {};
     rows.forEach(function (r) {
         var m = _timelineMonthIndex(r.date);
         (r.house_numbers || []).forEach(function (h) {
@@ -1870,6 +1879,8 @@ function _buildTimelineHouses(rows) {
             if (seen[key]) return;
             seen[key] = true;
             out.push({ key: key, m: m });
+            var d = _parseTimelineDate(r.completion_dates && r.completion_dates[key]);
+            if (d) _timelineHouseDates[key] = d;
         });
     });
     out.sort(function (a, b) { return a.m - b.m; });
@@ -1894,6 +1905,11 @@ function _timelineHouseLayer(key) {
 
     var fillCol = _timelineHighlightColor;
     var strokeCol = (fillCol === "#FFD700") ? "#b8860b" : "#eb349e";
+    var built = _timelineHouseDates[key];
+    var builtText = built
+        ? "<br>Toilet completed " + built.getDate() + " " +
+          _TIMELINE_MONTHS[built.getMonth()] + " " + built.getFullYear()
+        : "";
     var layer = L.geoJson(shape, {
         style: {
             color: strokeCol,
@@ -1905,7 +1921,7 @@ function _timelineHouseLayer(key) {
         onEachFeature: function (feature, lyr) {
             if (feature && feature.properties && feature.properties.name) {
                 var name = feature.properties.name;
-                lyr.bindPopup("House: " + escapeHtml(name), { autoPan: true });
+                lyr.bindPopup("House: " + escapeHtml(name) + builtText, { autoPan: true });
                 lyr.on("mouseover", function () { this.openPopup(); });
                 lyr.on("mouseout", function () { this.closePopup(); });
                 lyr.on("click", function () { household_details(name); });
@@ -2418,6 +2434,8 @@ function _clearTimelineState() {
     _timelineRows = [];
     _timelineAllStops = [];
     _timelineHouses = [];
+    _timelineHouseDates = {};
+    _timelineAsOf = null;
     _timelineActiveIndex = 0;
     CURRENT_INDEX = 0;
 
@@ -2482,6 +2500,8 @@ function initToiletTimeline(slumId) {
                 return;
             }
 
+            _timelineAsOf = _parseTimelineDate(data && data.as_of);
+
             var scope = String((data && data.scope) || "").toLowerCase();
             _timelineHighlightColor = (scope === "all") ? "#FFD700" : "#eb349e";
 
@@ -2489,10 +2509,10 @@ function initToiletTimeline(slumId) {
             _timelineAllStops = _buildTimelineStops(_timelineRows);
             _timelineHouses = _buildTimelineHouses(_timelineRows);
 
+            /* A slum with no completed toilets gets the same "No data"
+               state as a 403/404, not a vanished control. */
             if (!_timelineAllStops.length) {
-                $("#map-timeline-container").hide();
-                $("#timeline-toggle-slot").hide();
-                _syncMapControlOffsets();
+                _showTimelineNoData();
                 return;
             }
 
