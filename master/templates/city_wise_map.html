@@ -552,20 +552,31 @@
       font-size: 13px;
     }
     
+    /* Covers the map but lets clicks through; only the two bars take them. */
     #map-timeline-container {
       position: absolute;
-      bottom: 12px;
-      left: 12px;
-      right: 12px;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
       display: none;
       z-index: 999;
+      pointer-events: none;
+    }
+    #map-timeline-container .tl-bar {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      pointer-events: auto;
       background: rgba(255, 255, 255, 0.96);
-      padding: 12px 18px;
+      padding: 10px 18px;
       border-radius: 14px;
       box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.08);
       border: 1px solid #e0e7ff;
       backdrop-filter: blur(8px);
     }
+    #map-timeline-container .tl-bar-top { top: 12px; }
+    #map-timeline-container .tl-bar-bottom { bottom: 12px; }
     
     /* ── TIMELINE PILLS ROW ──────────────────────────────── */
     /* Pills sit over their slider positions (placed by JS); gap labels sit
@@ -575,11 +586,15 @@
       width: 100%;
       height: 66px;
     }
-    #map-timeline .tl-track-line {
+    #map-timeline .tl-seg {
       position: absolute;
       top: 15px;
-      height: 2px;
-      background: #dbeafe;
+      height: 0;
+      border-top: 2px solid #bfdbfe;
+    }
+    /* Gap that holds whole years with no work. */
+    #map-timeline .tl-seg.tl-seg-empty {
+      border-top: 2px dashed #cbd5e1;
     }
     #map-timeline .tl-pos {
       position: absolute;
@@ -611,7 +626,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .tl-gap-sub {
+    .tl-gap-empty {
       display: block;
       font-size: 10px;
       font-style: italic;
@@ -626,7 +641,7 @@
       font-size: 0.7rem;
     }
     #map-timeline.tl-compact .tl-gap-main { font-size: 10px; }
-    #map-timeline.tl-compact .tl-gap-sub { font-size: 9px; }
+    #map-timeline.tl-compact .tl-gap-empty { font-size: 9px; }
     #map-timeline::-webkit-scrollbar {
       display: none;
     }
@@ -731,9 +746,6 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-top: 14px;
-      padding-top: 12px;
-      border-top: 0.5px solid #e0e7ff;
     }
     .tl-slider-label {
       font-size: 12px;
@@ -752,7 +764,7 @@
     /* Readout on its own line under the slider, two lines tall at every stop
        so nothing shifts as the text changes during autoplay. */
     #sliderReadout {
-      margin-top: 10px;
+      margin-top: 8px;
       min-height: 46px;
       box-sizing: border-box;
       display: flex;
@@ -1161,14 +1173,20 @@
             <div id="sra-slider-labels" class="range-slider-labels"></div>
           </div>
 
+          <!-- Impact over time: stop row along the top of the map, slider and
+               readout along the bottom; the map stays usable in between. -->
           <div id="map-timeline-container">
-            <div id="map-timeline"></div>
-            <div class="tl-slider-row">
-              <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline stop by stop">Start</button>
-              <input type="range" id="timelineSlider" min="0" value="0" step="1" aria-label="Impact over time" />
-              <span class="tl-slider-label right">End</span>
+            <div class="tl-bar tl-bar-top">
+              <div id="map-timeline"></div>
             </div>
-            <div id="sliderReadout" aria-live="polite">—</div>
+            <div class="tl-bar tl-bar-bottom">
+              <div class="tl-slider-row">
+                <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline stop by stop">Start</button>
+                <input type="range" id="timelineSlider" min="0" value="0" step="1" aria-label="Impact over time" />
+                <span class="tl-slider-label right">End</span>
+              </div>
+              <div id="sliderReadout" aria-live="polite">—</div>
+            </div>
           </div>
         </div>
 

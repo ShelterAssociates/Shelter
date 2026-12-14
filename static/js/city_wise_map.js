@@ -1908,12 +1908,42 @@ function _timelineToiletsText(stop) {
     return stop.total + (stop.total === 1 ? " toilet" : " toilets");
 }
 
+/* Whole years with no work between stop k-1 and stop k, e.g. 2022–2023
+   between the 2021 and 2024 stops; null when there are none. */
+function _timelineEmptyYears(k) {
+    var prev = _timelineAllStops[k - 1];
+    var stop = _timelineAllStops[k];
+    if (!prev || !stop || !prev.year || !stop.year) return null;
+    var from = prev.year + 1;
+    var to = stop.year - 1;
+    if (to < from) return null;
+    return {
+        full: (to === from ? String(from) : from + "–" + to) + ": no toilets built",
+        short: (to === from ? String(from) : from + "–" + String(to).slice(-2)) + ": none"
+    };
+}
+
+/* Toilets built in the period stop k covers, named with that period. */
+function _timelineBuiltInfo(k) {
+    var stop = _timelineAllStops[k];
+    var delta = stop.total - _timelineAllStops[k - 1].total;
+    var built = delta > 0
+        ? delta + (delta === 1 ? " toilet built" : " toilets built")
+        : "no new toilets";
+    return {
+        period: stop.period || stop.label,
+        built: built,
+        full: (stop.period || stop.label) + ": " + built,
+        short: stop.label + ": " + (delta > 0 ? "+" + delta : "0")
+    };
+}
+
 /* Readout for a stop, e.g.
      main: "Jan–Dec 2024: 40 toilets built · 165 in total so far"
-     sub:  "No toilets built 2022–2023"   (whole empty years before it) */
+     note: "2022–2023: no toilets built"   (whole empty years before it) */
 function _timelineReadoutParts(index) {
     var stop = _timelineAllStops[index];
-    if (!stop) return { prefix: "", built: "", rest: "", sub: "" };
+    if (!stop) return { prefix: "", built: "", rest: "", note: "" };
 
     if (stop.type === "start") {
         var first = _timelineAllStops[1];
@@ -1921,18 +1951,17 @@ function _timelineReadoutParts(index) {
             prefix: first && first.year ? "Before " + first.year + ": " : "Start: ",
             built: "no toilets built yet",
             rest: "",
-            sub: ""
+            note: ""
         };
     }
 
-    var prev = _timelineAllStops[index - 1];
-    var delta = stop.total - prev.total;
-    var gap = _timelineGapInfo(index);
+    var info = _timelineBuiltInfo(index);
+    var empty = _timelineEmptyYears(index);
     return {
-        prefix: (stop.period || stop.label) + ": ",
-        built: delta > 0 ? delta + (delta === 1 ? " toilet built" : " toilets built") : "no new toilets",
+        prefix: info.period + ": ",
+        built: info.built,
         rest: " · " + stop.total + " in total so far",
-        sub: gap.sub
+        note: empty ? empty.full : ""
     };
 }
 
@@ -1943,49 +1972,39 @@ function _setTimelineReadout(index) {
     el.innerHTML =
         '<span class="tl-readout-main">' + escapeHtml(r.prefix) +
         '<strong>' + escapeHtml(r.built) + '</strong>' + escapeHtml(r.rest) + '</span>' +
-        (r.sub ? '<span class="tl-readout-sub">' + escapeHtml(r.sub) + '</span>' : '');
+        (r.note ? '<span class="tl-readout-sub">' + escapeHtml(r.note) + '</span>' : '');
 }
 
 /* ---------- RENDER ---------- */
 
-/* What happened between stop k-1 and stop k. */
-function _timelineGapInfo(k) {
-    var prev = _timelineAllStops[k - 1];
-    var stop = _timelineAllStops[k];
-    var delta = stop.total - prev.total;
-    var main = delta > 0
-        ? "+" + delta + (delta === 1 ? " toilet" : " toilets") + " built"
-        : "No new toilets";
-
-    /* Whole years between two stops with no work, e.g. 2022–2023 between
-       the 2021 and 2024 stops. */
-    var sub = "";
-    if (prev.year && stop.year) {
-        var from = prev.year + 1;
-        var to = stop.year - 1;
-        if (to === from) sub = "No toilets built in " + from;
-        else if (to > from) sub = "No toilets built " + from + "–" + to;
-    }
-    return { main: main, short: delta > 0 ? "+" + delta : "0", sub: sub };
-}
-
+/* Top bar: a pill per stop, a track segment per gap (dashed where the gap
+   holds whole years with no work), and under each segment its labels, each
+   naming its own period, oldest first:
+       "2022–2023: no toilets built"      (grey, only when there are such years)
+       "Jan–Dec 2024: 15 toilets built"   (green) */
 function renderMapTimeline() {
     if (!_timelineAllStops.length) return;
 
-    var html = '<div class="tl-track-line"></div>';
+    var html = "";
     for (var k = 0; k < _timelineAllStops.length; k++) {
         var stop = _timelineAllStops[k];
         var isMid = stop.type === "mid";
         var activeClass = (k === _timelineActiveIndex) ? (isMid ? " active" : " active-year") : "";
-        var title = stop.label + ": " + _timelineToiletsText(stop);
+        var title = stop.label + ": " + _timelineToiletsText(stop) + " in total";
 
         if (k > 0) {
-            var gap = _timelineGapInfo(k);
-            title += " (" + gap.main + (gap.sub ? "; " + gap.sub : "") + ")";
+            var info = _timelineBuiltInfo(k);
+            var empty = _timelineEmptyYears(k);
+            title += ". " + (empty ? empty.full + ". " : "") + info.full;
+
+            html += '<div class="tl-seg' + (empty ? ' tl-seg-empty' : '') + '" data-gap="' + escapeHtml(k) + '"></div>';
             html += '<div class="tl-gap" data-gap="' + escapeHtml(k) + '">' +
-                '<span class="tl-gap-main" data-full="' + escapeHtml(gap.main) + '" data-short="' + escapeHtml(gap.short) + '">' +
-                escapeHtml(gap.main) + '</span>' +
-                (gap.sub ? '<span class="tl-gap-sub">' + escapeHtml(gap.sub) + '</span>' : '') +
+                (empty
+                    ? '<span class="tl-gap-empty tl-gap-text" data-full="' + escapeHtml(empty.full) +
+                      '" data-short="' + escapeHtml(empty.short) + '">' + escapeHtml(empty.full) + '</span>'
+                    : '') +
+                '<span class="tl-gap-main tl-gap-text" data-full="' + escapeHtml(info.full) +
+                '" data-short="' + escapeHtml(info.short) + '">' + escapeHtml(info.full) + '</span>' +
                 '</div>';
         }
         html += '<span class="tl-pos ' + (isMid ? "tl-month" : "tl-year") + activeClass +
@@ -2002,9 +2021,21 @@ function renderMapTimeline() {
 /* Thumb half-width: a stop's position on the track is inset by this. */
 var TIMELINE_THUMB_INSET = 8;
 
-/* Place each pill over its slider position, and each gap label midway
-   between its two pills, across the full width of the slider. */
+/* Keep Leaflet's corner controls (zoom, legend, attribution) clear of the
+   top and bottom bars while the timeline is open. */
+function _syncMapControlOffsets() {
+    var open = $("#map-timeline-container").is(":visible");
+    var top = open ? ($(".tl-bar-top").outerHeight() || 0) + 16 : 0;
+    var bottom = open ? ($(".tl-bar-bottom").outerHeight() || 0) + 16 : 0;
+    $("#map .leaflet-top").css("margin-top", top ? top + "px" : "");
+    $("#map .leaflet-bottom").css("margin-bottom", bottom ? bottom + "px" : "");
+}
+
+/* Place each pill (top bar) over its slider position (bottom bar), and each
+   gap's segment and labels between its two pills. */
 function _layoutMapTimeline() {
+    _syncMapControlOffsets();
+
     var row = document.getElementById("map-timeline");
     var slider = _timelineSlider();
     var n = _timelineAllStops.length;
@@ -2019,24 +2050,23 @@ function _layoutMapTimeline() {
         xs.push(left + (n > 1 ? (k / (n - 1)) * width : 0));
     }
 
-    var line = row.querySelector(".tl-track-line");
-    if (line) {
-        line.style.left = xs[0] + "px";
-        line.style.width = (xs[n - 1] - xs[0]) + "px";
-    }
-
-    /* Tight spacing: smaller pills and "+40" in place of "+40 toilets built";
-       the full text stays in each pill's tooltip. */
+    /* Tight spacing: smaller pills and short labels ("2024: +15");
+       each pill's tooltip keeps the full text. */
     var spacing = n > 1 ? width / (n - 1) : width;
-    var compact = spacing < 96;
+    var compact = spacing < 150;
     row.classList.toggle("tl-compact", compact);
-    row.querySelectorAll(".tl-gap-main").forEach(function (el) {
+    row.querySelectorAll(".tl-gap-text").forEach(function (el) {
         el.textContent = el.getAttribute(compact ? "data-short" : "data-full");
     });
 
     row.querySelectorAll(".tl-pos").forEach(function (el) {
         var i = parseInt(el.getAttribute("data-stop"), 10);
         el.style.left = xs[i] + "px";
+    });
+    row.querySelectorAll(".tl-seg").forEach(function (el) {
+        var i = parseInt(el.getAttribute("data-gap"), 10);
+        el.style.left = xs[i - 1] + "px";
+        el.style.width = (xs[i] - xs[i - 1]) + "px";
     });
     row.querySelectorAll(".tl-gap").forEach(function (el) {
         var i = parseInt(el.getAttribute("data-gap"), 10);
@@ -2277,6 +2307,7 @@ function initToiletTimeline(slumId) {
             if (!_timelineAllStops.length) {
                 $("#map-timeline-container").hide();
                 $("#timeline-toggle-slot").hide();
+                _syncMapControlOffsets();
                 return;
             }
 
@@ -2298,6 +2329,7 @@ function initToiletTimeline(slumId) {
             _clearTimelineState();
             $("#map-timeline-container").hide();
             $("#timeline-toggle-slot").hide();
+            _syncMapControlOffsets();
         });
 }
 
@@ -2367,6 +2399,7 @@ $(document).off("click.toggleTimeline", "#toggleTimeline")
             container.hide();
             $(this).text("Show Impact Over Time");
             _resetTimeline();
+            _syncMapControlOffsets();
         } else {
             container.show();
             $(this).text("Hide Impact Over Time");
@@ -2388,6 +2421,7 @@ $(document).off("click.structureWatch", "[name=chk1]")
                 container.hide();
                 $("#toggleTimeline").text("Show Impact Over Time");
                 _resetTimeline();
+                _syncMapControlOffsets();
             }
         }
     });
