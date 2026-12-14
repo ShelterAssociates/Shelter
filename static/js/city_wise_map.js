@@ -1705,9 +1705,9 @@ var _timelineHighlightColor = "#eb349e";
 
 /* Slider units per stop: the thumb glides through these between stops. */
 var TIMELINE_UNITS_PER_STOP = 100;
-/* One autoplay step = glide + pause = 1.5 s. */
-var TIMELINE_GLIDE_MS = 700;
-var TIMELINE_PAUSE_MS = 800;
+/* One autoplay step = glide + pause = 3.6 s. */
+var TIMELINE_GLIDE_MS = 1400;
+var TIMELINE_PAUSE_MS = 2200;
 var TIMELINE_SETTLE_MS = 200;
 
 var _TIMELINE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -1771,9 +1771,10 @@ function _buildTimelineStops(rows) {
         }
     }
 
-    function pushStop(type, label) {
+    function pushStop(type, label, year) {
         stops.push({
             type: type,
+            year: year,
             label: label,
             house_numbers: running.slice(),
             total: running.length
@@ -1801,7 +1802,7 @@ function _buildTimelineStops(rows) {
 
         if (g.h1.length && g.h2.length) {
             addHouses(g.h1);
-            pushStop("mid", "Mid " + y);
+            pushStop("mid", "Mid " + y, y);
             addHouses(g.h2);
         } else {
             addHouses(g.h1.length ? g.h1 : g.h2);
@@ -1810,7 +1811,7 @@ function _buildTimelineStops(rows) {
         var label = (y === currentYear)
             ? _TIMELINE_MONTHS[g.lastDate.getMonth()] + " " + y
             : String(y);
-        pushStop("year", label);
+        pushStop("year", label, y);
     });
 
     return stops.length > 1 ? stops : [];
@@ -1896,24 +1897,109 @@ function _timelineToiletsText(stop) {
 
 /* ---------- RENDER ---------- */
 
+/* What happened between stop k-1 and stop k. */
+function _timelineGapInfo(k) {
+    var prev = _timelineAllStops[k - 1];
+    var stop = _timelineAllStops[k];
+    var delta = stop.total - prev.total;
+    var main = delta > 0
+        ? "+" + delta + (delta === 1 ? " toilet" : " toilets") + " built"
+        : "No new toilets";
+
+    /* Whole years between two stops with no work, e.g. 2022–2023 between
+       the 2021 and 2024 stops. */
+    var sub = "";
+    if (prev.year && stop.year) {
+        var from = prev.year + 1;
+        var to = stop.year - 1;
+        if (to === from) sub = "No work done in " + from;
+        else if (to > from) sub = "No work done " + from + "–" + to;
+    }
+    return { main: main, short: delta > 0 ? "+" + delta : "0", sub: sub };
+}
+
 function renderMapTimeline() {
     if (!_timelineAllStops.length) return;
 
-    var html = "";
+    var html = '<div class="tl-track-line"></div>';
     for (var k = 0; k < _timelineAllStops.length; k++) {
         var stop = _timelineAllStops[k];
         var isMid = stop.type === "mid";
         var activeClass = (k === _timelineActiveIndex) ? (isMid ? " active" : " active-year") : "";
+        var title = stop.label + ": " + _timelineToiletsText(stop);
 
-        if (k > 0) html += '<span class="tl-dash">—</span>';
-        html += '<span class="' + (isMid ? "tl-month" : "tl-year") + activeClass +
-            '" data-stop="' + escapeHtml(k) + '">' +
+        if (k > 0) {
+            var gap = _timelineGapInfo(k);
+            title += " (" + gap.main + (gap.sub ? "; " + gap.sub : "") + ")";
+            html += '<div class="tl-gap" data-gap="' + escapeHtml(k) + '">' +
+                '<span class="tl-gap-main" data-full="' + escapeHtml(gap.main) + '" data-short="' + escapeHtml(gap.short) + '">' +
+                escapeHtml(gap.main) + '</span>' +
+                (gap.sub ? '<span class="tl-gap-sub">' + escapeHtml(gap.sub) + '</span>' : '') +
+                '</div>';
+        }
+        html += '<span class="tl-pos ' + (isMid ? "tl-month" : "tl-year") + activeClass +
+            '" data-stop="' + escapeHtml(k) + '" title="' + escapeHtml(title) + '">' +
             escapeHtml(stop.label) +
             '<small>' + escapeHtml(stop.total) + '</small>' +
             '</span>';
     }
 
     $("#map-timeline").html(html);
+    _layoutMapTimeline();
+}
+
+/* Thumb half-width: a stop's position on the track is inset by this. */
+var TIMELINE_THUMB_INSET = 8;
+
+/* Place each pill over its slider position, and each gap label midway
+   between its two pills, across the full width of the slider. */
+function _layoutMapTimeline() {
+    var row = document.getElementById("map-timeline");
+    var slider = _timelineSlider();
+    var n = _timelineAllStops.length;
+    if (!row || !slider || !n || !row.offsetWidth || !slider.offsetWidth) return;
+
+    var rowRect = row.getBoundingClientRect();
+    var sRect = slider.getBoundingClientRect();
+    var left = sRect.left - rowRect.left + TIMELINE_THUMB_INSET;
+    var width = Math.max(0, sRect.width - 2 * TIMELINE_THUMB_INSET);
+    var xs = [];
+    for (var k = 0; k < n; k++) {
+        xs.push(left + (n > 1 ? (k / (n - 1)) * width : 0));
+    }
+
+    var line = row.querySelector(".tl-track-line");
+    if (line) {
+        line.style.left = xs[0] + "px";
+        line.style.width = (xs[n - 1] - xs[0]) + "px";
+    }
+
+    /* Tight spacing: smaller pills and "+40" in place of "+40 toilets built";
+       the full text stays in each pill's tooltip. */
+    var spacing = n > 1 ? width / (n - 1) : width;
+    var compact = spacing < 96;
+    row.classList.toggle("tl-compact", compact);
+    row.querySelectorAll(".tl-gap-main").forEach(function (el) {
+        el.textContent = el.getAttribute(compact ? "data-short" : "data-full");
+    });
+
+    row.querySelectorAll(".tl-pos").forEach(function (el) {
+        var i = parseInt(el.getAttribute("data-stop"), 10);
+        el.style.left = xs[i] + "px";
+    });
+    row.querySelectorAll(".tl-gap").forEach(function (el) {
+        var i = parseInt(el.getAttribute("data-gap"), 10);
+        el.style.left = ((xs[i - 1] + xs[i]) / 2) + "px";
+        el.style.width = Math.max(0, xs[i] - xs[i - 1] - 10) + "px";
+    });
+}
+
+$(window).off("resize.timelineLayout").on("resize.timelineLayout", _layoutMapTimeline);
+if (window.ResizeObserver) {
+    $(function () {
+        var c = document.getElementById("map-timeline-container");
+        if (c) new ResizeObserver(function () { _layoutMapTimeline(); }).observe(c);
+    });
 }
 
 /* ---------- NAVIGATION ---------- */
@@ -2237,6 +2323,7 @@ $(document).off("click.toggleTimeline", "#toggleTimeline")
         } else {
             container.show();
             $(this).text("Hide Impact Over Time");
+            _layoutMapTimeline();
         }
     });
 

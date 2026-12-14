@@ -568,17 +568,65 @@
     }
     
     /* ── TIMELINE PILLS ROW ──────────────────────────────── */
+    /* Pills sit over their slider positions (placed by JS); gap labels sit
+       under the line between two pills. */
     #map-timeline {
-      display: flex;
-      align-items: center;
-      justify-content: flex-start;
+      position: relative;
       width: 100%;
-      gap: 4px;
-      overflow-x: auto;
-      scrollbar-width: none;
-      flex-wrap: nowrap;
-      padding: 2px 0;
+      height: 66px;
     }
+    #map-timeline .tl-track-line {
+      position: absolute;
+      top: 15px;
+      height: 2px;
+      background: #dbeafe;
+    }
+    #map-timeline .tl-pos {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      z-index: 1;
+    }
+    #map-timeline .tl-pos:hover,
+    #map-timeline .tl-pos.active,
+    #map-timeline .tl-pos.active-year {
+      transform: translateX(-50%) translateY(-1px);
+      z-index: 2;
+    }
+    #map-timeline .tl-gap {
+      position: absolute;
+      top: 36px;
+      transform: translateX(-50%);
+      text-align: center;
+      line-height: 1.2;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .tl-gap-main {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #15803d;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tl-gap-sub {
+      display: block;
+      font-size: 10px;
+      font-style: italic;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #map-timeline.tl-compact .tl-year,
+    #map-timeline.tl-compact .tl-month {
+      padding: 4px 7px;
+      font-size: 0.7rem;
+    }
+    #map-timeline.tl-compact .tl-gap-main { font-size: 10px; }
+    #map-timeline.tl-compact .tl-gap-sub { font-size: 9px; }
     #map-timeline::-webkit-scrollbar {
       display: none;
     }
@@ -1098,7 +1146,7 @@
           <div id="map-timeline-container">
             <div id="map-timeline"></div>
             <div class="tl-slider-row">
-              <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline one stop every 1.5 seconds">Start</button>
+              <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline stop by stop">Start</button>
               <input type="range" id="timelineSlider" min="0" value="0" step="1" aria-label="Impact over time" />
               <span class="tl-slider-label right">End</span>
               <span id="sliderReadout">—</span>
