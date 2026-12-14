@@ -552,8 +552,14 @@
       font-size: 13px;
     }
     
-    /* Covers the map but lets clicks through; only the two bars take them. */
+    /* ── IMPACT OVER TIME (toilet timeline) ──────────────────
+       Two dark glass bars over the satellite map: the stepper along the
+       top, the play control, scrubber and stat along the bottom. The map
+       between them stays usable. --tl-accent is the house highlight
+       colour (set from JS), so the controls match what changes on the map. */
     #map-timeline-container {
+      --tl-accent: #eb349e;
+      --tl-on-accent: #ffffff;
       position: absolute;
       top: 0;
       left: 0;
@@ -562,264 +568,283 @@
       display: none;
       z-index: 999;
       pointer-events: none;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: #f8fafc;
     }
     #map-timeline-container .tl-bar {
       position: absolute;
       left: 12px;
       right: 12px;
       pointer-events: auto;
-      background: rgba(255, 255, 255, 0.96);
-      padding: 10px 18px;
-      border-radius: 14px;
-      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.08);
-      border: 1px solid #e0e7ff;
-      backdrop-filter: blur(8px);
+      background: rgba(15, 23, 42, 0.74);
+      -webkit-backdrop-filter: blur(10px) saturate(140%);
+      backdrop-filter: blur(10px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
     }
-    #map-timeline-container .tl-bar-top { top: 12px; }
-    #map-timeline-container .tl-bar-bottom { bottom: 12px; }
-    
-    /* ── TIMELINE PILLS ROW ──────────────────────────────── */
-    /* Pills sit over their slider positions (placed by JS); gap labels sit
-       under the line between two pills. */
+    #map-timeline-container .tl-bar-top { top: 12px; padding: 10px 8px 6px; }
+    #map-timeline-container .tl-bar-bottom {
+      bottom: 12px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    /* Stepper */
     #map-timeline {
       position: relative;
-      width: 100%;
-      height: 66px;
+      height: 52px;
     }
     #map-timeline .tl-seg {
       position: absolute;
-      top: 15px;
-      height: 0;
-      border-top: 2px solid #bfdbfe;
+      top: 6px;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.22);
     }
-    /* Gap that holds whole years with no work. */
+    #map-timeline .tl-seg-fill {
+      height: 100%;
+      width: 0;
+      background: var(--tl-accent);
+    }
+    /* Gap holding whole years with no work */
     #map-timeline .tl-seg.tl-seg-empty {
-      border-top: 2px dashed #cbd5e1;
+      background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.35) 0 4px, transparent 4px 8px);
     }
-    #map-timeline .tl-pos {
+    #map-timeline .tl-seg.tl-seg-empty .tl-seg-fill {
+      background: repeating-linear-gradient(90deg, var(--tl-accent) 0 4px, transparent 4px 8px);
+    }
+    #map-timeline .tl-empty-cap {
+      position: absolute;
+      top: 14px;
+      transform: translateX(-50%);
+      font-size: 11px;
+      font-style: italic;
+      color: rgba(226, 232, 240, 0.7);
+      white-space: nowrap;
+      pointer-events: auto;
+    }
+    #map-timeline .tl-node {
       position: absolute;
       top: 0;
       transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 0 4px;
+      background: none;
+      border: 0;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
       z-index: 1;
     }
-    #map-timeline .tl-pos:hover,
-    #map-timeline .tl-pos.active,
-    #map-timeline .tl-pos.active-year {
-      transform: translateX(-50%) translateY(-1px);
-      z-index: 2;
+    #map-timeline .tl-dot {
+      width: 10px;
+      height: 10px;
+      margin-top: 2px;
+      border-radius: 50%;
+      background: #0f172a;
+      border: 2px solid rgba(255, 255, 255, 0.55);
+      box-sizing: border-box;
+      transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
     }
-    #map-timeline .tl-gap {
-      position: absolute;
-      top: 36px;
-      transform: translateX(-50%);
-      text-align: center;
-      line-height: 1.2;
-      overflow: hidden;
-      pointer-events: none;
+    #map-timeline .tl-node-mid .tl-dot {
+      width: 8px;
+      height: 8px;
+      margin-top: 3px;
     }
-    .tl-gap-main {
-      display: block;
+    #map-timeline .tl-node-label {
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 15px;
+      color: rgba(226, 232, 240, 0.72);
+      white-space: nowrap;
+    }
+    #map-timeline .tl-node-mid .tl-node-label {
+      font-weight: 500;
+    }
+    #map-timeline .tl-node-delta {
       font-size: 11px;
       font-weight: 600;
-      color: #15803d;
+      line-height: 14px;
+      color: rgba(226, 232, 240, 0.5);
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
-    .tl-gap-empty {
-      display: block;
-      font-size: 10px;
-      font-style: italic;
-      color: #94a3b8;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    #map-timeline .tl-node.is-past .tl-dot {
+      background: var(--tl-accent);
+      border-color: var(--tl-accent);
     }
-    #map-timeline.tl-compact .tl-year,
-    #map-timeline.tl-compact .tl-month {
-      padding: 4px 7px;
-      font-size: 0.7rem;
+    #map-timeline .tl-node.is-past .tl-node-label { color: #f8fafc; }
+    #map-timeline .tl-node.is-past .tl-node-delta { color: var(--tl-accent); }
+    #map-timeline .tl-node.is-active .tl-dot {
+      transform: scale(1.45);
+      border-color: #ffffff;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18);
     }
-    #map-timeline.tl-compact .tl-gap-main { font-size: 10px; }
-    #map-timeline.tl-compact .tl-gap-empty { font-size: 9px; }
-    #map-timeline::-webkit-scrollbar {
-      display: none;
+    #map-timeline .tl-node.is-active .tl-node-label {
+      color: #ffffff;
+      font-weight: 700;
     }
-    
-    /* CHANGE 3: generic pill class names tl-year / tl-month / tl-dash */
-    .tl-year,
-    .tl-month {
-      flex-shrink: 0;
-      user-select: none;
-      transition: all 0.2s ease;
+    #map-timeline .tl-node:hover .tl-node-label,
+    #map-timeline .tl-node:focus-visible .tl-node-label { color: #ffffff; }
+    #map-timeline .tl-node:focus-visible { outline: 2px solid var(--tl-accent); outline-offset: 2px; border-radius: 6px; }
+    /* Names hidden where they would collide (set from JS); the dot stays */
+    #map-timeline .tl-node.tl-quiet .tl-node-label,
+    #map-timeline .tl-node.tl-quiet .tl-node-delta { visibility: hidden; }
+    #map-timeline .tl-node.is-active { z-index: 2; }
+    .tl-no-data-msg {
+      line-height: 52px;
+      text-align: center;
+      font-size: 13px;
+      color: rgba(226, 232, 240, 0.75);
     }
-    .tl-year {
-      color: #1e40af;
-      font-weight: 800;
-      font-size: 0.95rem;
-      letter-spacing: 0.4px;
-      cursor: pointer;
-      padding: 7px 13px;
-      border-radius: 10px;
-      border: 1.5px solid #bfdbfe;
-      background: #eff6ff;
-      white-space: nowrap;
+
+    /* Play / Pause / Replay */
+    #timelinePlayBtn {
+      flex: 0 0 auto;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 0;
+      padding: 0;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      line-height: 1;
-    }
-    .tl-year small {
-      font-size: 0.58rem;
-      opacity: 0.6;
-      margin-top: 1px;
-      font-weight: 500;
-    }
-    .tl-year:hover {
-      background: #dbeafe;
-      border-color: #93c5fd;
-      color: #1e3a8a;
-      transform: translateY(-1px);
-      box-shadow: 0 3px 10px rgba(37, 99, 235, 0.15);
-    }
-    .tl-year.active-year {
-      background: linear-gradient(135deg, #2563eb, #1d4ed8);
-      color: #ffffff;
-      border-color: #2563eb;
-      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4);
-      transform: translateY(-1px);
-    }
-    .tl-year.active-year small {
-      opacity: 0.85;
-    }
-    
-    .tl-month {
-      background: #f0f9ff;
-      color: #0369a1;
-      padding: 6px 11px;
-      border-radius: 20px;
+      justify-content: center;
+      background: var(--tl-accent);
+      color: var(--tl-on-accent);
       cursor: pointer;
-      font-size: 0.75rem;
-      font-weight: 700;
-      border: 1.5px solid #bae6fd;
-      text-align: center;
-      white-space: nowrap;
-      line-height: 1.2;
-      letter-spacing: 0.2px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      transition: transform 0.15s ease, filter 0.15s ease;
     }
-    .tl-month small {
-      display: block;
-      font-size: 0.6rem;
-      opacity: 0.7;
-      margin-top: 2px;
-      font-weight: 500;
+    #timelinePlayBtn:hover { filter: brightness(1.08); transform: scale(1.05); }
+    #timelinePlayBtn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+    #timelinePlayBtn svg { width: 18px; height: 18px; display: none; }
+    #timelinePlayBtn[data-state="play"] .tl-ico-play,
+    #timelinePlayBtn[data-state="pause"] .tl-ico-pause,
+    #timelinePlayBtn[data-state="replay"] .tl-ico-replay { display: block; }
+
+    /* Scrubber: our own track, fill and ticks under a transparent range input */
+    .tl-scrub {
+      position: relative;
+      flex: 1 1 auto;
+      min-width: 120px;
+      height: 22px;
     }
-    .tl-month:hover {
-      background: #e0f2fe;
-      border-color: #38bdf8;
-      color: #0c4a6e;
-      transform: translateY(-1px);
-      box-shadow: 0 3px 10px rgba(14, 165, 233, 0.2);
+    .tl-scrub .tl-track {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      top: 9px;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.22);
     }
-    .tl-month.active {
-      background: linear-gradient(135deg, #0ea5e9, #0284c7);
-      color: #ffffff;
-      border-color: #0ea5e9;
-      box-shadow: 0 4px 12px rgba(14, 165, 233, 0.4);
-      transform: translateY(-1px);
+    .tl-scrub .tl-track-fill {
+      height: 100%;
+      width: 0;
+      border-radius: 2px;
+      background: var(--tl-accent);
     }
-    .tl-month.active small {
-      opacity: 0.9;
-    }
-    
-    .tl-dash {
-      color: #cbd5e1;
-      flex-shrink: 0;
-      font-size: 0.95rem;
-      pointer-events: none;
-      user-select: none;
-    }
-    
-    /* ── GENERIC TIMELINE SLIDER ─────────────────────────── */
-    /* CHANGE 3: slider classes renamed to be generic          */
-    .tl-slider-row {
+    .tl-scrub .tl-ticks {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      top: 0;
+      height: 22px;
       display: flex;
-      align-items: center;
-      gap: 12px;
+      justify-content: space-between;
+      pointer-events: none;
     }
-    .tl-slider-label {
-      font-size: 12px;
-      color: #475569;
-      white-space: nowrap;
-      min-width: 40px;
+    .tl-scrub .tl-tick {
+      width: 2px;
+      height: 10px;
+      margin-top: 6px;
+      border-radius: 1px;
+      background: rgba(255, 255, 255, 0.45);
+      transform: translateX(-1px);
     }
-    .tl-slider-label.right {
-      text-align: right;
-    }
+    .tl-scrub .tl-tick:last-child { transform: translateX(1px); }
+    .tl-scrub .tl-tick.is-past { background: var(--tl-accent); }
     #timelineSlider {
-      flex: 1;
-      accent-color: #2563eb;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 22px;
+      margin: 0;
+      background: transparent;
+      -webkit-appearance: none;
+      appearance: none;
       cursor: pointer;
     }
-    /* Readout on its own line under the slider, two lines tall at every stop
-       so nothing shifts as the text changes during autoplay. */
+    #timelineSlider:focus { outline: none; }
+    #timelineSlider::-webkit-slider-runnable-track { height: 22px; background: transparent; }
+    #timelineSlider::-moz-range-track { height: 22px; background: transparent; }
+    #timelineSlider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 3px solid var(--tl-accent);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+    #timelineSlider::-moz-range-thumb {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 3px solid var(--tl-accent);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+    #timelineSlider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.35); }
+
+    /* Stat for the current stop: two fixed lines so nothing shifts */
     #sliderReadout {
-      margin-top: 8px;
-      min-height: 46px;
-      box-sizing: border-box;
+      flex: 0 0 210px;
+      height: 38px;
       display: flex;
       flex-direction: column;
       justify-content: center;
-      align-items: center;
-      text-align: center;
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      border-radius: 8px;
-      padding: 4px 12px;
-      color: #1e40af;
-      font-size: 13px;
-      font-weight: 600;
-      line-height: 1.35;
-    }
-    #sliderReadout .tl-readout-main strong {
-      color: #15803d;
-      font-weight: 800;
-    }
-    #sliderReadout .tl-readout-sub {
-      font-size: 11.5px;
-      font-weight: 500;
-      font-style: italic;
-      color: #64748b;
-    }
-    
-    #timelinePlayBtn {
-      font-size: 12px;
-      font-weight: 600;
-      min-width: 56px;
-      padding: 4px 10px;
-      border-radius: 6px;
-      border: 1px solid #2563eb;
-      background: #2563eb;
-      color: #ffffff;
-      cursor: pointer;
+      line-height: 1.25;
       white-space: nowrap;
+      overflow: hidden;
     }
-    #timelinePlayBtn.playing {
-      background: #ffffff;
-      color: #2563eb;
-    }
-    #timelinePlayBtn:disabled,
-    #timelineSlider:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-    .tl-no-data-msg {
+    #sliderReadout .tl-stat-total { font-size: 13px; color: rgba(226, 232, 240, 0.85); }
+    #sliderReadout .tl-stat-total b { font-size: 18px; font-weight: 700; color: #ffffff; margin-right: 2px; }
+    #sliderReadout .tl-stat-period {
       font-size: 12px;
-      font-weight: 600;
-      color: #64748b;
-      padding: 6px 0;
+      color: rgba(226, 232, 240, 0.75);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #sliderReadout .tl-accent { color: var(--tl-accent); font-weight: 700; }
+
+    /* Disabled / no data */
+    #map-timeline-container.tl-no-data #timelinePlayBtn,
+    #map-timeline-container.tl-no-data .tl-scrub {
+      opacity: 0.4;
+      pointer-events: none;
     }
 
+    /* Narrow map: the stat moves under the control row */
+    #map-timeline-container.tl-narrow .tl-bar-bottom {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    #map-timeline-container.tl-narrow .tl-scrub { flex-basis: calc(100% - 54px); }
+    #map-timeline-container.tl-narrow #sliderReadout {
+      flex: 1 1 100%;
+      height: auto;
+      flex-direction: row;
+      align-items: baseline;
+      gap: 10px;
+    }
+    
     /* ── REFRESH CONFIRM DROPDOWN ────────────────────────── */
     .refresh-confirm-box {
       display: none;
@@ -1173,19 +1198,24 @@
             <div id="sra-slider-labels" class="range-slider-labels"></div>
           </div>
 
-          <!-- Impact over time: stop row along the top of the map, slider and
-               readout along the bottom; the map stays usable in between. -->
-          <div id="map-timeline-container">
+          <!-- Impact over time: stepper along the top of the map; play control,
+               scrubber and stat along the bottom. The map stays usable between. -->
+          <div id="map-timeline-container" role="region" aria-label="Toilets built over time">
             <div class="tl-bar tl-bar-top">
               <div id="map-timeline"></div>
             </div>
             <div class="tl-bar tl-bar-bottom">
-              <div class="tl-slider-row">
-                <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline stop by stop">Start</button>
-                <input type="range" id="timelineSlider" min="0" value="0" step="1" aria-label="Impact over time" />
-                <span class="tl-slider-label right">End</span>
+              <button type="button" id="timelinePlayBtn" data-state="play" aria-label="Play" aria-pressed="false" title="Play">
+                <svg class="tl-ico-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+                <svg class="tl-ico-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+                <svg class="tl-ico-replay" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4"/></svg>
+              </button>
+              <div class="tl-scrub">
+                <div class="tl-track"><div class="tl-track-fill" id="timelineTrackFill"></div></div>
+                <div class="tl-ticks" id="timelineTicks"></div>
+                <input type="range" id="timelineSlider" min="0" max="0" value="0" step="1" aria-label="Move through time" />
               </div>
-              <div id="sliderReadout" aria-live="polite">—</div>
+              <div id="sliderReadout" aria-live="polite"><span class="tl-stat-total">—</span></div>
             </div>
           </div>
         </div>

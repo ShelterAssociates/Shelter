@@ -1904,8 +1904,8 @@ function _timelineSliderToIndex(value) {
     return Math.max(0, Math.min(_timelineAllStops.length - 1, i));
 }
 
-function _timelineToiletsText(stop) {
-    return stop.total + (stop.total === 1 ? " toilet" : " toilets");
+function _timelineToiletsText(n) {
+    return n + (n === 1 ? " toilet" : " toilets");
 }
 
 /* Whole years with no work between stop k-1 and stop k, e.g. 2022–2023
@@ -1923,103 +1923,142 @@ function _timelineEmptyYears(k) {
     };
 }
 
-/* Toilets built in the period stop k covers, named with that period. */
-function _timelineBuiltInfo(k) {
-    var stop = _timelineAllStops[k];
-    var delta = stop.total - _timelineAllStops[k - 1].total;
-    var built = delta > 0
-        ? delta + (delta === 1 ? " toilet built" : " toilets built")
-        : "no new toilets";
-    return {
-        period: stop.period || stop.label,
-        built: built,
-        full: (stop.period || stop.label) + ": " + built,
-        short: stop.label + ": " + (delta > 0 ? "+" + delta : "0")
-    };
-}
-
-/* Readout for a stop, e.g.
-     main: "Jan–Dec 2024: 40 toilets built · 165 in total so far"
-     note: "2022–2023: no toilets built"   (whole empty years before it) */
-function _timelineReadoutParts(index) {
-    var stop = _timelineAllStops[index];
-    if (!stop) return { prefix: "", built: "", rest: "", note: "" };
-
-    if (stop.type === "start") {
-        var first = _timelineAllStops[1];
-        return {
-            prefix: first && first.year ? "Before " + first.year + ": " : "Start: ",
-            built: "no toilets built yet",
-            rest: "",
-            note: ""
-        };
-    }
-
-    var info = _timelineBuiltInfo(index);
-    var empty = _timelineEmptyYears(index);
-    return {
-        prefix: info.period + ": ",
-        built: info.built,
-        rest: " · " + stop.total + " in total so far",
-        note: empty ? empty.full : ""
-    };
-}
-
-function _setTimelineReadout(index) {
-    var el = document.getElementById("sliderReadout");
-    if (!el) return;
-    var r = _timelineReadoutParts(index);
-    el.innerHTML =
-        '<span class="tl-readout-main">' + escapeHtml(r.prefix) +
-        '<strong>' + escapeHtml(r.built) + '</strong>' + escapeHtml(r.rest) + '</span>' +
-        (r.note ? '<span class="tl-readout-sub">' + escapeHtml(r.note) + '</span>' : '');
+/* Toilets built in the period stop k covers. */
+function _timelineDelta(k) {
+    if (k <= 0) return 0;
+    return _timelineAllStops[k].total - _timelineAllStops[k - 1].total;
 }
 
 /* ---------- RENDER ---------- */
+/*
+    Top bar  (#map-timeline): a stepper. One node per stop on a line; under
+             each node its name and the toilets built in that stop's own
+             period ("+15"), so no number sits between two periods. A gap
+             holding whole years with no work is dashed and captioned
+             "2022–23: none". Past steps take the accent colour, the current
+             step is enlarged, later steps are dimmed.
+    Bottom bar: play/pause/replay, a scrubber with a tick per stop, and the
+             stat for the current stop: "165 toilets in total" over
+             "+15 built in Jan–Dec 2024".
+    The accent is the colour the map uses for the highlighted houses.
+*/
 
-/* Top bar: a pill per stop, a track segment per gap (dashed where the gap
-   holds whole years with no work), and under each segment its labels, each
-   naming its own period, oldest first:
-       "2022–2023: no toilets built"      (grey, only when there are such years)
-       "Jan–Dec 2024: 15 toilets built"   (green) */
-function renderMapTimeline() {
-    if (!_timelineAllStops.length) return;
-
-    var html = "";
-    for (var k = 0; k < _timelineAllStops.length; k++) {
-        var stop = _timelineAllStops[k];
-        var isMid = stop.type === "mid";
-        var activeClass = (k === _timelineActiveIndex) ? (isMid ? " active" : " active-year") : "";
-        var title = stop.label + ": " + _timelineToiletsText(stop) + " in total";
-
-        if (k > 0) {
-            var info = _timelineBuiltInfo(k);
-            var empty = _timelineEmptyYears(k);
-            title += ". " + (empty ? empty.full + ". " : "") + info.full;
-
-            html += '<div class="tl-seg' + (empty ? ' tl-seg-empty' : '') + '" data-gap="' + escapeHtml(k) + '"></div>';
-            html += '<div class="tl-gap" data-gap="' + escapeHtml(k) + '">' +
-                (empty
-                    ? '<span class="tl-gap-empty tl-gap-text" data-full="' + escapeHtml(empty.full) +
-                      '" data-short="' + escapeHtml(empty.short) + '">' + escapeHtml(empty.full) + '</span>'
-                    : '') +
-                '<span class="tl-gap-main tl-gap-text" data-full="' + escapeHtml(info.full) +
-                '" data-short="' + escapeHtml(info.short) + '">' + escapeHtml(info.full) + '</span>' +
-                '</div>';
-        }
-        html += '<span class="tl-pos ' + (isMid ? "tl-month" : "tl-year") + activeClass +
-            '" data-stop="' + escapeHtml(k) + '" title="' + escapeHtml(title) + '">' +
-            escapeHtml(stop.label) +
-            '<small>' + escapeHtml(stop.total) + '</small>' +
-            '</span>';
-    }
-
-    $("#map-timeline").html(html);
-    _layoutMapTimeline();
+function _timelineFirstYear() {
+    var s = _timelineAllStops[1];
+    return s && s.year ? s.year : null;
 }
 
-/* Thumb half-width: a stop's position on the track is inset by this. */
-var TIMELINE_THUMB_INSET = 8;
+function _timelineNodeLabel(k) {
+    var stop = _timelineAllStops[k];
+    if (stop.type === "start") {
+        var y = _timelineFirstYear();
+        return y ? "Before " + y : "Start";
+    }
+    return stop.label;
+}
+
+function _timelineNodeAria(k) {
+    var stop = _timelineAllStops[k];
+    if (stop.type === "start") return _timelineNodeLabel(k) + ": no toilets built yet";
+    var empty = _timelineEmptyYears(k);
+    return (empty ? empty.full + ". " : "") +
+        (stop.period || stop.label) + ": " + _timelineToiletsText(_timelineDelta(k)) + " built, " +
+        stop.total + " in total";
+}
+
+/* Build the stepper and the scrubber ticks for the current stops. */
+function renderMapTimeline() {
+    var row = document.getElementById("map-timeline");
+    var ticks = document.getElementById("timelineTicks");
+    if (!row) return;
+    if (!_timelineAllStops.length) {
+        row.innerHTML = "";
+        if (ticks) ticks.innerHTML = "";
+        return;
+    }
+
+    var html = "";
+    var tickHtml = "";
+    for (var k = 0; k < _timelineAllStops.length; k++) {
+        var stop = _timelineAllStops[k];
+        if (k > 0) {
+            var empty = _timelineEmptyYears(k);
+            html += '<div class="tl-seg' + (empty ? ' tl-seg-empty' : '') + '" data-gap="' + k + '">' +
+                '<div class="tl-seg-fill"></div></div>';
+            if (empty) {
+                html += '<div class="tl-empty-cap" data-gap="' + k + '" title="' + escapeHtml(empty.full) + '">' +
+                    escapeHtml(empty.short) + '</div>';
+            }
+        }
+        var delta = _timelineDelta(k);
+        html += '<button type="button" class="tl-node' + (stop.type === "mid" ? ' tl-node-mid' : '') +
+            '" data-stop="' + k + '" aria-label="' + escapeHtml(_timelineNodeAria(k)) +
+            '" title="' + escapeHtml(_timelineNodeAria(k)) + '">' +
+            '<span class="tl-dot"></span>' +
+            '<span class="tl-node-label">' + escapeHtml(_timelineNodeLabel(k)) + '</span>' +
+            '<span class="tl-node-delta">' + (k > 0 ? "+" + escapeHtml(delta) : "&nbsp;") + '</span>' +
+            '</button>';
+        tickHtml += '<span class="tl-tick" data-stop="' + k + '"></span>';
+    }
+    row.innerHTML = html;
+    if (ticks) ticks.innerHTML = tickHtml;
+
+    _layoutMapTimeline();
+    _syncTimelineProgress();
+}
+
+/* Readout for the current stop. */
+function _setTimelineReadout(index) {
+    var el = document.getElementById("sliderReadout");
+    var stop = _timelineAllStops[index];
+    if (!el || !stop) return;
+
+    var total = '<span class="tl-stat-total"><b>' + escapeHtml(stop.total) + '</b> ' +
+        (stop.total === 1 ? "toilet" : "toilets") + ' in total</span>';
+    var period;
+    if (stop.type === "start") {
+        var y = _timelineFirstYear();
+        period = (y ? "Before " + y : "At the start") + " · none built yet";
+        period = escapeHtml(period);
+    } else {
+        period = '<b class="tl-accent">+' + escapeHtml(_timelineDelta(index)) + '</b> built in ' +
+            escapeHtml(stop.period || stop.label);
+    }
+    el.innerHTML = total + '<span class="tl-stat-period">' + period + '</span>';
+}
+
+/* Fill the stepper line and the scrubber up to the thumb, continuously
+   while it glides; mark past and current steps. */
+function _syncTimelineProgress() {
+    var slider = _timelineSlider();
+    var n = _timelineAllStops.length;
+    if (!slider || !n) return;
+
+    var units = (parseFloat(slider.value) || 0) / TIMELINE_UNITS_PER_STOP;
+    var frac = n > 1 ? units / (n - 1) : 0;
+
+    var fill = document.getElementById("timelineTrackFill");
+    if (fill) fill.style.width = (frac * 100) + "%";
+
+    var row = document.getElementById("map-timeline");
+    if (row) {
+        row.querySelectorAll(".tl-seg").forEach(function (el) {
+            var k = parseInt(el.getAttribute("data-gap"), 10);
+            var f = Math.max(0, Math.min(1, units - (k - 1)));
+            el.firstChild.style.width = (f * 100) + "%";
+        });
+        row.querySelectorAll(".tl-node").forEach(function (el) {
+            var k = parseInt(el.getAttribute("data-stop"), 10);
+            el.classList.toggle("is-past", k <= units + 0.001);
+            el.classList.toggle("is-active", k === _timelineActiveIndex);
+            el.setAttribute("aria-current", k === _timelineActiveIndex ? "step" : "false");
+        });
+    }
+    document.querySelectorAll("#timelineTicks .tl-tick").forEach(function (el) {
+        var k = parseInt(el.getAttribute("data-stop"), 10);
+        el.classList.toggle("is-past", k <= units + 0.001);
+    });
+}
 
 /* Keep Leaflet's corner controls (zoom, legend, attribution) clear of the
    top and bottom bars while the timeline is open. */
@@ -2031,47 +2070,75 @@ function _syncMapControlOffsets() {
     $("#map .leaflet-bottom").css("margin-bottom", bottom ? bottom + "px" : "");
 }
 
-/* Place each pill (top bar) over its slider position (bottom bar), and each
-   gap's segment and labels between its two pills. */
+/* Position the stepper, then decide which names to show. Every stop keeps
+   its dot; names (with their "+N") are placed greedily so none collide:
+   the current stop and both ends first, then year stops, then Mid stops.
+   A "2022–23: none" caption shows only where it fits between the names;
+   the dashed line and the tooltips carry it otherwise. */
 function _layoutMapTimeline() {
-    _syncMapControlOffsets();
-
+    var container = document.getElementById("map-timeline-container");
     var row = document.getElementById("map-timeline");
-    var slider = _timelineSlider();
     var n = _timelineAllStops.length;
-    if (!row || !slider || !n || !row.offsetWidth || !slider.offsetWidth) return;
+    if (container) {
+        container.classList.toggle("tl-narrow", container.offsetWidth > 0 && container.offsetWidth < 620);
+        container.style.setProperty("--tl-accent", _timelineHighlightColor);
+        container.style.setProperty("--tl-on-accent", _timelineHighlightColor === "#FFD700" ? "#1f2937" : "#ffffff");
+    }
+    _syncMapControlOffsets();
+    if (!row || !n || !row.offsetWidth) return;
 
-    var rowRect = row.getBoundingClientRect();
-    var sRect = slider.getBoundingClientRect();
-    var left = sRect.left - rowRect.left + TIMELINE_THUMB_INSET;
-    var width = Math.max(0, sRect.width - 2 * TIMELINE_THUMB_INSET);
+    var nodes = [];
+    row.querySelectorAll(".tl-node").forEach(function (el) {
+        nodes[parseInt(el.getAttribute("data-stop"), 10)] = el;
+    });
+    function textWidth(el) {
+        var l = el.querySelector(".tl-node-label");
+        var d = el.querySelector(".tl-node-delta");
+        return Math.max(l ? l.scrollWidth : 0, d ? d.scrollWidth : 0) + 8;
+    }
+    var widths = nodes.map(textWidth);
+
+    var w = row.clientWidth;
+    var pad = Math.min(w / 4, Math.max(widths[0], widths[n - 1]) / 2 + 4);
+    var span = Math.max(0, w - 2 * pad);
     var xs = [];
     for (var k = 0; k < n; k++) {
-        xs.push(left + (n > 1 ? (k / (n - 1)) * width : 0));
+        xs.push(n > 1 ? pad + (k / (n - 1)) * span : w / 2);
     }
 
-    /* Tight spacing: smaller pills and short labels ("2024: +15");
-       each pill's tooltip keeps the full text. */
-    var spacing = n > 1 ? width / (n - 1) : width;
-    var compact = spacing < 150;
-    row.classList.toggle("tl-compact", compact);
-    row.querySelectorAll(".tl-gap-text").forEach(function (el) {
-        el.textContent = el.getAttribute(compact ? "data-short" : "data-full");
+    var order = [];
+    for (k = 0; k < n; k++) order.push(k);
+    function rank(i) {
+        if (i === _timelineActiveIndex) return 0;
+        if (i === 0 || i === n - 1) return 1;
+        return _timelineAllStops[i].type === "mid" ? 3 : 2;
+    }
+    order.sort(function (a, c) { return rank(a) - rank(c) || a - c; });
+    var shown = [];
+    var GAP = 8;
+    order.forEach(function (i) {
+        var left = xs[i] - widths[i] / 2;
+        var right = xs[i] + widths[i] / 2;
+        var clash = shown.some(function (r) { return left < r[1] + GAP && r[0] < right + GAP; });
+        var show = rank(i) === 0 || !clash;
+        if (show) shown.push([left, right]);
+        nodes[i].classList.toggle("tl-quiet", !show);
     });
 
-    row.querySelectorAll(".tl-pos").forEach(function (el) {
-        var i = parseInt(el.getAttribute("data-stop"), 10);
-        el.style.left = xs[i] + "px";
-    });
+    nodes.forEach(function (el, i) { el.style.left = xs[i] + "px"; });
     row.querySelectorAll(".tl-seg").forEach(function (el) {
         var i = parseInt(el.getAttribute("data-gap"), 10);
         el.style.left = xs[i - 1] + "px";
         el.style.width = (xs[i] - xs[i - 1]) + "px";
     });
-    row.querySelectorAll(".tl-gap").forEach(function (el) {
+    row.querySelectorAll(".tl-empty-cap").forEach(function (el) {
         var i = parseInt(el.getAttribute("data-gap"), 10);
-        el.style.left = ((xs[i - 1] + xs[i]) / 2) + "px";
-        el.style.width = Math.max(0, xs[i] - xs[i - 1] - 10) + "px";
+        var mid = (xs[i - 1] + xs[i]) / 2;
+        el.style.left = mid + "px";
+        el.style.display = "";
+        var half = el.scrollWidth / 2 + 6;
+        var fits = !shown.some(function (r) { return mid - half < r[1] && r[0] < mid + half; });
+        el.style.display = fits ? "" : "none";
     });
 }
 
@@ -2110,8 +2177,9 @@ function goToTimelineStop(index, source) {
     }
 
     _setTimelineReadout(index);
-
-    renderMapTimeline();
+    _layoutMapTimeline();
+    _syncTimelineProgress();
+    _setTimelinePlayButton(_timelinePlaying);
 }
 
 /* ---------- GLIDE + AUTOPLAY ---------- */
@@ -2162,6 +2230,7 @@ function _glideToTimelineStop(index, duration, onArrive) {
         var p = Math.min(1, (ts - t0) / duration);
         var eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
         slider.value = from + (target - from) * eased;
+        _syncTimelineProgress();
         if (p < 1) {
             _timelineGlideFrame = requestAnimationFrame(frame);
         } else {
@@ -2171,11 +2240,16 @@ function _glideToTimelineStop(index, duration, onArrive) {
     _timelineGlideFrame = requestAnimationFrame(frame);
 }
 
+/* Play / Pause / Replay (at the last stop). */
 function _setTimelinePlayButton(playing) {
     var btn = document.getElementById("timelinePlayBtn");
     if (!btn) return;
-    btn.textContent = playing ? "Stop" : "Start";
-    btn.classList.toggle("playing", !!playing);
+    var atEnd = _timelineAllStops.length > 1 && _timelineActiveIndex >= _timelineAllStops.length - 1;
+    var state = playing ? "pause" : (atEnd ? "replay" : "play");
+    var label = { play: "Play", pause: "Pause", replay: "Replay from the start" }[state];
+    btn.setAttribute("data-state", state);
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
     btn.setAttribute("aria-pressed", playing ? "true" : "false");
 }
 
@@ -2209,7 +2283,7 @@ function startTimelineAutoplay() {
     _timelinePlaying = true;
     _setTimelinePlayButton(true);
 
-    /* Start at the end replays from the beginning. */
+    /* Play at the end replays from the beginning. */
     if (_timelineActiveIndex >= _timelineAllStops.length - 1) {
         goToTimelineStop(0);
         _timelinePauseTimer = setTimeout(_timelineAutoplayStep, TIMELINE_PAUSE_MS);
@@ -2229,7 +2303,7 @@ function _setTimelineControlsEnabled(enabled) {
 }
 
 /* Drop everything held for the previous slum: stops, highlighted houses,
-   slider position and pills. */
+   slider position, stepper and readout. */
 function _clearTimelineState() {
     stopTimelineAutoplay();
     clearTimelineLayers();
@@ -2243,9 +2317,11 @@ function _clearTimelineState() {
         slider.max = 0;
         slider.value = 0;
     }
+    var fill = document.getElementById("timelineTrackFill");
+    if (fill) fill.style.width = "0";
     var readout = document.getElementById("sliderReadout");
-    if (readout) readout.textContent = "—";
-    $("#map-timeline").empty();
+    if (readout) readout.innerHTML = '<span class="tl-stat-total">—</span>';
+    renderMapTimeline();
 }
 
 function _showTimelineNoData() {
@@ -2253,11 +2329,12 @@ function _showTimelineNoData() {
     _setTimelineControlsEnabled(false);
 
     var readout = document.getElementById("sliderReadout");
-    if (readout) readout.textContent = "No data";
-    $("#map-timeline").html('<span class="tl-no-data-msg">No data</span>');
+    if (readout) readout.innerHTML = '<span class="tl-stat-total">No data</span>';
+    $("#map-timeline").html('<div class="tl-no-data-msg">No toilet data for this slum</div>');
 
     $("#timeline-toggle-note").text("No data for this slum.");
     $("#timeline-toggle-slot").show();
+    _syncMapControlOffsets();
 }
 
 /* ---------- INIT ---------- */
@@ -2322,6 +2399,7 @@ function initToiletTimeline(slumId) {
                 slider.value = 0;
             }
 
+            renderMapTimeline();
             goToTimelineStop(0);
         })
         .catch(function () {
@@ -2347,16 +2425,16 @@ function _resetTimeline() {
         if (slider) slider.value = 0;
 
         _setTimelineReadout(0);
+        _syncTimelineProgress();
+        _setTimelinePlayButton(false);
     }
-
-    renderMapTimeline();
 }
 
 /* ---------- EVENTS ---------- */
 
-$(document).off("click.timelineWindow click.timelinePill click.timeline", ".tl-year, .tl-month")
-    .on("click.timelineWindow", ".tl-year, .tl-month", function () {
-        var idx = parseInt($(this).data("stop"), 10);
+$(document).off("click.timelineWindow click.timelinePill click.timeline", ".tl-node")
+    .on("click.timelineWindow", ".tl-node", function () {
+        var idx = parseInt($(this).attr("data-stop"), 10);
         if (!isNaN(idx)) {
             stopTimelineAutoplay();
             _glideToTimelineStop(idx, TIMELINE_GLIDE_MS);
@@ -2371,6 +2449,8 @@ $(document).off("input.timelineWindow input.timelineSlider input.timeline", "#ti
         var idx = _timelineSliderToIndex(this.value);
         if (idx !== _timelineActiveIndex) {
             goToTimelineStop(idx, "slider");
+        } else {
+            _syncTimelineProgress();
         }
     });
 
@@ -2380,7 +2460,23 @@ $(document).off("change.timelineSettle", "#timelineSlider")
         _glideToTimelineStop(_timelineSliderToIndex(this.value), TIMELINE_SETTLE_MS);
     });
 
-/* Start/Stop autoplay */
+/* Arrow keys, Home and End move one stop at a time. */
+$(document).off("keydown.timelineKeys", "#timelineSlider")
+    .on("keydown.timelineKeys", "#timelineSlider", function (e) {
+        var n = _timelineAllStops.length;
+        if (!n) return;
+        var target = null;
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") target = _timelineActiveIndex + 1;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowDown") target = _timelineActiveIndex - 1;
+        else if (e.key === "Home") target = 0;
+        else if (e.key === "End") target = n - 1;
+        if (target === null) return;
+        e.preventDefault();
+        stopTimelineAutoplay();
+        _glideToTimelineStop(Math.max(0, Math.min(n - 1, target)), TIMELINE_SETTLE_MS);
+    });
+
+/* Play / Pause / Replay */
 $(document).off("click.timelinePlay", "#timelinePlayBtn")
     .on("click.timelinePlay", "#timelinePlayBtn", function () {
         if (this.disabled) return;
@@ -2404,6 +2500,7 @@ $(document).off("click.toggleTimeline", "#toggleTimeline")
             container.show();
             $(this).text("Hide Impact Over Time");
             _layoutMapTimeline();
+            _syncTimelineProgress();
         }
     });
 
