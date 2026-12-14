@@ -66,12 +66,13 @@ class InvoiceTests(FinanceCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Invoice.objects.exists())
 
-    def test_refused_duplicate_households_still_leave_server_totals(self):
+    def test_refused_duplicate_households_save_nothing(self):
         self.post_invoice(number="FIRST")
-        self.post_invoice(number="SECOND", total="-5000", final_total="-5000", item_total="-5000")
-        second = Invoice.objects.get(invoice_number="SECOND")
-        self.assertFalse(second.invoiceitems_set.exists())
-        self.assertEqual((second.total, second.final_total), (0, 0))
+        response = self.post_invoice(number="SECOND", total="-5000", final_total="-5000", item_total="-5000")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Invoice.objects.filter(invoice_number="SECOND").exists())
+        first = Invoice.objects.get(invoice_number="FIRST")
+        self.assertEqual((first.total, first.final_total), (2000.0, 2000.0))
 
     def test_editing_an_item_on_its_own_page_updates_the_invoice(self):
         self.post_invoice()
