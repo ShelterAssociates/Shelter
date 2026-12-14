@@ -553,18 +553,19 @@
     }
     
     /* ── IMPACT OVER TIME (toilet timeline) ──────────────────
-       Two slim frosted bars over the satellite map: the stepper along the
-       top, the play control, scrubber and stat along the bottom. The map
-       between them stays usable.
+       One slim frosted bar along the bottom of the map: play control,
+       the rail (a dot per stop on the slider track, names and per-period
+       numbers under it) and the stat. Bottom, because the top corners hold
+       the zoom control and legend, and a timeline reads as a player.
        Palette is this page's own (see .action-btn, #right-panel, .switch3d
        above and static/css/area_summary.css):
          --tl-accent      #2471a3  action-button blue: dots, fills, play button
-         --tl-accent-text #1a5276  panel-heading navy: "+N" numbers
+         --tl-accent-text #1a5276  panel-heading navy: "+N" numbers, totals
          --tl-ink         #2c3e50  body text
          --tl-muted       #4f6170  secondary text (area summary status)
-         --tl-future      #6b7780  outlines of steps not reached yet
+         --tl-future      #6b7780  outlines of stops not reached yet
          --tl-line        #bdc3c7  untravelled line (switch "off" grey)
-       Bars are 86% white with blur, so even over black imagery text stays
+       The bar is 86% white with blur, so even over black imagery text stays
        at or above 4.5:1. */
     #map-timeline-container {
       --tl-accent: #2471a3;
@@ -574,22 +575,20 @@
       --tl-future: #6b7780;
       --tl-line: #bdc3c7;
       position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
       display: none;
       z-index: 999;
-      pointer-events: none;
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       font-variant-numeric: tabular-nums;
       color: var(--tl-ink);
     }
     #map-timeline-container .tl-bar {
-      position: absolute;
-      left: 12px;
-      right: 12px;
-      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 7px 14px;
       background: rgba(255, 255, 255, 0.86);
       -webkit-backdrop-filter: blur(10px) saturate(120%);
       backdrop-filter: blur(10px) saturate(120%);
@@ -597,131 +596,12 @@
       border-radius: 10px;
       box-shadow: 0 2px 10px rgba(26, 82, 118, 0.18);
     }
-    #map-timeline-container .tl-bar-top { top: 12px; padding: 10px 8px 6px; }
-    #map-timeline-container .tl-bar-bottom {
-      bottom: 12px;
-      padding: 10px 16px;
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    /* Stepper */
-    #map-timeline {
-      position: relative;
-      height: 52px;
-    }
-    #map-timeline .tl-seg {
-      position: absolute;
-      top: 6px;
-      height: 2px;
-      background: var(--tl-line);
-    }
-    #map-timeline .tl-seg-fill {
-      height: 100%;
-      width: 0;
-      background: var(--tl-accent);
-    }
-    /* Gap holding whole years with no work */
-    #map-timeline .tl-seg.tl-seg-empty {
-      background: repeating-linear-gradient(90deg, var(--tl-line) 0 4px, transparent 4px 8px);
-    }
-    #map-timeline .tl-seg.tl-seg-empty .tl-seg-fill {
-      background: repeating-linear-gradient(90deg, var(--tl-accent) 0 4px, transparent 4px 8px);
-    }
-    #map-timeline .tl-empty-cap {
-      position: absolute;
-      top: 14px;
-      transform: translateX(-50%);
-      font-size: 11px;
-      font-style: italic;
-      color: var(--tl-muted);
-      white-space: nowrap;
-      pointer-events: auto;
-    }
-    #map-timeline .tl-node {
-      position: absolute;
-      top: 0;
-      transform: translateX(-50%);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 3px;
-      padding: 0 4px;
-      background: none;
-      border: 0;
-      color: inherit;
-      font: inherit;
-      cursor: pointer;
-      z-index: 1;
-    }
-    #map-timeline .tl-dot {
-      width: 10px;
-      height: 10px;
-      margin-top: 2px;
-      border-radius: 50%;
-      background: #ffffff;
-      border: 2px solid var(--tl-future);
-      box-sizing: border-box;
-      transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-    }
-    #map-timeline .tl-node-mid .tl-dot {
-      width: 8px;
-      height: 8px;
-      margin-top: 3px;
-    }
-    #map-timeline .tl-node-label {
-      font-size: 12px;
-      font-weight: 600;
-      line-height: 15px;
-      color: var(--tl-muted);
-      white-space: nowrap;
-    }
-    #map-timeline .tl-node-mid .tl-node-label {
-      font-weight: 500;
-    }
-    #map-timeline .tl-node-delta {
-      font-size: 11px;
-      font-weight: 600;
-      line-height: 14px;
-      color: var(--tl-muted);
-      white-space: nowrap;
-    }
-    #map-timeline .tl-node.is-past .tl-dot {
-      background: var(--tl-accent);
-      border-color: var(--tl-accent);
-    }
-    #map-timeline .tl-node.is-past .tl-node-label { color: var(--tl-ink); }
-    #map-timeline .tl-node.is-past .tl-node-delta { color: var(--tl-accent-text); }
-    #map-timeline .tl-node.is-active .tl-dot {
-      transform: scale(1.45);
-      border-color: var(--tl-accent);
-      background: #ffffff;
-      box-shadow: inset 0 0 0 2px var(--tl-accent), 0 0 0 3px rgba(36, 113, 163, 0.2);
-    }
-    #map-timeline .tl-node.is-active .tl-node-label {
-      color: var(--tl-accent-text);
-      font-weight: 700;
-    }
-    #map-timeline .tl-node:hover .tl-node-label,
-    #map-timeline .tl-node:focus-visible .tl-node-label { color: var(--tl-accent-text); }
-    #map-timeline .tl-node:focus-visible { outline: 2px solid var(--tl-accent); outline-offset: 2px; border-radius: 6px; }
-    /* Names hidden where they would collide (set from JS); the dot stays */
-    #map-timeline .tl-node.tl-quiet .tl-node-label,
-    #map-timeline .tl-node.tl-quiet .tl-node-delta { visibility: hidden; }
-    #map-timeline .tl-node.is-active { z-index: 2; }
-    .tl-no-data-msg {
-      line-height: 52px;
-      text-align: center;
-      font-size: 13px;
-      color: var(--tl-muted);
-    }
 
     /* Play / Pause / Replay */
     #timelinePlayBtn {
       flex: 0 0 auto;
-      width: 38px;
-      height: 38px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
       border: 0;
       padding: 0;
@@ -736,58 +616,73 @@
     }
     #timelinePlayBtn:hover { filter: brightness(1.08); transform: scale(1.05); }
     #timelinePlayBtn:focus-visible { outline: 2px solid var(--tl-accent-text); outline-offset: 2px; }
-    #timelinePlayBtn svg { width: 18px; height: 18px; display: none; }
+    #timelinePlayBtn svg { width: 16px; height: 16px; display: none; }
     #timelinePlayBtn[data-state="play"] .tl-ico-play,
     #timelinePlayBtn[data-state="pause"] .tl-ico-pause,
     #timelinePlayBtn[data-state="replay"] .tl-ico-replay { display: block; }
 
-    /* Scrubber: our own track, fill and ticks under a transparent range input */
+    /* Scrubber: rail (segments + dots) under a transparent range input,
+       labels row underneath. */
     .tl-scrub {
       position: relative;
       flex: 1 1 auto;
-      min-width: 120px;
-      height: 22px;
+      min-width: 140px;
+      height: 36px;
     }
-    .tl-scrub .tl-track {
+    #map-timeline {
       position: absolute;
-      left: 8px;
-      right: 8px;
-      top: 9px;
-      height: 4px;
-      border-radius: 2px;
-      background: var(--tl-line);
-    }
-    .tl-scrub .tl-track-fill {
-      height: 100%;
-      width: 0;
-      border-radius: 2px;
-      background: var(--tl-accent);
-    }
-    .tl-scrub .tl-ticks {
-      position: absolute;
-      left: 8px;
-      right: 8px;
+      left: 0;
+      right: 0;
       top: 0;
-      height: 22px;
-      display: flex;
-      justify-content: space-between;
+      height: 18px;
       pointer-events: none;
     }
-    .tl-scrub .tl-tick {
-      width: 2px;
-      height: 10px;
-      margin-top: 6px;
-      border-radius: 1px;
-      background: var(--tl-future);
-      transform: translateX(-1px);
+    #map-timeline .tl-seg {
+      position: absolute;
+      top: 8px;
+      height: 3px;
+      background: var(--tl-line);
     }
-    .tl-scrub .tl-tick:last-child { transform: translateX(1px); }
-    .tl-scrub .tl-tick.is-past { background: var(--tl-accent); }
+    #map-timeline .tl-seg-fill {
+      height: 100%;
+      width: 0;
+      background: var(--tl-accent);
+    }
+    /* Gap holding whole years with no work */
+    #map-timeline .tl-seg.tl-seg-empty {
+      background: repeating-linear-gradient(90deg, var(--tl-line) 0 4px, transparent 4px 8px);
+    }
+    #map-timeline .tl-seg.tl-seg-empty .tl-seg-fill {
+      background: repeating-linear-gradient(90deg, var(--tl-accent) 0 4px, transparent 4px 8px);
+    }
+    #map-timeline .tl-dot {
+      position: absolute;
+      top: 4px;
+      width: 11px;
+      height: 11px;
+      margin-left: -5.5px;
+      border-radius: 50%;
+      box-sizing: border-box;
+      background: #ffffff;
+      border: 2px solid var(--tl-future);
+    }
+    #map-timeline .tl-dot.tl-dot-mid {
+      top: 5.5px;
+      width: 8px;
+      height: 8px;
+      margin-left: -4px;
+    }
+    #map-timeline .tl-dot.is-past {
+      background: var(--tl-accent);
+      border-color: var(--tl-accent);
+    }
     #timelineSlider {
       position: absolute;
-      inset: 0;
+      left: 0;
+      right: 0;
+      top: 0;
       width: 100%;
-      height: 22px;
+      height: 18px;
       margin: 0;
       background: transparent;
       -webkit-appearance: none;
@@ -795,13 +690,13 @@
       cursor: pointer;
     }
     #timelineSlider:focus { outline: none; }
-    #timelineSlider::-webkit-slider-runnable-track { height: 22px; background: transparent; }
-    #timelineSlider::-moz-range-track { height: 22px; background: transparent; }
+    #timelineSlider::-webkit-slider-runnable-track { height: 18px; background: transparent; }
+    #timelineSlider::-moz-range-track { height: 18px; background: transparent; }
     #timelineSlider::-webkit-slider-thumb {
       -webkit-appearance: none;
       width: 16px;
       height: 16px;
-      margin-top: 3px;
+      margin-top: 1px;
       border-radius: 50%;
       background: #ffffff;
       border: 3px solid var(--tl-accent);
@@ -817,21 +712,67 @@
     }
     #timelineSlider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(36, 113, 163, 0.3); }
 
-    /* Stat for the current stop: two fixed lines so nothing shifts */
+    .tl-labels {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 20px;
+      height: 16px;
+    }
+    .tl-labels .tl-node {
+      position: absolute;
+      top: 0;
+      padding: 0;
+      background: none;
+      border: 0;
+      font: inherit;
+      font-size: 11.5px;
+      line-height: 16px;
+      white-space: nowrap;
+      color: var(--tl-muted);
+      cursor: pointer;
+    }
+    .tl-labels .tl-node-label { font-weight: 600; }
+    .tl-labels .tl-node-mid .tl-node-label { font-weight: 500; }
+    .tl-labels .tl-node-delta { font-weight: 600; }
+    .tl-labels .tl-node.is-past { color: var(--tl-ink); }
+    .tl-labels .tl-node.is-past .tl-node-delta { color: var(--tl-accent-text); }
+    .tl-labels .tl-node.is-active .tl-node-label { color: var(--tl-accent-text); font-weight: 700; }
+    .tl-labels .tl-node:hover .tl-node-label { color: var(--tl-accent-text); text-decoration: underline; }
+    .tl-labels .tl-node:focus-visible { outline: 2px solid var(--tl-accent); outline-offset: 1px; border-radius: 3px; }
+    .tl-labels .tl-node.tl-quiet { visibility: hidden; }
+    .tl-labels .tl-empty-cap {
+      position: absolute;
+      top: 0;
+      font-size: 11px;
+      line-height: 16px;
+      font-style: italic;
+      color: var(--tl-muted);
+      white-space: nowrap;
+    }
+    .tl-labels .tl-no-data-msg {
+      display: block;
+      text-align: center;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--tl-muted);
+    }
+
+    /* Stat: two fixed lines so nothing shifts */
     #sliderReadout {
-      flex: 0 0 210px;
-      height: 38px;
+      flex: 0 0 190px;
+      height: 34px;
       display: flex;
       flex-direction: column;
       justify-content: center;
-      line-height: 1.25;
+      line-height: 1.2;
       white-space: nowrap;
       overflow: hidden;
     }
-    #sliderReadout .tl-stat-total { font-size: 13px; color: var(--tl-ink); }
-    #sliderReadout .tl-stat-total b { font-size: 18px; font-weight: 700; color: var(--tl-accent-text); margin-right: 2px; }
+    #sliderReadout .tl-stat-total { font-size: 12.5px; color: var(--tl-ink); }
+    #sliderReadout .tl-stat-total b { font-size: 16px; font-weight: 700; color: var(--tl-accent-text); margin-right: 1px; }
     #sliderReadout .tl-stat-period {
-      font-size: 12px;
+      font-size: 11.5px;
       color: var(--tl-muted);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -840,17 +781,17 @@
 
     /* Disabled / no data */
     #map-timeline-container.tl-no-data #timelinePlayBtn,
-    #map-timeline-container.tl-no-data .tl-scrub {
+    #map-timeline-container.tl-no-data #timelineSlider {
       opacity: 0.4;
       pointer-events: none;
     }
 
-    /* Narrow map: the stat moves under the control row */
-    #map-timeline-container.tl-narrow .tl-bar-bottom {
+    /* Narrow map: the stat moves to a second line */
+    #map-timeline-container.tl-narrow .tl-bar {
       flex-wrap: wrap;
-      row-gap: 6px;
+      row-gap: 4px;
     }
-    #map-timeline-container.tl-narrow .tl-scrub { flex-basis: calc(100% - 54px); }
+    #map-timeline-container.tl-narrow .tl-scrub { flex-basis: calc(100% - 48px); }
     #map-timeline-container.tl-narrow #sliderReadout {
       flex: 1 1 100%;
       height: auto;
@@ -858,7 +799,7 @@
       align-items: baseline;
       gap: 10px;
     }
-    
+
     /* ── REFRESH CONFIRM DROPDOWN ────────────────────────── */
     .refresh-confirm-box {
       display: none;
@@ -1212,22 +1153,18 @@
             <div id="sra-slider-labels" class="range-slider-labels"></div>
           </div>
 
-          <!-- Impact over time: stepper along the top of the map; play control,
-               scrubber and stat along the bottom. The map stays usable between. -->
+          <!-- Impact over time: one slim bar along the bottom of the map. -->
           <div id="map-timeline-container" role="region" aria-label="Toilets built over time">
-            <div class="tl-bar tl-bar-top">
-              <div id="map-timeline"></div>
-            </div>
-            <div class="tl-bar tl-bar-bottom">
+            <div class="tl-bar">
               <button type="button" id="timelinePlayBtn" data-state="play" aria-label="Play" aria-pressed="false" title="Play">
                 <svg class="tl-ico-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
                 <svg class="tl-ico-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
                 <svg class="tl-ico-replay" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4"/></svg>
               </button>
-              <div class="tl-scrub">
-                <div class="tl-track"><div class="tl-track-fill" id="timelineTrackFill"></div></div>
-                <div class="tl-ticks" id="timelineTicks"></div>
+              <div class="tl-scrub" id="timelineScrub">
+                <div id="map-timeline"></div>
                 <input type="range" id="timelineSlider" min="0" max="0" value="0" step="1" aria-label="Move through time" />
+                <div class="tl-labels" id="timelineLabels"></div>
               </div>
               <div id="sliderReadout" aria-live="polite"><span class="tl-stat-total">—</span></div>
             </div>
