@@ -403,7 +403,7 @@
       margin-top: 0;
       font-size: 12px;
       padding: 7px 10px;
-      min-height: 42px;
+      min-height: 46px;
       white-space: normal;
       line-height: 1.25;
     }
@@ -749,17 +749,35 @@
       accent-color: #2563eb;
       cursor: pointer;
     }
+    /* Readout on its own line under the slider, two lines tall at every stop
+       so nothing shifts as the text changes during autoplay. */
     #sliderReadout {
-      font-size: 12px;
-      font-weight: 600;
-      color: #1e40af;
-      min-width: 120px;
+      margin-top: 10px;
+      min-height: 46px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
       text-align: center;
       background: #eff6ff;
       border: 1px solid #bfdbfe;
-      border-radius: 6px;
-      padding: 3px 8px;
-      white-space: nowrap;
+      border-radius: 8px;
+      padding: 4px 12px;
+      color: #1e40af;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.35;
+    }
+    #sliderReadout .tl-readout-main strong {
+      color: #15803d;
+      font-weight: 800;
+    }
+    #sliderReadout .tl-readout-sub {
+      font-size: 11.5px;
+      font-weight: 500;
+      font-style: italic;
+      color: #64748b;
     }
     
     #timelinePlayBtn {
@@ -1149,8 +1167,8 @@
               <button type="button" id="timelinePlayBtn" aria-pressed="false" title="Play the timeline stop by stop">Start</button>
               <input type="range" id="timelineSlider" min="0" value="0" step="1" aria-label="Impact over time" />
               <span class="tl-slider-label right">End</span>
-              <span id="sliderReadout">—</span>
             </div>
+            <div id="sliderReadout" aria-live="polite">—</div>
           </div>
         </div>
 

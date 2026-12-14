@@ -1771,10 +1771,11 @@ function _buildTimelineStops(rows) {
         }
     }
 
-    function pushStop(type, label, year) {
+    function pushStop(type, label, year, period) {
         stops.push({
             type: type,
             year: year,
+            period: period,
             label: label,
             house_numbers: running.slice(),
             total: running.length
@@ -1800,10 +1801,22 @@ function _buildTimelineStops(rows) {
         var g = byYear[y];
         if (!g.h1.length && !g.h2.length) return;
 
+        /* Period each stop covers, for the readout: "Jan–Jun 2024",
+           "Jul–Dec 2024", "Jan–Dec 2024", or up to the latest month in the
+           unfinished current year, e.g. "Jan–Mar 2026". */
+        var endMonth = (y === currentYear) ? g.lastDate.getMonth() : 11;
+        function period(fromMonth) {
+            return (fromMonth === endMonth)
+                ? _TIMELINE_MONTHS[endMonth] + " " + y
+                : _TIMELINE_MONTHS[fromMonth] + "–" + _TIMELINE_MONTHS[endMonth] + " " + y;
+        }
+
+        var yearFrom = 0;
         if (g.h1.length && g.h2.length) {
             addHouses(g.h1);
-            pushStop("mid", "Mid " + y, y);
+            pushStop("mid", "Mid " + y, y, "Jan–Jun " + y);
             addHouses(g.h2);
+            yearFrom = 6;
         } else {
             addHouses(g.h1.length ? g.h1 : g.h2);
         }
@@ -1811,7 +1824,7 @@ function _buildTimelineStops(rows) {
         var label = (y === currentYear)
             ? _TIMELINE_MONTHS[g.lastDate.getMonth()] + " " + y
             : String(y);
-        pushStop("year", label, y);
+        pushStop("year", label, y, period(yearFrom));
     });
 
     return stops.length > 1 ? stops : [];
@@ -1895,6 +1908,44 @@ function _timelineToiletsText(stop) {
     return stop.total + (stop.total === 1 ? " toilet" : " toilets");
 }
 
+/* Readout for a stop, e.g.
+     main: "Jan–Dec 2024: 40 toilets built · 165 in total so far"
+     sub:  "No toilets built 2022–2023"   (whole empty years before it) */
+function _timelineReadoutParts(index) {
+    var stop = _timelineAllStops[index];
+    if (!stop) return { prefix: "", built: "", rest: "", sub: "" };
+
+    if (stop.type === "start") {
+        var first = _timelineAllStops[1];
+        return {
+            prefix: first && first.year ? "Before " + first.year + ": " : "Start: ",
+            built: "no toilets built yet",
+            rest: "",
+            sub: ""
+        };
+    }
+
+    var prev = _timelineAllStops[index - 1];
+    var delta = stop.total - prev.total;
+    var gap = _timelineGapInfo(index);
+    return {
+        prefix: (stop.period || stop.label) + ": ",
+        built: delta > 0 ? delta + (delta === 1 ? " toilet built" : " toilets built") : "no new toilets",
+        rest: " · " + stop.total + " in total so far",
+        sub: gap.sub
+    };
+}
+
+function _setTimelineReadout(index) {
+    var el = document.getElementById("sliderReadout");
+    if (!el) return;
+    var r = _timelineReadoutParts(index);
+    el.innerHTML =
+        '<span class="tl-readout-main">' + escapeHtml(r.prefix) +
+        '<strong>' + escapeHtml(r.built) + '</strong>' + escapeHtml(r.rest) + '</span>' +
+        (r.sub ? '<span class="tl-readout-sub">' + escapeHtml(r.sub) + '</span>' : '');
+}
+
 /* ---------- RENDER ---------- */
 
 /* What happened between stop k-1 and stop k. */
@@ -1912,8 +1963,8 @@ function _timelineGapInfo(k) {
     if (prev.year && stop.year) {
         var from = prev.year + 1;
         var to = stop.year - 1;
-        if (to === from) sub = "No work done in " + from;
-        else if (to > from) sub = "No work done " + from + "–" + to;
+        if (to === from) sub = "No toilets built in " + from;
+        else if (to > from) sub = "No toilets built " + from + "–" + to;
     }
     return { main: main, short: delta > 0 ? "+" + delta : "0", sub: sub };
 }
@@ -2028,10 +2079,7 @@ function goToTimelineStop(index, source) {
         slider.value = _timelineIndexToSliderValue(index);
     }
 
-    var readout = document.getElementById("sliderReadout");
-    if (readout) {
-        readout.textContent = stop.label + ": " + _timelineToiletsText(stop);
-    }
+    _setTimelineReadout(index);
 
     renderMapTimeline();
 }
@@ -2266,8 +2314,7 @@ function _resetTimeline() {
         var slider = _timelineSlider();
         if (slider) slider.value = 0;
 
-        var readout = document.getElementById("sliderReadout");
-        if (readout) readout.textContent = _timelineAllStops[0].label + ": " + _timelineToiletsText(_timelineAllStops[0]);
+        _setTimelineReadout(0);
     }
 
     renderMapTimeline();
