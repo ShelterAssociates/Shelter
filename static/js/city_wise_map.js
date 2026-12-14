@@ -1940,7 +1940,7 @@ function _timelineDelta(k) {
     Bottom bar: play/pause/replay, a scrubber with a tick per stop, and the
              stat for the current stop: "165 toilets in total" over
              "+15 built in Jan–Dec 2024".
-    The accent is the colour the map uses for the highlighted houses.
+    Colours come from the page's own palette (see the template's CSS).
 */
 
 function _timelineFirstYear() {
@@ -2081,8 +2081,6 @@ function _layoutMapTimeline() {
     var n = _timelineAllStops.length;
     if (container) {
         container.classList.toggle("tl-narrow", container.offsetWidth > 0 && container.offsetWidth < 620);
-        container.style.setProperty("--tl-accent", _timelineHighlightColor);
-        container.style.setProperty("--tl-on-accent", _timelineHighlightColor === "#FFD700" ? "#1f2937" : "#ffffff");
     }
     _syncMapControlOffsets();
     if (!row || !n || !row.offsetWidth) return;
