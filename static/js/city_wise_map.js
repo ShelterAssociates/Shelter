@@ -906,14 +906,10 @@ function checkAllGroup(grpchk) {
     try {
         if ($(grpchk).is(":checked")) {
             $(grpchk).parent().find("[name=chk1]:not(:checked)").click();
-            if ($(grpchk).parent().find("div.collapse.show").length === 0) {
-                $(grpchk).parent().find("a[name=chk_group]").click();
-            }
+            $(grpchk).parent().find("div.panel-collapse").collapse("show");
         } else {
             $(grpchk).parent().find("[name=chk1]:checked").click();
-            if ($(grpchk).parent().find("div.collapse.show").length > 0) {
-                $(grpchk).parent().find("a[name=chk_group]").click();
-            }
+            $(grpchk).parent().find("div.panel-collapse").collapse("hide");
         }
     } finally {
         resumeWardBreakdownCounts();
