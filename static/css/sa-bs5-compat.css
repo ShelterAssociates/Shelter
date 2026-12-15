@@ -44,6 +44,9 @@ tbody,td,tfoot,th,thead,tr{border-color:revert;border-style:revert;border-width:
 .btn:disabled,.btn.disabled{pointer-events:revert}
 .dropdown-toggle::after{content:none}
 .form-control{appearance:revert;background-clip:revert;font-weight:revert}
+select:disabled{opacity:revert}
+::-webkit-datetime-edit-fields-wrapper,::-webkit-datetime-edit-text,::-webkit-datetime-edit-day-field,::-webkit-datetime-edit-month-field,::-webkit-datetime-edit-year-field,::-webkit-datetime-edit-hour-field,::-webkit-datetime-edit-minute-field{padding:revert}
+::-webkit-inner-spin-button{height:revert}
 textarea.form-control{min-height:revert}
 .progress{font-size:revert}
 .carousel-indicators{right:revert;margin-right:revert;margin-bottom:revert}
@@ -524,3 +527,16 @@ button.close{padding:0;cursor:pointer;background:0 0;border:0;-webkit-appearance
 
 /* The map page shows these with .show after jQuery .hide(); Bootstrap 3's .show was display:block !important */
 .refresh-confirm-box.show,.rim-download-form.show{display:block!important}
+
+/* Sponsor photos: centred in the slide */
+.carousel-inner>.carousel-item>img{display:block;max-width:100%;height:auto;line-height:1}
+
+/* Tooltips: the admin base's "* {padding: 0}" wins over Bootstrap 5's layer */
+.tooltip-inner{padding:3px 8px}
+
+/* Open dropdown button stays dark (Bootstrap 5 puts .show on the button) */
+.btn-default.dropdown-toggle.show{color:#333;background-color:#e6e6e6;border-color:#adadad}
+.btn-default.dropdown-toggle.show:focus,.btn-default.dropdown-toggle.show:hover{background-color:#d4d4d4;border-color:#8c8c8c}
+
+/* Calendar: numbers centred in their cells, as with datepicker 1.6.4 */
+.datepicker.datepicker-dropdown table tr td,.datepicker.datepicker-dropdown table tr th{padding:5px}
