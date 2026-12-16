@@ -1487,7 +1487,18 @@ def extract_household_codes(qs):
 
 
 def get_toilets_queryset(slum_id, household_codes=None):
-    filters = {"completion_date__isnull": False, "slum_id": slum_id}
+    """Completed toilets in a slum, optionally limited to some households.
+
+    A completion date later than today is a data-entry error or a planned
+    date, not a built toilet, so it is left out.
+    """
+    from django.utils import timezone
+
+    filters = {
+        "completion_date__isnull": False,
+        "completion_date__lte": timezone.localdate(),
+        "slum_id": slum_id,
+    }
 
     if household_codes:
         filters["household_number__in"] = household_codes
@@ -1500,6 +1511,10 @@ def get_household_month_end_dates(request):
 
     if not slum_id:
         return JsonResponse({"error": "slum_id is required"}, status=400)
+    try:
+        slum_id = int(slum_id)
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "slum_id must be a number"}, status=400)
 
     user = request.user
 
@@ -1566,48 +1581,82 @@ def get_household_month_end_dates(request):
     else:
         toilets = get_toilets_queryset(slum_id)
 
-        if not toilets.exists():
-            return JsonResponse(
-                {"message": "No toilets found in this slum", "data": []}
-            )
-
         return build_response(toilets, scope="all", slum_id=slum_id)
 
 
 def build_response(toilets, scope, slum_id, user=None):
+    """Toilets completed per month, for the impact-over-time slider.
+
+    Each household is counted once, at its earliest completion date, so a
+    duplicate ToiletConstruction row cannot count a house twice.
+
+    Response (fields marked + were added; the rest are unchanged):
+      slum_id, scope, grand_total,
+      + as_of                  server date "YYYY-MM-DD"
+      + first_completion_date  "YYYY-MM-DD" or null
+      + last_completion_date   "YYYY-MM-DD" or null
+      monthly_data: [{
+          month            "Mar 2024"
+          month_end_date   "2024-03-31"
+          house_numbers    sorted list
+          total
+        + completion_dates {house_number: "YYYY-MM-DD"}
+      }]
+      sponsors             (sponsor scope only)
+      + message, + data    (only when there is nothing to show; kept for
+                            callers of the old empty response)
+    """
+    from django.utils import timezone
+
+    earliest = {}
+    for house, comp_date in toilets.values_list("household_number", "completion_date"):
+        key = str(house).strip()
+        if not key or comp_date is None:
+            continue
+        if key not in earliest or comp_date < earliest[key]:
+            earliest[key] = comp_date
+
     grouped = {}
-    for t in toilets:
-        comp_date = t.completion_date
+    for house, comp_date in earliest.items():
         last_day = monthrange(comp_date.year, comp_date.month)[1]
         month_end = date(comp_date.year, comp_date.month, last_day)
-        month_key = month_end.strftime("%b %Y")
         month_end_str = month_end.strftime("%Y-%m-%d")
 
-        if month_key not in grouped:
-            grouped[month_key] = {
-                "month_end_date": month_end_str,
-                "house_numbers": [],
-                "total": 0,
+        if month_end_str not in grouped:
+            grouped[month_end_str] = {
+                "month": month_end.strftime("%b %Y"),
+                "completion_dates": {},
             }
-        grouped[month_key]["house_numbers"].append(t.household_number)
-        grouped[month_key]["total"] += 1
+        grouped[month_end_str]["completion_dates"][house] = comp_date.strftime("%Y-%m-%d")
 
-    sorted_months = sorted(grouped.items(), key=lambda x: x[1]["month_end_date"])
+    monthly_data = []
+    for month_end_str in sorted(grouped):
+        item = grouped[month_end_str]
+        houses = sorted(item["completion_dates"])
+        monthly_data.append(
+            {
+                "month": item["month"],
+                "month_end_date": month_end_str,
+                "house_numbers": houses,
+                "total": len(houses),
+                "completion_dates": {h: item["completion_dates"][h] for h in houses},
+            }
+        )
 
+    dates = sorted(earliest.values())
     response = {
         "slum_id": slum_id,
         "scope": scope,
-        "grand_total": sum(v["total"] for _, v in sorted_months),
-        "monthly_data": [
-            {
-                "month": month,
-                "month_end_date": data["month_end_date"],
-                "house_numbers": sorted(data["house_numbers"]),
-                "total": data["total"],
-            }
-            for month, data in sorted_months
-        ],
+        "as_of": timezone.localdate().strftime("%Y-%m-%d"),
+        "grand_total": len(earliest),
+        "first_completion_date": dates[0].strftime("%Y-%m-%d") if dates else None,
+        "last_completion_date": dates[-1].strftime("%Y-%m-%d") if dates else None,
+        "monthly_data": monthly_data,
     }
+
+    if not monthly_data:
+        response["message"] = "No toilets found in this slum"
+        response["data"] = []
 
     if user and scope == "sponsor":
         response["sponsors"] = list(
