@@ -45,6 +45,7 @@ import csv
 from django.conf import settings
 import collections
 from mastersheet.sheet.columns import household_columns
+from mastersheet.sheet.select import house_number_key
 from mastersheet.sheet.legacy import (  # noqa: F401 (also imported from here by tests)
     FACTSHEET_KEYS,
     factsheet_by_household,
@@ -1337,12 +1338,8 @@ def give_report_table_numbers_accounts(request):
             for record in phasewisedata:
                 level_name = record["level"]
                 city_name = record["city_name"]
-                if record["slum_id"] in slum_wise_acc_data:
-                    temp = slum_wise_acc_data[record["slum_id"]]
-                    temp.extend(household_list(record["household_numbers"]))
-                    slum_wise_acc_data[record["slum_id"]] = list(set(temp))
-                else:
-                    slum_wise_acc_data[record["slum_id"]] = household_list(record["household_numbers"])
+                houses = {household_key(number) for number in household_list(record["household_numbers"])}
+                slum_wise_acc_data.setdefault(record["slum_id"], set()).update(houses)
             phasecnt = sum(
                 list(map(len, slum_wise_acc_data.values()))
             )  # Generating total count of households phase wise
@@ -1738,9 +1735,13 @@ def accounts_report_data(request):
         try:
             idx = int(order_column)
             reverse = request.POST.get("order[0][dir]") == "desc"
-            filtered_rows = sorted(
-                filtered_rows, key=lambda row: (row[idx] is None, row[idx]), reverse=reverse
-            )
+            if idx == ACCOUNTS_REPORT_COLUMNS.index("House No"):
+                # House numbers mix 415 and "565A"; plain comparison cannot order the two.
+                filtered_rows = sorted(filtered_rows, key=lambda row: house_number_key(row[idx]), reverse=reverse)
+            else:
+                filtered_rows = sorted(
+                    filtered_rows, key=lambda row: (row[idx] is None, row[idx]), reverse=reverse
+                )
         except (ValueError, IndexError, TypeError):
             pass
 

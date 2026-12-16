@@ -1,3 +1,5 @@
+import json
+
 from django import forms
 from django.contrib.admin.widgets import ForeignKeyRawIdWidget, AdminTimeWidget
 from master.models import *
@@ -243,16 +245,42 @@ class SponsorForm(forms.Form):
         )
 
 
+HOUSEHOLDS_FORMAT = (
+    'Enter the household numbers as a list, with double quotes around a number that has a letter, '
+    'e.g. [415, "565A"].'
+)
+
+
 class InvoiceItemsForm(forms.ModelForm):
     class Meta:
         model = InvoiceItems
         fields = "__all__"
+        error_messages = {"household_numbers": {"invalid": HOUSEHOLDS_FORMAT}}
+        help_texts = {"household_numbers": HOUSEHOLDS_FORMAT}
 
     def clean_household_numbers(self):
         households = self.cleaned_data.get("household_numbers")
         if not isinstance(households, list):
-            raise forms.ValidationError('Enter the household numbers as a list, e.g. ["101", "102"].')
-        return households
+            raise forms.ValidationError(HOUSEHOLDS_FORMAT)
+        stored, refused = [], []
+        for number in households:
+            try:
+                stored.append(stored_household_number(number))
+            except ValueError:
+                refused.append(json.dumps(number))
+        if refused:
+            raise forms.ValidationError("Not a household number: %s. %s" % (", ".join(refused), HOUSEHOLDS_FORMAT))
+        return stored
+
+    def clean(self):
+        cleaned = super().clean()
+        slum, material = cleaned.get("slum"), cleaned.get("material_type")
+        households = cleaned.get("household_numbers")
+        if slum and material and households:
+            for other, houses in repeated_households(slum, material, households, self.instance.pk):
+                self.add_error("household_numbers", "Household numbers %s already have %s on invoice %s." % (
+                    ", ".join(houses), material, other.invoice))
+        return cleaned
 
 
 class InvoiceItemsFormSet(forms.BaseInlineFormSet):
@@ -268,3 +296,21 @@ class InvoiceItemsFormSet(forms.BaseInlineFormSet):
         charges = sum(getattr(invoice, name) or 0 for name in ("loading_unloading_charges", "transport_charges", "roundoff"))
         if total + charges < 0:
             raise forms.ValidationError("The final total of the invoice cannot be negative.")
+        repeated = self.repeated_between_lines()
+        if repeated:
+            raise forms.ValidationError(
+                "Household numbers %s are on more than one line of the same material and slum." % ", ".join(repeated)
+            )
+
+    def repeated_between_lines(self):
+        """Houses that two lines of this invoice list for the same slum and material."""
+        first_line, repeated = {}, []
+        for form in self.forms:
+            data = form.cleaned_data
+            if not data or data.get("DELETE") or not data.get("slum") or not data.get("material_type"):
+                continue
+            for house in {household_key(number) for number in household_list(data.get("household_numbers"))}:
+                key = (data["slum"].pk, data["material_type"].pk, house)
+                if first_line.setdefault(key, form) is not form and house not in repeated:
+                    repeated.append(house)
+        return repeated
