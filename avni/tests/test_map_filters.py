@@ -9,6 +9,7 @@ from avni.models import (
     AvniFilterPreset,
     AvniFilterPresetItem,
     AvniFilterPresetScope,
+    AvniFollowUpRule,
     AvniForm,
     AvniFormMapping,
     AvniFormQuestion,
@@ -175,6 +176,56 @@ class PayloadTests(TestCase):
         self.assertEqual(windows[0]["from"], datetime.date(current, 4, 1).isoformat())
         self.assertEqual(windows[0]["to"], datetime.date(current + 1, 3, 31).isoformat())
         self.assertEqual([w["id"] for w in windows], sorted((w["id"] for w in windows), reverse=True))
+
+    def test_filled_by_rows_are_offered_unless_the_preset_switches_them_off(self):
+        self.assertEqual(self.payload()["filled_by"], {"enabled": True})
+        self.preset.offer_filled_by = False
+        self.preset.save()
+        self.assertEqual(self.payload()["filled_by"], {"enabled": False})
+
+    def follow_up_rule(self):
+        enrol_form = make_form("Menstrual hygiene Enrolment", form_type="ProgramEnrolment", uuid="f-mhm")
+        cup_date = make_date_question(enrol_form, "Date of menstrual cup giving", "c-cup-date")
+        enrolment = AvniFilterPresetItem.objects.create(
+            preset=self.preset, anchor_question=cup_date, rollup="member", order=5,
+            mapping=make_mapping(enrol_form, subject_type="Family Member", program="Menstrual hygiene"))
+        visit_form = make_form("Menstrual hygiene Follow-up Encounter", form_type="ProgramEncounter", uuid="f-fu")
+        used = AvniFormQuestion.objects.create(
+            form=visit_form, uuid="c-used-el", question_name="Did you use cup?", concept_name="Did you use cup?",
+            concept_uuid="c-used", data_type="Coded", answers=["Yes", "No"])
+        visit = AvniFilterPresetItem.objects.create(
+            preset=self.preset, rollup="member", order=6,
+            mapping=make_mapping(visit_form, subject_type="Family Member", program="Menstrual hygiene",
+                                 encounter_type="Menstrual hygiene Follow-up"))
+        return AvniFollowUpRule.objects.create(
+            item=visit, label="Cup follow-up", question=used, positive_answers=["Yes"], starts_with=enrolment)
+
+    def test_no_follow_up_rule_sends_an_empty_list(self):
+        self.assertEqual(self.payload()["follow_ups"], [])
+
+    def test_a_follow_up_rule_travels_with_its_question_and_thresholds(self):
+        rule = self.follow_up_rule()
+        self.assertEqual(self.payload()["follow_ups"], [{
+            "id": "followup:{}".format(rule.id),
+            "label": "Cup follow-up",
+            "form_id": "penc:Family Member:Menstrual hygiene:Menstrual hygiene Follow-up",
+            "rollup": "member",
+            "concept_uuid": "c-used",
+            "concept_name": "Did you use cup?",
+            "positive": ["Yes"],
+            "done_after": 2,
+            "stop_after": 3,
+            "stop_label": "Take cup back",
+            "done_label": "Done - using",
+            "starts_with_form_id": "enrol:Family Member:Menstrual hygiene",
+            "starts_with_date_concept_uuid": "c-cup-date",
+        }])
+
+    def test_a_switched_off_follow_up_rule_is_not_sent(self):
+        rule = self.follow_up_rule()
+        rule.is_active = False
+        rule.save()
+        self.assertEqual(self.payload()["follow_ups"], [])
 
     def test_a_label_overrides_the_encounter_name(self):
         self.water.label = "Water survey"

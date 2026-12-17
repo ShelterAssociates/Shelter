@@ -1,89 +1,222 @@
-"""Set up the map filter preset the mobile app colours houses by.
+"""Set up the curated map filters the mobile app offers: the form filters and the answer filters.
+
+Version 1 of the preset listed every active form of three subject types, which gave the dropdown
+46 rows on the Household map, several of them the same thing twice. Version 2 lists only the forms
+the teams have used in the last six months, keeps the old and the new toilet form apart, and names
+the questions worth colouring the map by.
 
 Safe to re-run: every row is looked up before it is created, and anything an admin has since
-changed by hand is left alone. Run it after the AVNI form cache has been refreshed at least once,
-because every item points at a cached form.
+changed by hand is left alone. Version 1 is not touched.
+
+Nothing reaches a phone until it is asked for:
+  seed_map_filters                                        prepares version 2; phones keep version 1
+  seed_map_filters --slum <id> --with-answer-filters      trial on one slum (answer filters go everywhere)
+  seed_map_filters --global-scope --with-answer-filters   go live
+To go back, switch version 2 off in the admin (Map filter presets) and the new rows off under Map filters.
+
+Run it after the AVNI form cache has been refreshed at least once, because every item points at a
+cached form. It makes no calls to AVNI itself.
 """
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from avni.metadata import active_mappings
-from avni.models import (AvniFilterPreset, AvniFilterPresetItem, AvniFilterPresetScope,
-                         AvniFormQuestion, AvniStageFilter)
+from avni.models import (DATE_QUESTION, AvniFilterPreset, AvniFilterPresetItem, AvniFilterPresetScope,
+                         AvniFollowUpRule, AvniFormQuestion, AvniMapFilter, AvniStageFilter)
 from master.models import City, Slum
 
 DEFAULT_NAME = "Shelter default"
+PRESET_VERSION = 2
 
-# The encounters that must be filled for a household to count as complete, per subject type.
-REQUIRED = {
-    "Household": ["Water", "Waste", "Electricity", "Sanitation"],
-    "Detailed Socio Economic Survey": ["Water INP", "Waste INP", "Sanitation INP",
-                                       "Electricity INP", "Housing INP"],
-    "Family Member": [],
-}
-MEMBER_SUBJECT_TYPES = ["Family Member"]
+HOUSEHOLD = "Household"
+DETAILED = "Detailed Socio Economic Survey"
+MEMBER = "Family Member"
+SANITATION = "Sanitation program"
+MENSTRUAL_HYGIENE = "Menstrual hygiene"
 
-# The date a date window compares against, instead of the visit's own date.
-ANCHORS = {
-    ("Household", "Sanitation program", "Daily Reporting"): "Date of agreement",
-    ("Family Member", "Menstrual hygiene", ""): "Date of menstrual cup giving",
-}
+DAILY_REPORTING = (HOUSEHOLD, SANITATION, "Daily Reporting")
+TRACKING = (HOUSEHOLD, SANITATION, "Toilet Material & Construction Tracking")
+OHOT_PRE = (HOUSEHOLD, SANITATION, "OHOT Pre Impact Assessment")
+OHOT_POST = (HOUSEHOLD, SANITATION, "OHOT Post Impact Assessment")
+MHM_PRE = (MEMBER, MENSTRUAL_HYGIENE, "MHM Pre Impact Assessment")
+MHM_POST = (MEMBER, MENSTRUAL_HYGIENE, "MHM Post Impact Assessment")
 
-# Toilet construction, read from the Daily Reporting form's date questions.
-STAGES = [
-    ("Agreement done", "Date of agreement", "progress", "#F1C40F"),
-    ("Septic tank given", "Date on which septic tank is given", "progress", "#E67E22"),
-    ("Phase 1 - cement", "Date on which cement is given", "progress", "#E74C3C"),
-    ("Phase 2 - bricks", "Date on which bricks are given", "progress", "#9B59B6"),
-    ("Phase 3 - tiles", "Date on which Tiles are given", "progress", "#3498DB"),
-    ("Construction started", "Date on which toilet construction has started", "progress", "#1ABC9C"),
-    ("Toilet complete", "Date on which toilet construction is complete", "progress", "#1F8A4C"),
-    ("Agreement cancelled", "Date on which agreement is cancelled", "cancelled", "#7F8C8D"),
+# (subject type, program, encounter type) -> how the form is offered. Only these reach the phone:
+# every form listed is read for every house when the filters are built, so a form nobody fills
+# costs time on a large slum and adds a row nobody uses.
+#   required  counts for the "Required forms" filter
+#   label     shown instead of the encounter type name
+#   show      False keeps the form out of the dropdown (it is only there for its pre/post pair)
+#   anchor    the date question a date window compares against, instead of the visit's own date
+FORMS = [
+    ((HOUSEHOLD, "", "Water"), {"required": True}),
+    ((HOUSEHOLD, "", "Waste"), {"required": True}),
+    ((HOUSEHOLD, "", "Sanitation"), {"required": True}),
+    ((HOUSEHOLD, "", "Electricity"), {"required": True}),
+    ((HOUSEHOLD, "", "Monitoring Form"), {}),
+    ((HOUSEHOLD, "", "Property tax"), {}),
+    (DAILY_REPORTING, {"label": "Toilet (old form)", "anchor": "Date of agreement"}),
+    (TRACKING, {"label": "Toilet (new form)", "anchor": "Date of agreement"}),
+    ((HOUSEHOLD, SANITATION, "Family factsheet"), {}),
+    (OHOT_PRE, {"label": "OHOT impact pre/post", "show": False}),
+    (OHOT_POST, {"show": False}),
+    ((DETAILED, "", "Water INP"), {"required": True}),
+    ((DETAILED, "", "Waste INP"), {"required": True}),
+    ((DETAILED, "", "Sanitation INP"), {"required": True}),
+    ((DETAILED, "", "Electricity INP"), {"required": True}),
+    ((DETAILED, "", "Housing INP"), {"required": True}),
+    ((DETAILED, "", "Monitoring Form"), {}),
+    ((MEMBER, MENSTRUAL_HYGIENE, ""), {"anchor": "Date of menstrual cup giving"}),
+    ((MEMBER, MENSTRUAL_HYGIENE, "Menstrual hygiene Follow-up"), {}),
+    (MHM_PRE, {"label": "MHM impact pre/post", "show": False}),
+    (MHM_POST, {"show": False}),
 ]
-STAGE_FORM = ("Household", "Sanitation program", "Daily Reporting")
+MEMBER_SUBJECT_TYPES = [MEMBER]
 
-# A pre-impact form and the post form that should follow it.
-PAIRS = [
-    ("Household", "Sanitation program", "OHOT Pre Impact Assessment", "OHOT Post Impact Assessment"),
-    ("Family Member", "Menstrual hygiene", "MHM Pre Impact Assessment", "MHM Post Impact Assessment"),
+# A pre-impact form and the post form that should follow it: one "pre only / both / post only" filter.
+PAIRS = [(OHOT_PRE, OHOT_POST), (MHM_PRE, MHM_POST)]
+
+# Toilet construction, in the order the mastersheet tracks it. A house shows the furthest stage it
+# has a date for; a cancelled agreement wins over any progress.
+PROGRESS_STAGES = [
+    ("Agreement done", "#F1C40F"),
+    ("Septic tank given", "#E67E22"),
+    ("Phase 1 material", "#E74C3C"),
+    ("Phase 2 material", "#9B59B6"),
+    ("Phase 3 door", "#3498DB"),
+    ("Construction started", "#1ABC9C"),
+    ("Toilet complete", "#1F8A4C"),
+]
+CANCELLED_STAGE = ("Agreement cancelled", "Date on which agreement is cancelled", "#7F8C8D")
+
+# The date question(s) that say a stage was reached, per toilet form. The old form records every
+# material on its own date, so a phase is reached when any of its materials has one; the phases
+# are grouped as avni/sync/program_encounters.py groups them for the mastersheet.
+STAGE_QUESTIONS = {
+    DAILY_REPORTING: {
+        "Agreement done": ["Date of agreement"],
+        "Septic tank given": ["Date on which septic tank is given"],
+        "Phase 1 material": [
+            "Date on which bricks are given",
+            "Date on which sand is given",
+            "Date on which crush sand is given",
+            "Date on which river sand is given",
+            "Date on which cement is given",
+            "Date on which Pre mix plaster are given ?",
+            "Date on which Sanala are given ?",
+        ],
+        "Phase 2 material": [
+            "Date on which other hardware items are given",
+            "Date on which pan is given",
+            "Date on which Tiles are given",
+        ],
+        "Phase 3 door": ["Date on which door is given"],
+        "Construction started": ["Date on which toilet construction has started"],
+        "Toilet complete": ["Date on which toilet construction is complete"],
+    },
+    TRACKING: {
+        "Agreement done": ["Date of agreement"],
+        "Septic tank given": ["Date on which septic tank is given"],
+        "Phase 1 material": ["Phase 1 delivery date (latest)"],
+        "Phase 2 material": ["Phase 2 delivery date (latest)"],
+        "Phase 3 door": ["Date on which door is given"],
+        "Construction started": ["Date on which toilet construction has started"],
+        "Toilet complete": ["Date on which toilet construction is complete"],
+    },
+}
+
+# The questions the map can be coloured by, in dropdown order. Chosen from what was answered in
+# the last six months with answers that actually differ; caste, religion, income and the member
+# questions are left out on purpose. The app offers a question only on the map whose forms carry
+# it and only to a worker whose AVNI groups may view that form.
+MAP_FILTERS = [
+    "Functioning of the structure",
+    "Type of structure occupancy_1",
+    "Type of structure of the house_1",
+    "Name of the surveyor(coded)",
+    "Do you have a toilet at home?",
+    "Current place of defecation",
+    "Are you interested in an individual toilet ?",
+    "Can individual toilet be connected ?",
+    "Can individual toilet be connected",
+    "Do you have a metered connection ?",
+    "Do you have pipe water connection at home?",
+    "What is the source of drinking water ?",
+    "How do you dispose your solid waste ?",
+    "How do you dispose your solid waste",
+    "Do you segregated wet and dry garbage at source?",
+    "Would like to engage in a housing programme, under the PMAY ?",
+    "Do you have any problems due to leakage/moulds in rains ?",
+    "Whether toilet is Completed ?",
+    "Construction status",
+    "Material given so far",
+    "Use of toilet",
+    "Construction stage ?",
+    "Toilet in Use ?",
+]
+
+# A repeated visit and when it may stop. The cup rule the MHM team works to: two follow-ups running
+# that say the cup was used and no more are needed; three that say it was not and the cup is taken
+# back. Needs an app build that knows follow-up rules (2.6.0 on); older builds ignore it.
+MHM_ENROLMENT = (MEMBER, MENSTRUAL_HYGIENE, "")
+MHM_FOLLOW_UP = (MEMBER, MENSTRUAL_HYGIENE, "Menstrual hygiene Follow-up")
+FOLLOW_UP_RULES = [
+    {
+        "form": MHM_FOLLOW_UP,
+        "label": "Cup follow-up",
+        "question": "Did you use cup in the previous menstruation?",
+        "positive_answers": ["Yes"],
+        "done_after": 2,
+        "stop_after": 3,
+        "stop_label": "Take cup back",
+        "done_label": "Done - using cup",
+        "starts_with": MHM_ENROLMENT,
+    },
 ]
 
 # Forms are only expected where the structure is occupied.
 OCCUPANCY_QUESTION = "Type of structure occupancy_1"
 OCCUPIED_ANSWERS = ["Occupied house"]
 
+FORM_TYPE_OF = {
+    (False, False): "IndividualProfile",
+    (True, False): "ProgramEnrolment",
+    (True, True): "ProgramEncounter",
+    (False, True): "Encounter",
+}
+
+
+def describe(key):
+    return " / ".join(part for part in key if part)
+
 
 class Command(BaseCommand):
-    help = "Create or top up the map filter preset the Avni app reads. Safe to re-run."
+    help = "Create or top up the curated map filters the Avni app reads. Safe to re-run."
 
     def add_arguments(self, parser):
         parser.add_argument("--name", default=DEFAULT_NAME)
-        parser.add_argument("--subject-type", action="append", dest="subject_types",
-                            help="Defaults to Household, Detailed Socio Economic Survey and Family Member.")
         parser.add_argument("--global-scope", action="store_true",
-                            help="Apply the preset to every city. Without this, scope it in the admin.")
+                            help="Apply the preset to every city. Without a scope phones keep the older version.")
         parser.add_argument("--city", type=int, action="append", default=[], dest="cities",
                             help="Apply to every slum of this city id. Repeatable.")
         parser.add_argument("--slum", type=int, action="append", default=[], dest="slums",
                             help="Apply to this slum id only. Repeatable.")
+        parser.add_argument("--with-answer-filters", action="store_true", dest="answer_filters",
+                            help="Also switch on the chosen questions (Map filters). These are not tied to a "
+                                 "preset, so every phone gets them at its next sync.")
         parser.add_argument("--dry-run", action="store_true", help="Say what would change and write nothing.")
 
     def handle(self, *args, **options):
         self.dry_run = options["dry_run"]
-        subject_types = options["subject_types"] or list(REQUIRED)
-        mappings = list(active_mappings().filter(subject_type__in=subject_types)
-                        .order_by("subject_type", "program", "encounter_type"))
-        if not mappings:
+        if not active_mappings().exists():
             raise CommandError(
-                "No active forms for {}. Refresh the AVNI form cache first "
-                "(manage.py run_job avni_form_cache_refresh).".format(", ".join(subject_types)))
-
+                "The AVNI form cache is empty. Refresh it first (manage.py run_job avni_form_cache_refresh).")
         if self.dry_run:
             self.stdout.write(self.style.WARNING("DRY RUN - nothing will be written"))
         try:
             with transaction.atomic():
-                counts = self.seed(options["name"], mappings, options)
+                counts = self.seed(options)
                 if self.dry_run:
                     raise _Rollback()
         except _Rollback:
@@ -92,77 +225,125 @@ class Command(BaseCommand):
         for line in counts:
             self.stdout.write(line)
 
-    def seed(self, name, mappings, options):
+    def seed(self, options):
         preset, created = AvniFilterPreset.objects.get_or_create(
-            name=name, version=1, defaults={"is_active": True, "notes": "Seeded by seed_map_filters."})
+            name=options["name"], version=PRESET_VERSION,
+            defaults={"is_active": True, "offer_filled_by": False,
+                      "notes": "Curated list seeded by seed_map_filters."})
         self.say("preset {} v{} {}".format(preset.name, preset.version, "created" if created else "already present"))
 
+        items, added = self.seed_forms(preset)
+        stages = sum(self.seed_stages(items.get(key), questions) for key, questions in STAGE_QUESTIONS.items())
+        pairs = self.seed_pairs(items)
+        self.seed_occupancy(preset)
+        map_filters = self.seed_map_filters() if options["answer_filters"] else 0
+        if not options["answer_filters"]:
+            self.say("  ! answer filters left as they are. They are not tied to a preset, so adding them changes "
+                     "every phone at its next sync; re-run with --with-answer-filters when ready.", warn=True)
+        self.seed_follow_up_rules(items)
+        self.seed_scopes(preset, options)
+        return [
+            "{} form(s) added, {} already present".format(added, len(items) - added),
+            "{} stage(s) added, {} pair(s) linked, {} answer filter(s) added".format(stages, pairs, map_filters),
+            "preset now holds {} forms ({} offered as filters, {} required) and {} stages".format(
+                preset.items.count(), preset.items.filter(show_as_filter=True).count(),
+                preset.items.filter(is_required=True).count(),
+                AvniStageFilter.objects.filter(item__preset=preset).count()),
+            "{} answer filter(s) are switched on".format(AvniMapFilter.objects.filter(is_active=True).count()),
+        ]
+
+    # -- forms ---------------------------------------------------------------
+
+    def mapping(self, key):
+        subject_type, program, encounter_type = key
+        return active_mappings().filter(
+            subject_type=subject_type, program=program, encounter_type=encounter_type,
+            form__form_type=FORM_TYPE_OF[(bool(program), bool(encounter_type))],
+        ).order_by("id").first()
+
+    def seed_forms(self, preset):
         items, added = {}, 0
-        for order, mapping in enumerate(mappings):
-            required = mapping.encounter_type in REQUIRED.get(mapping.subject_type, [])
+        for order, (key, spec) in enumerate(FORMS):
+            mapping = self.mapping(key)
+            if mapping is None:
+                self.say("  ! not in the AVNI form cache, left out: {}".format(describe(key)), warn=True)
+                continue
             # Programme work is reported per financial year; "which survey is missing" is asked of all time.
-            window = "current_fy" if mapping.form.form_type in ("ProgramEnrolment", "ProgramEncounter") else "overall"
-            key = (mapping.subject_type, mapping.program, mapping.encounter_type)
+            in_programme = mapping.form.form_type in ("ProgramEnrolment", "ProgramEncounter")
             item, made = AvniFilterPresetItem.objects.get_or_create(
                 preset=preset, mapping=mapping,
-                defaults={"order": order, "is_required": required, "default_window": window,
-                          "anchor_question": self.question(mapping, ANCHORS.get(key)),
-                          "rollup": "member" if mapping.subject_type in MEMBER_SUBJECT_TYPES else "household"})
+                defaults={
+                    "order": order,
+                    "label": spec.get("label", ""),
+                    "show_as_filter": spec.get("show", True),
+                    "is_required": spec.get("required", False),
+                    "default_window": "current_fy" if in_programme else "overall",
+                    "anchor_question": self.date_question(mapping, spec.get("anchor")),
+                    "rollup": "member" if mapping.subject_type in MEMBER_SUBJECT_TYPES else "household",
+                })
             items[key] = item
             added += made
             if made:
-                self.say("  + {:<58} required={}".format(item.filter_id, required))
+                self.say("  + {:<70} {}".format(item.filter_id, self.flags(item)))
+        return items, added
 
-        stages = self.seed_stages(items.get(STAGE_FORM))
-        pairs = self.seed_pairs(items)
-        self.seed_occupancy(preset)
-        self.seed_scopes(preset, options)
-        return [
-            "{} form(s) added, {} already present".format(added, len(mappings) - added),
-            "{} stage(s) added, {} pair(s) linked".format(stages, pairs),
-            "preset now holds {} forms, {} required, {} stages".format(
-                preset.items.count(), preset.items.filter(is_required=True).count(),
-                AvniStageFilter.objects.filter(item__preset=preset).count()),
-        ]
+    def flags(self, item):
+        flags = []
+        if item.is_required:
+            flags.append("required")
+        if not item.show_as_filter:
+            flags.append("hidden")
+        if item.label:
+            flags.append('"{}"'.format(item.label))
+        return ", ".join(flags)
 
-    def question(self, mapping, concept_name):
+    def date_question(self, mapping, concept_name):
         if not concept_name:
             return None
         found = AvniFormQuestion.objects.filter(
-            form=mapping.form, concept_name=concept_name, is_active=True).first()
+            form=mapping.form, concept_name=concept_name, **DATE_QUESTION).order_by("id").first()
         if found is None:
-            self.say("  ! no question '{}' on {}".format(concept_name, mapping.form.name), warn=True)
+            self.say("  ! no date question '{}' on {}".format(concept_name, mapping.form.name), warn=True)
         return found
 
-    def seed_stages(self, item):
+    # -- stages --------------------------------------------------------------
+
+    def seed_stages(self, item, questions):
         if item is None:
-            self.say("  ! Daily Reporting is not in this preset, so no construction stages", warn=True)
             return 0
         added = 0
-        for order, (label, concept_name, kind, color) in enumerate(STAGES):
-            question = self.question(item.mapping, concept_name)
-            if question is None:
-                continue
-            _, made = AvniStageFilter.objects.get_or_create(
-                item=item, question=question,
-                defaults={"label": label, "kind": kind, "color": color, "order": order})
-            added += made
-            if made:
-                self.say("  + stage {}".format(label))
+        for stage_order, (label, color) in enumerate(PROGRESS_STAGES):
+            for question_order, concept_name in enumerate(questions.get(label, [])):
+                added += self.stage(item, label, concept_name, "progress", color, stage_order * 10 + question_order)
+        label, concept_name, color = CANCELLED_STAGE
+        added += self.stage(item, label, concept_name, "cancelled", color, len(PROGRESS_STAGES) * 10)
         return added
+
+    def stage(self, item, label, concept_name, kind, color, order):
+        question = self.date_question(item.mapping, concept_name)
+        if question is None:
+            return 0
+        _, made = AvniStageFilter.objects.get_or_create(
+            item=item, question=question, defaults={"label": label, "kind": kind, "color": color, "order": order})
+        if made:
+            self.say("  + stage {:<22} <- {} ({})".format(label, concept_name, item.display_label))
+        return int(made)
+
+    # -- pairs ---------------------------------------------------------------
 
     def seed_pairs(self, items):
         linked = 0
-        for subject_type, program, pre_name, post_name in PAIRS:
-            pre = items.get((subject_type, program, pre_name))
-            post = items.get((subject_type, program, post_name))
-            if pre is None or post is None or pre.pairs_with_id == post.id:
+        for pre_key, post_key in PAIRS:
+            pre, post = items.get(pre_key), items.get(post_key)
+            if pre is None or post is None or pre.pairs_with_id is not None:
                 continue
             pre.pairs_with = post
             pre.save(update_fields=["pairs_with"])
             linked += 1
-            self.say("  + paired {} -> {}".format(pre_name, post_name))
+            self.say("  + paired {} -> {}".format(describe(pre_key), post_key[2]))
         return linked
+
+    # -- occupancy -----------------------------------------------------------
 
     def seed_occupancy(self, preset):
         if preset.occupancy_question_id and preset.occupied_answers:
@@ -177,6 +358,50 @@ class Command(BaseCommand):
         preset.occupied_answers = OCCUPIED_ANSWERS
         preset.save(update_fields=["occupancy_question", "occupied_answers"])
         self.say("  + occupancy rule: {} in {}".format(OCCUPANCY_QUESTION, OCCUPIED_ANSWERS))
+
+    # -- answer filters ------------------------------------------------------
+
+    def seed_map_filters(self):
+        added = 0
+        for order, concept_name in enumerate(MAP_FILTERS):
+            questions = AvniFormQuestion.objects.filter(
+                concept_name=concept_name, data_type="Coded", is_active=True, form__is_active=True)
+            # The app reads top-level answers only: one nested in a question group never shows.
+            question = questions.filter(parent_uuid="").order_by("id").first()
+            if question is None:
+                reason = "is inside a question group, which the app cannot read" if questions.exists() \
+                    else "is not a coded question of any cached form"
+                self.say("  ! answer filter left out: '{}' {}".format(concept_name, reason), warn=True)
+                continue
+            if AvniMapFilter.objects.filter(concept_uuid=question.concept_uuid).exists():
+                continue
+            AvniMapFilter.objects.create(question=question, order=order * 10)
+            added += 1
+            self.say("  + answer filter: {} ({})".format(concept_name, question.form.name))
+        return added
+
+    # -- follow-up rules -----------------------------------------------------
+
+    def seed_follow_up_rules(self, items):
+        for spec in FOLLOW_UP_RULES:
+            item = items.get(spec["form"])
+            if item is None or item.follow_up_rules.exists():
+                continue
+            question = AvniFormQuestion.objects.filter(
+                form=item.mapping.form, concept_name=spec["question"], data_type="Coded", is_active=True,
+            ).order_by("id").first()
+            if question is None:
+                self.say("  ! follow-up rule left out: no coded question '{}' on {}".format(
+                    spec["question"], item.mapping.form.name), warn=True)
+                continue
+            AvniFollowUpRule.objects.create(
+                item=item, label=spec["label"], question=question, positive_answers=spec["positive_answers"],
+                done_after=spec["done_after"], stop_after=spec["stop_after"], stop_label=spec["stop_label"],
+                done_label=spec["done_label"], starts_with=items.get(spec["starts_with"]))
+            self.say("  + follow-up rule: {} ({} in a row finishes, {} in total stops)".format(
+                spec["label"], spec["done_after"], spec["stop_after"]))
+
+    # -- scopes --------------------------------------------------------------
 
     def seed_scopes(self, preset, options):
         if options["global_scope"]:
@@ -194,7 +419,7 @@ class Command(BaseCommand):
             _, made = AvniFilterPresetScope.objects.get_or_create(preset=preset, slum=slum)
             self.say("  {} scope: slum {}".format("+" if made else "=", slum.name))
         if not preset.scopes.exists():
-            self.say("  ! no scope yet, so the app will not offer these filters anywhere. "
+            self.say("  ! no scope yet, so phones keep the older version. "
                      "Add one with --global-scope/--city/--slum or in the admin.", warn=True)
 
     def say(self, message, warn=False):

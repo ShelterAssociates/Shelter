@@ -6,7 +6,7 @@ phone against its own AVNI data, so the figures are as current as the worker's l
 
 from django.db.models import Q
 
-from avni.models import FILTER_KIND, AvniFilterPresetScope, city_id_of
+from avni.models import FILTER_KIND, AvniFilterPresetScope, AvniFollowUpRule, city_id_of
 from helpers.financial_year import current_financial_year, financial_year_label, financial_year_range
 
 FY_BACK = 8
@@ -105,6 +105,37 @@ def occupancy_entry(preset):
     }
 
 
+def follow_up_entry(rule):
+    """A repeated visit and when it may stop; the app works each member's or house's state out from its own visits."""
+    starts_with = rule.starts_with
+    anchor = starts_with.anchor_question if starts_with else None
+    return {
+        "id": "followup:{}".format(rule.id),
+        "label": rule.label,
+        "form_id": rule.item.filter_id,
+        "rollup": rule.item.rollup,
+        "concept_uuid": rule.question.concept_uuid,
+        "concept_name": rule.question.concept_name,
+        "positive": [str(answer).strip() for answer in (rule.positive_answers or []) if str(answer).strip()],
+        "done_after": rule.done_after,
+        "stop_after": rule.stop_after,
+        "stop_label": rule.stop_label,
+        "done_label": rule.done_label,
+        "starts_with_form_id": starts_with.filter_id if starts_with else None,
+        "starts_with_date_concept_uuid": anchor.concept_uuid if anchor else None,
+    }
+
+
+def follow_ups_of(preset):
+    rules = (
+        AvniFollowUpRule.objects.filter(item__preset=preset, is_active=True)
+        .select_related("item", "item__mapping", "item__mapping__form", "question",
+                        "starts_with", "starts_with__mapping", "starts_with__mapping__form", "starts_with__anchor_question")
+        .order_by("item__order", "id")
+    )
+    return [follow_up_entry(rule) for rule in rules]
+
+
 def payload(slum):
     """The custom_filters block for a slum, or None when no preset applies to it."""
     preset = resolve_preset(slum)
@@ -129,7 +160,9 @@ def payload(slum):
         "stages": stages,
         "pairs": pairs,
         "date_presets": date_presets(),
-        "filled_by": {"enabled": True},
+        "filled_by": {"enabled": preset.offer_filled_by},
+        # Read by app builds that know follow-up rules; older builds ignore the key.
+        "follow_ups": follow_ups_of(preset),
     }
     if any(form["required"] for form in forms):
         block["completeness"] = {"label": COMPLETENESS_LABEL, "default_window": "overall"}
