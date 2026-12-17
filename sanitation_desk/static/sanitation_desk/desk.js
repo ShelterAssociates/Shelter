@@ -159,7 +159,9 @@
         "<td><strong>" + esc(row.number || "(no number)") + "</strong></td><td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +
         "<td>" + (row.materials.length ? esc(row.materials.join(", ")) : '<span class="sd-muted">—</span>') + "</td>" +
         "<td><strong>" + row.households.length + '</strong> <span class="sd-muted">' + houses + "</span></td>" +
-        "<td>" + row.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") + "</td>" +
+        "<td>" + row.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") +
+          (row.attention || []).slice(0, 3).map(function (a) { return '<div class="sd-why"><strong>' + esc(a.number) + "</strong> " + esc(a.reason) + "</div>"; }).join("") +
+          ((row.attention || []).length > 3 ? '<div class="sd-why">and ' + (row.attention.length - 3) + " more, shown when you open the challan</div>" : "") + "</td>" +
         "<td class=\"sd-nowrap\">" + esc(row.modified_shown) + '<div class="sd-muted">' + esc(row.modified_by) + "</div></td></tr>";
     }).join("");
     $("#sd-challan-rows").html(html || '<tr><td colspan="8" class="sd-muted">' +
@@ -324,7 +326,8 @@
     var materials = config.materials[w.phase];
     var chips = d.households.map(function (h) {
       var gone = w.remove[h.uuid];
-      return '<span class="sd-chip' + (gone ? " is-gone" : "") + (h.known ? "" : " is-unknown") + '">' + esc(h.number) +
+      return '<span class="sd-chip' + (gone ? " is-gone" : "") + (h.known ? "" : " is-unknown") + (h.reason ? " is-warn" : "") + '"' +
+        (h.reason ? ' title="' + esc(h.reason) + '"' : "") + ">" + (h.reason ? "⚠ " : "") + esc(h.number) +
         '<button type="button" class="sd-chip-toggle" data-uuid="' + esc(h.uuid) + '">' + (gone ? "keep" : "remove") + "</button></span>";
     }).concat(w.add.map(function (h) {
       return '<span class="sd-chip is-new">+ ' + esc(h.number) + '<button type="button" class="sd-chip-drop" data-uuid="' + esc(h.uuid) + '">undo</button></span>';
@@ -347,6 +350,11 @@
       "</div>" +
       '<div class="sd-section">Households on this challan (' + (d.households.length - Object.keys(w.remove).length + w.add.length) + ")</div>" +
       '<div class="sd-chips">' + (chips || '<span class="sd-muted">None.</span>') + "</div>" +
+      ((d.attention || []).length ? '<div class="sd-attention"><div class="sd-attention-title">' + esc(plural(d.attention.length, "household on this challan needs", "households on this challan need")) +
+        " attention</div>" + d.attention.map(function (a) {
+          return '<div class="sd-attention-row"><strong>' + esc(a.number) + "</strong><span>" + esc(a.reason) + "</span></div>";
+        }).join("") + '<p class="ac-note">This is what the AVNI form would say about them today, judged from the web app\'s copy' +
+        (card.copySynced ? " (synced " + esc(card.copySynced) + ")" : "") + ". Correct the household's tracking entry on the Households tab, or take it off this challan.</p></div>" : "") +
       '<div class="sd-section">Add households</div>' +
       '<div class="sd-paste"><input class="ph-input sd-grow" data-field="paste" placeholder="Type or paste house numbers: 0583, 0584, 12A"><button type="button" class="ph-btn sd-paste-go">Add these</button></div>' +
       (card.pasteNote ? '<div class="ac-result ac-result--warn">' + esc(card.pasteNote) + "</div>" : "") +

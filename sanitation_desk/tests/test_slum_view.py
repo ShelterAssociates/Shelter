@@ -125,6 +125,12 @@ class ChallanRowTests(SlumCase):
         self.assertEqual([h["number"] for h in first["households"]], ["0578", "0579"])
         self.assertIn("Looks like 366", first["flags"])
         self.assertIn("1 household needs attention", first["flags"])
+        self.assertEqual(first["attention"], [{"uuid": "hh-2", "number": "0579",
+                                               "reason": "Cement not ticked in Phase 1 items given in its tracking entry"}])
+        self.assertEqual([h.get("reason", "") for h in first["households"]],
+                         ["", "Cement not ticked in Phase 1 items given in its tracking entry"])
+        self.assertEqual(second["attention"], [{"uuid": "hh-4", "number": "0042",
+                                                "reason": "no Toilet Material & Construction Tracking entry yet"}])
         self.assertIn("Looks like 0366", second["flags"])
         self.assertIn("No materials recorded", third["flags"])
 

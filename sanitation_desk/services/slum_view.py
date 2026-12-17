@@ -293,14 +293,17 @@ def challan_row(challan, challans, found, exact, loose):
         flags.extend("Looks like {}".format(other) for other in sorted(set(alike)))
     if concept and not materials:
         flags.append("No materials recorded")
-    attention = needing_attention(challan, challans, found, phase, materials, uuids)
-    if attention:
-        flags.append("{} household{} attention".format(attention, " needs" if attention == 1 else "s need"))
+    reasons = needing_attention(challan, challans, found, phase, materials, uuids)
+    if reasons:
+        flags.append("{} household{} attention".format(len(reasons), " needs" if len(reasons) == 1 else "s need"))
     return {
         "uuid": challan.get("ID"), "number": number, "day": days.iso(observations.get(register.DATE)),
         "day_shown": days.show(observations.get(register.DATE)), "phase": phase, "materials": materials,
-        "households": [{"uuid": uuid, "number": found[uuid]["number"] if uuid in found else uuid, "known": uuid in found}
-                       for uuid in uuids],
+        "households": [dict({"uuid": uuid, "number": found[uuid]["number"] if uuid in found else uuid, "known": uuid in found},
+                            **({"reason": reasons[uuid]} if uuid in reasons else {})) for uuid in uuids],
+        # which households the form would flag today and why, judged from the synced copy
+        "attention": [{"uuid": uuid, "number": found[uuid]["number"] if uuid in found else uuid, "reason": reasons[uuid]}
+                      for uuid in uuids if uuid in reasons],
         "photos": len(register.as_list(observations.get(register.PHOTO))),
         "comments": observations.get(register.COMMENTS) or "",
         "modified": live.modified(challan), "modified_shown": days.show(live.modified(challan)),
@@ -309,15 +312,17 @@ def challan_row(challan, challans, found, exact, loose):
 
 
 def needing_attention(challan, challans, found, phase, materials, uuids):
-    """How many households on the challan the form would flag today, judged from the copy."""
+    """{household uuid: why} for the households on the challan the form would flag today, judged from the copy."""
     day = days.to_day((challan.get("observations") or {}).get(register.DATE))
     if phase not in register.PHASES or day is None:
-        return 0
+        return {}
     served = register_rules.already_served(challans, challan.get("ID"), phase, materials)
-    count = 0
+    reasons = {}
     for uuid in uuids:
         if uuid in served:
-            count += 1
-        elif uuid in found and register_rules.household_reason(found[uuid]["tracking"], phase, materials, day):
-            count += 1
-    return count
+            reasons[uuid] = served[uuid]
+        elif uuid in found:
+            reason = register_rules.household_reason(found[uuid]["tracking"], phase, materials, day)
+            if reason:
+                reasons[uuid] = reason.text
+    return reasons

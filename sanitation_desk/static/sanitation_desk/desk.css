@@ -203,3 +203,9 @@ body.ph-body .sd-quick .ph-input, body.ph-body .sd-quick .ph-select { width: aut
 
 .sd-voidline { margin: 18px 0 0; padding-top: 12px; border-top: 1px solid var(--ph-line-soft); }
 .sd-voidline .sd-linkbtn { color: var(--ph-red); }
+
+.sd-why { margin-top: 4px; font-size: 12px; color: #7a4b00; line-height: 1.35; }
+.sd-chip.is-warn { border-color: #f0c36d; background: var(--ph-amber-soft); }
+.sd-attention { margin-top: 12px; padding: 10px 14px; border-left: 4px solid var(--ph-amber); background: var(--ph-amber-soft); border-radius: 0 4px 4px 0; }
+.sd-attention-title { font-size: 13.5px; font-weight: 660; color: #6b4300; margin-bottom: 6px; }
+.sd-attention-row { display: grid; grid-template-columns: 70px 1fr; gap: 10px; font-size: 13px; padding: 3px 0; color: #5a3a00; }
