@@ -4,10 +4,11 @@ import base64
 import json
 import time
 
+from django.conf import settings
 from django.test import SimpleTestCase
 
 from avni import client as client_module
-from avni.client import AvniClient, AvniError
+from avni.client import AvniClient, AvniError, Throttle
 
 
 def fake_jwt(expires_in_seconds):
@@ -156,6 +157,40 @@ class PagingTests(SimpleTestCase):
     def test_count_empty(self):
         avni, transport, tokens = make_client([self.page([], 0, page_size=20)])
         self.assertEqual(avni.count("api/subjects")["total"], 0)
+
+
+class MinuteCapTests(SimpleTestCase):
+    """AVNI must never get more than 250 calls a minute from us, all our processes together."""
+
+    def setUp(self):
+        self.now = 1000.0
+        self.sent = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def throttle(self, per_minute):
+        return Throttle(100, 15, self.sleep, per_minute=per_minute, clock=lambda: self.now)
+
+    def test_no_sixty_seconds_hold_more_than_the_cap(self):
+        throttle = self.throttle(75)
+        for _ in range(400):
+            throttle.before_request()
+            self.sent.append(self.now)
+            self.now += 0.01
+        busiest = max(len([t for t in self.sent if start <= t < start + 60]) for start in self.sent)
+        self.assertEqual(busiest, 75)
+
+    def test_slow_calls_are_not_held_back(self):
+        throttle = self.throttle(75)
+        for _ in range(60):
+            throttle.before_request()
+            self.now += 1
+        self.assertEqual(self.now, 1060.0)
+
+    def test_the_processes_that_can_run_together_stay_under_avnis_limit(self):
+        """The nightly sync, the queue runner's bulk update, and the desk (one count for all web workers)."""
+        self.assertLessEqual(2 * settings.AVNI_CALLS_PER_MINUTE + settings.SANITATION_DESK_CALLS_PER_MINUTE, 250)
 
 
 class ThrottleTests(SimpleTestCase):

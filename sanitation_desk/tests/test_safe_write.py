@@ -567,6 +567,48 @@ class RevertEntryTests(TrackingWriteTestCase):
                                           "clear": ["Comments - Page 5 (Construction)"]})
 
 
+    def test_undoing_puts_the_delivery_history_and_locks_back_as_they_were(self):
+        before = dict(self.api.routes[self.path]["observations"])
+        record = self.save({"set": {"Phase 1 delivery date (latest)": "2026-11-08"}}).records.get()
+        self.assertNotEqual(self.api.routes[self.path]["observations"]["Saved dates (locked) - Phase 1"], before["Saved dates (locked) - Phase 1"])
+        self.undo(record)
+        held = self.api.routes[self.path]["observations"]
+        for concept in ("Saved dates (locked) - Phase 1", "Phase 1 delivery history"):
+            self.assertEqual(held.get(concept), before.get(concept), concept)
+
+    def test_undoing_says_when_the_answer_was_changed_again_since(self):
+        record = self.save({"set": {"Comments - Page 5 (Construction)": "Checked."}}).records.get()
+        self.api.routes[self.path]["observations"]["Comments - Page 5 (Construction)"] = "Checked twice."
+        warnings = self.undo(record, save=False)["records"][0]["warnings"]
+        self.assertEqual([w["text"] for w in warnings if w["code"] == "U1"], [
+            "Comments - Page 5 (Construction) was changed again after the change being undone: it is now “Checked twice.”, "
+            "that change had left it as “Checked.”. Undoing replaces the newer answer too."])
+
+    def undo(self, record, save=True):
+        source, item = safe_write.revert_item(record)
+        again = safe_write.preview(self.user, self.slum, source, [item], api=self.api)
+        if save:
+            ticks = [w["key"] for row in again["records"] for w in row["warnings"]]
+            done = safe_write.confirm(self.user, again["token"], ticks, "undo", "Undo of the change above.", api=self.api)
+            self.assertEqual(done.records.get().status, "verified")
+        return again
+
+
+class RevertChangedSinceTests(SafeWriteTestCase):
+    def test_undoing_a_challan_number_someone_changed_again_says_so(self):
+        record = self.confirm(self.preview({"number": "0367"})["token"]).records.get()
+        self.api.routes[CHALLAN]["observations"]["First name"] = "0399"
+        source, item = safe_write.revert_item(record)
+        again = safe_write.preview(self.user, self.slum, source, [item], api=self.api)
+        self.assertIn("U1", [w["code"] for w in again["records"][0]["warnings"]])
+
+
+class TrialUserSettingTests(SafeWriteTestCase):
+    @override_settings(SANITATION_DESK_WRITES_ENABLED=False, SANITATION_DESK_TRIAL_USERS="database")
+    def test_a_name_written_without_the_list_brackets_does_not_switch_on_others(self):
+        self.assertFalse(safe_write.writes_enabled(self.user))       # "data" is inside "database"
+
+
 class DraftPurgeTests(SafeWriteTestCase):
     def test_previews_never_confirmed_are_dropped_after_a_day_and_saved_changes_never(self):
         kept = self.confirm(self.preview()["token"])

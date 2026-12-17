@@ -6,6 +6,7 @@ off together, and helpers for AVNI's page-numbered list endpoints.
 """
 
 import base64
+import collections
 import json
 import logging
 import subprocess
@@ -74,9 +75,16 @@ class CognitoTokenSource(object):
 
 
 class Throttle(object):
-    """Pause every caller for a while after each batch of requests."""
+    """Pause every caller after each batch of requests, and never pass the per-minute cap.
 
-    def __init__(self, batch_size, pause_seconds, sleep):
+    AVNI must not get more than 250 calls a minute from us. Each process has its own throttle, so the cap per
+    process (settings.AVNI_CALLS_PER_MINUTE) leaves room for the ones that run side by side.
+    """
+
+    def __init__(self, batch_size, pause_seconds, sleep, per_minute=0, clock=time.monotonic):
+        self.clock = clock
+        self.recent = collections.deque(maxlen=per_minute or 1)
+        self.per_minute = per_minute
         self.batch_size = batch_size
         self.pause_seconds = pause_seconds
         self.sleep = sleep
@@ -90,6 +98,17 @@ class Throttle(object):
         if due:
             logger.info("%s AVNI requests made, pausing %ss", self.count, self.pause_seconds)
             self.sleep(self.pause_seconds)
+        wait = self.take_slot() if self.per_minute else 0
+        if wait > 0:
+            self.sleep(wait)
+
+    def take_slot(self):
+        """Reserve the next free moment in which sixty seconds hold no more than the cap. Seconds to wait for it."""
+        with self.lock:
+            now = self.clock()
+            slot = max(now, self.recent[0] + 60) if len(self.recent) == self.per_minute else now
+            self.recent.append(slot)
+        return slot - now
 
 
 class AvniClient(object):
@@ -101,7 +120,8 @@ class AvniClient(object):
         )
         self.transport = transport or requests.request
         self.timeout = timeout or getattr(settings, "AVNI_REQUEST_TIMEOUT", 60)
-        self.throttle = Throttle(batch_size, batch_pause_seconds, sleep)
+        self.throttle = Throttle(batch_size, batch_pause_seconds, sleep,
+                                 per_minute=int(getattr(settings, "AVNI_CALLS_PER_MINUTE", 75)))
         self.cached_token = None
         self.token_expires_at = 0
         self.token_lock = threading.Lock()

@@ -17,41 +17,54 @@ from sanitation_desk.services import days
 AGREEMENT = "Date of agreement"
 
 
-def material(label, date, quantity="", challan="", bill="", extra=()):
-    return {"label": label, "date": date, "quantity": quantity, "challan": challan, "bill": bill, "extra": list(extra)}
+def material(label, date, quantity="", challan="", bill="", extra=(), vendors="", shown_by="gate"):
+    """`vendors`: the vendor question group. `shown_by`: what makes the app show the date: the phase question
+    ("gate"), the agreement date ("agreement"), or nothing any more ("never")."""
+    return {"label": label, "date": date, "quantity": quantity, "challan": challan, "bill": bill, "extra": list(extra),
+            "vendors": vendors, "shown_by": shown_by}
+
+
+SAND_VENDORS = "Vendor name for first phase material Sand"
 
 
 PHASES = [
     {"label": "Phase 1", "gate": "First Phase Material is Given ?", "materials": [
         material("Bricks", "Date on which bricks are given", "Number of bricks given",
-                 "Chalan number for first phase material Bricks", "Bill number for first phase material Bricks"),
+                 "Chalan number for first phase material Bricks", "Bill number for first phase material Bricks",
+                 vendors="vendor name for first phase material Bricks"),
         material("Pre-mix plaster", "Date on which Pre mix plaster are given ?", "Number of Pre mix plaster bags are given ?",
-                 "Chalan number for first phase material Pre mix plaster", "Bill number for first phase material Pre mix plaster"),
+                 "Chalan number for first phase material Pre mix plaster", "Bill number for first phase material Pre mix plaster",
+                 vendors="Vendor name for first phase material Pre mix plaster ?"),
         material("Sanala", "Date on which Sanala are given ?", "",
-                 "Chalan number for first phase material Sanala", "Bill number for first phase material Sanala"),
+                 "Chalan number for first phase material Sanala", "Bill number for first phase material Sanala",
+                 vendors="Vendor name for first phase material Sanala ?"),
         material("Sand", "Date on which sand is given", "Number of sand bags given",
-                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand"),
+                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand", vendors=SAND_VENDORS,
+                 shown_by="never"),
         material("Crush sand", "Date on which crush sand is given", "Number of crush sand bags given",
-                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand"),
+                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand", vendors=SAND_VENDORS),
         material("Fine sand", "Date on which fine sand is given", "Number of fine sand bags given",
-                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand"),
+                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand", vendors=SAND_VENDORS),
         material("River sand", "Date on which river sand is given", "Number of river sand bags given",
-                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand"),
+                 "Chalan number for first phase material Sand", "Bill number for first phase material Sand", vendors=SAND_VENDORS),
         material("Cement", "Date on which cement is given", "Number of cement bags given",
                  "Chalan Number for first phase material Cement", "Bill number for first phase material Cement",
-                 extra=("Brand of cement bags given",)),
+                 extra=("Brand of cement bags given",), vendors="Vendor name for first phase material Cement"),
     ]},
     {"label": "Phase 2", "gate": "Second Phase Material is Given ?", "materials": [
-        material("Pan", "Date on which pan is given", "", "Chalan Number for second phase Pan", "Bill Number for second phase Pan"),
+        material("Pan", "Date on which pan is given", "", "Chalan Number for second phase Pan", "Bill Number for second phase Pan",
+                 vendors="Vendor name for second phase material Pan"),
         material("Tiles", "Date on which Tiles are given", "Number of tile boxes given",
-                 "Chalan Number for second phase Tiles", "Bill Number for second phase Tiles"),
+                 "Chalan Number for second phase Tiles", "Bill Number for second phase Tiles",
+                 vendors="Vendor name for second phase material Tiles"),
         material("Other hardware items", "Date on which other hardware items are given", "",
-                 "Chalan Number for second phase material HardWare", "Bill Number For Second Phase Hardware"),
+                 "Chalan Number for second phase material HardWare", "Bill Number For Second Phase Hardware",
+                 vendors="Vendor name for secnod phase material Hardware"),
     ]},
     {"label": "Phase 3", "gate": "Third Phase Material is Given ?", "materials": [
-        material("Door", "Date on which door is given", "", "Chalan Number for third phase material?", "Bill Number For Third Phase ?"),
-        material("Septic tank", "Date on which septic tank is given", "", "Chalan Number for third phase material?",
-                 "Bill Number For Third Phase ?"),
+        material("Door", "Date on which door is given", "", "Chalan Number for third phase material?", "Bill Number For Third Phase ?",
+                 vendors="Vendor name for third phase material ?"),
+        material("Septic tank", "Date on which septic tank is given", shown_by="agreement"),       # no challan or bill of its own
     ]},
 ]
 RANGES = {
@@ -66,6 +79,31 @@ ORDINALS = ("First", "Second", "Third")
 FIRST_MATERIAL_DAYS = 90
 OTHER_DATES = ("Date on which toilet construction has started", "Date on which toilet construction is complete",
                "Date on whcih toilet is connected to drainage line", "Date on which agreement is cancelled")
+
+
+def open_phases(phases):
+    """PHASES for "fill a phase": without the materials whose date the app no longer shows."""
+    return [dict(phase, materials=[item for item in phase["materials"] if item["shown_by"] != "never"]) for phase in phases]
+
+
+def hidden(phases, values):
+    """The questions the app does not show for these values, following the form's own chain: the phase question (or
+    the agreement) shows a date, the date shows the quantity, the brand and the vendor, the vendor shows the challan
+    and bill numbers. `values` holds a vendor group's name when any vendor in it is answered."""
+    names, challans_shown = set(), set()
+    items = [(phase, item) for phase in phases for item in phase["materials"]]
+    for phase, item in items:
+        dated = not empty(values.get(item["date"]))
+        opened = {"gate": values.get(phase["gate"]) == "Yes", "agreement": not empty(values.get(AGREEMENT)), "never": False}
+        if not opened[item["shown_by"]]:
+            names.add(item["date"])
+        if not dated:
+            names.update(name for name in [item["quantity"]] + item["extra"] if name)
+        if dated or not empty(values.get(item["vendors"])):       # dated without a vendor yet: the app asks for both
+            challans_shown.update([item["challan"], item["bill"]])
+    for phase, item in items:
+        names.update(name for name in (item["challan"], item["bill"]) if name and name not in challans_shown)
+    return names
 
 
 def empty(value):
@@ -108,10 +146,10 @@ def warnings(values, changed, today=None):
             if agreement and day == first and today >= day >= agreement and (day - agreement).days > FIRST_MATERIAL_DAYS:
                 warn("D6", "{} is the first material given, so it cannot be more than {} days after the Date of agreement.".format(
                     item["date"], FIRST_MATERIAL_DAYS), AGREEMENT, *all_dates)
-            if values.get(phase["gate"]) != "Yes":
+            if item["shown_by"] == "gate" and values.get(phase["gate"]) != "Yes":
                 warn("D3", "{} has a date, but “{}” is not Yes, so the app does not show it.".format(item["label"], phase["gate"]),
                      item["date"], phase["gate"])
-            for companion in (item["quantity"], item["challan"]):
+            for companion in [item["quantity"], item["challan"]] + item["extra"]:
                 if companion and empty(values.get(companion)):
                     warn("D4", "{} is empty. The app asks for it once {} has a date.".format(companion, item["label"].lower()),
                          item["date"], companion)

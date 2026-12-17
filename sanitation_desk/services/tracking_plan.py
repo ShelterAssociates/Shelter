@@ -78,8 +78,11 @@ def build(fetched, wanted, context):
         asked[concept] = value
     # Mandatory means mandatory while the app shows the question. What the entry would hold after the answers
     # being set decides that, so "status back to under construction, remove the cancellation date" is one save.
+    removing = [concept for concept in wanted.get("clear") or () if (questions.get(concept) or {}).get("editable")]
     tentative = flat_values(form, fetched, questions)
     tentative.update(asked)
+    tentative.update((concept, None) for concept in removing)       # judged on what the entry would hold in the end
+    mark_groups(question_map, fetched, questions, tentative)
     hidden_then = visibility.hidden(profile, form, tentative)
     removed_hidden = []
     for concept in wanted.get("clear") or ():
@@ -119,6 +122,7 @@ def build(fetched, wanted, context):
 
     after = flat_values(form, fetched, questions)
     after.update(plan.changes)
+    mark_groups(question_map, fetched, questions, after)
     for code, text in (rules(after, list(changes), context.get("today")) if rules else ()):
         plan.warn(code, text, household=household, blocks_phone=True)
     hidden_after = visibility.hidden(profile, form, after)
@@ -137,6 +141,18 @@ def build(fetched, wanted, context):
 def flat_values(form, fetched, questions):
     """{concept: value} for every question the entry answers, group children by their own names."""
     return payload.current_values(form, fetched, [name for name, row in questions.items() if row["type"] != "QuestionGroup"])
+
+
+def mark_groups(question_map, fetched, questions, values):
+    """Add each question group's name to `values` when any answer in it remains: the app's rules ask for that."""
+    observations = fetched.get("observations") or {}
+    for group, row in questions.items():
+        if row["type"] != "QuestionGroup":
+            continue
+        held = question_map.group_by_name(observations.get(group) or {})
+        remaining = [value for name, value in held.items() if (questions.get(name) or {}).get("repeated", True)]
+        remaining += [values.get(name) for name, child in questions.items() if child["parent"] == group and not child["repeated"]]
+        values[group] = True if any(visibility.present(value) for value in remaining) else None
 
 
 def shown(value, row):

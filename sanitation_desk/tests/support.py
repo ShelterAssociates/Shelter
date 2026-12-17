@@ -187,7 +187,15 @@ def make_daily_form():
         ("y10", "Date on which toilet construction is complete", "c-y10", "Date", None, True, False),
         ("y11", "Date of agreement (locked)", locks.AGREEMENT_LOCK, "Date", None, False, True),
         ("y12", "Saved dates (locked)", locks.DAILY_SAVED_DATES, "Text", None, False, True),
+        ("y13", "vendor name for first phase material Bricks", "c-y13", "QuestionGroup", None, False, False),
+        ("y14", "Vendor name for PMC for Bricks", "c-y14", "Coded", ["Vendor A", "Vendor B"], False, False),
+        ("y15", "Vendor name for first phase material Cement", "c-y15", "QuestionGroup", None, False, False),
+        ("y16", "Vendor Name PMC", "c-y16", "Coded", ["Vendor A", "Vendor B"], False, False),
+        ("y17", "Vendor name for third phase material ?", "c-y17", "QuestionGroup", None, False, False),
+        ("y18", "Vendor Name PMC", "c-y16", "Coded", ["Vendor A", "Vendor B"], False, False),
+        ("y19", "Date on which septic tank is given", "c-y19", "Date", None, False, False),
     ]
+    parents = {"y14": "y13", "y16": "y15", "y18": "y17"}
     elements = [{"uuid": uuid, "name": concept, "concept": {"name": concept, "uuid": concept_uuid},
                  "keyValues": [{"key": "editable", "value": False}] if read_only else []}
                 for uuid, concept, concept_uuid, data_type, answers, mandatory, read_only in specs]
@@ -198,6 +206,7 @@ def make_daily_form():
         AvniFormQuestion.objects.create(
             form=form, uuid=uuid, question_name=concept, concept_name=concept, concept_uuid=concept_uuid, data_type=data_type,
             answers=answers, is_mandatory=mandatory, group_name="Daily Reporting", display_order=order,
+            parent_uuid=parents.get(uuid, ""),
         )
     return form
 

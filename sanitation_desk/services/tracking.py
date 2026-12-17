@@ -1,5 +1,7 @@
 """Names of the Toilet Material & Construction Tracking form, exactly as AVNI spells them."""
 
+from collections import Counter
+
 from avni.models import AvniForm
 from avni_console.services.locks import TRACKING as FORM_UUID
 from sanitation_desk.services import register
@@ -53,6 +55,7 @@ def questions(tracking_form):
     for group in (tracking_form.definition or {}).get("formElementGroups") or ():
         if not group.get("voided") and group.get("name") not in pages:
             pages.append((group.get("displayOrder") or 0, group.get("name")))
+    names = Counter(question.concept_name for question in active)
     page_order = {name: index for index, (order, name) in enumerate(sorted(pages))}
     rows = []
     for question in active:
@@ -62,7 +65,10 @@ def questions(tracking_form):
             "page": question.group_name, "type": question.data_type, "multi": question.is_multi_select,
             "answers": list(question.answers or []), "mandatory": question.is_mandatory,
             "parent": parent.concept_name if parent else "",
-            "editable": question.data_type in EDITABLE_TYPES and question.concept_name not in locked,
+            # Answers are read and written by concept name. A name asked in several places (the daily form's "Vendor
+            # Name PMC" sits in three groups) cannot be told apart, so it is left to the app.
+            "repeated": names[question.concept_name] > 1,
+            "editable": question.data_type in EDITABLE_TYPES and question.concept_name not in locked and names[question.concept_name] == 1,
             "order": (page_order.get(question.group_name, 999), parent.display_order if parent else question.display_order,
                       question.display_order if parent else -1),
         })

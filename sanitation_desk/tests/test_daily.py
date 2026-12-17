@@ -44,8 +44,9 @@ class DailyRuleTests(SimpleTestCase):
         self.assertEqual(found({CEMENT: "2026-07-12"}), [
             ("D4", "Number of cement bags given is empty. The app asks for it once cement has a date."),
             ("D4", "Chalan Number for first phase material Cement is empty. The app asks for it once cement has a date."),
+            ("D4", "Brand of cement bags given is empty. The app asks for it once cement has a date."),
         ])
-        complete = {CEMENT: "2026-07-12", "Number of cement bags given": 4, "Chalan Number for first phase material Cement": "352"}
+        complete = {CEMENT: "2026-07-12", "Brand of cement bags given": "ACC", "Number of cement bags given": 4, "Chalan Number for first phase material Cement": "352"}
         self.assertEqual(found(complete), [])
 
     def test_completion_before_the_start(self):
@@ -74,11 +75,41 @@ class DailyEntryTests(TestCase):
         self.assertEqual((plan.changes[BRICKS], plan.changes[CEMENT]), ("2026-07-12", "2026-07-12"))
         self.assertNotIn(GATE, plan.changes)       # already Yes: not a change
         self.assertEqual(json.loads(plan.changes["Saved dates (locked)"]), {"bricks": "2026-07-12", "cement": "2026-07-12"})
-        self.assertEqual((plan.label, plan.warnings), ("Daily reporting, house 0578", []))
+        self.assertEqual((plan.label, [w["text"] for w in plan.warnings]), ("Daily reporting, house 0578", [
+            "Brand of cement bags given is empty. The app asks for it once cement has a date."]))
 
     def test_warnings_come_from_the_daily_checks(self):
         plan = self.plan({"set": {CEMENT: "2026-07-12"}})
-        self.assertEqual(sorted(w["code"] for w in plan.warnings), ["D4", "D4"])
+        self.assertEqual(sorted(w["code"] for w in plan.warnings), ["D4", "D4", "D4"])
+
+    # -- two questions under one concept name (review finding C1)
+
+    def test_a_question_asked_in_several_places_under_one_name_is_not_editable(self):
+        plan = self.plan({"set": {"Vendor Name PMC": "Vendor B"}})
+        self.assertEqual(plan.errors, ["Vendor Name PMC cannot be changed on the desk."])
+        self.assertEqual(plan.changes, {})
+
+    # -- hidden means hidden in the app for what the entry would hold (findings I1, I2)
+
+    def test_a_quantity_stays_mandatory_while_its_material_keeps_a_date(self):
+        plan = self.plan({"set": {GATE: "No"}, "clear": ["Number of bricks given"]})
+        self.assertEqual(plan.errors, ["Number of bricks given is mandatory while the app shows it: it can be changed, not removed."])
+
+    def test_a_material_is_taken_off_with_its_date_quantity_and_challan_in_one_save(self):
+        plan = self.plan({"clear": [BRICKS, "Number of bricks given", "Chalan number for first phase material Bricks"]})
+        self.assertEqual(plan.errors, [])
+        self.assertIsNone(plan.changes["Number of bricks given"])
+
+    def test_the_challan_number_stays_mandatory_while_the_vendor_is_recorded(self):
+        entry = self.api.routes[paths.program_encounter("day-1")]
+        entry["observations"]["vendor name for first phase material Bricks"] = {"c-y14": "Vendor A"}
+        wanted = [BRICKS, "Number of bricks given", "Chalan number for first phase material Bricks"]
+        self.assertEqual(len(self.plan({"clear": wanted}).errors), 1)
+        self.assertEqual(self.plan({"clear": wanted + ["Vendor name for PMC for Bricks"]}).errors, [])
+
+    def test_the_septic_tank_date_follows_the_agreement_not_the_third_phase(self):
+        plan = self.plan({"set": {"Date on which septic tank is given": "2026-07-20"}})
+        self.assertEqual([w["code"] for w in plan.warnings], [])
 
     def test_a_tracking_entry_is_not_accepted_as_a_daily_one(self):
         self.api.routes[paths.program_encounter("day-1")]["Encounter type"] = "Toilet Material & Construction Tracking"
@@ -90,7 +121,7 @@ class MoreDailyRuleTests(SimpleTestCase):
     def test_a_quantity_outside_the_forms_range(self):
         self.assertEqual(found({"Number of bricks given": 700}), [("D9", "Bricks Count Should be 1 to 670 !!")])
         self.assertEqual(found({"Number of cement bags given": 9, CEMENT: "2026-07-12",
-                                "Chalan Number for first phase material Cement": "1"}), [("D9", "Cement Bags Count Should be 1 to 8 !!")])
+                                "Brand of cement bags given": "ACC", "Chalan Number for first phase material Cement": "1"}), [("D9", "Cement Bags Count Should be 1 to 8 !!")])
         self.assertEqual(found({"Number of sand bags given": 40}), [])
 
     def test_the_first_material_more_than_ninety_days_after_the_agreement(self):

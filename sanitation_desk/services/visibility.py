@@ -11,11 +11,24 @@ None means "cannot tell" (a condition this reader does not know), and is always 
 mandatory answer is never removed on a guess. Because the condition comes from the stored rule, a change to
 the form in AVNI is followed at the next form cache refresh, with nothing to re-copy.
 
-The old daily reporting form's rules are too irregular to read this way; there the phase questions decide.
+The old daily reporting form's rules are written another way; their chain is kept in daily_rules.hidden.
 """
 
 import re
 
+from sanitation_desk.services import daily_rules
+
+WRAPPED = re.compile(r"^\s*const original = \(\s*\(\{params, imports\}\) => \{", re.M)
+CALL = "statusBuilder.show().whenItem("
+LITERAL = re.compile(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*.*?\*/""", re.S)
+# The helpers as the tracking form's rules define them. A rule that defines one differently is not followed.
+HELPERS = {
+    "has": "const has = (c, a) => cond().when.valueInEncounter(c).containsAnswerConceptName(a).matches();",
+    "isDefined": "const isDefined = (c) => cond().when.valueInEncounter(c).defined.matches();",
+    "dt": "const dt = (c) => { const v = programEncounter.getObservationValue(c); return v ? moment(v) : null; };",
+    "city": "const city = () => { try { return programEncounter.getObservationReadableValue('Choose City ?'); } catch (e) { return null; } };",
+    "anyMaterial": "const anyMaterial = () => isDefined('Material given so far');",
+}
 SHOW = re.compile(r"statusBuilder\.show\(\)\.whenItem\((.+?)\)\.is\.truthy", re.S)
 TOKEN = re.compile(r"""\s*(?:(&&|\|\||===|!==|[()!,])|'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([A-Za-z_][A-Za-z0-9_.]*)|(\S))""")
 CITY, GIVEN = "Choose City ?", "Material given so far"
@@ -36,7 +49,7 @@ def tokens(text):
         if operator:
             found.append(("op", operator))
         elif single is not None or double is not None:
-            found.append(("text", single if single is not None else double))
+            found.append(("text", re.sub(r"\\(.)", r"\1", single if single is not None else double)))
         elif name:
             found.append(("name", name))
         else:
@@ -135,6 +148,8 @@ class Reader(object):
             kind, value = self.peek()
             if depth == 0 and (kind, value) in (("op", "&&"), ("op", "||"), ("op", ")")):
                 break
+            if depth == 0 and (value in ("?", ":") and kind == "other" or (kind, value) == ("op", ",")):
+                raise Unreadable("an operator that binds looser than && and ||")
             depth += (kind, value) == ("op", "(")
             depth -= (kind, value) == ("op", ")")
             self.at += 1
@@ -151,22 +166,65 @@ def evaluate(expression, values):
         return None
 
 
+def structure(rule):
+    """The rule with the inside of every string and comment blanked out, position for position."""
+    def blank(match):
+        text = match.group(0)
+        return text[0] + " " * (len(text) - 2) + text[-1] if text[0] in "'\"`" else re.sub(r"[^\n]", " ", text)
+    return LITERAL.sub(blank, rule)
+
+
+def condition_of(rule):
+    """The condition of a rule's one show line, or None when anything else in the rule could decide.
+
+    Followed only when the rule has exactly one `.show()`, at the top level of the function, as a whole statement,
+    with no return before it, nothing that sets the visibility another way, and helpers that mean what this reader
+    takes them to mean. A rule that is edited into any other form is simply no longer followed: its question counts
+    as shown, and its mandatory answer stays protected.
+    """
+    code = structure(rule)
+    at = code.find(CALL)
+    if at < 0 or code.count(".show(") != 1 or "FormElementStatus(" in code or ".visibility" in code:
+        return None
+    match = SHOW.match(rule, at)
+    if not match or rule[match.end():match.end() + 1] != ";":
+        return None
+    before = code[:at]
+    top = 2 if WRAPPED.search(before) else 1       # the MasterUpdate wrapper only clears errors; what is shown is the original's
+    depth, returned = 0, False
+    for token in re.finditer(r"[{}]|\breturn\b", before):
+        if token.group(0) == "return":
+            returned = returned or depth <= top
+        else:
+            depth += 1 if token.group(0) == "{" else -1
+    if depth != top or returned or before.rstrip()[-1:] not in (";", "{", "}"):
+        return None
+    condition = match.group(1)
+    lines = {re.sub(r"\s+", " ", line.strip()) for line in rule.splitlines()}
+    used = set(re.findall(r"\b(has|isDefined|dt|city|anyMaterial)\(", structure(condition)))
+    return condition if all(HELPERS[name] in lines for name in used) else None
+
+
 def conditions(form):
-    """{concept name: visibility condition} for the questions whose rule states one."""
-    found = {}
+    """{concept name: visibility condition} for the questions whose rule surely states one."""
+    found, seen = {}, set()
     for group in (form.definition or {}).get("formElementGroups") or ():
         for element in group.get("formElements") or ():
-            match = SHOW.search(element.get("rule") or "") if not element.get("voided") else None
-            if match:
-                found[(element.get("concept") or {}).get("name")] = match.group(1)
+            if element.get("voided") or group.get("voided"):
+                continue
+            name = (element.get("concept") or {}).get("name")
+            condition = condition_of(element.get("rule") or "")
+            if name in seen:       # asked in two places: shown if either place shows it, so it is not judged
+                found.pop(name, None)
+            elif condition:
+                found[name] = condition
+            seen.add(name)
     return found
 
 
 def hidden(profile, form, values):
     """The questions the app does not show for an entry holding these values. Only what is certain is listed."""
     names = {name for name, condition in conditions(form).items() if evaluate(condition, values) is False}
-    for phase in (profile.phases if profile is not None else ()):       # daily reporting: a phase not marked as given
-        if values.get(phase["gate"]) != "Yes":
-            for item in phase["materials"]:
-                names.update(name for name in [item["date"], item["quantity"], item["challan"], item["bill"]] + item["extra"] if name)
+    if profile is not None and profile.phases:
+        names |= daily_rules.hidden(profile.phases, values)
     return names

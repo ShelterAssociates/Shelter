@@ -21,7 +21,7 @@ from avni_console.services import payload, values
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, ChangeSet, FieldChange, HouseholdNote,
                                     RecordChange)
-from sanitation_desk.services import budget, challan_io, days, entries, live, rule_history
+from sanitation_desk.services import budget, challan_io, days, entries, live, register, rule_history
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,8 @@ def writes_enabled(user=None):
     """Whether this user's saves reach AVNI. Off for everyone by default; trial users save for real first."""
     if getattr(settings, "SANITATION_DESK_WRITES_ENABLED", False):
         return True
-    return bool(user is not None and user.username in (getattr(settings, "SANITATION_DESK_TRIAL_USERS", None) or ()))
+    trial = getattr(settings, "SANITATION_DESK_TRIAL_USERS", None)
+    return bool(user is not None and isinstance(trial, (list, tuple, set)) and user.username in trial)
 
 
 def inline_limit():
@@ -69,7 +70,7 @@ def preview(user, slum, source, items, api=None):
         logger.exception("Sanitation desk: old previews not purged")
     cache, planned = {}, []
     for item in items:
-        fetched, plan = handler.plan_for(slum, item, api, cache)
+        fetched, plan = plan_item(handler, slum, item, api, cache)
         planned.append((item, fetched, plan))
 
     records = [dict(plan.as_dict(), empty=plan.is_empty) for item, fetched, plan in planned]
@@ -165,7 +166,7 @@ def process(change_set, record, handler, acknowledged, api, cache):
     record.started_on = timezone.now()
     record.save(update_fields=["started_on", "acknowledged"])
 
-    fetched, plan = handler.plan_for(change_set.slum, record.plan["item"], api, cache)
+    fetched, plan = plan_item(handler, change_set.slum, record.plan["item"], api, cache)
     if live.modified(fetched) != record.avni_modified_before:
         return finish(record, "conflict", "This record was changed in AVNI after you reviewed it ({} at {}). "
                       "Nothing was written. Open it again to see the current values.".format(
@@ -336,7 +337,7 @@ def revert_item(record):
         raise Refused("Only a change that was saved and checked can be undone.")
     before, after = record.before, record.after
     if change_set.source == "challan":
-        return "challan", {"uuid": record.record_uuid, "wanted": challan_opposite(before, after)}
+        return "challan", {"uuid": record.record_uuid, "wanted": challan_opposite(before, after), "undo_of": record.pk}
     form = HANDLERS[change_set.source].form()
     names = [field.concept_name for field in record.fields.filter(automatic=False)]
     was = payload.current_values(form, before, names)
@@ -347,12 +348,60 @@ def revert_item(record):
             wanted["clear"].append(name)
         else:
             wanted["set"][name] = days.iso(was[name]) if name in dates else was[name]
-    return change_set.source, {"uuid": record.record_uuid, "wanted": wanted}
+    return change_set.source, {"uuid": record.record_uuid, "wanted": wanted, "undo_of": record.pk}
+
+
+def plan_item(handler, slum, item, api, cache):
+    """The handler's plan; for an undo, also what only the change being undone can tell."""
+    fetched, plan = handler.plan_for(slum, item, api, cache)
+    undone = RecordChange.objects.filter(pk=item["undo_of"], record_uuid=item["uuid"]).first() if item.get("undo_of") else None
+    if undone is not None and not plan.errors and not plan.is_empty:
+        finish_undo(undone, handler, fetched, plan)
+    return fetched, plan
+
+
+def finish_undo(undone, handler, fetched, plan):
+    """Warn about answers changed again since, and put the form's own lock and history fields back as they were.
+
+    The locks are worked out from the answers on every save, which is right for a correction, but that would leave
+    an undo with a shortened delivery history. When nothing was changed since, the earlier text is the true one.
+    """
+    form = handler.form()
+    dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
+    if undone.change_set.source == "challan":
+        was, left = undone.before.get("observations") or {}, undone.after.get("observations") or {}
+        names = sorted(name for name in set(was) | set(left) if was.get(name) != left.get(name) and not name.endswith("(locked)"))
+        left, held = {name: left.get(name) for name in names}, {name: (fetched.get("observations") or {}).get(name) for name in names}
+    else:
+        names = [field.concept_name for field in undone.fields.filter(automatic=False)]
+        left, held = payload.current_values(form, undone.after, names), payload.current_values(form, fetched, names)
+    since = [name for name in names if not same(left[name], held[name], name in dates)]
+    for name in since:
+        def told(value):
+            return "empty" if value is None else "“{}”".format(days.show(value) if name in dates else ", ".join(map(str, value)) if isinstance(value, list) else value)
+        if name == register.HOUSEHOLDS:
+            plan.warn("U1", "The households on this challan were changed again after the change being undone. Only the households "
+                            "that change added or took off are put back; check the list below.")
+        else:
+            plan.warn("U1", "{} was changed again after the change being undone: it is now {}, that change had left it as {}. "
+                            "Undoing replaces the newer answer too.".format(name, told(held[name]), told(left[name])))
+    if since or undone.change_set.source == "challan":
+        return
+    automatic = {field.concept_name for field in undone.fields.filter(automatic=True)} | {f["concept"] for f in plan.fields if f["automatic"]}
+    names = sorted(automatic)
+    was, left = payload.current_values(form, undone.before, names), payload.current_values(form, undone.after, names)
+    held = payload.current_values(form, fetched, names)
+    if any(not same(left[name], held[name], name in dates) for name in names):
+        return       # the app has moved the locks since: the ones worked out for this save stand
+    plan.fields = [field for field in plan.fields if not field["automatic"]]
+    for name in names:
+        plan.changes.pop(name, None)
+        if not same(was[name], held[name], name in dates):
+            plan.changes[name] = was[name]
+            plan.field(name, held[name], was[name], "clear" if was[name] is None else "set", automatic=True)
 
 
 def challan_opposite(before, after):
-    from sanitation_desk.services import register
-
     if after.get("Voided") and not before.get("Voided"):
         return {"unvoid": True}
     if before.get("Voided") and not after.get("Voided"):

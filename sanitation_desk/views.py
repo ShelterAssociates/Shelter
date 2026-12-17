@@ -36,8 +36,8 @@ from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD
 from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
-from sanitation_desk.services import (budget, copy_sync, days, entries, live, register, rule_history, safe_write, slum_view,
-                                      tracking, visibility)
+from sanitation_desk.services import (budget, copy_sync, daily_rules, days, entries, live, register, rule_history, safe_write, slum_view,
+                                      tracking, tracking_plan, visibility)
 
 logger = logging.getLogger(__name__)
 
@@ -509,7 +509,7 @@ def households_json(request, slum_id):
     forms = {}
     for profile in entries.available():       # a form the cache does not hold yet is simply not offered
         form = AvniForm.objects.get(uuid=profile.form_uuid)
-        forms[profile.key] = {"label": profile.title, "questions": tracking.questions(form), "phases": profile.phases}
+        forms[profile.key] = {"label": profile.title, "questions": tracking.questions(form), "phases": daily_rules.open_phases(profile.phases)}
     return JsonResponse({"rows": slum_view.household_rows(chosen, found, open_notes), "forms": forms,
                          "order": [profile.key for profile in entries.available()],
                          "questions": forms.get("tracking", {}).get("questions", []),
@@ -534,17 +534,22 @@ def entry_json(request, slum_id, kind, uuid):
         value = current.get(row["name"])
         if value is None or row["type"] == "QuestionGroup":
             continue
+        if row["repeated"]:
+            values[row["name"]] = {"value": True, "shown": "asked in several places of this form: see it in the app"}
+            continue
         if row["type"] not in tracking.EDITABLE_TYPES:
             values[row["name"]] = {"value": True, "shown": "on record"}       # photos and files: their addresses stay on the server
             continue
         values[row["name"]] = {"value": days.iso(value) if row["type"] == "Date" else value,
                                "shown": days.show(value) if row["type"] == "Date" else value}
+    grouped = dict(current)
+    tracking_plan.mark_groups(payload.QuestionMap(form), fetched, {row["name"]: row for row in questions}, grouped)
     holder = safe_write.busy(uuid)
     history = RecordChange.objects.filter(record_uuid=uuid).exclude(change_set__status="draft").select_related(
         "change_set__user").order_by("-id")[:10]
     return JsonResponse({
         "uuid": uuid, "kind": kind, "read_at": stamp(timezone.now()), "household": {"uuid": household.get("ID"), "number": live.number(household)},
-        "hidden": sorted(visibility.hidden(profile, form, current)),
+        "hidden": sorted(visibility.hidden(profile, form, grouped)),
         "values": values, "modified": live.modified(fetched), "modified_shown": days.show(live.modified(fetched)),
         "modified_by": live.modified_by(fetched), "voided": bool(fetched.get("Voided")),
         "cancelled": bool(fetched.get("Cancel date time")), "busy": holder.username if holder else "",

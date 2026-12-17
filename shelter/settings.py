@@ -166,9 +166,13 @@ SANITATION_DESK_WRITES_ENABLED = False
 SANITATION_DESK_TRIAL_USERS = []
 # Up to this many records are saved inside the request; more go to the job queue.
 SANITATION_DESK_INLINE_RECORDS = 15
-SANITATION_DESK_MAX_RECORDS = 100
+# One batch for now: the page does not yet show which records of an earlier batch were saved when a later one fails.
+SANITATION_DESK_MAX_RECORDS = 15
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
-SANITATION_DESK_CALLS_PER_MINUTE = 100
+SANITATION_DESK_CALLS_PER_MINUTE = 90
+# AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a
+# minute from us: the nightly sync and the queue runner (bulk updates) can run together, and the desk on top.
+AVNI_CALLS_PER_MINUTE = 75
 # Timeout for every AVNI HTTP call, seconds.
 AVNI_REQUEST_TIMEOUT = 60
 # Shared key the Shelter build of the Avni mobile app sends (X-Avni-Gis-Key)
