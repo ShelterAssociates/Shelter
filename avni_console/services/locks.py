@@ -232,6 +232,12 @@ def version_locks(form, names, fetched, changes):
         versions = [entry for entry in lock["_v"][key] if isinstance(entry, dict)]
         entered = (versions[-1].get("on") if versions and isinstance(versions[-1], dict) else None) or ENTERED_EARLIER
         latest = snapshot(spec, current)
+        if not latest["d"] and not latest["items"] and not latest["qty"]:
+            # The phase is taken off the entry altogether: no delivery is left, so no version and no history.
+            locks[spec["lock"]] = dump(OrderedDict([("_v", {key: []})]))
+            if spec["history"] in present:
+                locks[spec["history"]] = values.CLEAR
+            continue
         latest["on"] = entered
         versions = versions[:-1] + [latest]
         rebuilt = OrderedDict()

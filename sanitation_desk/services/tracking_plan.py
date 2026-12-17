@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from dateutil import parser
 
 from avni_console.services import locks, payload, values
-from sanitation_desk.services import days, live, tracking
+from sanitation_desk.services import days, live, tracking, visibility
 from sanitation_desk.services.challan_plan import RECENT_HOURS, Plan
 
 PHONE_LINE = "The field team will not be able to save this entry in the app until this is corrected."
@@ -76,14 +76,22 @@ def build(fetched, wanted, context):
         if isinstance(value, list):
             value = [answer for index, answer in enumerate(value) if answer not in value[:index]]
         asked[concept] = value
+    # Mandatory means mandatory while the app shows the question. What the entry would hold after the answers
+    # being set decides that, so "status back to under construction, remove the cancellation date" is one save.
+    tentative = flat_values(form, fetched, questions)
+    tentative.update(asked)
+    hidden_then = visibility.hidden(profile, form, tentative)
+    removed_hidden = []
     for concept in wanted.get("clear") or ():
         row = questions.get(concept)
         if row is None or not row["editable"]:
             plan.errors.append("{} cannot be changed on the desk.".format(concept))
-        elif row["mandatory"]:
-            plan.errors.append("{} is mandatory in the form: it can be changed, not removed.".format(concept))
+        elif row["mandatory"] and concept not in hidden_then:
+            plan.errors.append("{} is mandatory while the app shows it: it can be changed, not removed.".format(concept))
         else:
             asked[concept] = values.CLEAR
+            if row["mandatory"]:
+                removed_hidden.append(concept)
     if plan.errors:
         return plan
 
@@ -113,6 +121,15 @@ def build(fetched, wanted, context):
     after.update(plan.changes)
     for code, text in (rules(after, list(changes), context.get("today")) if rules else ()):
         plan.warn(code, text, household=household, blocks_phone=True)
+    hidden_after = visibility.hidden(profile, form, after)
+    for concept in removed_hidden:
+        if concept in changes:
+            plan.warn("H1", "{} is removed. The app hides this question for this entry now, so it is not mandatory.".format(concept),
+                      household=household)
+    for concept, value in changes.items():
+        if value is not values.CLEAR and concept in hidden_after:
+            plan.warn("H2", "{} is not shown in the app for this entry, so the field team will not see it.".format(concept),
+                      household=household)
     recently_changed(plan, fetched, context)
     return plan
 

@@ -261,6 +261,8 @@ class TrackingViewTests(ViewCase):
         self.assertEqual(data["household"], {"uuid": "hh-1", "number": "0578"})
         self.assertEqual(data["values"]["Phase 1 delivery date (latest)"], {"value": "2026-11-10", "shown": "10-11-2026"})
         self.assertEqual(data["values"]["Number of bricks given"]["value"], 180)
+        self.assertEqual(data["hidden"], [])       # the test form's rules state no visibility condition
+        self.assertEqual(data["values"]["Photo of Agreement - Front"], {"value": True, "shown": "on record"})
 
     def test_an_entry_of_another_slum_cannot_be_read(self):
         self.api.routes[paths.subject("hh-1")] = support.household("hh-1", "0578", location="loc-elsewhere")

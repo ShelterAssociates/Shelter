@@ -743,7 +743,9 @@
     } else {
       html = '<input class="ph-input sd-in" type="' + (q.type === "Date" ? "date" : q.type === "Numeric" ? "number" : "text") + '"' + (q.type === "Numeric" ? ' step="any"' : "") + attrs + ' value="' + esc(raw) + '">';
     }
-    if (!q.mandatory && has) html += '<label class="sd-remove"><input type="checkbox" class="sd-rm"' + attrs + (state && state.rm ? " checked" : "") + "> remove value</label>";
+    /* Any answer can be asked to be removed; a mandatory one only goes if the app hides its question (the server decides). */
+    if (has && uuid !== "fill") html += '<label class="sd-remove"><input type="checkbox" class="sd-rm"' + attrs + (state && state.rm ? " checked" : "") + "> " +
+      (q.mandatory ? "remove (only if the app hides this question)" : "remove value") + "</label>";
     return '<div class="sd-w' + (state && state.rm ? " is-removed" : "") + '">' + html + "</div>";
   }
   function show(cur) {
@@ -807,7 +809,10 @@
       var cur = d.values[q.name], state = typedOf(entry.uuid, q.name), changed = q.editable && decide(q, cur, state);
       var body = q.type === "QuestionGroup" ? "" : q.editable ? widget(q, cur, state, true, entry.uuid) + (changed ? '<span class="sd-was">was ' + esc(show(cur) || "empty") + "</span>" : "") :
         '<div class="sd-readonly">' + (/Image|Video|File|Audio/.test(q.type) ? (cur ? "Photo or file on record (view only)" : "—") : esc(show(cur) || "—")) + "</div>";
-      html += '<div class="sd-q' + (q.parent ? " is-child" : "") + (changed ? " is-changed" : "") + '"><div class="sd-q-label">' + esc(q.label) + (q.mandatory ? ' <span class="sd-muted">(mandatory)</span>' : "") + "</div><div>" + body + "</div></div>";
+      var isHidden = (d.hidden || []).indexOf(q.name) >= 0;
+      html += '<div class="sd-q' + (q.parent ? " is-child" : "") + (changed ? " is-changed" : "") + '"><div class="sd-q-label">' + esc(q.label) +
+        (q.mandatory ? ' <span class="sd-muted">(mandatory while shown)</span>' : "") +
+        (isHidden ? ' <span class="sd-tag" title="The form\'s rules hide this question for the values this entry holds now">hidden in the app now</span>' : "") + "</div><div>" + body + "</div></div>";
     });
     var notes = (entry.notes || []).map(function (n) { return '<div class="sd-note' + (n.status === "done" ? " is-done" : "") + '"><div class="sd-note-body">' + esc(n.text) + '<div class="sd-muted">' + esc(n.author) + " · " + esc(n.when) + "</div></div></div>"; }).join("");
     html += '<div class="sd-page-title">Notes for house ' + esc(d.household.number) + '</div><div class="sd-note-form"><input class="ph-input sd-grow" id="sd-entry-note" placeholder="Write a note for the team about this household"><button type="button" class="ph-btn" id="sd-entry-note-add">Add note</button></div>' + (notes || '<p class="sd-muted">No notes yet.</p>');

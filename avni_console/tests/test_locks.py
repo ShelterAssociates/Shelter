@@ -319,3 +319,15 @@ class VersionLockTests(TestCase):
     def test_a_page_lock_without_entry_days_keeps_its_shape(self):
         observations = {DOOR[0]: "2026-12-10", DOOR_LOCK[0]: '{"door":"2026-12-10"}'}
         self.assertEqual(sync(self.form, observations, {DOOR[0]: "2026-12-08"})[DOOR_LOCK[0]], '{"door":"2026-12-08"}')
+
+
+class PhaseRemovedTests(TestCase):
+    def test_a_phase_with_nothing_left_has_no_delivery_versions_and_no_history(self):
+        form = versioned_form()
+        one = [version("2026-12-16", ["Bricks", "Cement"], 180, 4, "2026-12-16")]
+        observations = phase_one(one)
+        observations[P1_HISTORY] = "Version 1 (entered on 16-12-2026): delivery date 16-12-2026; items: Bricks, Cement"
+        merged = sync(form, observations, {P1_DATE: values.CLEAR, "Phase 1 items given": values.CLEAR,
+                                           BRICKS_QTY: values.CLEAR, CEMENT_QTY: values.CLEAR})
+        self.assertEqual(merged[P1_LOCK], '{"_v":{"p1":[]}}')
+        self.assertIs(merged[P1_HISTORY], values.CLEAR)

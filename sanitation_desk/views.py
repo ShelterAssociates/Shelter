@@ -37,7 +37,7 @@ from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
 from sanitation_desk.services import (budget, days, entries, live, register, rule_history, safe_write, slum_view,
-                                      tracking)
+                                      tracking, visibility)
 
 logger = logging.getLogger(__name__)
 
@@ -472,6 +472,7 @@ def entry_json(request, slum_id, kind, uuid):
         "change_set__user").order_by("-id")[:10]
     return JsonResponse({
         "uuid": uuid, "kind": kind, "household": {"uuid": household.get("ID"), "number": live.number(household)},
+        "hidden": sorted(visibility.hidden(profile, form, current)),
         "values": values, "modified": live.modified(fetched), "modified_shown": days.show(live.modified(fetched)),
         "modified_by": live.modified_by(fetched), "voided": bool(fetched.get("Voided")),
         "cancelled": bool(fetched.get("Cancel date time")), "busy": holder.username if holder else "",

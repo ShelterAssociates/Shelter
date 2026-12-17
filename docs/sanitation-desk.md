@@ -86,7 +86,15 @@ What is different from a challan:
   lock, and for Phase 1 and 2 the delivery version list and the history text. A correction replaces the
   latest delivery version; it never adds a delivery. The real AVNI lock rules were run against the text the
   web app writes and return the same text.
-- A mandatory answer can be changed but not removed. Photos, lock fields and the history are not editable.
+- Mandatory means mandatory **while the app shows the question**. Whether it is shown is read from the form's
+  own rules as stored from AVNI (`services/visibility.py`), so it follows the form without re-copying. An answer
+  whose question the app hides can be removed, in the same save that hides it: for example, set the status
+  back to "Under construction" and tick "remove" on the cancellation date. When the rule cannot be read with
+  certainty the question counts as shown and stays protected. The editor tags questions "hidden in the app
+  now", and setting one warns that the field team will not see it. Photos, lock fields and the history are
+  not editable.
+- Taking a phase off entirely (untick it, remove its date, items and quantities) also empties that phase's
+  delivery versions and history in the lock; the real AVNI rule returns the same text.
 - The form's field-team locks (today or the previous working day, saved on an earlier day) are not applied:
   correcting those is what the desk is for. Checks on the data itself are warnings to tick: future dates,
   dates out of order, 60 and 45 day windows, quantity ranges and standards, a delivery without a vendor.

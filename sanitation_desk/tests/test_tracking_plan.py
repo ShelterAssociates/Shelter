@@ -77,7 +77,7 @@ class FieldTests(TrackingPlanCase):
         plan = self.plan({"clear": [COMMENT]}, fetched=with_comment)
         self.assertEqual((plan.changes, plan.fields[0]["action"]), ({COMMENT: None}, "clear"))
         refused = self.plan({"clear": [P1]})
-        self.assertEqual(refused.errors, ["Phase 1 delivery date (latest) is mandatory in the form: it can be changed, not removed."])
+        self.assertEqual(refused.errors, ["Phase 1 delivery date (latest) is mandatory while the app shows it: it can be changed, not removed."])
 
     def test_locks_history_photos_and_unknown_questions_cannot_be_edited(self):
         for concept in (LOCK, "Phase 1 delivery history", "Photo of Agreement - Front", "Date of agreement (locked)", "No such question"):
