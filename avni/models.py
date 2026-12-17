@@ -134,6 +134,10 @@ class AvniFilterPreset(models.Model):
         null=True, blank=True, verbose_name="occupied answers",
         help_text='The answers that count as occupied, e.g. ["Occupied house"]. Blank expects every structure to be filled.',
     )
+    offer_filled_by = models.BooleanField(
+        default=True, verbose_name='offer "filled by" filters',
+        help_text="Adds one 'filled by' filter per required form, showing which login filled it. Off keeps the list short.",
+    )
 
     class Meta:
         unique_together = ("name", "version")
@@ -206,6 +210,45 @@ class AvniStageFilter(models.Model):
     class Meta:
         ordering = ("item", "order", "id")
         verbose_name = "Preset stage"
+
+    def __str__(self):
+        return self.label
+
+
+class AvniFollowUpRule(models.Model):
+    """When a repeated visit may stop: enough good answers in a row finishes it, too many bad ones ends it.
+
+    The menstrual cup follow-up is the first: two visits running that say the cup was used and no
+    more are needed; three that say it was not and the cup is taken back.
+    """
+
+    item = models.ForeignKey(
+        AvniFilterPresetItem, on_delete=models.CASCADE, related_name="follow_up_rules", verbose_name="follow-up form",
+        help_text="The visit that is repeated, e.g. Menstrual hygiene Follow-up.",
+    )
+    label = models.CharField(max_length=200, help_text="The filter's name on the map, e.g. Cup follow-up.")
+    question = models.ForeignKey(
+        AvniFormQuestion, on_delete=models.PROTECT, related_name="follow_up_rules",
+        limit_choices_to={"data_type": "Coded", "is_active": True},
+        help_text="The question each visit answers, e.g. Did you use cup in the previous menstruation?",
+    )
+    positive_answers = JSONField(
+        default=list, verbose_name="good answers", help_text='The answers that count as going well, e.g. ["Yes"].')
+    done_after = models.PositiveSmallIntegerField(
+        default=2, verbose_name="finished after", help_text="This many good answers in a row and no more visits are needed.")
+    stop_after = models.PositiveSmallIntegerField(
+        default=3, verbose_name="stopped after", help_text="This many other answers in total and the work is stopped.")
+    stop_label = models.CharField(max_length=100, default="Take cup back", help_text="Shown in red on the map.")
+    done_label = models.CharField(max_length=100, default="Done - using")
+    starts_with = models.ForeignKey(
+        AvniFilterPresetItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="started_rules",
+        help_text="Only those with this form are followed up, from its date question, e.g. the enrolment and its cup date.",
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ("item", "id")
+        verbose_name = "Follow-up rule"
 
     def __str__(self):
         return self.label

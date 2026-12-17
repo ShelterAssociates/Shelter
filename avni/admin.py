@@ -10,6 +10,7 @@ from .models import (
     AvniFormQuestion,
     AvniMapFilter,
     AvniStageFilter,
+    AvniFollowUpRule,
 )
 
 
@@ -187,3 +188,13 @@ class AvniAppReleaseAdmin(admin.ModelAdmin):
     list_display = ("min_version", "latest_version", "is_active", "created_on")
     list_filter = ("is_active",)
     fields = ("min_version", "latest_version", "message", "is_active")
+
+
+@admin.register(AvniFollowUpRule)
+class AvniFollowUpRuleAdmin(admin.ModelAdmin):
+    """When a repeated visit may stop, e.g. the menstrual cup follow-up. Sent to the app with the preset."""
+
+    list_display = ("label", "item", "question", "done_after", "stop_after", "is_active")
+    list_filter = ("is_active", "item__preset")
+    raw_id_fields = ("item", "starts_with")
+    autocomplete_fields = ("question",)

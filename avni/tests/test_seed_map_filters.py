@@ -1,0 +1,259 @@
+"""seed_map_filters: the curated version 2 preset and the chosen answer filters."""
+
+from io import StringIO
+
+from django.core.management import call_command
+from django.test import TestCase
+
+from avni import map_filters
+from avni.models import (
+    AvniFilterPreset,
+    AvniFilterPresetItem,
+    AvniFilterPresetScope,
+    AvniFollowUpRule,
+    AvniFormQuestion,
+    AvniMapFilter,
+)
+from avni.tests.support import make_city, make_slum
+from avni.tests.test_map_filters import make_date_question, make_form, make_mapping
+
+SANITATION = "Sanitation program"
+DAILY_ID = "penc:Household:Sanitation program:Daily Reporting"
+TRACKING_ID = "penc:Household:Sanitation program:Toilet Material & Construction Tracking"
+PRE_ID = "penc:Household:Sanitation program:OHOT Pre Impact Assessment"
+POST_ID = "penc:Household:Sanitation program:OHOT Post Impact Assessment"
+
+
+def make_coded_question(form, concept_name, concept_uuid, parent_uuid=""):
+    return AvniFormQuestion.objects.create(
+        form=form, uuid=concept_uuid + "-el", question_name=concept_name, concept_name=concept_name,
+        concept_uuid=concept_uuid, data_type="Coded", parent_uuid=parent_uuid, answers=["Yes", "No"],
+    )
+
+
+class SeedMapFiltersTests(TestCase):
+    def setUp(self):
+        self.city = make_city()
+        self.slum = make_slum(self.city)
+        household = make_form("Household form", form_type="IndividualProfile", uuid="f-rhs")
+        make_mapping(household)
+        make_coded_question(household, "Functioning of the structure", "c-function")
+        make_coded_question(household, "Type of structure occupancy_1", "c-occupancy")
+        make_mapping(make_form("Water Encounter form", uuid="f-water"), encounter_type="Water")
+        sanitation = make_form("Sanitation encounter form", uuid="f-sanitation")
+        make_mapping(sanitation, encounter_type="Sanitation")
+        make_coded_question(sanitation, "Do you have a toilet at home?", "c-toilet")
+        make_coded_question(sanitation, "Current place of defecation", "c-defecation", parent_uuid="group-1")
+        make_mapping(make_form("Covid Survey Encounter", uuid="f-covid"),
+                     subject_type="Family Member", encounter_type="Covid Survey")
+
+        daily = make_form("Household Level Daily Reporting", form_type="ProgramEncounter", uuid="f-daily")
+        make_mapping(daily, program=SANITATION, encounter_type="Daily Reporting")
+        for name, uuid in (("Date of agreement", "c-agreement"),
+                           ("Date on which bricks are given", "c-bricks"),
+                           ("Date on which cement is given", "c-cement"),
+                           ("Date on which Tiles are given", "c-tiles"),
+                           ("Date on which toilet construction is complete", "c-complete"),
+                           ("Date on which agreement is cancelled", "c-cancel")):
+            make_date_question(daily, name, uuid)
+
+        tracking = make_form("Toilet Material & Construction Tracking", form_type="ProgramEncounter", uuid="f-track")
+        make_mapping(tracking, program=SANITATION, encounter_type="Toilet Material & Construction Tracking")
+        # The same AVNI concept sits on both forms, so the concept uuids repeat; the element uuids do not.
+        for name, uuid in (("Date of agreement", "c-agreement"),
+                           ("Phase 1 delivery date (latest)", "c-phase1"),
+                           ("Date on which toilet construction is complete", "c-complete"),
+                           ("Date on which agreement is cancelled", "c-cancel")):
+            AvniFormQuestion.objects.create(
+                form=tracking, uuid=uuid + "-track", question_name=name, concept_name=name,
+                concept_uuid=uuid, data_type="Date")
+        make_coded_question(tracking, "Construction status", "c-status")
+
+        make_mapping(make_form("OHOT Pre Impact Assessment Encounter", form_type="ProgramEncounter", uuid="f-pre"),
+                     program=SANITATION, encounter_type="OHOT Pre Impact Assessment")
+        make_mapping(make_form("OHOT Post Impact Assessment Encounter", form_type="ProgramEncounter", uuid="f-post"),
+                     program=SANITATION, encounter_type="OHOT Post Impact Assessment")
+
+    def add_menstrual_hygiene_forms(self):
+        enrol = make_form("Menstrual hygiene Enrolment", form_type="ProgramEnrolment", uuid="f-mhm")
+        make_mapping(enrol, subject_type="Family Member", program="Menstrual hygiene")
+        make_date_question(enrol, "Date of menstrual cup giving", "c-cup-date")
+        visit = make_form("Menstrual hygiene Follow-up Encounter", form_type="ProgramEncounter", uuid="f-fu")
+        make_mapping(visit, subject_type="Family Member", program="Menstrual hygiene",
+                     encounter_type="Menstrual hygiene Follow-up")
+        make_coded_question(visit, "Did you use cup in the previous menstruation?", "c-used")
+
+    def seed(self, *args):
+        out = StringIO()
+        call_command("seed_map_filters", *args, stdout=out)
+        return out.getvalue()
+
+    def preset(self):
+        return AvniFilterPreset.objects.get(name="Shelter default", version=2)
+
+    def item(self, filter_id):
+        return next(item for item in self.preset().items.all() if item.filter_id == filter_id)
+
+    def stage_labels(self, filter_id):
+        return [stage.label for stage in self.item(filter_id).stages.order_by("order", "id")]
+
+    # -- forms ---------------------------------------------------------------
+
+    def test_only_the_curated_forms_are_added(self):
+        self.seed()
+        ids = {item.filter_id for item in self.preset().items.all()}
+        self.assertIn("enc:Household:Water", ids)
+        self.assertIn(TRACKING_ID, ids)
+        self.assertNotIn("enc:Family Member:Covid Survey", ids)
+        self.assertNotIn("reg:Household", ids)
+
+    def test_the_four_household_surveys_count_for_completeness(self):
+        self.seed()
+        self.assertTrue(self.item("enc:Household:Water").is_required)
+        self.assertTrue(self.item("enc:Household:Sanitation").is_required)
+        self.assertFalse(self.item(DAILY_ID).is_required)
+
+    def test_a_curated_form_missing_from_the_cache_is_reported_and_skipped(self):
+        output = self.seed()
+        self.assertIn("Household / Waste", output)
+        self.assertNotIn("enc:Household:Waste", {item.filter_id for item in self.preset().items.all()})
+
+    # -- toilet stages -------------------------------------------------------
+
+    def test_the_old_and_the_new_toilet_form_each_get_their_own_stages(self):
+        self.seed()
+        self.assertEqual(self.item(DAILY_ID).display_label, "Toilet (old form)")
+        self.assertEqual(self.item(TRACKING_ID).display_label, "Toilet (new form)")
+        self.assertEqual(
+            self.stage_labels(TRACKING_ID),
+            ["Agreement done", "Phase 1 material", "Toilet complete", "Agreement cancelled"])
+        phase_one = self.item(TRACKING_ID).stages.get(label="Phase 1 material")
+        self.assertEqual(phase_one.question.concept_name, "Phase 1 delivery date (latest)")
+        self.assertEqual(phase_one.question.form.name, "Toilet Material & Construction Tracking")
+
+    def test_a_phase_of_the_old_form_is_reached_by_any_of_its_material_dates(self):
+        self.seed()
+        phase_one = self.item(DAILY_ID).stages.filter(label="Phase 1 material")
+        self.assertEqual(
+            sorted(stage.question.concept_name for stage in phase_one),
+            ["Date on which bricks are given", "Date on which cement is given"])
+        phase_two = self.item(DAILY_ID).stages.filter(label="Phase 2 material")
+        self.assertEqual([stage.question.concept_name for stage in phase_two], ["Date on which Tiles are given"])
+
+    def test_stages_reach_the_app_in_construction_order_with_cancelled_marked(self):
+        self.seed("--global-scope")
+        stages = [stage for stage in map_filters.payload(self.slum)["stages"] if stage["form_id"] == DAILY_ID]
+        self.assertEqual(
+            [stage["label"] for stage in stages],
+            ["Agreement done", "Phase 1 material", "Phase 1 material", "Phase 2 material", "Toilet complete",
+             "Agreement cancelled"])
+        self.assertEqual(stages[-1]["kind"], "cancelled")
+        self.assertEqual({stage["kind"] for stage in stages[:-1]}, {"progress"})
+
+    # -- pre / post ----------------------------------------------------------
+
+    def test_a_pre_and_post_form_become_one_filter_instead_of_three_rows(self):
+        self.seed("--global-scope")
+        pre, post = self.item(PRE_ID), self.item(POST_ID)
+        self.assertEqual(pre.pairs_with, post)
+        self.assertFalse(pre.show_as_filter)
+        self.assertFalse(post.show_as_filter)
+        pairs = map_filters.payload(self.slum)["pairs"]
+        self.assertEqual([pair["label"] for pair in pairs], ["OHOT impact pre/post"])
+
+    # -- filled by -----------------------------------------------------------
+
+    def test_the_seeded_preset_does_not_offer_filled_by_rows(self):
+        self.seed("--global-scope")
+        self.assertEqual(map_filters.payload(self.slum)["filled_by"], {"enabled": False})
+
+    # -- answer filters ------------------------------------------------------
+
+    def test_answer_filters_are_left_alone_until_they_are_asked_for(self):
+        # Map filters are not tied to a preset: creating them would change every phone at its next sync.
+        output = self.seed()
+        self.assertFalse(AvniMapFilter.objects.exists())
+        self.assertIn("--with-answer-filters", output)
+
+    def test_the_chosen_questions_become_map_filters_in_the_listed_order(self):
+        self.seed("--with-answer-filters")
+        names = list(AvniMapFilter.objects.filter(is_active=True).order_by("order").values_list("concept_name", flat=True))
+        self.assertEqual(names, ["Functioning of the structure", "Type of structure occupancy_1",
+                                 "Do you have a toilet at home?", "Construction status"])
+
+    def test_a_question_inside_a_question_group_is_not_offered(self):
+        output = self.seed("--with-answer-filters")
+        self.assertFalse(AvniMapFilter.objects.filter(concept_name="Current place of defecation").exists())
+        self.assertIn("Current place of defecation", output)
+
+    def test_a_map_filter_an_admin_switched_off_stays_off(self):
+        self.seed("--with-answer-filters")
+        AvniMapFilter.objects.filter(concept_name="Construction status").update(is_active=False)
+        self.seed("--with-answer-filters")
+        self.assertFalse(AvniMapFilter.objects.get(concept_name="Construction status").is_active)
+
+    # -- follow-ups ----------------------------------------------------------
+
+    def test_the_cup_rule_is_two_uses_to_finish_and_three_refusals_to_take_it_back(self):
+        self.add_menstrual_hygiene_forms()
+        self.seed()
+        rule = AvniFollowUpRule.objects.get()
+        self.assertEqual(rule.item.filter_id, "penc:Family Member:Menstrual hygiene:Menstrual hygiene Follow-up")
+        self.assertEqual(rule.question.concept_name, "Did you use cup in the previous menstruation?")
+        self.assertEqual((rule.positive_answers, rule.done_after, rule.stop_after), (["Yes"], 2, 3))
+        self.assertEqual(rule.starts_with.filter_id, "enrol:Family Member:Menstrual hygiene")
+
+    def test_the_cup_rule_is_left_out_when_its_form_is_not_cached(self):
+        self.seed()
+        self.assertFalse(AvniFollowUpRule.objects.exists())
+
+    def test_the_cup_rule_is_not_duplicated_by_a_re_run(self):
+        self.add_menstrual_hygiene_forms()
+        self.seed()
+        self.seed()
+        self.assertEqual(AvniFollowUpRule.objects.count(), 1)
+
+    # -- safe to re-run ------------------------------------------------------
+
+    def test_running_twice_adds_nothing(self):
+        self.seed("--global-scope", "--with-answer-filters")
+        before = (AvniFilterPresetItem.objects.count(), AvniMapFilter.objects.count(),
+                  self.item(DAILY_ID).stages.count(), AvniFilterPresetScope.objects.count())
+        self.seed("--global-scope", "--with-answer-filters")
+        after = (AvniFilterPresetItem.objects.count(), AvniMapFilter.objects.count(),
+                 self.item(DAILY_ID).stages.count(), AvniFilterPresetScope.objects.count())
+        self.assertEqual(before, after)
+
+    def test_a_label_an_admin_changed_survives_a_re_run(self):
+        self.seed()
+        AvniFilterPresetItem.objects.filter(id=self.item(DAILY_ID).id).update(label="Daily reporting")
+        self.seed()
+        self.assertEqual(self.item(DAILY_ID).label, "Daily reporting")
+
+    def test_dry_run_writes_nothing(self):
+        output = self.seed("--dry-run", "--with-answer-filters")
+        self.assertIn("DRY RUN", output)
+        self.assertFalse(AvniFilterPreset.objects.exists())
+        self.assertFalse(AvniMapFilter.objects.exists())
+
+    # -- taking over from version 1 ------------------------------------------
+
+    def test_the_older_version_is_left_as_it_was(self):
+        old = AvniFilterPreset.objects.create(name="Shelter default", version=1)
+        covid = AvniFilterPresetItem.objects.create(
+            preset=old, mapping=make_mapping(make_form("Old form", uuid="f-old"), encounter_type="Old"))
+        self.seed()
+        self.assertEqual(list(old.items.all()), [covid])
+
+    def test_without_a_scope_the_new_version_is_not_sent_to_phones(self):
+        old = AvniFilterPreset.objects.create(name="Shelter default", version=1)
+        AvniFilterPresetScope.objects.create(preset=old)
+        output = self.seed()
+        self.assertEqual(map_filters.resolve_preset(self.slum), old)
+        self.assertIn("no scope", output)
+
+    def test_a_global_scope_makes_the_new_version_take_over(self):
+        old = AvniFilterPreset.objects.create(name="Shelter default", version=1)
+        AvniFilterPresetScope.objects.create(preset=old)
+        self.seed("--global-scope")
+        self.assertEqual(map_filters.resolve_preset(self.slum), self.preset())
