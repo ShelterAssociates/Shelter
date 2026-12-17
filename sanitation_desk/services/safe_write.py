@@ -21,11 +21,11 @@ from avni_console.services import payload, values
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, ChangeSet, FieldChange, HouseholdNote,
                                     RecordChange)
-from sanitation_desk.services import budget, challan_io, days, live, rule_history, tracking_io
+from sanitation_desk.services import budget, challan_io, days, entries, live, rule_history
 
 logger = logging.getLogger(__name__)
 
-HANDLERS = {"challan": challan_io, "tracking": tracking_io}
+HANDLERS = dict({"challan": challan_io}, **entries.HANDLERS)
 PREVIEW_MINUTES = 30
 BUSY_MINUTES = 10
 SAVED = ("verified", "unchanged", "dry_run")

@@ -257,7 +257,7 @@ class TrackingViewTests(ViewCase):
 
     def test_one_entry_is_read_live_with_days_ready_for_the_editor(self):
         self.login(self.reader)
-        data = self.client.get(self.url("tracking_json", self.slum.id, "trk-1"), **AJAX).json()
+        data = self.client.get(self.url("entry_json", self.slum.id, "tracking", "trk-1"), **AJAX).json()
         self.assertEqual(data["household"], {"uuid": "hh-1", "number": "0578"})
         self.assertEqual(data["values"]["Phase 1 delivery date (latest)"], {"value": "2026-11-10", "shown": "10-11-2026"})
         self.assertEqual(data["values"]["Number of bricks given"]["value"], 180)
@@ -265,7 +265,7 @@ class TrackingViewTests(ViewCase):
     def test_an_entry_of_another_slum_cannot_be_read(self):
         self.api.routes[paths.subject("hh-1")] = support.household("hh-1", "0578", location="loc-elsewhere")
         self.login(self.reader)
-        self.assertEqual(self.client.get(self.url("tracking_json", self.slum.id, "trk-1"), **AJAX).status_code, 403)
+        self.assertEqual(self.client.get(self.url("entry_json", self.slum.id, "tracking", "trk-1"), **AJAX).status_code, 403)
 
     def test_several_entries_are_corrected_in_one_reviewed_save(self):
         self.login(self.writer)
@@ -300,3 +300,46 @@ class TrackingViewTests(ViewCase):
             self.assertIn(desk, html)
             self.assertIn('<span class="crumb-current">{}</span>'.format(current), html)
             self.assertIn('<span class="page-head-title">{}</span>'.format(current), html)
+
+
+class DailyAndFactsheetViewTests(ViewCase):
+    def setUp(self):
+        super().setUp()
+        from sanitation_desk.tests.test_safe_write import PutApi
+        support.make_tracking_form()
+        support.make_daily_form()
+        when = timezone.now()
+        for uuid, kind in (("trk-1", register.TRACKING), ("day-1", "Daily Reporting")):
+            household = "hh-1" if kind == register.TRACKING else "hh-3"
+            Record.objects.create(provider="avni", kind="program_encounter", external_id=uuid, subject_external_id=household,
+                                  subject_type="Household", encounter_type=kind, slum=self.slum, city=self.city,
+                                  record_datetime=when, last_modified_at=when)
+        self.api = PutApi({paths.program_encounter("day-1"): support.daily_entry(household="hh-3"),
+                           paths.subject("hh-3"): support.household("hh-3", "0583")})
+        use_client(self.api)
+
+    def test_each_household_lists_the_forms_it_has_and_the_page_gets_every_forms_questions(self):
+        self.login(self.reader)
+        data = self.client.get(self.url("households_json", self.slum.id), **AJAX).json()
+        forms = {row["number"]: row["forms"] for row in data["rows"]}
+        self.assertEqual(forms, {"0578": {"tracking": "trk-1"}, "0583": {"daily": "day-1"}})
+        self.assertEqual(data["order"], ["tracking", "daily"])
+        self.assertEqual(data["forms"]["daily"]["label"], "Daily reporting")
+        self.assertEqual(data["forms"]["daily"]["phases"][0]["materials"][0]["date"], "Date on which bricks are given")
+        self.assertEqual(data["forms"]["tracking"]["phases"], [])
+
+    def test_a_daily_entry_is_read_and_corrected_like_any_other(self):
+        self.login(self.writer)
+        data = self.client.get(self.url("entry_json", self.slum.id, "daily", "day-1"), **AJAX).json()
+        self.assertEqual((data["kind"], data["values"]["Date on which bricks are given"]["value"]), ("daily", "2026-07-10"))
+        body = {"source": "daily", "items": [{"uuid": "day-1", "seen": data["modified"],
+                                              "wanted": {"set": {"Date on which bricks are given": "2026-07-12"}, "clear": []}}]}
+        preview = self.post("preview", body, self.slum.id).json()
+        result = self.post("confirm", {"token": preview["token"], "category": "wrong_date", "reason": "Challan shows the 12th."}).json()
+        self.assertEqual((result["records"][0]["status"], result["source"]), ("verified", "Daily reporting editor"))
+        self.assertEqual(self.api.writes[0][2]["observations"]["Saved dates (locked)"], '{"bricks":"2026-07-12"}')
+
+    def test_an_entry_asked_for_as_the_wrong_form_or_an_unknown_one_is_refused(self):
+        self.login(self.reader)
+        self.assertEqual(self.client.get(self.url("entry_json", self.slum.id, "tracking", "day-1"), **AJAX).status_code, 403)
+        self.assertEqual(self.client.get(self.url("entry_json", self.slum.id, "nonsense", "day-1"), **AJAX).status_code, 404)

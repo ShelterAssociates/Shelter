@@ -163,3 +163,53 @@ def tracking_entry(uuid="trk-1", household="hh-1", modified="2026-12-01T06:00:00
         "observations": observations, "Cancel date time": None, "cancelObservations": {},
         "audit": {"Last modified at": modified, "Last modified by": "field@shelter"},
     }
+
+
+# -- the old Daily Reporting form ---------------------------------------------------
+
+BRICKS_DATE_CONCEPT = "79a468ad-87ef-4758-b551-b7f2150df654"
+CEMENT_DATE_CONCEPT = "c48f459a-c0b5-4928-a4d0-2f85251c9e16"
+
+
+def make_daily_form():
+    from avni_console.services import locks
+
+    specs = [     # (uuid, concept, concept uuid, type, answers, mandatory, read-only)
+        ("y1", "Date of agreement", locks.AGREEMENT, "Date", None, True, False),
+        ("y2", "First Phase Material is Given ?", "c-y2", "Coded", ["Yes", "No"], False, False),
+        ("y3", "Date on which bricks are given", BRICKS_DATE_CONCEPT, "Date", None, False, False),
+        ("y4", "Number of bricks given", "c-y4", "Numeric", None, True, False),
+        ("y5", "Chalan number for first phase material Bricks", "c-y5", "Text", None, True, False),
+        ("y6", "Bill number for first phase material Bricks", "c-y6", "Text", None, False, False),
+        ("y7", "Date on which cement is given", CEMENT_DATE_CONCEPT, "Date", None, False, False),
+        ("y8", "Number of cement bags given", "c-y8", "Numeric", None, True, False),
+        ("y9", "Chalan Number for first phase material Cement", "c-y9", "Text", None, True, False),
+        ("y10", "Date on which toilet construction is complete", "c-y10", "Date", None, True, False),
+        ("y11", "Date of agreement (locked)", locks.AGREEMENT_LOCK, "Date", None, False, True),
+        ("y12", "Saved dates (locked)", locks.DAILY_SAVED_DATES, "Text", None, False, True),
+    ]
+    elements = [{"uuid": uuid, "name": concept, "concept": {"name": concept, "uuid": concept_uuid},
+                 "keyValues": [{"key": "editable", "value": False}] if read_only else []}
+                for uuid, concept, concept_uuid, data_type, answers, mandatory, read_only in specs]
+    form = AvniForm.objects.create(uuid=locks.DAILY, name="Household Level Daily Reporting", form_type="ProgramEncounter",
+                                   definition={"formElementGroups": [{"uuid": "g-d", "name": "Daily Reporting", "displayOrder": 1,
+                                                                      "formElements": elements}]})
+    for order, (uuid, concept, concept_uuid, data_type, answers, mandatory, read_only) in enumerate(specs, 1):
+        AvniFormQuestion.objects.create(
+            form=form, uuid=uuid, question_name=concept, concept_name=concept, concept_uuid=concept_uuid, data_type=data_type,
+            answers=answers, is_mandatory=mandatory, group_name="Daily Reporting", display_order=order,
+        )
+    return form
+
+
+def daily_entry(uuid="day-1", household="hh-1", **changes):
+    observations = {
+        "Date of agreement": "2026-06-30T18:30:00.000Z", "Date of agreement (locked)": "2026-06-30T18:30:00.000Z",
+        "First Phase Material is Given ?": "Yes", "Date on which bricks are given": "2026-07-09T18:30:00.000Z",
+        "Number of bricks given": 180, "Chalan number for first phase material Bricks": "351",
+        "Saved dates (locked)": '{"bricks":"2026-07-10"}',
+    }
+    observations.update(changes)
+    record = tracking_entry(uuid, household)
+    record.update({"Encounter type": "Daily Reporting", "observations": observations})
+    return record

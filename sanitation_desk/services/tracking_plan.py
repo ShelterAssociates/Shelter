@@ -1,4 +1,8 @@
-"""From what the user asked for on one tracking entry to the exact changes, hard errors and warnings.
+"""From what the user asked for on one household entry to the exact changes, hard errors and warnings.
+
+Used for every program-encounter form the desk corrects (see entries.PROFILES): tracking, daily reporting,
+the family factsheet. The profile in the context gives the label and the checks.
+
 
 Pure, like challan_plan. `wanted` is {"set": {concept: value}, "clear": [concept]}: only the answers named are
 touched. The form's lock and history fields are moved along by avni_console.services.locks and logged as automatic.
@@ -9,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from dateutil import parser
 
 from avni_console.services import locks, payload, values
-from sanitation_desk.services import days, live, tracking, tracking_rules
+from sanitation_desk.services import days, live, tracking
 from sanitation_desk.services.challan_plan import RECENT_HOURS, Plan
 
 PHONE_LINE = "The field team will not be able to save this entry in the app until this is corrected."
@@ -17,14 +21,17 @@ PHONE_LINE = "The field team will not be able to save this entry in the app unti
 
 def build(fetched, wanted, context):
     number = context.get("household_number") or ""
+    profile = context.get("profile")
+    label, noun = (profile.label, profile.noun) if profile else ("Tracking", "tracking entry")
+    rules = profile.rules if profile else None
     plan = Plan(fetched)
-    plan.label = "Tracking, house {}".format(number or fetched.get("Subject ID") or "")
+    plan.label = "{}, house {}".format(label, number or fetched.get("Subject ID") or "")
     household = str(fetched.get("Subject ID") or "")
     if fetched.get("Voided"):
-        plan.errors.append("This tracking entry is voided in AVNI.")
+        plan.errors.append("This {} is voided in AVNI.".format(noun))
         return plan
     if fetched.get("Cancel date time"):
-        plan.errors.append("This tracking visit was cancelled in AVNI.")
+        plan.errors.append("This {} was cancelled in AVNI.".format(noun))
         return plan
 
     form = context["form"]
@@ -79,7 +86,7 @@ def build(fetched, wanted, context):
 
     after = flat_values(form, fetched, questions)
     after.update(plan.changes)
-    for code, text in tracking_rules.warnings(after, list(changes), context.get("today")):
+    for code, text in (rules(after, list(changes), context.get("today")) if rules else ()):
         plan.warn(code, text, household=household, blocks_phone=True)
     recently_changed(plan, fetched, context)
     return plan

@@ -18,7 +18,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -34,8 +34,9 @@ from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD
                                     ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange)
 from avni import paths
 from avni_console.services import payload
-from sanitation_desk.services import (budget, days, live, register, rule_history, safe_write, slum_view, tracking,
-                                      tracking_io)
+from avni.models import AvniForm
+from sanitation_desk.services import (budget, days, entries, live, register, rule_history, safe_write, slum_view,
+                                      tracking)
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def desk_config(request, slum=None):
             "note_done": reverse("sanitation_desk:note_done", args=[0]),
             "slum_changes": reverse("sanitation_desk:changes_json", args=[slum.id]),
             "households": reverse("sanitation_desk:households_json", args=[slum.id]),
-            "tracking": reverse("sanitation_desk:tracking_json", args=[slum.id, "UUID"]),
+            "entry": reverse("sanitation_desk:entry_json", args=[slum.id, "KIND", "UUID"]),
         })
     return config
 
@@ -418,17 +419,19 @@ def changes_json(request, slum_id):
 @permissions.desk_required
 @require_GET
 def households_json(request, slum_id):
-    """The Households tab: every household with its newest tracking entry, from the synced copy."""
+    """The Households tab: every household with its newest entry of each form, from the synced copy."""
     chosen = permitted_slum(request, slum_id)
     found = slum_view.households(chosen)
     open_notes = {}
     for uuid in HouseholdNote.objects.filter(slum=chosen, status="open").values_list("household_uuid", flat=True):
         open_notes[uuid] = open_notes.get(uuid, 0) + 1
-    try:
-        questions = tracking.questions(tracking.form())
-    except Exception:  # noqa: BLE001 - the form cache has not been refreshed yet: the list still shows
-        questions = []
-    return JsonResponse({"rows": slum_view.household_rows(chosen, found, open_notes), "questions": questions,
+    forms = {}
+    for profile in entries.available():       # a form the cache does not hold yet is simply not offered
+        form = AvniForm.objects.get(uuid=profile.form_uuid)
+        forms[profile.key] = {"label": profile.title, "questions": tracking.questions(form), "phases": profile.phases}
+    return JsonResponse({"rows": slum_view.household_rows(chosen, found, open_notes), "forms": forms,
+                         "order": [profile.key for profile in entries.available()],
+                         "questions": forms.get("tracking", {}).get("questions", []),
                          "copy_synced": stamp(slum_view.freshness(found))})
 
 
@@ -436,17 +439,20 @@ def households_json(request, slum_id):
 @permissions.desk_required
 @require_GET
 @answering_avni
-def tracking_json(request, slum_id, uuid):
-    """One tracking entry as AVNI holds it now: every answer by question, ready for the editor."""
+def entry_json(request, slum_id, kind, uuid):
+    """One household entry (tracking, daily reporting or factsheet) as AVNI holds it now, ready for the editor."""
     chosen = permitted_slum(request, slum_id)
+    profile = entries.PROFILES.get(kind)
+    if profile is None:
+        raise Http404
     connection = api()
     fetched = connection.get_json(paths.program_encounter(uuid))
-    if fetched.get("Encounter type") != tracking.ENCOUNTER_TYPE:
+    if fetched.get("Encounter type") != profile.encounter_type:
         raise PermissionDenied
     household = live.household(str(fetched.get("Subject ID") or ""), connection)
     if household.get("Location ID") not in slum_view.locations(chosen):
         raise PermissionDenied
-    form = tracking.form()
+    form = AvniForm.objects.get(uuid=profile.form_uuid)
     questions = tracking.questions(form)
     names = [row["name"] for row in questions if row["type"] != "QuestionGroup"]
     current = payload.current_values(form, fetched, names)
@@ -461,7 +467,7 @@ def tracking_json(request, slum_id, uuid):
     history = RecordChange.objects.filter(record_uuid=uuid).exclude(change_set__status="draft").select_related(
         "change_set__user").order_by("-id")[:10]
     return JsonResponse({
-        "uuid": uuid, "household": {"uuid": household.get("ID"), "number": live.number(household)},
+        "uuid": uuid, "kind": kind, "household": {"uuid": household.get("ID"), "number": live.number(household)},
         "values": values, "modified": live.modified(fetched), "modified_shown": days.show(live.modified(fetched)),
         "modified_by": live.modified_by(fetched), "voided": bool(fetched.get("Voided")),
         "cancelled": bool(fetched.get("Cancel date time")), "busy": holder.username if holder else "",
@@ -505,7 +511,7 @@ def clean_item(item, source="challan"):
 
     readers = {"number": text, "date": text, "phase": text, "materials": lambda v: listed(v, text),
                "add": lambda v: listed(v, uuid), "remove": lambda v: listed(v, uuid)}
-    if source == "tracking":
+    if source != "challan":
         readers = {"set": answers, "clear": lambda v: listed(v, text)}
     wanted = {}
     for key, value in item["wanted"].items():

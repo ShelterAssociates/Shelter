@@ -7,7 +7,7 @@ from django.test import TestCase
 
 from avni import paths
 from avni.tests.support import located, make_city, make_slum
-from sanitation_desk.services import tracking_io, tracking_plan
+from sanitation_desk.services import entries, tracking_plan
 from sanitation_desk.tests import support
 
 TODAY = date(2026, 12, 17)
@@ -23,7 +23,8 @@ class TrackingPlanCase(TestCase):
         self.fetched = support.tracking_entry()
 
     def plan(self, wanted, fetched=None):
-        context = {"form": self.form, "household_number": "0578", "today": TODAY, "now": NOW}
+        context = {"form": self.form, "household_number": "0578", "today": TODAY, "now": NOW,
+                   "profile": entries.PROFILES["tracking"]}
         return tracking_plan.build(fetched or self.fetched, wanted, context)
 
     def codes(self, plan):
@@ -91,7 +92,7 @@ class FieldTests(TrackingPlanCase):
         self.assertEqual(self.plan({"set": {COMMENT: "x"}}, fetched=dict(self.fetched, Voided=True)).errors,
                          ["This tracking entry is voided in AVNI."])
         cancelled = dict(self.fetched, **{"Cancel date time": "2026-11-20T06:00:00.000Z"})
-        self.assertEqual(self.plan({"set": {COMMENT: "x"}}, fetched=cancelled).errors, ["This tracking visit was cancelled in AVNI."])
+        self.assertEqual(self.plan({"set": {COMMENT: "x"}}, fetched=cancelled).errors, ["This tracking entry was cancelled in AVNI."])
 
     def test_the_plan_can_be_stored_as_json(self):
         stored = json.loads(json.dumps(self.plan({"set": {P1: "2026-11-08"}}).as_dict()))
@@ -106,7 +107,7 @@ class TrackingIoTests(TestCase):
                                     paths.subject("hh-1"): support.household("hh-1", "0578")})
 
     def plan(self, item):
-        return tracking_io.plan_for(self.slum, item, self.api, {})[1]
+        return entries.HANDLERS["tracking"].plan_for(self.slum, item, self.api, {})[1]
 
     def test_the_entry_is_read_live_and_named_by_its_household(self):
         plan = self.plan({"uuid": "trk-1", "wanted": {"set": {COMMENT: "x"}}})

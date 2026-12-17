@@ -11,7 +11,8 @@ from django.db import models
 from django.utils import timezone
 from jsonfield import JSONField
 
-SOURCES = (("challan", "Challan editor"), ("tracking", "Tracking editor"), ("grid", "Grid"))
+SOURCES = (("challan", "Challan editor"), ("tracking", "Tracking editor"), ("daily", "Daily reporting editor"),
+           ("factsheet", "Family factsheet editor"), ("grid", "Grid"))
 REASON_CATEGORIES = (
     ("missed_household", "Missed household"),
     ("wrong_material", "Wrong material"),

@@ -95,6 +95,28 @@ What is different from a challan:
 
 Each household has a **notes** thread in its panel and on the Notes tab.
 
+## Daily reporting and the family factsheet
+
+A household's panel has a tab for each record it has: **Toilet tracking**, **Daily reporting** (the older
+Household Level Daily Reporting form) and **Family factsheet**. All three are corrected, reviewed, saved and
+logged the same way, and the grid works for each ("Grid for" beside the grid button chooses the form).
+
+**Daily reporting** keeps one date per material, each with its own quantity, challan number and bill number.
+"Fill a phase in one go" at the top of the editor does this in one step: choose the phase, tick the materials,
+give the date once (and a challan or bill number if they are the same), and press **Fill these in**. Every
+ticked material gets that date and the phase is marked as given. In the grid the same box adds those columns
+and fills every row. Nothing is saved until the review.
+
+Checks made on a daily reporting correction, as warnings: a date in the future or before the agreement, a
+material dated while its phase is not marked as given, an empty quantity or challan number that the app will
+ask for, completion before the start. The form's other rules are not copied. Its saved-dates lock is kept in
+step; the real AVNI lock rule returns the same text.
+
+**Family factsheet:** the answers the form copies from the Household form and the member list (house number,
+head of family, type of house, ownership, member counts) are read-only here too; correct those at their
+source. The other answers can be corrected. The form's three-month lock is for the field team and does not
+apply on the desk. No checks of the factsheet form are copied.
+
 ## Not yet built
 
 Saving more than 25 entries in one go (queued batches with a progress page), creating or voiding records,

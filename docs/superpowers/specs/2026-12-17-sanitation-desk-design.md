@@ -9,6 +9,9 @@ Date: 2026-12-17. Branch: `feature/sanitation-desk` (from `live`). Status: appro
 - Quantity standards that differ per city are not copied; the form's other data checks are (section 7.2).
 - The challan and household lists are filtered in the browser, not paged on the server.
 - Drafts in `sessionStorage` exist for the challan editor only.
+- Added after the design, at the owner's request: the Household Level Daily Reporting form and the Family
+  factsheet are corrected through the same editor and grid (`services/entries.py` holds one profile per form),
+  with a "fill a phase in one go" tool for daily reporting's date-per-material layout (`services/daily_rules.py`).
 - The golden cases for the lock table were run by hand against the real form rules (same text returned in
   all cases) and are pinned as expected strings in `avni_console/tests/test_locks.py`; no Node script is kept in the repo.
 

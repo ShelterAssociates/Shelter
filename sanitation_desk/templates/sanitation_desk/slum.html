@@ -68,20 +68,21 @@
       </select>
       <button type="button" class="sd-linkbtn sd-more-toggle" data-target="sd-more-households" aria-expanded="false">More filters</button>
       <span class="sd-grow"></span>
+      <label class="sd-inline">Grid for <select class="ph-select" id="sd-grid-kind" aria-label="Which form the grid corrects"></select></label>
       <button type="button" class="ph-btn ph-btn--primary" id="sd-grid-open" disabled>Edit ticked in the grid (0)</button>
     </div>
     <div class="sd-filters sd-more" id="sd-more-households" hidden>
       <select class="ph-select" id="sd-hstatus" aria-label="Construction status"><option value="">Any status</option></select>
       <select class="ph-select" id="sd-hphase" aria-label="Phase given">
-        <option value="">Any phase</option><option value="none">No tracking entry</option>
+        <option value="">Any phase</option><option value="none">No record yet</option>
       </select>
       <button type="button" class="sd-linkbtn" id="sd-hclear">Clear filters</button>
     </div>
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table">
         <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-htick-all" aria-label="Tick every household shown"></th>
-          <th>House</th><th>Status</th><th>Phase 1</th><th>Phase 2</th><th>Door</th><th>Septic tank</th><th>Changed in AVNI</th><th>Notes</th></tr></thead>
-        <tbody id="sd-household-rows"><tr><td colspan="9" class="sd-muted">Loading…</td></tr></tbody>
+          <th>House</th><th>Records</th><th>Status</th><th>Phase 1</th><th>Phase 2</th><th>Door</th><th>Septic tank</th><th>Changed in AVNI</th><th>Notes</th></tr></thead>
+        <tbody id="sd-household-rows"><tr><td colspan="10" class="sd-muted">Loading…</td></tr></tbody>
       </table>
     </div></div>
     <p class="sd-freshline"><span class="sd-yes">✔</span> a challan covers that phase, <span class="sd-no">✖</span> none does. From the web app's copy of AVNI, synced <span id="sd-hsynced"></span>; an entry is read from AVNI again when you open it. <span id="sd-hmore"></span></p>

@@ -10,13 +10,18 @@ from collections import defaultdict
 
 from mastersheet.sheet import visits
 from mastersheet.sheet.legacy import normalize_household_number
-from sanitation_desk.services import days, live, register, register_rules
+from sanitation_desk.services import daily_rules, days, live, register, register_rules
 from survey.models import Answer, Record, SlumAlias
 from survey.versions import current_version
 
 PROVIDER = "avni"
 TRACKING_QUESTIONS = (register.STATUS, register.GIVEN) + tuple(register.ITEMS.values()) + tuple(register.PHASE_DATE.values())
 MULTI = (register.GIVEN,) + tuple(register.ITEMS.values())
+# The household's forms the desk can correct, by the visit type the synced copy stores them under.
+ENTRY_KINDS = {register.TRACKING: "tracking", "Daily Reporting": "daily", "Family factsheet": "factsheet"}
+DAILY_COMPLETED, DAILY_CANCELLED = daily_rules.OTHER_DATES[1], daily_rules.OTHER_DATES[3]
+DAILY_QUESTIONS = tuple(phase["gate"] for phase in daily_rules.PHASES) + tuple(
+    item["date"] for phase in daily_rules.PHASES for item in phase["materials"]) + (DAILY_COMPLETED, DAILY_CANCELLED)
 
 
 def locations(slum):
@@ -34,33 +39,42 @@ def households(slum):
     found = {}
     for uuid, number, synced in live_records.filter(kind="subject", subject_type=register.HOUSEHOLD_TYPE).values_list(
             "external_id", "household_number", "synced_on"):
-        found[uuid] = {"uuid": uuid, "number": number or uuid, "tracking": None, "synced_on": synced}
+        found[uuid] = {"uuid": uuid, "number": number or uuid, "tracking": None, "daily": None, "forms": {}, "synced_on": synced}
 
-    newest, counts = {}, defaultdict(int)
-    entries = live_records.filter(kind="program_encounter", encounter_type=register.TRACKING, cancel_datetime__isnull=True,
+    newest, counts = {}, defaultdict(int)       # newest done visit per (household, form)
+    entries = live_records.filter(kind="program_encounter", encounter_type__in=list(ENTRY_KINDS), cancel_datetime__isnull=True,
                                   record_datetime__isnull=False)
-    for row in entries.values("id", "external_id", "subject_external_id", "record_datetime", "last_modified_at", "synced_on"):
-        counts[row["subject_external_id"]] += 1
-        best = newest.get(row["subject_external_id"])
+    for row in entries.values("id", "external_id", "subject_external_id", "encounter_type", "record_datetime",
+                              "last_modified_at", "synced_on"):
+        key = (row["subject_external_id"], ENTRY_KINDS[row["encounter_type"]])
+        counts[key] += 1
+        best = newest.get(key)
         if best is None or row["record_datetime"] > best["record_datetime"]:
-            newest[row["subject_external_id"]] = row
-    answers = copy_answers([row["id"] for row in newest.values()])
-    for household, row in newest.items():
-        if household in found:
-            found[household]["tracking"] = as_record(row, answers[row["id"]])
-            found[household]["synced_on"] = row["synced_on"]
-            found[household]["entries"] = counts[household]
+            newest[key] = row
+    tracking_answers = copy_answers([row["id"] for (house, kind), row in newest.items() if kind == "tracking"], TRACKING_QUESTIONS)
+    daily_answers = copy_answers([row["id"] for (house, kind), row in newest.items() if kind == "daily"], DAILY_QUESTIONS)
+    for (household, kind), row in newest.items():
+        if household not in found:
+            continue
+        entry = found[household]
+        entry["forms"][kind] = {"uuid": row["external_id"], "changed": row["last_modified_at"] or row["record_datetime"]}
+        if kind == "tracking":
+            entry["tracking"] = as_record(row, tracking_answers[row["id"]])
+            entry["synced_on"] = row["synced_on"]
+            entry["entries"] = counts[(household, kind)]
+        elif kind == "daily":
+            entry["daily"] = as_record(row, daily_answers[row["id"]])
     return found
 
 
-def copy_answers(record_ids):
-    """{record id: {question: [values]}} for the tracking questions; a date is its India day.
+def copy_answers(record_ids, questions):
+    """{record id: {question: [values]}} for these questions; a date is its India day.
 
     mastersheet.sheet.visits.answers reads a stored instant as its UTC day, which is the day
     before for every date the phone app saved (India midnight is 18:30 UTC the evening before).
     """
     found = defaultdict(lambda: defaultdict(list))
-    rows = Answer.objects.filter(record_id__in=list(record_ids), question__name__in=TRACKING_QUESTIONS)
+    rows = Answer.objects.filter(record_id__in=list(record_ids), question__name__in=list(questions))
     for record_id, name, text, moment in rows.order_by("record_id", "position", "id").values_list(
             "record_id", "question__name", "value_text", "value_date"):
         found[record_id][name].append(days.to_day(moment) if moment is not None else text)
@@ -107,19 +121,51 @@ def household_rows(slum, found=None, open_notes=None):
     rows = []
     for uuid, row in found.items():
         tracking = row["tracking"]
-        observations = tracking["observations"] if tracking else {}
-        stamp = (tracking.get("modified") or tracking.get("when")) if tracking else None
+        if tracking:
+            observations = tracking["observations"]
+            status = observations.get(register.STATUS) or ""
+            given = register.as_list(observations.get(register.GIVEN))
+            dates = {phase: days.show(observations.get(concept)) for phase, concept in register.PHASE_DATE.items()
+                     if observations.get(concept)}
+        else:
+            status, given, dates = daily_summary(row["daily"])
+        stamps = [info["changed"] for info in row["forms"].values() if info["changed"]]
+        stamp = max(stamps) if stamps else None
         rows.append({
             "uuid": uuid, "number": row["number"], "entry": tracking["ID"] if tracking else "",
-            "entries": row.get("entries", 0), "status": observations.get(register.STATUS) or "",
-            "given": register.as_list(observations.get(register.GIVEN)),
-            "dates": {phase: days.show(observations.get(concept)) for phase, concept in register.PHASE_DATE.items()
-                      if observations.get(concept)},
+            "forms": {kind: info["uuid"] for kind, info in row["forms"].items()},
+            "entries": row.get("entries", 0), "status": status, "given": given, "dates": dates,
             "updated": stamp.isoformat() if stamp else "", "updated_shown": days.show(stamp) if stamp else "",
             "notes": open_notes.get(uuid, 0),
         })
     rows.sort(key=lambda entry: (entry["updated"], ), reverse=True)
     return rows
+
+
+def daily_summary(daily):
+    """(status, phases given, {phase: date shown}) of a household that has only the old daily reporting entry."""
+    if not daily:
+        return "", [], {}
+    observations = daily["observations"]
+    names = ("Phase 1", "Phase 2")
+    given, dates = [], {}
+
+    def note(phase, values):
+        found = [day for day in (days.to_day(observations.get(concept)) for concept in values) if day]
+        if found:
+            dates[phase] = days.show(max(found))
+        return bool(found)
+
+    for name, phase in zip(names, daily_rules.PHASES):
+        dated = note(name, [item["date"] for item in phase["materials"]])
+        if dated or observations.get(phase["gate"]) == "Yes":
+            given.append(name)
+    for name, item in zip(("Phase 3 (door)", "Septic tank"), daily_rules.PHASES[2]["materials"]):
+        if note(name, [item["date"]]):
+            given.append(name)
+    status = "Agreement cancelled" if observations.get(DAILY_CANCELLED) else (
+        "Toilet completed" if observations.get(DAILY_COMPLETED) else "")
+    return status, given, dates
 
 
 # -- suggestions ----------------------------------------------------------------
