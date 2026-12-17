@@ -64,7 +64,7 @@
     <div class="sd-filters">
       <input type="search" class="ph-input" id="sd-hq" placeholder="Search house number" aria-label="Search house number">
       <select class="ph-select" id="sd-hflag" aria-label="Which households">
-        <option value="">All households</option><option value="nochallan">A phase given without a challan</option><option value="notes">With open notes</option>
+        <option value="">All households</option><option value="nochallan">A phase given but not on any challan</option><option value="notes">With open notes</option>
       </select>
       <button type="button" class="sd-linkbtn sd-more-toggle" data-target="sd-more-households" aria-expanded="false">More filters</button>
       <span class="sd-grow"></span>
@@ -85,7 +85,7 @@
         <tbody id="sd-household-rows"><tr><td colspan="10" class="sd-muted">Loading…</td></tr></tbody>
       </table>
     </div></div>
-    <p class="sd-freshline"><span class="sd-yes">✔</span> a challan covers that phase, <span class="sd-no">✖</span> none does. From the web app's copy of AVNI, synced <span id="sd-hsynced"></span>; an entry is read from AVNI again when you open it. <span id="sd-hmore"></span></p>
+    <p class="sd-freshline">The phase columns show the date the material was given and, under it, the challan in the Material Delivery Register that lists this house for that phase. “Not on any challan” means no challan lists it; deliveries from before the register was started (28 Nov 2026) never had one. From the web app's copy of AVNI, synced <span id="sd-hsynced"></span>; an entry is read from AVNI again when you open it. <span id="sd-hmore"></span></p>
   </section>
 
   <section class="sd-pane" data-pane="changes" hidden>

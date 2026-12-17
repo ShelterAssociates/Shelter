@@ -93,7 +93,7 @@
   /* ---- tabs ------------------------------------------------------------------------------------ */
   var HINTS = {
     challans: "Click a challan to correct it. Tick several to correct them together.",
-    households: "Click a house to correct its toilet tracking, daily reporting or family factsheet. Tick several to correct the same questions for all of them in a grid.",
+    households: "Click a house to correct its toilet tracking, daily reporting or family factsheet. Tick several to correct the same questions for all of them in a grid. Under each phase date you see the challan that lists the house for that phase, or “not on any challan”.",
     changes: "Every change made to this slum from the desk, newest first.",
     notes: "Notes the team has left about households in this slum.",
   };
@@ -701,7 +701,8 @@
       var phases = PHASE_COLUMNS.map(function (p) {
         if (row.given.indexOf(p) < 0 && !row.dates[p]) return '<td class="sd-muted">—</td>';
         var number = cover[row.uuid + "|" + p];
-        return '<td class="sd-nowrap">' + esc(row.dates[p] || "no date") + " " + (number ? '<span class="sd-yes" title="On challan ' + esc(number) + '">✔</span>' : '<span class="sd-no" title="No challan lists this household for this phase">✖</span>') + "</td>";
+        return '<td class="sd-nowrap">' + esc(row.dates[p] || "no date") + (number ? '<div class="sd-onchallan">on challan ' + esc(number) + "</div>" :
+          '<div class="sd-nochallan">not on any challan</div>') + "</td>";
       }).join("");
       var kinds = H.order.filter(function (kind) { return row.forms[kind]; }), has = kinds.length > 0;
       return '<tr class="' + (has ? "sd-click" : "") + (H.ticked[row.uuid] ? " is-ticked" : "") + '" data-house="' + esc(row.uuid) + '">' +
