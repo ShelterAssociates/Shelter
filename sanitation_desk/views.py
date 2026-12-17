@@ -188,7 +188,7 @@ def home(request):
     return render(request, "sanitation_desk/home.html", {
         "slum_index": slum_index(request.user), "recent_slums": recent_slums[:RECENT],
         "recent_changes": [set_row(change_set) for change_set in mine[:RECENT]],
-        "open_notes": notes[:RECENT], "config": desk_config(request),
+        "open_notes": notes[:RECENT], "config": desk_config(request), "title": "Sanitation desk",
     })
 
 
@@ -198,7 +198,7 @@ def home(request):
 def slum(request, slum_id):
     chosen = permitted_slum(request, slum_id)
     return render(request, "sanitation_desk/slum.html", {
-        "slum": chosen, "place": place(chosen), "slum_index": slum_index(request.user),
+        "slum": chosen, "title": chosen.name, "place": place(chosen), "slum_index": slum_index(request.user),
         "config": desk_config(request, chosen), "locations": slum_view.locations(chosen),
     })
 
@@ -237,7 +237,7 @@ def changes(request):
     return render(request, "sanitation_desk/changes.html", {
         "page": page, "rows": [set_row(change_set) for change_set in page.object_list], "asked": asked,
         "query": query.urlencode(), "users": users, "statuses": SET_STATUSES[1:], "sources": SOURCES,
-        "slum_index": slum_index(request.user), "config": desk_config(request),
+        "slum_index": slum_index(request.user), "config": desk_config(request), "title": "Change log",
     })
 
 
@@ -318,7 +318,7 @@ def rules(request):
     return render(request, "sanitation_desk/rules.html", {
         "forms": forms, "chosen": chosen, "chosen_name": known.get(chosen, ""), "changed": changed,
         "current": current, "notice": rule_history.notice(chosen) if chosen else "",
-        "desk_forms": {register.FORM_UUID, TRACKING_FORM_UUID}, "config": desk_config(request),
+        "desk_forms": {register.FORM_UUID, TRACKING_FORM_UUID}, "config": desk_config(request), "title": "Form rules",
         "slum_index": slum_index(request.user),
     })
 

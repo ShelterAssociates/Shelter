@@ -291,9 +291,12 @@ class TrackingViewTests(ViewCase):
         home = self.client.get(self.url("home")).content.decode()
         self.assertIn(console, home)
         self.assertIn('<span class="crumb-current">Sanitation desk</span>', home)
+        self.assertIn('<span class="page-head-title">Sanitation desk</span>', home)
+        self.assertIn("<span>Tools</span>", home)
         for url, current in ((self.url("slum", self.slum.id), "Lokmanya Nagar"), (self.url("changes"), "Change log"),
                              (self.url("rules"), "Form rules")):
             html = self.client.get(url).content.decode()
             self.assertIn(console, html)
             self.assertIn(desk, html)
             self.assertIn('<span class="crumb-current">{}</span>'.format(current), html)
+            self.assertIn('<span class="page-head-title">{}</span>'.format(current), html)
