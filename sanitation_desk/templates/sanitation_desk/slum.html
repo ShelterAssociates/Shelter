@@ -42,14 +42,15 @@
       <label class="sd-inline">to <input type="date" class="ph-input" id="sd-to"></label>
       <button type="button" class="sd-linkbtn" id="sd-clear">Clear filters</button>
     </div>
+    <p class="sd-freshline sd-syncline"><span class="sd-syncinfo" aria-live="polite"></span> <button type="button" class="ph-btn ph-btn--sm sd-syncnow">Sync now from AVNI</button></p>
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table" id="sd-challans">
         <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-tick-all" aria-label="Tick every challan shown"></th>
           <th>No.</th><th>Delivered</th><th>Phase</th><th>Materials</th><th>Houses</th><th>Flags</th><th>Last changed in AVNI</th></tr></thead>
-        <tbody id="sd-challan-rows"><tr><td colspan="8" class="sd-muted">Asking AVNI…</td></tr></tbody>
+        <tbody id="sd-challan-rows"><tr><td colspan="8" class="sd-muted">Loading…</td></tr></tbody>
       </table>
     </div></div>
-    <p class="sd-freshline"><span id="sd-fresh" aria-live="polite"></span> <button type="button" class="sd-linkbtn" id="sd-refresh">Read again from AVNI</button></p>
+    <p class="sd-freshline">This list is the web app's copy of AVNI. A challan is read from AVNI itself when you open it.</p>
 
     <div class="ph-card sd-gap" id="sd-missing-card" hidden>
       <div class="ph-card-head"><h2 class="ph-card-title">Households that may be missing a challan</h2></div>
@@ -78,6 +79,7 @@
       </select>
       <button type="button" class="sd-linkbtn" id="sd-hclear">Clear filters</button>
     </div>
+    <p class="sd-freshline sd-syncline"><span class="sd-syncinfo" aria-live="polite"></span> <button type="button" class="ph-btn ph-btn--sm sd-syncnow">Sync now from AVNI</button></p>
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table">
         <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-htick-all" aria-label="Tick every household shown"></th>

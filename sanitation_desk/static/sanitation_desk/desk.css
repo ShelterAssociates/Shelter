@@ -212,3 +212,6 @@ body.ph-body .sd-quick .ph-input, body.ph-body .sd-quick .ph-select { width: aut
 
 .sd-onchallan { font-size: 11.5px; color: var(--ph-green); font-weight: 600; }
 .sd-nochallan { font-size: 11.5px; color: var(--ph-muted); }
+
+.sd-syncline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+.sd-latest { margin-left: auto; font-size: 12.5px; color: var(--ph-muted); }

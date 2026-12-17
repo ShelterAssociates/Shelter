@@ -1,6 +1,7 @@
 """Everything safe_write needs to change a challan: read it live, plan the change, name the write."""
 
-from sanitation_desk.services import challan_plan, live, register, slum_view
+from avni.client import client
+from sanitation_desk.services import budget, challan_plan, live, register, slum_view
 
 KIND = "subject"
 FORM_UUID = register.FORM_UUID
@@ -83,6 +84,7 @@ def copy_numbers(uuids):
 
 def refresh(record):
     """Bring the web app's copy of this challan up to date (one AVNI call)."""
-    from survey import connector
+    from sanitation_desk.services import copy_sync
 
-    connector.sync_subject(record.record_uuid)
+    api = budget.Api(client())
+    copy_sync.store("subject", [live.challan(record.record_uuid, api)], api)

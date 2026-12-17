@@ -208,6 +208,17 @@ class FormRuleSnapshot(models.Model):
         return "{} / {} ({})".format(self.form_name, self.label or self.place, self.first_seen.date())
 
 
+class SlumSync(models.Model):
+    """One "sync this slum now" from the desk: who brought the copy up to date, and when."""
+
+    slum = models.ForeignKey("master.Slum", on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    finished_on = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ("-finished_on",)
+
+
 class CallMinute(models.Model):
     """AVNI calls the desk made in one minute, shared by every web worker and the queue runner."""
 

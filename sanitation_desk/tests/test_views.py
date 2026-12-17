@@ -11,7 +11,7 @@ from django.utils import timezone
 from avni import paths
 from avni.client import reset_client, use_client
 from avni.tests.support import located, make_city, make_slum
-from sanitation_desk.models import ChangeSet, HouseholdNote
+from sanitation_desk.models import ChangeSet, HouseholdNote, SlumSync
 from sanitation_desk.services import live, register
 from sanitation_desk.tests import support
 from sanitation_desk.tests.test_safe_write import LiveApi
@@ -100,11 +100,58 @@ class AccessTests(ViewCase):
 
 
 class ChallanFlowTests(ViewCase):
-    def test_the_challan_list_is_live_and_carries_household_numbers(self):
+    def copy_of_the_challan(self):
+        from survey.models import Answer, Concept
+        record = Record.objects.create(provider="avni", kind="subject", external_id="ch-1", subject_external_id="ch-1",
+                                       subject_type=register.SUBJECT_TYPE, slum=self.slum, city=self.city, household_number="0366",
+                                       record_datetime=timezone.now(), last_modified_at=timezone.now())
+        for question, text in (("First name", "0366"), ("Material phase", "Phase 1"), ("Households served", "hh-1")):
+            concept, _ = Concept.objects.get_or_create(key=question.lower().replace(" ", "-"), defaults={"name": question})
+            Answer.objects.create(record=record, question=concept, value_text=text)
+
+    def test_the_challan_list_comes_from_our_copy_and_asks_avni_nothing(self):
+        self.copy_of_the_challan()
         self.login(self.reader)
         data = self.client.get(self.url("challans_json", self.slum.id), **AJAX).json()
         self.assertEqual([(row["number"], row["households"][0]["number"]) for row in data["rows"]], [("0366", "0578")])
         self.assertIn("missing", data)
+        self.assertEqual(self.api.calls, [])
+        self.assertEqual(data["sync"]["slum"], "")       # this slum has not been synced from the desk yet
+
+    def test_syncing_a_slum_runs_one_step_at_a_time_and_is_recorded(self):
+        self.login(self.reader)
+        done, step = [], ""
+        with mock.patch("sanitation_desk.views.copy_sync.run_step", return_value={"read": 3, "failed": 0}) as run_step:
+            while True:
+                answer = self.post("sync", {"step": step}, self.slum.id).json()
+                done.append(answer["done"])
+                step = answer["next"]
+                if not step:
+                    break
+        self.assertEqual(done, ["challans", "households", "tracking", "daily", "factsheet"])
+        self.assertEqual(run_step.call_args[0][:3], ("factsheet", self.slum, [support.LOCATION]))
+        row = SlumSync.objects.get()
+        self.assertEqual((row.slum_id, row.user), (self.slum.id, self.reader))
+        data = self.client.get(self.url("challans_json", self.slum.id), **AJAX).json()
+        self.assertIn("reader", data["sync"]["slum"])
+        self.assertEqual(data["copy_synced"], data["sync"]["slum"].split(" by ")[0])
+
+    def test_a_slum_of_another_city_cannot_be_synced(self):
+        self.login(self.writer)
+        with mock.patch("sanitation_desk.views.copy_sync.run_step") as run_step:
+            self.assertEqual(self.post("sync", {"step": ""}, self.other_slum.id).status_code, 403)
+        run_step.assert_not_called()
+
+    def test_get_latest_reads_one_challan_and_updates_the_list(self):
+        self.login(self.reader)
+        self.assertEqual(self.client.get(self.url("challans_json", self.slum.id), **AJAX).json()["rows"], [])
+        self.assertTrue(self.post("latest", {}, self.slum.id, "challan", "ch-1").json()["read_at"])
+        self.assertEqual([row["number"] for row in self.client.get(self.url("challans_json", self.slum.id), **AJAX).json()["rows"]], ["0366"])
+
+    def test_get_latest_refuses_a_challan_of_another_slum(self):
+        self.api.routes[paths.subject("ch-1")] = support.challan(location="loc-elsewhere")
+        self.login(self.reader)
+        self.assertEqual(self.post("latest", {}, self.slum.id, "challan", "ch-1").status_code, 403)
 
     def test_one_challan_with_the_households_that_could_join_it(self):
         self.login(self.reader)
@@ -162,7 +209,7 @@ class ChallanFlowTests(ViewCase):
     @override_settings(SANITATION_DESK_CALLS_PER_MINUTE=0)
     def test_a_spent_call_budget_is_reported_as_busy(self):
         self.login(self.reader)
-        response = self.client.get(self.url("challans_json", self.slum.id), **AJAX)
+        response = self.client.get(self.url("challan_json", self.slum.id, "ch-1"), **AJAX)
         self.assertEqual(response.status_code, 429)
         self.assertIn("busy", response.json()["error"])
 
@@ -223,7 +270,7 @@ class ReviewFindingViewTests(ViewCase):
 
         self.api.get_json = unreachable
         self.login(self.writer)
-        response = self.client.get(self.url("challans_json", self.slum.id), **AJAX)
+        response = self.client.get(self.url("challan_json", self.slum.id, "ch-1"), **AJAX)
         self.assertEqual(response.status_code, 502)
         self.assertIn("could not be reached", response.json()["error"])
         response = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id)

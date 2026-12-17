@@ -32,11 +32,11 @@ from master.models import Slum
 from mastersheet.sheet_views import place, slum_index
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD_STATUSES, SET_STATUSES, SOURCES,
-                                    ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange)
+                                    ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange, SlumSync)
 from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
-from sanitation_desk.services import (budget, days, entries, live, register, rule_history, safe_write, slum_view,
+from sanitation_desk.services import (budget, copy_sync, days, entries, live, register, rule_history, safe_write, slum_view,
                                       tracking, visibility)
 
 logger = logging.getLogger(__name__)
@@ -166,6 +166,8 @@ def desk_config(request, slum=None):
             "note_add": reverse("sanitation_desk:note_add", args=[slum.id]),
             "note_done": reverse("sanitation_desk:note_done", args=[0]),
             "revert": reverse("sanitation_desk:revert", args=[0]),
+            "sync": reverse("sanitation_desk:sync", args=[slum.id]),
+            "latest": reverse("sanitation_desk:latest", args=[slum.id, "KIND", "UUID"]),
             "slum_changes": reverse("sanitation_desk:changes_json", args=[slum.id]),
             "households": reverse("sanitation_desk:households_json", args=[slum.id]),
             "entry": reverse("sanitation_desk:entry_json", args=[slum.id, "KIND", "UUID"]),
@@ -329,19 +331,78 @@ def rules(request):
 
 # -- JSON: reading ----------------------------------------------------------------
 
+def copy_as_of(chosen, found):
+    """When our copy of this slum was last compared with AVNI. A household that had not changed keeps its older
+    own stamp, so the time of the sync itself is what counts."""
+    moments = [SlumSync.objects.filter(slum=chosen).values_list("finished_on", flat=True).first(),
+               getattr(copy_sync.last_nightly(), "started_on", None)]
+    moments = [moment for moment in moments if moment]
+    return stamp(max(moments) if moments else slum_view.freshness(found))
+
+
+def sync_info(chosen):
+    """When our copy of this slum was last brought up to date: by someone from the desk, and by the nightly sync."""
+    last = SlumSync.objects.filter(slum=chosen).select_related("user").first()
+    nightly = copy_sync.last_nightly()
+    return {
+        "slum": "{} by {}".format(stamp(last.finished_on), last.user.username if last.user else "someone") if last else "",
+        "nightly": stamp(nightly.finished_on or nightly.started_on) if nightly else "",
+    }
+
+
 @login_required(login_url=LOGIN)
 @permissions.desk_required
 @require_GET
-@answering_avni
 def challans_json(request, slum_id):
+    """The Challans tab, from our own copy: opening the page asks AVNI nothing."""
     chosen = permitted_slum(request, slum_id)
-    listing = slum_view.challan_rows(chosen, api())
+    listing = slum_view.challan_rows(chosen)
     found = listing["households"]
     return JsonResponse({
         "rows": listing["rows"], "missing": slum_view.missing_challans(chosen, listing["challans"], found)[:200],
-        "households": len(found), "copy_synced": stamp(slum_view.freshness(found)), "read_at": stamp(timezone.now()),
+        "households": len(found), "copy_synced": copy_as_of(chosen, found), "sync": sync_info(chosen),
         "rule_notice": rule_history.notice(register.FORM_UUID), "has_location": bool(slum_view.locations(chosen)),
     })
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_POST
+@answering_avni
+def sync(request, slum_id):
+    """Bring our copy of this slum up to date from AVNI, one step per request so no request runs long."""
+    chosen = permitted_slum(request, slum_id)
+    spots = slum_view.locations(chosen)
+    if not spots:
+        return problem("This slum has no AVNI location linked in the web app, so it cannot be synced.", 400)
+    body = body_of(request)
+    asked = body.get("step") or copy_sync.KEYS[0]
+    if asked not in copy_sync.KEYS:
+        return problem("Unknown sync step.", 400)
+    at = copy_sync.KEYS.index(asked)
+    result = copy_sync.run_step(asked, chosen, spots, api())
+    following = copy_sync.STEPS[at + 1] if at + 1 < len(copy_sync.STEPS) else None
+    if following is None:
+        SlumSync.objects.create(slum=chosen, user=request.user)
+    return JsonResponse(dict(result, done=asked, next=following[0] if following else "", next_label=following[1] if following else "",
+                             position=at + 1, steps=len(copy_sync.STEPS)))
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_POST
+@answering_avni
+def latest(request, slum_id, kind, uuid):
+    """Read one record from AVNI now and bring our copy of it up to date, so the lists agree with the editor."""
+    chosen = permitted_slum(request, slum_id)
+    connection = api()
+    if kind == "challan":
+        result = copy_sync.store("subject", [one_challan(chosen, uuid, connection)], connection)
+    else:
+        result = copy_sync.store("program_encounter", [one_entry(chosen, kind, uuid, connection)[1]], connection)
+    if result["failed"]:
+        return problem("AVNI was read, but the web app's copy could not be updated. Try again in a minute.", 502)
+    return JsonResponse({"read_at": stamp(timezone.now())})
 
 
 def one_challan(chosen, uuid, connection):
@@ -349,6 +410,20 @@ def one_challan(chosen, uuid, connection):
     if fetched.get("Location ID") not in slum_view.locations(chosen) or fetched.get("Subject type") != register.SUBJECT_TYPE:
         raise PermissionDenied
     return fetched
+
+
+def one_entry(chosen, kind, uuid, connection):
+    """(profile, entry, household) as AVNI holds them now; refused when the form or the slum is not the one asked for."""
+    profile = entries.PROFILES.get(kind)
+    if profile is None:
+        raise Http404
+    fetched = connection.get_json(paths.program_encounter(uuid))
+    if fetched.get("Encounter type") != profile.encounter_type:
+        raise PermissionDenied
+    household = live.household(str(fetched.get("Subject ID") or ""), connection)
+    if household.get("Location ID") not in slum_view.locations(chosen):
+        raise PermissionDenied
+    return profile, fetched, household
 
 
 def name_unknown_households(row, connection, limit=15):
@@ -371,17 +446,20 @@ def challan_json(request, slum_id, uuid):
     chosen = permitted_slum(request, slum_id)
     connection = api()
     fetched = one_challan(chosen, uuid, connection)
-    listing = slum_view.challan_rows(chosen, connection)
-    row = next((item for item in listing["rows"] if item["uuid"] == uuid), None)
-    if row is None:
+    if fetched.get("Voided"):
         return problem("This challan is voided in AVNI.", 404)
+    # The challan itself is as AVNI holds it now; the slum's other challans come from our copy.
+    others = [challan for challan in slum_view.copy_challans(chosen) if challan.get("ID") != uuid]
+    listing = slum_view.challan_rows(chosen, challans=others + [fetched])
+    row = next(item for item in listing["rows"] if item["uuid"] == uuid)
     name_unknown_households(row, connection)
     holder = safe_write.busy(uuid)
     history = RecordChange.objects.filter(record_uuid=uuid).exclude(change_set__status="draft").select_related(
         "change_set__user").order_by("-id")[:10]
     return JsonResponse({
         "challan": row, "candidates": slum_view.candidates(chosen, fetched, listing["challans"], found=listing["households"]),
-        "busy": holder.username if holder else "", "copy_synced": stamp(slum_view.freshness(listing["households"])),
+        "busy": holder.username if holder else "", "copy_synced": copy_as_of(chosen, listing["households"]),
+        "read_at": stamp(timezone.now()),
         "history": [dict(set_row(item.change_set), result=item.get_status_display()) for item in history],
     })
 
@@ -395,7 +473,7 @@ def candidates_json(request, slum_id, uuid):
     chosen = permitted_slum(request, slum_id)
     connection = api()
     fetched = one_challan(chosen, uuid, connection)
-    challans = live.challans_at(slum_view.locations(chosen), connection)
+    challans = [challan for challan in slum_view.copy_challans(chosen) if challan.get("ID") != uuid] + [fetched]
     materials = [item for item in request.GET.get("materials", "").split("|") if item] if "materials" in request.GET else None
     return JsonResponse(slum_view.candidates(chosen, fetched, challans, phase=request.GET.get("phase") or None,
                                              materials=materials, day=request.GET.get("date") or None))
@@ -435,7 +513,7 @@ def households_json(request, slum_id):
     return JsonResponse({"rows": slum_view.household_rows(chosen, found, open_notes), "forms": forms,
                          "order": [profile.key for profile in entries.available()],
                          "questions": forms.get("tracking", {}).get("questions", []),
-                         "copy_synced": stamp(slum_view.freshness(found))})
+                         "copy_synced": copy_as_of(chosen, found)})
 
 
 @login_required(login_url=LOGIN)
@@ -445,16 +523,8 @@ def households_json(request, slum_id):
 def entry_json(request, slum_id, kind, uuid):
     """One household entry (tracking, daily reporting or factsheet) as AVNI holds it now, ready for the editor."""
     chosen = permitted_slum(request, slum_id)
-    profile = entries.PROFILES.get(kind)
-    if profile is None:
-        raise Http404
     connection = api()
-    fetched = connection.get_json(paths.program_encounter(uuid))
-    if fetched.get("Encounter type") != profile.encounter_type:
-        raise PermissionDenied
-    household = live.household(str(fetched.get("Subject ID") or ""), connection)
-    if household.get("Location ID") not in slum_view.locations(chosen):
-        raise PermissionDenied
+    profile, fetched, household = one_entry(chosen, kind, uuid, connection)
     form = AvniForm.objects.get(uuid=profile.form_uuid)
     questions = tracking.questions(form)
     names = [row["name"] for row in questions if row["type"] != "QuestionGroup"]
@@ -473,7 +543,7 @@ def entry_json(request, slum_id, kind, uuid):
     history = RecordChange.objects.filter(record_uuid=uuid).exclude(change_set__status="draft").select_related(
         "change_set__user").order_by("-id")[:10]
     return JsonResponse({
-        "uuid": uuid, "kind": kind, "household": {"uuid": household.get("ID"), "number": live.number(household)},
+        "uuid": uuid, "kind": kind, "read_at": stamp(timezone.now()), "household": {"uuid": household.get("ID"), "number": live.number(household)},
         "hidden": sorted(visibility.hidden(profile, form, current)),
         "values": values, "modified": live.modified(fetched), "modified_shown": days.show(live.modified(fetched)),
         "modified_by": live.modified_by(fetched), "voided": bool(fetched.get("Voided")),

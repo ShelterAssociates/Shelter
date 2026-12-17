@@ -112,13 +112,13 @@ class ResolveTests(SlumCase):
 
 class ChallanRowTests(SlumCase):
     def test_rows_are_newest_first_with_numbers_and_flags(self):
-        api = support.FakeApi({self.listing(): support.page([
+        challans = [
             support.challan("ch-1", number="0366", day="2026-12-15T18:30:00.000Z", materials=("Bricks", "Cement"),
                             households=("hh-1", "hh-2")),
             support.challan("ch-2", number="366", day="2026-12-16", households=("hh-4",)),
             support.challan("ch-3", number="0361", day="2026-12-08T18:30:00.000Z", materials=(), households=("hh-1",)),
-        ])})
-        rows = slum_view.challan_rows(self.slum, api)["rows"]
+        ]
+        rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
         self.assertEqual([row["number"] for row in rows], ["0366", "366", "0361"])
         first, second, third = rows
         self.assertEqual((first["day"], first["day_shown"], first["phase"]), ("2026-12-16", "16-12-2026", "Phase 1"))
@@ -135,24 +135,39 @@ class ChallanRowTests(SlumCase):
         self.assertIn("No materials recorded", third["flags"])
 
     def test_the_same_number_typed_twice_is_flagged_as_the_same(self):
-        api = support.FakeApi({self.listing(): support.page([
-            support.challan("ch-1", number="0366", households=("hh-1",)),
-            support.challan("ch-2", number=" 0366 ", households=("hh-1",)),
-        ])})
-        rows = slum_view.challan_rows(self.slum, api)["rows"]
+        challans = [support.challan("ch-1", number="0366", households=("hh-1",)),
+                    support.challan("ch-2", number=" 0366 ", households=("hh-1",))]
+        rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
         self.assertIn("Same number as another challan", rows[0]["flags"])
 
-    def test_a_slum_with_two_avni_locations_lists_the_challans_of_both(self):
-        SlumAlias.objects.create(slum=self.slum, provider="avni", external_id="loc-second", is_primary=False)
-        api = support.FakeApi({
-            self.listing(): support.page([support.challan("ch-1")]),
-            self.listing("loc-second"): support.page([support.challan("ch-2", location="loc-second")]),
-        })
-        self.assertEqual(sorted(row["uuid"] for row in slum_view.challan_rows(self.slum, api)["rows"]), ["ch-1", "ch-2"])
+    def copy_challan(self, uuid, number, phase="Phase 1", items=("Bricks", "Cement"), households=("hh-1",), voided=False):
+        record = Record.objects.create(provider="avni", kind="subject", external_id=uuid, subject_external_id=uuid,
+                                       subject_type=register.SUBJECT_TYPE, slum=self.slum, city=self.city, household_number=number,
+                                       record_datetime=WHEN, last_modified_at=WHEN, is_voided=voided)
+        self.answer(record, "First name", number)
+        self.answer(record, "Material phase", phase)
+        self.answer(record, "Delivery date", "2026-12-16", moment=datetime(2026, 12, 15, 18, 30, tzinfo=timezone.utc))
+        for item in items:
+            self.answer(record, "Phase 1 items given", item)
+        for household in households:
+            self.answer(record, "Households served", household)
+        self.answer(record, "Challan photo", "https://example.test/photo.jpg")
+        return record
+
+    def test_the_challan_list_comes_from_our_own_copy_without_asking_avni(self):
+        self.copy_challan("ch-1", "0366", households=("hh-1", "hh-2"))
+        self.copy_challan("ch-9", "0999", voided=True)
+        listing = slum_view.challan_rows(self.slum)
+        self.assertEqual([row["uuid"] for row in listing["rows"]], ["ch-1"])
+        row = listing["rows"][0]
+        self.assertEqual((row["number"], row["day"], row["phase"], row["materials"], row["photos"]),
+                         ("0366", "2026-12-16", "Phase 1", ["Bricks", "Cement"], 1))
+        self.assertEqual([h["number"] for h in row["households"]], ["0578", "0579"])
+        self.assertEqual(row["attention"][0]["number"], "0579")
+        self.assertEqual(listing["challans"][0]["observations"]["Households served"], ["hh-1", "hh-2"])
 
     def test_a_household_the_copy_does_not_know_is_shown_by_its_uuid(self):
-        api = support.FakeApi({self.listing(): support.page([support.challan(households=("hh-unknown",))])})
-        self.assertEqual(slum_view.challan_rows(self.slum, api)["rows"][0]["households"],
+        self.assertEqual(slum_view.challan_rows(self.slum, challans=[support.challan(households=("hh-unknown",))])["rows"][0]["households"],
                          [{"uuid": "hh-unknown", "number": "hh-unknown", "known": False}])
 
 

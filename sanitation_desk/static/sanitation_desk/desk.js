@@ -93,7 +93,7 @@
   /* ---- tabs ------------------------------------------------------------------------------------ */
   var HINTS = {
     challans: "Click a challan to correct it. Tick several to correct them together.",
-    households: "Click a house to correct its toilet tracking, daily reporting or family factsheet. Tick several to correct the same questions for all of them in a grid. Under each phase date you see the challan that lists the house for that phase, or “not on any challan”.",
+    households: "Click a house to correct its toilet tracking, daily reporting or family factsheet. Tick several to correct the same questions for all of them in a grid. Under each phase date you see the challan that lists the house for that phase, or “not on any challan”. Toilet tracking is the new form that is replacing daily reporting; a house can have either or both.",
     changes: "Every change made to this slum from the desk, newest first.",
     notes: "Notes the team has left about households in this slum.",
   };
@@ -113,14 +113,14 @@
 
   /* ---- challan list ---------------------------------------------------------------------------- */
   function loadChallans() {
-    $("#sd-challan-rows").html('<tr><td colspan="8" class="sd-muted">Asking AVNI…</td></tr>');
+    $("#sd-challan-rows").html('<tr><td colspan="8" class="sd-muted">Loading…</td></tr>');
     return getJSON(urls.challans).done(function (data) {
       S.rows = data.rows;
       S.byUuid = {};
       data.rows.forEach(function (row) { S.byUuid[row.uuid] = row; });
       S.missing = data.missing || [];
       $("#sd-count-challans").text(data.rows.length);
-      $("#sd-fresh").text("This list was read from AVNI at " + data.read_at + ".");
+      showSync(data.sync);
       $("#sd-copy-synced").text(data.copy_synced || "never");
       $("#sd-rule-notice").text(data.rule_notice || "").prop("hidden", !data.rule_notice);
       var phases = {};
@@ -186,7 +186,43 @@
     if (S.filters.phase || S.filters.from || S.filters.to) $(".sd-more-toggle[data-target='sd-more-challans']").trigger("click");
     if (H.filters.hstatus || H.filters.hphase) $(".sd-more-toggle[data-target='sd-more-households']").trigger("click");
   }
-  $("#sd-refresh").on("click", function () { S.loaded = {}; loadChallans(); if (S.tab !== "challans") showTab(S.tab); });
+  /* ---- the copy: when it was synced, and "Sync now" --------------------------------------------- */
+  function showSync(info) {
+    if (!info) return;
+    $(".sd-syncinfo").text(info.slum ? "This slum was synced from AVNI on " + info.slum + "." + (info.nightly ? " Last nightly sync: " + info.nightly + "." : "") :
+      info.nightly ? "Last nightly sync from AVNI: " + info.nightly + "." : "Not synced from AVNI yet.");
+  }
+  function syncSlum() {
+    var failed = 0;
+    $(".sd-syncnow").prop("disabled", true).text("Syncing…");
+    $(".sd-syncinfo").text("Reading challans from AVNI (1 of 5)…");
+    var finish = function (text) {
+      S.loaded = {};
+      loadChallans().always(function () {
+        if (S.tab === "households") loadHouseholds(); else if (S.tab !== "challans") showTab(S.tab);
+        $(".sd-syncnow").prop("disabled", false).text("Sync now from AVNI");
+        if (text) $(".sd-syncinfo").text(text);
+      });
+    };
+    var step = function (key) {
+      postJSON(urls.sync, { step: key }).done(function (data) {
+        failed += data.failed;
+        if (data.next) { $(".sd-syncinfo").text("Reading " + data.next_label + " from AVNI (" + (data.position + 1) + " of " + data.steps + ")…"); step(data.next); }
+        else finish(failed ? "Synced, but " + plural(failed, "record", "records") + " could not be read. Sync again in a minute." : "");
+      }).fail(function (xhr) { finish("The sync stopped: " + message(xhr) + " What was read before that is kept."); });
+    };
+    step("");
+  }
+  $(document).on("click", ".sd-syncnow", syncSlum);
+
+  /* "Get latest from AVNI" on an open record: read it again, and bring the list's copy of it up to date. */
+  function getLatest(kind, uuid) {
+    return postJSON(urls.latest.replace("KIND", encodeURIComponent(kind)).replace("UUID", encodeURIComponent(uuid)), {});
+  }
+  function latestButton(cls, uuid, readAt, reading) {
+    return '<span class="sd-latest">' + (readAt ? "Read from AVNI " + esc(readAt) + ". " : "") + '<button type="button" class="sd-linkbtn ' + cls + '" data-uuid="' + esc(uuid) + '"' +
+      (reading ? " disabled" : "") + ">" + (reading ? "Reading AVNI…" : "Get latest from AVNI") + "</button></span>";
+  }
   $("#sd-challan-rows").on("click", "tr.sd-click", function (event) {
     var uuid = $(this).data("uuid");
     if ($(event.target).is("input")) {
@@ -279,6 +315,7 @@
       card.busy = data.busy;
       card.history = data.history || [];
       card.copySynced = data.copy_synced;
+      card.readAt = data.read_at; card.reading = false;
       card.w = freshWanted(card.data);
       card.restored = "";
       try {
@@ -291,6 +328,13 @@
       renderEditor();
     }).fail(function (xhr) { card.error = message(xhr); renderEditor(); });
   }
+  $(document).on("click", ".sd-card-latest", function () {
+    var uuid = String($(this).data("uuid")), card = S.cards.filter(function (c) { return c.uuid === uuid; })[0];
+    if (!card || card.reading) return;
+    card.reading = true; renderEditor();
+    getLatest("challan", uuid).done(function () { loadCard(card); loadChallans(); })
+      .fail(function (xhr) { card.reading = false; card.restored = message(xhr); renderEditor(); });
+  });
   function loadCardNotes(card) {
     var ids = card.data.households.map(function (h) { return h.uuid; }).concat(card.w.add.map(function (h) { return h.uuid; }));
     if (!ids.length) return;
@@ -337,7 +381,7 @@
     var history = (card.history || []).map(function (h) { return '<li><a href="' + esc(h.url) + '">' + esc(h.when) + "</a> " + esc(h.who) + ": " + esc(h.reason) + ' <span class="sd-muted">' + esc(h.result) + "</span></li>"; }).join("");
     return '<div class="sd-card" data-card="' + index + '">' +
       '<div class="sd-card-head"><h3>Challan ' + esc(d.number || "(no number)") + '</h3><span class="sd-muted">' + esc(d.phase) + " · delivered " + esc(d.day_shown) +
-      " · last changed in AVNI " + esc(d.modified_shown) + " " + esc(d.modified_by) + " · " + plural(d.photos, "photo", "photos") + " (view only)</span></div>" +
+      " · last changed in AVNI " + esc(d.modified_shown) + " " + esc(d.modified_by) + " · " + plural(d.photos, "photo", "photos") + " (view only)</span>" + latestButton("sd-card-latest", card.uuid, card.readAt, card.reading) + "</div>" +
       (card.busy ? '<div class="sd-error">' + esc(card.busy) + " is saving this challan right now.</div>" : "") +
       (card.restored ? '<div class="ac-result ac-result--warn">' + esc(card.restored) + "</div>" : "") +
       d.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") +
@@ -835,7 +879,23 @@
       next(0);       // one after the other: each read is two AVNI calls
     });
   }
+  function latestEntries() {
+    var kind = T.kind, all = T.entries, entries = all.filter(function (entry) { return entry.data; });
+    T.reading = true; renderTracking();
+    var next = function (index) {
+      if (T.entries !== all) { T.reading = false; return; }       // the editor was closed or another one opened
+      if (index >= entries.length) { T.reading = false; S.stale = true; renderTracking(); return; }
+      var entry = entries[index];
+      getLatest(kind, entry.uuid).then(function () {
+        return getJSON(urls.entry.replace("KIND", encodeURIComponent(kind)).replace("UUID", encodeURIComponent(entry.uuid)));
+      }).done(function (data) { entry.data = data; entry.error = ""; }).fail(function (xhr) { entry.error = message(xhr); })
+        .always(function () { next(index + 1); });
+    };
+    next(0);
+  }
+  $(document).on("click", ".sd-track-latest", latestEntries);
   function closeTracking(fromHistory) {
+    if (S.stale) { S.stale = false; loadHouseholds(); }
     var wasOne = T.mode === "one";
     T.mode = ""; T.entries = []; T.typed = {}; T.row = null;
     $("#sd-track").prop("hidden", true);
@@ -902,7 +962,9 @@
     var formLabel = H.forms[T.kind] ? H.forms[T.kind].label : "Entry";
     $("#sd-track-title").text(T.mode === "grid" ? formLabel + ": correct " + plural(T.entries.length, "household", "households") + " together" :
       formLabel + (first && first.data ? ", house " + first.data.household.number + " · last changed in AVNI " + first.data.modified_shown + " " + first.data.modified_by : ""));
-    $("#sd-track-body").html(T.mode === "grid" ? gridHtml() : oneHtml(first));
+    var loaded = T.entries.filter(function (entry) { return entry.data; });
+    $("#sd-track-body").html((loaded.length ? '<p class="sd-freshline">' + latestButton("sd-track-latest", "", loaded[0].data.read_at, T.reading) + "</p>" : "") +
+      (T.mode === "grid" ? gridHtml() : oneHtml(first)));
     if (key) $("#sd-track-body .sd-in").filter(function () { return $(this).data("uuid") + "|" + $(this).data("q") === key; }).first().trigger("focus");
     trackSummary();
   }

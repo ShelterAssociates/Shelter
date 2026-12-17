@@ -13,7 +13,8 @@ in a change log that cannot be edited. Design: `docs/superpowers/specs/2026-12-1
 
 ## Using it
 
-1. Find the slum with the search box. The **Challans** tab is read live from AVNI, newest first.
+1. Find the slum with the search box. The **Challans** tab lists them newest first from the web app's own copy
+   of AVNI; a challan is read from AVNI itself when it is opened, and again before anything is saved.
 2. Click a challan to edit it, or tick several and press **Edit ticked**.
 3. Change the number, date, phase or materials; remove a household with **remove**; add households by
    ticking them in the lists or by pasting house numbers.
@@ -58,6 +59,16 @@ The desk warns when a challan was changed in AVNI in the last 24 hours.
 4. Try a change with writes off and read the change log entry. Then set
    `SANITATION_DESK_WRITES_ENABLED = True` in `local_settings.py` and restart.
 
+## The copy and "Sync now"
+
+Opening a slum asks AVNI nothing. The copy is refreshed every night by `avni_daily_sync` (the step
+`material_challans` brings every challan), and by hand:
+
+- **Sync now from AVNI** (above both lists) brings this slum up to date in five steps: challans, households,
+  tracking, daily reporting, factsheets. It reads what changed since the last nightly sync. Who synced and when
+  is shown beside the button.
+- **Get latest from AVNI** in an open challan, entry or grid reads those records again and updates the copy.
+
 ## Form rules
 
 **Form rules** (`/sanitation-desk/rules/`) shows the rules of every AVNI form as stored after each nightly
@@ -69,8 +80,8 @@ brought back in step.
 ## Tracking entries (Households tab)
 
 The **Households** tab lists every household of the slum with its newest Toilet Material & Construction
-Tracking entry, most recently changed first, from the web app's synced copy. ✔ / ✖ shows whether a challan
-covers each phase given.
+Tracking entry, most recently changed first, from the web app's synced copy. Under each phase date it
+says which challan lists the house for that phase, or "not on any challan".
 
 - **One household:** click a row. The entry is read from AVNI and shown page by page as in the app. Change
   any answer, or tick **remove value** on an optional one, then **Review changes**.

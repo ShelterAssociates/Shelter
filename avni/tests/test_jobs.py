@@ -49,6 +49,8 @@ class JobTestCase(TestCase):
         for path in NIGHTLY_LISTINGS:
             if path not in skip:
                 self.api.routes[path] = page([])
+        for since in (SINCE, window.FIRST_SYNC_START):
+            self.api.routes[paths.subjects("Material Delivery Register", since)] = page([])
 
     def run_job(self, key, params=None, definition=None):
         recorder = reporting.start(key, trigger="manual", definition=definition)
@@ -66,7 +68,7 @@ class DailySyncTests(JobTestCase):
         self.assertEqual([name for name, _ in names], NIGHTLY_STEPS)
         self.assertEqual(NIGHTLY_STEPS, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
-            "duplicates", "daily_reporting", "toilet_tracking", "family_factsheets", "mobilization", "household_encounters", "members",
+            "duplicates", "daily_reporting", "toilet_tracking", "family_factsheets", "material_challans", "mobilization", "household_encounters", "members",
             "duplicate_alerts", "member_summary", "dashboard_figures",
         ])
         self.assertEqual(dict(names)["households:Household"], "failed")

@@ -16,6 +16,7 @@ from graphs.jobs import member_summary
 from survey import connector, switches
 
 MEMBER_SUBJECT_TYPE = "Family Member"
+DELIVERY_REGISTER = "Material Delivery Register"
 MEMBER_KINDS = ("subject", "enrolment", "program_encounter")
 
 
@@ -25,6 +26,16 @@ def sync_members(from_date=None):
 
 def sync_household_encounters(from_date=None):
     return connector.sync_kinds(connector.HOUSEHOLD_SUBJECT_TYPES, from_date=from_date)
+
+
+def sync_material_challans(from_date=None):
+    """Every challan of the Material Delivery Register, for the Sanitation desk and the mastersheet.
+
+    The whole register each night: it is short (20 to a page), unchanged challans are skipped, and so a
+    challan is never missed because another slum's was synced by hand first. It runs whatever the subject
+    type's sync switch says, because the desk's challan list is read from our copy.
+    """
+    return connector.sync_kind("subject", DELIVERY_REGISTER, from_date=from_date or window.FIRST_SYNC_START)
 
 
 def refresh_dashboard_figures(from_date=None):
@@ -50,6 +61,7 @@ STEPS = (
      ("Household", "program_encounter", "", program_encounters.TRACKING)),
     ("family_factsheets", program_encounters.sync_family_factsheets, {},
      ("Household", "program_encounter", "", program_encounters.FAMILY_FACTSHEET)),
+    ("material_challans", sync_material_challans, {}, None),
     ("mobilization", mobilization.sync_mobilization, {},
      (mobilization.SUBJECT_TYPE, "subject", "", "")),
     ("household_encounters", sync_household_encounters, {}, None),

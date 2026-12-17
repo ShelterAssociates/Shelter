@@ -261,12 +261,40 @@ def resolve_numbers(slum, text, found=None):
     return result
 
 
-# -- challans, live ---------------------------------------------------------------
+# -- challans, from the synced copy ---------------------------------------------------
 
-def challan_rows(slum, api, found=None):
-    """{"rows": [...newest first], "challans": [live records], "households": the copy}."""
+CHALLAN_QUESTIONS = (register.NUMBER, register.DATE, register.PHASE, register.HOUSEHOLDS, register.PHOTO, register.COMMENTS) + tuple(
+    register.ITEMS.values())
+CHALLAN_LISTS = (register.HOUSEHOLDS, register.PHOTO) + tuple(register.ITEMS.values())
+
+
+def copy_challans(slum):
+    """The slum's live challans as the synced copy holds them, shaped like AVNI records.
+
+    The list page reads these, so opening it asks AVNI nothing. A challan is read from AVNI itself when it is
+    opened for editing, and again before anything is saved.
+    """
+    rows = list(Record.objects.filter(
+        slum=slum, kind="subject", subject_type=register.SUBJECT_TYPE, is_voided=False, version=current_version(slum.id),
+    ).values("id", "external_id", "household_number", "last_modified_at", "synced_on"))
+    answers = copy_answers([row["id"] for row in rows], CHALLAN_QUESTIONS)
+    records = []
+    for row in rows:
+        observations = {}
+        for name, values in answers[row["id"]].items():
+            observations[name] = list(values) if name in CHALLAN_LISTS else visits.first(values)
+        observations.setdefault(register.NUMBER, row["household_number"] or "")
+        stamp = row["last_modified_at"]
+        records.append({"ID": row["external_id"], "Voided": False, "Subject type": register.SUBJECT_TYPE,
+                        "observations": observations, "audit": {"Last modified at": stamp.isoformat() if stamp else ""},
+                        "synced_on": row["synced_on"], "from_copy": True})
+    return records
+
+
+def challan_rows(slum, found=None, challans=None):
+    """{"rows": [...newest first], "challans": [records], "households": the copy}. `challans` default: our copy."""
     found = households(slum) if found is None else found
-    challans = live.challans_at(locations(slum), api)
+    challans = copy_challans(slum) if challans is None else challans
     exact, loose = {}, {}
     for challan in challans:
         number = live.number(challan)
