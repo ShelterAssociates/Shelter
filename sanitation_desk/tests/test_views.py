@@ -1,0 +1,230 @@
+"""The desk's pages and JSON endpoints: who gets in, and one change from preview to the log."""
+
+import json
+from unittest import mock
+
+from django.contrib.auth.models import Group, User
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+
+from avni import paths
+from avni.client import reset_client, use_client
+from avni.tests.support import located, make_city, make_slum
+from sanitation_desk.models import ChangeSet, HouseholdNote
+from sanitation_desk.services import live, register
+from sanitation_desk.tests import support
+from sanitation_desk.tests.test_safe_write import LiveApi
+from survey.models import Record
+
+AJAX = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
+
+
+@override_settings(AVNI_SYNC_GROUPS=["Data readers"], AVNI_WRITE_GROUPS=["Data team"], SANITATION_DESK_WRITES_ENABLED=True)
+class ViewCase(TestCase):
+    def setUp(self):
+        support.make_register_form()
+        self.city = make_city("Thane")
+        self.slum = located(make_slum(self.city))
+        self.other_slum = located(make_slum(make_city("Pune"), name="Elsewhere", code="EL1"))
+        for uuid, number in (("hh-1", "0578"), ("hh-3", "0583")):
+            Record.objects.create(provider="avni", kind="subject", external_id=uuid, subject_external_id=uuid,
+                                  subject_type="Household", slum=self.slum, city=self.city, household_number=number)
+        routes = {paths.subject("ch-1"): support.challan(households=("hh-1",))}
+        routes[paths.subjects(register.SUBJECT_TYPE, live.EVERYTHING, support.LOCATION, size=live.PAGE_SIZE)] = \
+            support.page([support.challan(households=("hh-1",))])
+        for uuid, number in (("hh-1", "0578"), ("hh-3", "0583")):
+            routes.update(support.household_routes(uuid, number))
+        self.api = LiveApi(routes)
+        use_client(self.api)
+        self.addCleanup(reset_client)
+        patcher = mock.patch("sanitation_desk.services.safe_write.refresh_copy")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.writer = self.user("writer", "Data team", "ulb:Thane")
+        self.reader = self.user("reader", "Data readers", "ulb:Thane")
+
+    def user(self, name, *groups):
+        user = User.objects.create_user(name, password="pw")
+        for group in groups:
+            user.groups.add(Group.objects.get_or_create(name=group)[0])
+        return user
+
+    def login(self, user):
+        self.client.force_login(user)
+
+    def url(self, name, *args):
+        return reverse("sanitation_desk:" + name, args=args)
+
+    def post(self, name, body, *args, client=None):
+        return (client or self.client).post(self.url(name, *args), json.dumps(body), content_type="application/json", **AJAX)
+
+
+class AccessTests(ViewCase):
+    def test_anonymous_visitors_are_sent_to_login(self):
+        for url in (self.url("home"), self.url("slum", self.slum.id), self.url("changes")):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 302)
+            self.assertIn("/accounts/login/", response["Location"])
+
+    def test_a_user_outside_the_data_groups_is_refused(self):
+        self.login(self.user("field", "ulb:Thane"))
+        self.assertEqual(self.client.get(self.url("home")).status_code, 403)
+
+    def test_a_reader_reads_but_cannot_preview_or_confirm(self):
+        self.login(self.reader)
+        self.assertEqual(self.client.get(self.url("home")).status_code, 200)
+        self.assertEqual(self.client.get(self.url("slum", self.slum.id)).status_code, 200)
+        self.assertEqual(self.client.get(self.url("challans_json", self.slum.id), **AJAX).status_code, 200)
+        self.assertEqual(self.post("preview", {"items": []}, self.slum.id).status_code, 403)
+        self.assertEqual(self.post("confirm", {"token": "x"}).status_code, 403)
+
+    def test_a_slum_of_another_city_is_refused(self):
+        self.login(self.writer)
+        self.assertEqual(self.client.get(self.url("slum", self.other_slum.id)).status_code, 403)
+        self.assertEqual(self.client.get(self.url("challans_json", self.other_slum.id), **AJAX).status_code, 403)
+
+    def test_a_post_without_the_csrf_token_is_refused(self):
+        strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.writer)
+        response = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id, client=strict)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(ChangeSet.objects.count(), 0)
+
+    def test_pages_carry_the_script_nonce_and_no_inline_handlers(self):
+        self.login(self.writer)
+        for url in (self.url("home"), self.url("slum", self.slum.id), self.url("changes"), self.url("rules")):
+            html = self.client.get(url).content.decode()
+            self.assertNotRegex(html, r"\son(click|change|submit|input)=")
+            self.assertNotRegex(html, r"<script(?![^>]*\b(nonce|src|type=\"application/json\")=?)[^>]*>")
+
+
+class ChallanFlowTests(ViewCase):
+    def test_the_challan_list_is_live_and_carries_household_numbers(self):
+        self.login(self.reader)
+        data = self.client.get(self.url("challans_json", self.slum.id), **AJAX).json()
+        self.assertEqual([(row["number"], row["households"][0]["number"]) for row in data["rows"]], [("0366", "0578")])
+        self.assertIn("missing", data)
+
+    def test_one_challan_with_the_households_that_could_join_it(self):
+        self.login(self.reader)
+        data = self.client.get(self.url("challan_json", self.slum.id, "ch-1"), **AJAX).json()
+        self.assertEqual(data["challan"]["number"], "0366")
+        self.assertEqual([row["number"] for row in data["candidates"]["attention"]], ["0583"])
+
+    def test_a_household_the_copy_does_not_hold_yet_is_named_from_avni(self):
+        self.api.routes[paths.subject("ch-1")]["observations"]["Households served"] = ["hh-1", "hh-new"]
+        listing = paths.subjects(register.SUBJECT_TYPE, live.EVERYTHING, support.LOCATION, size=live.PAGE_SIZE)
+        self.api.routes[listing] = support.page([support.challan(households=("hh-1", "hh-new"))])
+        self.api.routes.update(support.household_routes("hh-new", "0999"))
+        self.login(self.reader)
+        data = self.client.get(self.url("challan_json", self.slum.id, "ch-1"), **AJAX).json()
+        self.assertEqual(data["challan"]["households"][1], {"uuid": "hh-new", "number": "0999", "known": True})
+
+    def test_pasted_numbers_are_resolved(self):
+        self.login(self.reader)
+        data = self.post("resolve_json", {"text": "583 999"}, self.slum.id).json()
+        self.assertEqual(([row["uuid"] for row in data["found"]], data["missing"]), (["hh-3"], ["999"]))
+
+    def test_preview_then_confirm_saves_and_logs_the_change(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        self.assertTrue(preview["token"])
+        self.assertEqual(preview["records"][0]["fields"][0]["new"], {"uuid": "hh-3", "number": "0583"})
+        result = self.post("confirm", {"token": preview["token"], "acknowledged": [], "category": "missed_household",
+                                       "reason": "Photo shows two more houses.", "note": "From the photo."}).json()
+        self.assertEqual((result["status"], result["records"][0]["status"]), ("done", "verified"))
+        self.assertEqual(self.api.writes[0][2]["observations"], {"Households served": ["hh-1", "hh-3"]})
+        self.assertEqual(HouseholdNote.objects.get().household_number, "0583")
+
+        log = self.client.get(self.url("changes") + "?slum={}".format(self.slum.id)).content.decode()
+        self.assertIn("Photo shows two more houses.", log)
+        detail = self.client.get(self.url("change_detail", result["id"])).content.decode()
+        self.assertIn("0583", detail)
+        self.assertIn("Saved and checked", detail)
+
+    def test_a_refused_confirm_says_why_and_writes_nothing(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        response = self.post("confirm", {"token": preview["token"], "category": "other", "reason": "short"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("at least 10 characters", response.json()["error"])
+        self.assertEqual(self.api.writes, [])
+
+    def test_a_change_of_another_city_is_not_shown(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        result = self.post("confirm", {"token": preview["token"], "category": "other", "reason": "A long enough reason."}).json()
+        self.login(self.user("pune", "Data team", "ulb:Pune"))
+        self.assertEqual(self.client.get(self.url("change_detail", result["id"])).status_code, 403)
+        self.assertNotIn("A long enough reason.", self.client.get(self.url("changes")).content.decode())
+
+    @override_settings(SANITATION_DESK_CALLS_PER_MINUTE=0)
+    def test_a_spent_call_budget_is_reported_as_busy(self):
+        self.login(self.reader)
+        response = self.client.get(self.url("challans_json", self.slum.id), **AJAX)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("busy", response.json()["error"])
+
+
+class NoteTests(ViewCase):
+    def test_a_note_is_written_listed_and_closed(self):
+        self.login(self.reader)
+        added = self.post("note_add", {"household_uuid": "hh-3", "household_number": "0583", "text": "Check the photo."},
+                          self.slum.id)
+        self.assertEqual(added.status_code, 200)
+        notes = self.client.get(self.url("notes_json", self.slum.id) + "?household=hh-3", **AJAX).json()["notes"]
+        self.assertEqual([(n["text"], n["author"], n["status"]) for n in notes], [("Check the photo.", "reader", "open")])
+        self.assertEqual(self.post("note_done", {}, notes[0]["id"]).status_code, 200)
+        self.assertEqual(HouseholdNote.objects.get().status, "done")
+
+    def test_an_empty_note_is_refused(self):
+        self.login(self.reader)
+        self.assertEqual(self.post("note_add", {"household_uuid": "hh-3", "text": "  "}, self.slum.id).status_code, 400)
+
+
+class ReviewFindingViewTests(ViewCase):
+    def test_a_malformed_request_is_refused_not_crashed(self):
+        self.login(self.writer)
+        for wanted in ({"add": "hh-3"}, {"materials": [{"a": 1}]}, {"add": ["hh-3?x=1"]}, {"number": ["0367"]}):
+            response = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": wanted}]}, self.slum.id)
+            self.assertEqual(response.status_code, 400, wanted)
+        self.assertEqual(self.post("preview", {"items": [{"uuid": "ch-1?x", "wanted": {}}]}, self.slum.id).status_code, 400)
+
+    def test_the_result_names_each_record_by_its_uuid(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        result = self.post("confirm", {"token": preview["token"], "category": "other", "reason": "A long enough reason."}).json()
+        self.assertEqual(result["records"][0]["record_uuid"], "ch-1")
+
+    def test_a_note_whose_slum_is_gone_does_not_break_the_home_page(self):
+        HouseholdNote.objects.create(household_uuid="hh-9", household_number="0999", author=self.reader, text="Orphan")
+        self.login(self.user("root2"))
+        from django.contrib.auth.models import User as U
+        U.objects.filter(username="root2").update(is_superuser=True)
+        self.assertEqual(self.client.get(self.url("home")).status_code, 200)
+
+    def test_the_csv_cannot_start_a_cell_with_a_formula(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        self.post("confirm", {"token": preview["token"], "category": "other", "reason": "=HYPERLINK(\"http://x\")"})
+        text = self.client.get(self.url("changes") + "?format=csv").content.decode()
+        self.assertIn("'=HYPERLINK", text)
+
+    def test_every_desk_page_can_search_slums(self):
+        self.login(self.writer)
+        self.assertIn("Lokmanya Nagar", self.client.get(self.url("rules")).content.decode())
+
+    def test_a_lost_connection_to_avni_is_said_plainly_not_as_a_server_error(self):
+        import requests
+
+        def unreachable(path, timeout=None):
+            raise requests.exceptions.ConnectionError("Temporary failure in name resolution")
+
+        self.api.get_json = unreachable
+        self.login(self.writer)
+        response = self.client.get(self.url("challans_json", self.slum.id), **AJAX)
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("could not be reached", response.json()["error"])
+        response = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(ChangeSet.objects.count(), 0)

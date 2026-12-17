@@ -1,0 +1,66 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}Change log | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page">
+  {% include "sanitation_desk/partials/header.html" with title="Change log" sub="Every change the desk made or tried in AVNI: who, when, why, and what came of it. This log cannot be edited." %}
+
+  <form method="get" class="sd-filters" id="sd-log-filters">
+    <select class="ph-select" name="slum" aria-label="Slum">
+      <option value="">All slums</option>
+      {% for row in slum_index %}<option value="{{ row.id }}"{% if asked.slum == row.id|stringformat:"s" %} selected{% endif %}>{{ row.name }}{% if row.city %}, {{ row.city }}{% endif %}</option>{% endfor %}
+    </select>
+    <input type="text" class="ph-input" name="house" value="{{ asked.house }}" placeholder="House number" aria-label="House number">
+    <input type="text" class="ph-input" name="record" value="{{ asked.record }}" placeholder="Challan number or uuid" aria-label="Challan number or uuid">
+    <select class="ph-select" name="who" aria-label="Who">
+      <option value="">Anyone</option>
+      {% for user in users %}<option value="{{ user.id }}"{% if asked.who == user.id|stringformat:"s" %} selected{% endif %}>{{ user.username }}</option>{% endfor %}
+    </select>
+    <select class="ph-select" name="status" aria-label="Result">
+      <option value="">Any result</option>
+      {% for key, label in statuses %}<option value="{{ key }}"{% if asked.status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <label class="sd-inline">From <input type="date" class="ph-input" name="from" value="{{ asked.from }}"></label>
+    <label class="sd-inline">To <input type="date" class="ph-input" name="to" value="{{ asked.to }}"></label>
+    <button type="submit" class="ph-btn ph-btn--primary">Show</button>
+    <a class="ph-btn" href="{% url 'sanitation_desk:changes' %}">Clear</a>
+    <span class="sd-grow"></span>
+    <a class="ph-btn" href="?{{ query }}{% if query %}&amp;{% endif %}format=csv">Download CSV</a>
+  </form>
+
+  <div class="ph-card"><div class="ac-table-wrap">
+    <table class="ph-table sd-table">
+      <thead><tr><th>When</th><th>Who</th><th>Slum</th><th>What</th><th>Reason</th><th>Result</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td><a href="{{ row.url }}">{{ row.when }}</a></td>
+          <td>{{ row.who }}</td>
+          <td>{{ row.slum }}</td>
+          <td>{{ row.source }}: {{ row.records }} record{{ row.records|pluralize }}</td>
+          <td><strong>{{ row.category }}</strong>: {{ row.reason|truncatechars:120 }}</td>
+          <td><span class="sd-status sd-status--{{ row.status }}">{{ row.status_label }}{% if row.dry_run %} (dry run){% endif %}</span><div class="sd-muted">{{ row.summary|truncatechars:90 }}</div></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="sd-muted">No change matches these filters.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+
+  {% if page.paginator.num_pages > 1 %}
+  <div class="sd-pager">
+    {% if page.has_previous %}<a class="ph-btn ph-btn--sm" href="?{{ query }}{% if query %}&amp;{% endif %}page={{ page.previous_page_number }}">Newer</a>{% endif %}
+    <span class="sd-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="ph-btn ph-btn--sm" href="?{{ query }}{% if query %}&amp;{% endif %}page={{ page.next_page_number }}">Older</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

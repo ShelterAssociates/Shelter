@@ -1,0 +1,337 @@
+"""The one path by which the desk changes AVNI.
+
+preview   read live, plan, check; nothing is written and a draft is kept under a one-time token
+confirm   reason and acknowledgements checked, token spent, rows saved as pending, then per record:
+          busy? -> read again and compare AVNI's stamp -> plan again -> write -> read back and compare
+          every answer -> log -> refresh the web app's copy
+
+A record is never called saved unless the read-back matched. Whatever happens,
+the rows written before the first AVNI call say what was attempted.
+"""
+
+import logging
+import secrets
+from datetime import timedelta
+
+from django.conf import settings
+from django.utils import timezone
+
+from avni.client import client
+from avni_console.services import payload, values
+from sanitation_desk import permissions
+from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, ChangeSet, FieldChange, HouseholdNote,
+                                    RecordChange)
+from sanitation_desk.services import budget, challan_io, days, live, rule_history
+
+logger = logging.getLogger(__name__)
+
+HANDLERS = {"challan": challan_io}
+PREVIEW_MINUTES = 30
+BUSY_MINUTES = 10
+SAVED = ("verified", "unchanged", "dry_run")
+
+
+class Refused(Exception):
+    """The request cannot go ahead; the message is for the user."""
+
+
+def writes_enabled():
+    return bool(getattr(settings, "SANITATION_DESK_WRITES_ENABLED", False))
+
+
+def inline_limit():
+    return int(getattr(settings, "SANITATION_DESK_INLINE_RECORDS", 10))
+
+
+def default_api():
+    return budget.Api(client())
+
+
+# -- preview ------------------------------------------------------------------
+
+def preview(user, slum, source, items, api=None):
+    """Plan every item from live reads. {"token": str | None, "records": [plan dict + uuid]}.
+
+    A token is given only when there is something to change and no hard error.
+    """
+    if not permissions.can_save(user) or not permissions.slum_allowed(user, slum):
+        raise Refused(permissions.READ_ONLY)
+    handler = HANDLERS[source]
+    if len(items) > inline_limit():
+        raise Refused("At most {} records can be saved together here.".format(inline_limit()))
+    api = api or default_api()
+    cache, planned = {}, []
+    for item in items:
+        fetched, plan = handler.plan_for(slum, item, api, cache)
+        planned.append((item, fetched, plan))
+
+    records = [dict(plan.as_dict(), empty=plan.is_empty) for item, fetched, plan in planned]
+    changing = [(item, fetched, plan) for item, fetched, plan in planned if not plan.is_empty]
+    notice = rule_history.notice(handler.FORM_UUID)
+    if any(plan.errors for item, fetched, plan in planned) or not changing:
+        return {"token": None, "records": records, "rule_notice": notice, "dry_run": not writes_enabled()}
+
+    change_set = ChangeSet.objects.create(
+        user=user, slum=slum, city=city_of(slum), source=source, token=secrets.token_hex(24),
+        record_count=len(changing), rule_notice=notice,
+    )
+    for item, fetched, plan in changing:
+        RecordChange.objects.create(
+            change_set=change_set, kind=handler.KIND, record_uuid=plan.record_uuid, form_uuid=handler.FORM_UUID,
+            label=plan.label, slum=slum, household_uuids=" ".join(plan.household_uuids),
+            household_numbers=", ".join(plan.household_numbers)[:1000],
+            plan={"item": item, "planned": plan.as_dict()}, before=fetched,
+            avni_modified_before=plan.modified, warnings=plan.warnings,
+        )
+    return {"token": change_set.token, "records": records, "rule_notice": notice, "dry_run": not writes_enabled()}
+
+
+def city_of(slum):
+    try:
+        return slum.electoral_ward.administrative_ward.city
+    except AttributeError:
+        return None
+
+
+# -- confirm ------------------------------------------------------------------
+
+def confirm(user, token, acknowledged, category, reason, note="", api=None):
+    """Save a previewed change. Raises Refused (nothing written, the preview stays usable) or returns the ChangeSet."""
+    change_set = ChangeSet.objects.filter(token=token, user=user).first() if token else None
+    if change_set is None:
+        raise Refused("This preview is not yours or no longer exists. Review the changes again.")
+    if change_set.token_spent or change_set.status != "draft":
+        raise Refused("This preview was already saved. Nothing was sent again.")
+    if timezone.now() - change_set.created_on > timedelta(minutes=PREVIEW_MINUTES):
+        raise Refused("This preview is older than {} minutes. Review the changes again.".format(PREVIEW_MINUTES))
+    if not permissions.can_save(user) or (change_set.slum and not permissions.slum_allowed(user, change_set.slum)):
+        raise Refused(permissions.READ_ONLY)
+    reason = (reason or "").strip()
+    if category not in dict(REASON_CATEGORIES):
+        raise Refused("Choose why this change is needed.")
+    if len(reason) < MIN_REASON_LENGTH:
+        raise Refused("Write the reason in at least {} characters.".format(MIN_REASON_LENGTH))
+    acknowledged = set(acknowledged or ())
+    records = list(change_set.records.all())
+    missing = [warning["text"] for record in records for warning in record.warnings if warning["key"] not in acknowledged]
+    if missing:
+        raise Refused("Tick every warning before saving: " + "; ".join(missing))
+
+    if not ChangeSet.objects.filter(pk=change_set.pk, token_spent=False).update(token_spent=True):
+        raise Refused("This preview was already saved. Nothing was sent again.")
+    change_set.token_spent = True
+    change_set.reason, change_set.reason_category = reason, category
+    change_set.confirmed_on, change_set.status = timezone.now(), "running"
+    change_set.dry_run = not writes_enabled()
+    change_set.save(update_fields=["reason", "reason_category", "confirmed_on", "status", "dry_run"])
+
+    api = api or default_api()
+    handler, cache, notes = HANDLERS[change_set.source], {}, []
+    for record in records:
+        record.acknowledged = True
+        try:
+            process(change_set, record, handler, acknowledged, api, cache)
+        except budget.Busy as exc:
+            finish(record, "failed" if record.status == "pending" else record.status, str(exc))
+        except Exception as exc:  # noqa: BLE001 - one record's failure must not hide the others' outcome
+            logger.exception("Sanitation desk: record %s of change %s stopped", record.record_uuid, change_set.pk)
+            finish(record, "failed" if record.status == "pending" else record.status,
+                   "{}: {}".format(type(exc).__name__, exc))
+        if record.status in ("verified", "written", "unverified"):
+            try:
+                refresh_copy(change_set.source, record.record_uuid)
+            except Exception as exc:  # noqa: BLE001 - the change stands; the copy catches up at the next sync
+                notes.append("{}: the web app's copy was not refreshed ({}).".format(record.label, exc))
+    try:
+        leave_notes(change_set, records, user, note)
+    except Exception as exc:  # noqa: BLE001 - the writes are done; a note must never hide their outcome
+        logger.exception("Sanitation desk: notes of change %s not saved", change_set.pk)
+        notes.append("The note was not saved ({}).".format(exc))
+    close(change_set, records, notes)
+    return change_set
+
+
+def process(change_set, record, handler, acknowledged, api, cache):
+    holder = busy(record.record_uuid, exclude=change_set)
+    if holder is not None:
+        return finish(record, "failed", "{} is saving this record right now. Try again in a few minutes.".format(holder))
+    record.started_on = timezone.now()
+    record.save(update_fields=["started_on", "acknowledged"])
+
+    fetched, plan = handler.plan_for(change_set.slum, record.plan["item"], api, cache)
+    if live.modified(fetched) != record.avni_modified_before:
+        return finish(record, "conflict", "This record was changed in AVNI after you reviewed it ({} at {}). "
+                      "Nothing was written. Open it again to see the current values.".format(
+                          live.modified_by(fetched) or "someone", live.modified(fetched)))
+    if plan.errors:
+        return finish(record, "conflict", "This can no longer be saved: " + " ".join(plan.errors))
+    fresh = [warning["text"] for warning in plan.warnings if warning["key"] not in acknowledged]
+    if fresh:
+        return finish(record, "conflict", "The checks changed after you reviewed this: {}. Nothing was written. "
+                      "Review the change again.".format("; ".join(fresh)))
+    record.before = fetched
+    record.save(update_fields=["before"])
+    if plan.is_empty:
+        return finish(record, "unchanged")
+    for field in plan.fields:
+        FieldChange.objects.create(
+            record_change=record, concept_name=field["concept"], old_value=field["old"], new_value=field["new"],
+            action=field["action"], automatic=field["automatic"],
+        )
+    if change_set.dry_run:
+        return finish(record, "dry_run")
+
+    path = payload.PATH_BUILDERS[handler.form().form_type](record.record_uuid)
+    reserve = getattr(api, "reserve", None)
+    if reserve:
+        reserve(3)      # the read below, the write and its read-back: never send a write that cannot be checked
+    # Planning read the households and their tracking entries; look once more, right before the write.
+    if live.modified(api.get_json(path)) != live.modified(fetched):
+        return finish(record, "conflict", "This record was changed in AVNI while it was being checked. "
+                      "Nothing was written. Open it again to see the current values.")
+    error, uncertain = send(handler, record.record_uuid, fetched, plan, api)
+    if error and not uncertain:
+        return finish(record, "failed", error)
+    record.status = "written"
+    record.save(update_fields=["status"])
+    try:
+        after = api.get_json(path)
+    except Exception as exc:  # noqa: BLE001 - the write may have gone through; only the check is missing
+        return finish(record, "written", "{}AVNI could not be read back to check it: {}".format(
+            "The write did not answer ({}). ".format(error) if error else "Written, but ", exc))
+    if uncertain and live.modified(after) == live.modified(fetched):
+        return finish(record, "failed", "{} AVNI still holds the earlier version, so nothing was written.".format(error))
+    settle(record, handler, fetched, after, plan.changes, plan.top_level)
+
+
+def send(handler, record_uuid, fetched, plan, api):
+    """(error, uncertain). No error on success. `uncertain`: AVNI may have applied the write anyway
+    (no answer, or a 5xx from a gateway), so the caller must read the record back before believing either way."""
+    changes = {concept: values.CLEAR if value is None else value for concept, value in plan.changes.items()}
+    write = payload.build_write(handler.form(), handler.SUBJECT_TYPE, record_uuid, fetched, changes, dict(plan.top_level))
+    try:
+        response = api.patch(write.path, write.body) if write.method == "PATCH" else api.put(write.path, write.body)
+    except budget.Busy:
+        raise
+    except Exception as exc:  # noqa: BLE001 - no answer is not proof that nothing was written
+        return "{}: {}.".format(type(exc).__name__, exc), True
+    if response.status_code >= 300:
+        message = "AVNI {} {}: {}".format(write.method, response.status_code, (response.text or "")[:500])
+        return message, response.status_code >= 500
+    return "", False
+
+
+def settle(record, handler, before, after, changes, top_level):
+    """Compare the read-back with what was meant, answer by answer, and set the final status."""
+    record.after = after
+    record.avni_modified_after = live.modified(after)
+    record.save(update_fields=["after", "avni_modified_after"])
+    differences = compare(handler.form(), before, after, changes, top_level)
+    if differences:
+        return finish(record, "unverified", "AVNI does not hold what was sent: " + "; ".join(differences))
+    return finish(record, "verified")
+
+
+def compare(form, before, after, changes, top_level):
+    """What differs between the read-back and (the record before + the planned changes). Empty when it matches."""
+    expected = dict(before.get("observations") or {})
+    for concept, value in changes.items():
+        if value is None:
+            expected.pop(concept, None)
+        else:
+            expected[concept] = value
+    expected.update(top_level)
+    held = after.get("observations") or {}
+    dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
+    differences = []
+    for concept in sorted(set(expected) | set(held)):
+        if not same(expected.get(concept), held.get(concept), concept in dates):
+            differences.append("{} (expected {}, AVNI has {})".format(concept, show(expected.get(concept)), show(held.get(concept))))
+    return differences
+
+
+def same(wanted, held, is_date):
+    if is_date and wanted is not None and held is not None:
+        return days.same_day(wanted, held)
+    return payload.same(wanted, held) if not isinstance(wanted, dict) else wanted == held
+
+
+def show(value):
+    return "nothing" if value is None else str(value)[:120]
+
+
+def finish(record, status, error=""):
+    record.status, record.error, record.finished_on = status, error, timezone.now()
+    record.save(update_fields=["status", "error", "finished_on"])
+    return status
+
+
+def close(change_set, records, notes):
+    counts = {}
+    for record in records:
+        counts[record.status] = counts.get(record.status, 0) + 1
+    good = sum(counts.get(status, 0) for status in SAVED)
+    change_set.status = "done" if good == len(records) else ("failed" if good == 0 else "partly_failed")
+    labels = dict(RecordChange._meta.get_field("status").choices)
+    parts = ["{} {}".format(count, labels[status].lower()) for status, count in sorted(counts.items())]
+    change_set.summary = "; ".join(parts + notes)
+    change_set.finished_on = timezone.now()
+    change_set.save(update_fields=["status", "summary", "finished_on"])
+
+
+def leave_notes(change_set, records, user, note):
+    note = (note or "").strip()
+    if not note:
+        return
+    for record in records:
+        if record.status not in SAVED:
+            continue
+        uuids = record.household_uuids.split()
+        numbers = [number.strip() for number in record.household_numbers.split(",")] if record.household_numbers else []
+        for index, uuid in enumerate(uuids):
+            number = numbers[index] if index < len(numbers) else ""
+            if number == uuid or len(number) > 30:      # a household the copy does not know has no number yet
+                number = ""
+            HouseholdNote.objects.create(
+                slum=change_set.slum, household_uuid=uuid, household_number=number,
+                author=user, text=note, record_uuid=record.record_uuid, change_set=change_set,
+            )
+
+
+# -- helpers the views use ------------------------------------------------------
+
+def busy(record_uuid, exclude=None):
+    """The user whose write to this record is under way, or None."""
+    recent = timezone.now() - timedelta(minutes=BUSY_MINUTES)
+    rows = RecordChange.objects.filter(record_uuid=record_uuid, status__in=("pending", "written"), started_on__gte=recent)
+    if exclude is not None:
+        rows = rows.exclude(change_set=exclude)
+    row = rows.select_related("change_set__user").first()
+    return row.change_set.user if row else None
+
+
+def recheck(record, api=None):
+    """Read a record whose outcome is unknown and settle it. Returns the status."""
+    change_set = record.change_set
+    if change_set.status == "draft" or not change_set.token_spent:
+        raise Refused("This change was only reviewed, never saved. There is nothing to check.")
+    in_flight = record.started_on and timezone.now() - record.started_on < timedelta(minutes=BUSY_MINUTES)
+    if change_set.status == "running" and (in_flight or record.started_on is None and change_set.confirmed_on
+                                           and timezone.now() - change_set.confirmed_on < timedelta(minutes=BUSY_MINUTES)):
+        raise Refused("This save is still under way. Try again in a few minutes.")
+    if record.status not in ("pending", "written", "unverified"):
+        return record.status
+    handler = HANDLERS[change_set.source]
+    api = api or default_api()
+    after = api.get_json(payload.PATH_BUILDERS[handler.form().form_type](record.record_uuid))
+    planned = record.plan.get("planned") or {}
+    if record.status == "pending" and live.modified(after) == record.avni_modified_before:
+        status = finish(record, "failed", "Not written: AVNI still holds the version from before this change.")
+    else:
+        status = settle(record, handler, record.before or {}, after, planned.get("changes") or {}, planned.get("top_level") or {})
+    close(change_set, list(change_set.records.all()), [])
+    return status
+
+
+def refresh_copy(source, record_uuid):
+    HANDLERS[source].refresh(record_uuid)

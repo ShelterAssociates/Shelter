@@ -32,7 +32,7 @@ class FormCacheRefreshJobTests(TestCase):
 
     def test_concepts_and_switches_follow_the_catalog(self):
         run = self.run_job()
-        self.assertEqual([s.name for s in run.steps.order_by("order")], ["form_cache_refresh", "survey_catalog", "slum_locations"])
+        self.assertEqual([s.name for s in run.steps.order_by("order")], ["form_cache_refresh", "survey_catalog", "slum_locations", "form_rule_history"])
         self.assertEqual(run.status, "success")
         self.assertEqual(Concept.objects.get(key="do_you_have_a_toilet_at_home").data_type, "coded")
         self.assertEqual(Concept.objects.get(key="men").data_type, "answer")

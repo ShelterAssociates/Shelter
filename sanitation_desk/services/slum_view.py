@@ -1,0 +1,253 @@
+"""What the desk shows for one slum: its AVNI locations, its challans, its households, and suggestions.
+
+Challans are read live from AVNI (one call per location). Households and their
+tracking entries come from the synced survey copy, because AVNI cannot list
+tracking entries by slum; the page says how old that copy is, and anything used
+for a decision is read live again before the review (challan_io).
+"""
+
+from collections import defaultdict
+
+from mastersheet.sheet import visits
+from mastersheet.sheet.legacy import normalize_household_number
+from sanitation_desk.services import days, live, register, register_rules
+from survey.models import Answer, Record, SlumAlias
+from survey.versions import current_version
+
+PROVIDER = "avni"
+TRACKING_QUESTIONS = (register.STATUS, register.GIVEN) + tuple(register.ITEMS.values()) + tuple(register.PHASE_DATE.values())
+MULTI = (register.GIVEN,) + tuple(register.ITEMS.values())
+
+
+def locations(slum):
+    """AVNI location uuids of a slum, the primary one first (a re-surveyed slum has two)."""
+    return list(SlumAlias.objects.filter(slum=slum, provider=PROVIDER).order_by("-is_primary", "external_id")
+                .values_list("external_id", flat=True))
+
+
+# -- households from the synced copy --------------------------------------------
+
+def households(slum):
+    """{household uuid: {uuid, number, tracking, synced_on}}; `tracking` is shaped like an AVNI record, or None."""
+    version = current_version(slum.id)
+    live_records = Record.objects.filter(slum=slum, is_voided=False, version=version)
+    found = {}
+    for uuid, number, synced in live_records.filter(kind="subject", subject_type=register.HOUSEHOLD_TYPE).values_list(
+            "external_id", "household_number", "synced_on"):
+        found[uuid] = {"uuid": uuid, "number": number or uuid, "tracking": None, "synced_on": synced}
+
+    newest = {}
+    entries = live_records.filter(kind="program_encounter", encounter_type=register.TRACKING, cancel_datetime__isnull=True,
+                                  record_datetime__isnull=False)
+    for row in entries.values("id", "external_id", "subject_external_id", "record_datetime", "last_modified_at", "synced_on"):
+        best = newest.get(row["subject_external_id"])
+        if best is None or row["record_datetime"] > best["record_datetime"]:
+            newest[row["subject_external_id"]] = row
+    answers = copy_answers([row["id"] for row in newest.values()])
+    for household, row in newest.items():
+        if household in found:
+            found[household]["tracking"] = as_record(row, answers[row["id"]])
+            found[household]["synced_on"] = row["synced_on"]
+    return found
+
+
+def copy_answers(record_ids):
+    """{record id: {question: [values]}} for the tracking questions; a date is its India day.
+
+    mastersheet.sheet.visits.answers reads a stored instant as its UTC day, which is the day
+    before for every date the phone app saved (India midnight is 18:30 UTC the evening before).
+    """
+    found = defaultdict(lambda: defaultdict(list))
+    rows = Answer.objects.filter(record_id__in=list(record_ids), question__name__in=TRACKING_QUESTIONS)
+    for record_id, name, text, moment in rows.order_by("record_id", "position", "id").values_list(
+            "record_id", "question__name", "value_text", "value_date"):
+        found[record_id][name].append(days.to_day(moment) if moment is not None else text)
+    return found
+
+
+def as_record(row, answers):
+    observations = {}
+    for name, values in answers.items():
+        observations[name] = list(values) if name in MULTI else visits.first(values)
+    return {"ID": row["external_id"], "observations": observations, "when": row["record_datetime"],
+            "modified": row["last_modified_at"], "from_copy": True}
+
+
+def freshness(found):
+    """When the oldest part of the copy shown was last synced (None for an empty slum)."""
+    stamps = [row["synced_on"] for row in found.values() if row["synced_on"]]
+    return min(stamps) if stamps else None
+
+
+def natural(number):
+    """Sort key that puts 9 before 10 and 12A after 12."""
+    text = normalize_household_number(number) or ""
+    digits = "".join(ch for ch in text if ch.isdigit())
+    return (int(digits) if digits else 10 ** 9, text)
+
+
+def summary(tracking, phase):
+    """One line of what the household's tracking entry holds for a phase."""
+    if tracking is None:
+        return ""
+    observations = tracking.get("observations") or {}
+    parts = [phase + " " + (days.show(observations.get(register.PHASE_DATE[phase])) or "no date")]
+    concept = register.items_concept(phase)
+    if concept:
+        parts.append(", ".join(register.as_list(observations.get(concept))) or "no materials")
+    return " · ".join(parts)
+
+
+# -- suggestions ----------------------------------------------------------------
+
+def candidates(slum, challan, challans, phase=None, materials=None, day=None, found=None):
+    """Households not on the challan, split into those the form would list and those it would not (with why)."""
+    observations = challan.get("observations") or {}
+    phase = phase or observations.get(register.PHASE)
+    if materials is None:
+        materials = register.as_list(observations.get(register.items_concept(phase))) if register.items_concept(phase) else []
+    day = days.to_day(day) or days.to_day(observations.get(register.DATE))
+    found = households(slum) if found is None else found
+    on_challan = set(register.as_list(observations.get(register.HOUSEHOLDS)))
+    result = {"fits": [], "attention": [], "ready": phase in register.PHASES and day is not None}
+    if not result["ready"]:
+        return result
+    served = register_rules.already_served(challans, challan.get("ID"), phase, materials)
+    for uuid, row in found.items():
+        if uuid in on_challan:
+            continue
+        reason = served.get(uuid)
+        if reason is None:
+            judged = register_rules.household_reason(row["tracking"], phase, materials, day)
+            reason = judged.text if judged else None
+        entry = {"uuid": uuid, "number": row["number"], "summary": summary(row["tracking"], phase), "reason": reason or ""}
+        result["attention" if reason else "fits"].append(entry)
+    for rows in (result["fits"], result["attention"]):
+        rows.sort(key=lambda entry: natural(entry["number"]))
+    return result
+
+
+def missing_challans(slum, challans, found=None):
+    """Households whose tracking entry has a phase given and dated, with no challan of that phase."""
+    found = households(slum) if found is None else found
+    covered = set()
+    for challan in challans:
+        observations = challan.get("observations") or {}
+        for uuid in register.as_list(observations.get(register.HOUSEHOLDS)):
+            covered.add((uuid, observations.get(register.PHASE)))
+    rows = []
+    for uuid, row in found.items():
+        tracking = row["tracking"]
+        if tracking is None or (tracking["observations"].get(register.STATUS) == register.CANCELLED):
+            continue
+        for phase in register.as_list(tracking["observations"].get(register.GIVEN)):
+            if phase not in register.PHASES or (uuid, phase) in covered:
+                continue
+            day = days.to_day(tracking["observations"].get(register.PHASE_DATE[phase]))
+            if day is None:
+                continue
+            rows.append({
+                "uuid": uuid, "number": row["number"], "phase": phase, "day": day.isoformat(), "day_shown": days.show(day),
+                "summary": summary(tracking, phase), "fits": fitting(challans, tracking, phase, day),
+            })
+    rows.sort(key=lambda entry: (entry["day"], natural(entry["number"])), reverse=True)
+    return rows
+
+
+def fitting(challans, tracking, phase, day):
+    """Challans this household could go on without a warning: same phase, materials covered, date within the window."""
+    fits = []
+    for challan in challans:
+        observations = challan.get("observations") or {}
+        if observations.get(register.PHASE) != phase:
+            continue
+        concept = register.items_concept(phase)
+        materials = register.as_list(observations.get(concept)) if concept else []
+        if register_rules.household_reason(tracking, phase, materials, observations.get(register.DATE)) is None:
+            fits.append({"uuid": challan.get("ID"), "number": live.number(challan), "day_shown": days.show(observations.get(register.DATE))})
+    return fits
+
+
+def resolve_numbers(slum, text, found=None):
+    """Match typed or pasted household numbers (or uuids) against the slum. Nothing ambiguous is guessed."""
+    found = households(slum) if found is None else found
+    by_number = {}
+    for uuid, row in found.items():
+        by_number.setdefault((normalize_household_number(row["number"]) or "").upper(), []).append(row)
+    result = {"found": [], "missing": [], "ambiguous": []}
+    seen = set()
+    for piece in str(text or "").replace(",", " ").replace(";", " ").split():
+        if piece in found:
+            matches = [found[piece]]
+        else:
+            matches = by_number.get((normalize_household_number(piece) or "").upper(), [])
+        if not matches:
+            result["missing"].append(piece)
+        elif len(matches) > 1:
+            result["ambiguous"].append({"text": piece, "matches": sorted(row["number"] for row in matches)})
+        elif matches[0]["uuid"] not in seen:
+            seen.add(matches[0]["uuid"])
+            result["found"].append({"uuid": matches[0]["uuid"], "number": matches[0]["number"]})
+    return result
+
+
+# -- challans, live ---------------------------------------------------------------
+
+def challan_rows(slum, api, found=None):
+    """{"rows": [...newest first], "challans": [live records], "households": the copy}."""
+    found = households(slum) if found is None else found
+    challans = live.challans_at(locations(slum), api)
+    exact, loose = {}, {}
+    for challan in challans:
+        number = live.number(challan)
+        exact.setdefault(number.lower(), []).append(challan)
+        loose.setdefault((normalize_household_number(number) or "").lower(), []).append(challan)
+    rows = [challan_row(challan, challans, found, exact, loose) for challan in challans]
+    rows.sort(key=lambda row: (row["day"] or "", row["modified"]), reverse=True)
+    return {"rows": rows, "challans": challans, "households": found}
+
+
+def challan_row(challan, challans, found, exact, loose):
+    observations = challan.get("observations") or {}
+    phase = observations.get(register.PHASE) or ""
+    concept = register.items_concept(phase)
+    materials = register.as_list(observations.get(concept)) if concept else []
+    uuids = register.as_list(observations.get(register.HOUSEHOLDS))
+    number = live.number(challan)
+    flags = []
+    if len(exact.get(number.lower(), [])) > 1:
+        flags.append("Same number as another challan")
+    else:
+        alike = [live.number(other) for other in loose.get((normalize_household_number(number) or "").lower(), [])
+                 if other.get("ID") != challan.get("ID")]
+        flags.extend("Looks like {}".format(other) for other in sorted(set(alike)))
+    if concept and not materials:
+        flags.append("No materials recorded")
+    attention = needing_attention(challan, challans, found, phase, materials, uuids)
+    if attention:
+        flags.append("{} household{} attention".format(attention, " needs" if attention == 1 else "s need"))
+    return {
+        "uuid": challan.get("ID"), "number": number, "day": days.iso(observations.get(register.DATE)),
+        "day_shown": days.show(observations.get(register.DATE)), "phase": phase, "materials": materials,
+        "households": [{"uuid": uuid, "number": found[uuid]["number"] if uuid in found else uuid, "known": uuid in found}
+                       for uuid in uuids],
+        "photos": len(register.as_list(observations.get(register.PHOTO))),
+        "comments": observations.get(register.COMMENTS) or "",
+        "modified": live.modified(challan), "modified_shown": days.show(live.modified(challan)),
+        "modified_by": live.modified_by(challan), "flags": flags,
+    }
+
+
+def needing_attention(challan, challans, found, phase, materials, uuids):
+    """How many households on the challan the form would flag today, judged from the copy."""
+    day = days.to_day((challan.get("observations") or {}).get(register.DATE))
+    if phase not in register.PHASES or day is None:
+        return 0
+    served = register_rules.already_served(challans, challan.get("ID"), phase, materials)
+    count = 0
+    for uuid in uuids:
+        if uuid in served:
+            count += 1
+        elif uuid in found and register_rules.household_reason(found[uuid]["tracking"], phase, materials, day):
+            count += 1
+    return count

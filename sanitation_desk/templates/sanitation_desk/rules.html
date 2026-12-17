@@ -1,0 +1,56 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}Form rules | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page">
+  {% include "sanitation_desk/partials/header.html" with title="Form rules" sub="The rules of every AVNI form, stored after each nightly form refresh. A rule that changed keeps its older versions here, with the dates." %}
+
+  {% if not forms %}
+  <div class="ac-result ac-result--warn sd-banner">No rules are stored yet. They are stored the next time the AVNI form cache refresh runs.</div>
+  {% else %}
+  <form method="get" class="sd-filters">
+    <select class="ph-select" name="form" aria-label="Form">
+      {% for uuid, name in forms %}<option value="{{ uuid }}"{% if uuid == chosen %} selected{% endif %}>{{ name }}{% if uuid in desk_forms %} (used by the desk){% endif %}</option>{% endfor %}
+    </select>
+    <button type="submit" class="ph-btn ph-btn--primary">Show</button>
+  </form>
+  {% if notice %}<div class="ac-result ac-result--warn sd-banner">{{ notice }}</div>{% endif %}
+
+  <div class="ph-card sd-gap">
+    <div class="ph-card-head"><h2 class="ph-card-title">Rules that changed ({{ changed|length }})</h2></div>
+    <div class="ph-card-body ph-card-body--tight">
+      {% for item in changed %}
+      <details class="sd-rule">
+        <summary><strong>{{ item.label }}</strong> <span class="sd-muted">{{ item.versions|length }} versions, newest from {{ item.versions.0.first }}</span></summary>
+        {% for version in item.versions %}
+        <p class="ac-note">In force from {{ version.first }}, last seen {{ version.last }}</p>
+        <pre class="sd-code">{{ version.text }}</pre>
+        {% endfor %}
+      </details>
+      {% empty %}
+      <p class="sd-muted">No rule of this form has changed since rules were first stored.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="ph-card sd-gap">
+    <div class="ph-card-head"><h2 class="ph-card-title">Rules in force ({{ current|length }})</h2></div>
+    <div class="ph-card-body ph-card-body--tight">
+      {% for rule in current %}
+      <details class="sd-rule">
+        <summary><strong>{{ rule.label|default:rule.place }}</strong> <span class="sd-muted">since {{ rule.first_seen|date:"d M Y" }}</span></summary>
+        <pre class="sd-code">{{ rule.rule_text }}</pre>
+      </details>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

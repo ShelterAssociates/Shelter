@@ -1,0 +1,102 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}{{ slum.name }} | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page" id="sd-slum" data-slum="{{ slum.id }}">
+  {% include "sanitation_desk/partials/header.html" with title=slum.name sub=place.aw|add:", "|add:place.city %}
+
+  {% if not locations %}
+  <div class="ac-result ac-result--bad sd-banner">This slum has no AVNI location linked in the web app, so its challans cannot be listed. Ask the developer to link it (slum versions page).</div>
+  {% endif %}
+  <div class="ac-result ac-result--warn sd-banner" id="sd-rule-notice" hidden></div>
+
+  <div class="sd-tabs" role="tablist">
+    <button type="button" class="sd-tab" data-tab="challans" role="tab">Challans <span class="sd-count" id="sd-count-challans"></span></button>
+    <button type="button" class="sd-tab" data-tab="changes" role="tab">Changes</button>
+    <button type="button" class="sd-tab" data-tab="notes" role="tab">Notes <span class="sd-count" id="sd-count-notes"></span></button>
+    <span class="sd-fresh" id="sd-fresh" aria-live="polite"></span>
+    <button type="button" class="ph-btn ph-btn--sm" id="sd-refresh">Read again from AVNI</button>
+  </div>
+
+  <section class="sd-pane" data-pane="challans">
+    <div class="sd-filters">
+      <input type="search" class="ph-input" id="sd-q" placeholder="Search challan or house number" aria-label="Search challan or house number">
+      <select class="ph-select" id="sd-phase" aria-label="Phase"><option value="">All phases</option></select>
+      <select class="ph-select" id="sd-flag" aria-label="Flag">
+        <option value="">All challans</option><option value="flagged">With a flag</option><option value="clean">Without a flag</option>
+      </select>
+      <label class="sd-inline">From <input type="date" class="ph-input" id="sd-from"></label>
+      <label class="sd-inline">To <input type="date" class="ph-input" id="sd-to"></label>
+      <button type="button" class="ph-btn ph-btn--sm" id="sd-clear">Clear filters</button>
+      <span class="sd-grow"></span>
+      <button type="button" class="ph-btn ph-btn--primary" id="sd-edit-ticked" disabled>Edit ticked (0)</button>
+    </div>
+    <div class="ph-card"><div class="ac-table-wrap">
+      <table class="ph-table sd-table" id="sd-challans">
+        <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-tick-all" aria-label="Tick every challan shown"></th>
+          <th>No.</th><th>Delivered</th><th>Phase</th><th>Materials</th><th>Houses</th><th>Flags</th><th>Last changed in AVNI</th></tr></thead>
+        <tbody id="sd-challan-rows"><tr><td colspan="8" class="sd-muted">Asking AVNI…</td></tr></tbody>
+      </table>
+    </div></div>
+
+    <div class="ph-card sd-gap" id="sd-missing-card" hidden>
+      <div class="ph-card-head"><h2 class="ph-card-title">Households that may be missing a challan</h2></div>
+      <div class="ph-card-body ph-card-body--tight">
+        <p class="ac-note">Their tracking entry has the phase ticked and dated, and no challan of that phase lists them. From the web app's copy, synced <span id="sd-copy-synced"></span>.</p>
+        <div id="sd-missing"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sd-pane" data-pane="changes" hidden>
+    <div class="ph-card"><div class="ac-table-wrap">
+      <table class="ph-table sd-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Reason</th><th>Result</th></tr></thead>
+        <tbody id="sd-change-rows"></tbody></table>
+    </div></div>
+    <p class="ac-note"><a href="{% url 'sanitation_desk:changes' %}?slum={{ slum.id }}">Open the full change log for this slum</a></p>
+  </section>
+
+  <section class="sd-pane" data-pane="notes" hidden>
+    <div class="ph-card"><div class="ph-card-body ph-card-body--tight">
+      <div class="sd-note-form">
+        <input type="text" class="ph-input" id="sd-note-house" placeholder="House number" aria-label="House number">
+        <input type="text" class="ph-input sd-grow" id="sd-note-text" placeholder="Write a note for the team about this household" aria-label="Note">
+        <button type="button" class="ph-btn ph-btn--primary" id="sd-note-add">Add note</button>
+      </div>
+      <div class="ac-result ac-result--bad" id="sd-note-error" hidden></div>
+      <div id="sd-notes"></div>
+    </div></div>
+  </section>
+
+  <div class="sd-overlay" id="sd-editor" hidden role="dialog" aria-modal="true" aria-label="Challan editor">
+    <div class="sd-panel">
+      <div class="sd-panel-head">
+        <h2 class="ph-card-title" id="sd-editor-title">Challan</h2>
+        <button type="button" class="ph-btn ph-btn--sm" id="sd-editor-close">Close</button>
+      </div>
+      <div class="sd-panel-body" id="sd-editor-body"></div>
+      <div class="sd-panel-foot">
+        <span class="sd-summary" id="sd-editor-summary">No changes yet.</span>
+        <span class="sd-grow"></span>
+        <button type="button" class="ph-btn" id="sd-discard">Discard changes</button>
+        <button type="button" class="ph-btn ph-btn--primary" id="sd-review" disabled>Review changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-overlay sd-overlay--top" id="sd-review-panel" hidden role="dialog" aria-modal="true" aria-label="Review changes">
+    <div class="sd-panel sd-panel--narrow">
+      <div class="sd-panel-head"><h2 class="ph-card-title" id="sd-review-title">Review</h2></div>
+      <div class="sd-panel-body" id="sd-review-body"></div>
+      <div class="sd-panel-foot" id="sd-review-foot"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

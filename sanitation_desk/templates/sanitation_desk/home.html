@@ -1,0 +1,65 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page" id="sd-home">
+  {% include "sanitation_desk/partials/header.html" with title="Sanitation desk" sub="Correct challans of the Material Delivery Register in AVNI. Every change asks for a reason and is kept in the change log with your name." %}
+
+  <div class="sd-three">
+    <div class="ph-card">
+      <div class="ph-card-head"><h2 class="ph-card-title">Your recent slums</h2></div>
+      <div class="ph-card-body ph-card-body--tight">
+        <ul class="sd-list" id="sd-recent-slums">
+          {% for row in recent_slums %}
+          <li><a href="{% url 'sanitation_desk:slum' row.id %}">{{ row.name }}</a><span class="sd-muted">{{ row.when }}</span></li>
+          {% empty %}
+          <li class="sd-muted" id="sd-no-recent">Pick a slum with the search box above to start.</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+    <div class="ph-card">
+      <div class="ph-card-head"><h2 class="ph-card-title">Your recent changes</h2></div>
+      <div class="ph-card-body ph-card-body--tight">
+        <ul class="sd-list">
+          {% for row in recent_changes %}
+          <li>
+            <a href="{{ row.url }}">{{ row.slum|default:"Several slums" }}: {{ row.records }} record{{ row.records|pluralize }}</a>
+            <span class="sd-status sd-status--{{ row.status }}">{{ row.status_label }}{% if row.dry_run %} (dry run){% endif %}</span>
+            <div class="sd-muted">{{ row.when }} · {{ row.reason|truncatechars:70 }}</div>
+          </li>
+          {% empty %}
+          <li class="sd-muted">Nothing yet.</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+    <div class="ph-card">
+      <div class="ph-card-head"><h2 class="ph-card-title">Open notes</h2></div>
+      <div class="ph-card-body ph-card-body--tight">
+        <ul class="sd-list">
+          {% for note in open_notes %}
+          <li>
+            {% if note.slum_id %}<a href="{% url 'sanitation_desk:slum' note.slum_id %}?tab=notes">House {{ note.household_number|default:note.household_uuid }}, {{ note.slum.name }}</a>
+            {% else %}<strong>House {{ note.household_number|default:note.household_uuid }}</strong>{% endif %}
+            <div>{{ note.text|truncatechars:90 }}</div>
+            <div class="sd-muted">{{ note.author.username }} · {{ note.created_on|date:"d M Y H:i" }}</div>
+          </li>
+          {% empty %}
+          <li class="sd-muted">No open notes.</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

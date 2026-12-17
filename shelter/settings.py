@@ -158,6 +158,15 @@ AVNI_BULK_WORKERS = 1
 AVNI_DASHBOARD_QUEUE_HOUR = 1
 # Where uploaded bulk-update files are kept (under MEDIA_ROOT); never auto-cleaned.
 AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
+# Sanitation desk (sanitation_desk app): corrections to challans and tracking entries in AVNI.
+# Off: every save is a dry run (planned, checked and logged, but nothing is sent to AVNI).
+# Development machines talk to production AVNI, so only the production server turns this on.
+SANITATION_DESK_WRITES_ENABLED = False
+# Up to this many records are saved inside the request; more go to the job queue.
+SANITATION_DESK_INLINE_RECORDS = 10
+SANITATION_DESK_MAX_RECORDS = 200
+# AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
+SANITATION_DESK_CALLS_PER_MINUTE = 100
 # Timeout for every AVNI HTTP call, seconds.
 AVNI_REQUEST_TIMEOUT = 60
 # Shared key the Shelter build of the Avni mobile app sends (X-Avni-Gis-Key)
@@ -264,6 +273,7 @@ INSTALLED_APPS = (
     "notification.apps.NotificationConfig",
     "avni.apps.AvniConfig",
     "avni_console.apps.AvniConsoleConfig",
+    "sanitation_desk.apps.SanitationDeskConfig",
     "survey.apps.SurveyConfig",
     "photos",
     "design_studio.apps.DesignStudioConfig",
