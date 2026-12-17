@@ -22,8 +22,7 @@
     <button type="button" class="ms-btn" id="ms-actions-toggle" aria-haspopup="true" aria-expanded="false">Actions</button>
     <div class="ms-menu-list" role="menu">
       <button type="button" data-action="refresh">Reload from the database</button>
-      {% if allowed.export %}<button type="button" data-action="export-view">Download this view (Excel)</button>
-      <button type="button" data-action="export-all">Download all columns (Excel)</button>{% endif %}
+      {% if allowed.export %}<button type="button" data-export="workbook">Download everything (one Excel file)</button>{% endif %}
       {% if allowed.upload %}<button type="button" data-action="upload">Upload an Excel update</button>{% endif %}
       {% if allowed.sync %}<button type="button" data-action="sync">Sync RIM and toilet blocks from AVNI</button>{% endif %}
       {% if allowed.sponsor %}<button type="button" data-action="sponsor">Assign a sponsor to ticked households</button>{% endif %}
@@ -46,7 +45,8 @@
 <div class="ms-page" id="ms-page">
   <div class="ms-empty" id="ms-start">
     <h2>Pick a slum to open its mastersheet</h2>
-    <p>Type a slum name in the box above. Every household, its toilet journey, monitoring, challans and invoices load together.</p>
+    <p>Type a slum name in the box above. Every household loads together: RHS, toilet journey, MHM, mobilisation,
+      monitoring, challans and invoices, and any AVNI form you add.</p>
   </div>
 
   <div class="ms-skeleton" id="ms-skeleton" hidden aria-busy="true" aria-label="Loading the slum">
@@ -85,20 +85,40 @@
 
     <div class="ms-panel">
       <div id="ms-grid-view">
+        <div class="ms-sections" id="ms-sections" aria-label="Sections shown in the grid">
+          <span class="ms-sections-label">Sections</span>
+          <span class="ms-chips" id="ms-chips"></span>
+          <label class="ms-form-pick">
+            <span class="ms-visually-hidden">Add an AVNI form as a section</span>
+            <select id="ms-form-pick"><option value="">+ Add an AVNI form</option></select>
+          </label>
+        </div>
         <div class="ms-bar">
           <span id="ms-filters"></span>
           <input type="search" class="ms-find" id="ms-find" placeholder="Search these households" aria-label="Search households">
           <span class="ms-grow"></span>
           <span class="ms-shown" id="ms-shown"></span>
-          <button type="button" class="ms-btn" id="ms-columns-toggle" aria-expanded="false">Columns</button>
+          <div class="ms-menu" id="ms-download">
+            <button type="button" class="ms-btn ms-btn-main" id="ms-download-toggle" aria-haspopup="true" aria-expanded="false">Download</button>
+            <div class="ms-menu-list" role="menu">
+              {% if allowed.export %}
+              <button type="button" data-export="households">This view, as you see it</button>
+              <button type="button" data-export="flagged">Households that need a look (every column)</button>
+              <button type="button" data-export="all">All households, every column</button>
+              <button type="button" data-export="workbook">Everything in one file (a sheet per section)</button>
+              {% else %}
+              <p class="ms-menu-note">Downloading needs the "Can export mastersheet report" permission. Ask an admin to add it to your account.</p>
+              {% endif %}
+            </div>
+          </div>
         </div>
         <div class="ms-legend" id="ms-legend" aria-label="Highlight legend: tick to list those households"></div>
-        <div class="ms-columns" id="ms-columns"></div>
         <table id="ms-grid" class="display" width="100%"></table>
       </div>
 
       <div id="ms-checks-view" hidden>
-        <p class="ms-note">Each card counts households whose data needs a look. Click one to list them.</p>
+        <p class="ms-note">Each card counts households whose data needs a look. Click a card to list them in the grid, or
+          download them to check in Excel.</p>
         <div class="ms-checks" id="ms-checks"></div>
       </div>
 
@@ -180,6 +200,7 @@
   <input type="hidden" name="slum"><input type="hidden" name="grid"><input type="hidden" name="keys">
   <input type="hidden" name="view"><input type="hidden" name="from"><input type="hidden" name="to">
   <input type="hidden" name="houses"><input type="hidden" name="search"><input type="hidden" name="legend">
+  <input type="hidden" name="forms">
 </form>
 
 {{ slum_index|json_script:"ms-slum-index" }}
