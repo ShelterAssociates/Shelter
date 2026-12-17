@@ -200,3 +200,6 @@ body.ph-body .sd-filters #sd-q, body.ph-body .sd-filters #sd-hq { min-width: 300
 .sd-quick-row > label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ph-ink-2); }
 body.ph-body .sd-quick .ph-input, body.ph-body .sd-quick .ph-select { width: auto; min-width: 150px; padding: 6px 10px; }
 .sd-quick-note { margin: 10px 0 0; font-size: 13px; color: var(--ph-green); font-weight: 600; }
+
+.sd-voidline { margin: 18px 0 0; padding-top: 12px; border-top: 1px solid var(--ph-line-soft); }
+.sd-voidline .sd-linkbtn { color: var(--ph-red); }

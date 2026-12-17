@@ -4,9 +4,12 @@ The old daily reporting form keeps one date per material, each with its own quan
 number, behind a "phase is given" question. PHASES lists them by the form's own concept names; the desk uses it
 to fill a whole phase in one go, and to say what the app will ask for next.
 
-Only checks on the data itself are made here, as warnings: a date in the future or before the agreement, a
-material dated while its phase is not marked as given, and a mandatory companion (quantity, challan number)
-left empty. The form's other rules are not copied.
+Checks on the data itself are made here, as warnings, in the form's own wording where the form has one: a date
+in the future or before the agreement, the first material more than 90 days after the agreement, a quantity
+outside the form's range, a phase marked as given without any date, completion before a later phase's delivery,
+a material dated while its phase is not marked as given, and a mandatory companion (quantity, challan number)
+left empty. Not copied: the form's time windows for the field team ("45 days back", "previous working day")
+and its vendor checks, which depend on per-city vendor lists.
 """
 
 from sanitation_desk.services import days
@@ -51,6 +54,16 @@ PHASES = [
                  "Bill Number For Third Phase ?"),
     ]},
 ]
+RANGES = {
+    "Number of bricks given": ("Bricks Count Should be 1 to 670 !!", 1, 670),
+    "Number of sand bags given": ("Sand Bag Count Should be 1 to 40 !!", 1, 40),
+    "Number of crush sand bags given": ("Crush Sand Bags Count Should be 1 to 64 !!", 1, 64),
+    "Number of fine sand bags given": ("Fine Sand Bags Count Should be 1 to 64 !!", 1, 64),
+    "Number of river sand bags given": ("River Sand Bags Count Should be 1 to 64 !!", 1, 64),
+    "Number of cement bags given": ("Cement Bags Count Should be 1 to 8 !!", 1, 8),
+}
+ORDINALS = ("First", "Second", "Third")
+FIRST_MATERIAL_DAYS = 90
 OTHER_DATES = ("Date on which toilet construction has started", "Date on which toilet construction is complete",
                "Date on whcih toilet is connected to drainage line", "Date on which agreement is cancelled")
 
@@ -80,10 +93,21 @@ def warnings(values, changed, today=None):
             warn("D2", concept + " cannot be before the Date of agreement.", concept, AGREEMENT)
         return day
 
-    for phase in PHASES:
+    all_dates = [item["date"] for phase in PHASES for item in phase["materials"]]
+    given = [day for day in (days.to_day(values.get(concept)) for concept in all_dates) if day]
+    first = min(given) if given else None
+    for ordinal, phase in zip(ORDINALS, PHASES):
+        phase_dates = [item["date"] for item in phase["materials"]]
+        if values.get(phase["gate"]) == "Yes" and not any(days.to_day(values.get(concept)) for concept in phase_dates):
+            warn("D7", "You had selected {0} Phase Material is Given as Yes but not provided date for {1} phase. Please check!!!".format(
+                ordinal, ordinal if ordinal != "First" else "first"), phase["gate"], *phase_dates)
         for item in phase["materials"]:
-            if check_date(item["date"]) is None:
+            day = check_date(item["date"])
+            if day is None:
                 continue
+            if agreement and day == first and today >= day >= agreement and (day - agreement).days > FIRST_MATERIAL_DAYS:
+                warn("D6", "{} is the first material given, so it cannot be more than {} days after the Date of agreement.".format(
+                    item["date"], FIRST_MATERIAL_DAYS), AGREEMENT, *all_dates)
             if values.get(phase["gate"]) != "Yes":
                 warn("D3", "{} has a date, but “{}” is not Yes, so the app does not show it.".format(item["label"], phase["gate"]),
                      item["date"], phase["gate"])
@@ -96,4 +120,18 @@ def warnings(values, changed, today=None):
     started, done = days.to_day(values.get(OTHER_DATES[0])), days.to_day(values.get(OTHER_DATES[1]))
     if started and done and done < started:
         warn("D5", "Date on which toilet construction is complete cannot be before the construction start date.", *OTHER_DATES[:2])
+    for ordinal, phase in list(zip(ORDINALS, PHASES))[:0:-1]:       # third phase first, then second, as the form does
+        phase_dates = [item["date"] for item in phase["materials"]]
+        latest = max([day for day in (days.to_day(values.get(concept)) for concept in phase_dates) if day], default=None)
+        if done and latest and done < latest:
+            warn("D8", "You have selected Toilet Completion Date before the {} Phase Material delivery date. Please check!!!".format(ordinal),
+                 OTHER_DATES[1], *phase_dates)
+            break
+    for concept, (text, low, high) in RANGES.items():
+        try:
+            amount = float(values.get(concept))
+        except (TypeError, ValueError):
+            continue
+        if not low <= amount <= high:
+            warn("D9", text, concept)
     return found

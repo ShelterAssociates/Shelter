@@ -345,3 +345,40 @@ class DailyAndFactsheetViewTests(ViewCase):
         self.login(self.reader)
         self.assertEqual(self.client.get(self.url("entry_json", self.slum.id, "tracking", "day-1"), **AJAX).status_code, 403)
         self.assertEqual(self.client.get(self.url("entry_json", self.slum.id, "nonsense", "day-1"), **AJAX).status_code, 404)
+
+
+class UndoAndVoidViewTests(ViewCase):
+    def save(self, wanted):
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": wanted}]}, self.slum.id).json()
+        ticks = [w["key"] for record in preview["records"] for w in record["warnings"]]
+        return self.post("confirm", {"token": preview["token"], "acknowledged": ticks, "category": "other",
+                                     "reason": "A long enough reason."}).json()
+
+    def test_undo_gives_a_review_of_the_opposite_change(self):
+        self.login(self.writer)
+        result = self.save({"add": ["hh-3"]})
+        data = self.post("revert", {}, result["records"][0]["id"]).json()
+        self.assertEqual((data["source"], data["undo_of"], bool(data["token"])), ("challan", result["id"], True))
+        self.assertEqual([(f["action"], f["old"]["number"]) for f in data["records"][0]["fields"]], [("remove", "0583")])
+        self.assertEqual(len(self.api.writes), 1)       # the review itself writes nothing
+
+    def test_a_reader_cannot_undo_and_another_citys_change_cannot_be_undone(self):
+        self.login(self.writer)
+        record_id = self.save({"add": ["hh-3"]})["records"][0]["id"]
+        self.login(self.reader)
+        self.assertEqual(self.post("revert", {}, record_id).status_code, 403)
+        self.login(self.user("pune", "Data team", "ulb:Pune"))
+        self.assertEqual(self.post("revert", {}, record_id).status_code, 403)
+
+    def test_void_is_asked_for_with_a_plain_true_and_nothing_else(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"void": True}}]}, self.slum.id).json()
+        self.assertEqual(preview["records"][0]["warnings"][0]["code"], "V1")
+        self.assertEqual(self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"void": "yes"}}]}, self.slum.id).status_code, 400)
+
+    @override_settings(SANITATION_DESK_WRITES_ENABLED=False, SANITATION_DESK_TRIAL_USERS=["writer"])
+    def test_the_dry_run_notice_is_shown_to_everyone_but_the_trial_users(self):
+        self.login(self.writer)
+        self.assertNotIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
+        self.login(self.reader)
+        self.assertIn("Dry run on this server", self.client.get(self.url("home")).content.decode())

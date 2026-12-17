@@ -31,6 +31,8 @@ class LiveApi(support.FakeApi):
                 record["observations"][concept] = self.stored(concept, value)
         if "First name" in body:
             record["observations"]["First name"] = body["First name"]
+        if "Voided" in body:
+            record["Voided"] = body["Voided"]
         record["audit"]["Last modified at"] = "2026-12-30T10:00:00.000Z"
         return support.FakeResponse(200, {})
 
@@ -495,3 +497,82 @@ class WholeRecordCheckTests(TrackingWriteTestCase):
         queued = JobRequest.objects.filter(job_key="subject_sync", status="queued")
         self.assertEqual(queued.count(), 1)
         self.assertEqual(sorted(queued.get().params["subject_ids"]), ["hh-1", "hh-2"])
+
+
+# -- void (the owner's own action), trial users, undo, forgotten previews --------------------
+
+class VoidTests(SafeWriteTestCase):
+    def test_a_challan_is_voided_only_through_the_same_reviewed_logged_save(self):
+        preview = self.preview({"void": True})
+        record = preview["records"][0]
+        self.assertEqual([w["code"] for w in record["warnings"]], ["V1"])
+        change_set = self.confirm(preview["token"], acknowledged=[record["warnings"][0]["key"]], category="duplicate_cleanup",
+                                  reason="Same challan entered twice (0366 and 366).")
+        self.assertEqual(self.patches()[0][2], {"Subject type": "Material Delivery Register", "Voided": True})
+        self.assertEqual(change_set.records.get().status, "verified")
+        self.assertTrue(self.api.routes[CHALLAN]["Voided"])
+
+    def test_voiding_cannot_be_mixed_with_other_changes(self):
+        self.assertEqual(self.preview({"void": True, "add": ["hh-3"]})["records"][0]["errors"],
+                         ["Void a challan on its own, not together with other changes."])
+
+
+class TrialUserTests(SafeWriteTestCase):
+    @override_settings(SANITATION_DESK_WRITES_ENABLED=False, SANITATION_DESK_TRIAL_USERS=["data"])
+    def test_a_trial_user_saves_for_real_while_everyone_else_stays_in_dry_run(self):
+        self.assertEqual(self.confirm(self.preview()["token"]).records.get().status, "verified")
+        self.assertEqual(len(self.patches()), 1)
+        other = User.objects.create(username="other", is_superuser=True)
+        second = self.preview({"number": "0367"}, user=other)
+        ticks = [w["key"] for record in second["records"] for w in record["warnings"]]
+        change_set = self.confirm(second["token"], acknowledged=ticks, user=other)
+        self.assertEqual((change_set.dry_run, change_set.records.get().status, len(self.patches())), (True, "dry_run", 1))
+
+
+class RevertTests(SafeWriteTestCase):
+    def test_undoing_a_challan_change_asks_for_the_opposite(self):
+        record = self.confirm(self.preview({"add": ["hh-3"], "number": "0367"})["token"]).records.get()
+        source, item = safe_write.revert_item(record)
+        self.assertEqual((source, item["uuid"]), ("challan", "ch-1"))
+        self.assertEqual(item["wanted"], {"number": "0366", "remove": ["hh-3"]})
+        again = safe_write.preview(self.user, self.slum, source, [item], api=self.api)
+        ticks = [w["key"] for record in again["records"] for w in record["warnings"]]
+        undone = self.confirm(again["token"], acknowledged=ticks, category="undo", reason="Undo of the change above.")
+        self.assertEqual(undone.records.get().status, "verified")
+        self.assertEqual(self.api.routes[CHALLAN]["observations"]["Households served"], ["hh-1"])
+        self.assertEqual(self.api.routes[CHALLAN]["observations"]["First name"], "0366")
+
+    def test_undoing_a_void_brings_the_challan_back(self):
+        preview = self.preview({"void": True})
+        record = self.confirm(preview["token"], acknowledged=[preview["records"][0]["warnings"][0]["key"]]).records.get()
+        source, item = safe_write.revert_item(record)
+        self.assertEqual(item["wanted"], {"unvoid": True})
+        again = safe_write.preview(self.user, self.slum, source, [item], api=self.api)
+        self.confirm(again["token"], acknowledged=[w["key"] for w in again["records"][0]["warnings"]], category="undo",
+                     reason="Voided by mistake.")
+        self.assertFalse(self.api.routes[CHALLAN]["Voided"])
+
+    def test_only_a_change_that_was_saved_and_checked_can_be_undone(self):
+        self.preview()
+        with self.assertRaises(safe_write.Refused):
+            safe_write.revert_item(RecordChange.objects.get())
+
+
+class RevertEntryTests(TrackingWriteTestCase):
+    def test_undoing_a_tracking_correction_restores_the_old_answers_and_removes_added_ones(self):
+        record = self.save({"set": {"Comments - Page 5 (Construction)": "Checked.", "Phase 1 delivery date (latest)": "2026-11-08"}}).records.get()
+        source, item = safe_write.revert_item(record)
+        self.assertEqual(source, "tracking")
+        self.assertEqual(item["wanted"], {"set": {"Phase 1 delivery date (latest)": "2026-11-10"},
+                                          "clear": ["Comments - Page 5 (Construction)"]})
+
+
+class DraftPurgeTests(SafeWriteTestCase):
+    def test_previews_never_confirmed_are_dropped_after_a_day_and_saved_changes_never(self):
+        kept = self.confirm(self.preview()["token"])
+        self.preview({"number": "0400"})
+        old = self.preview({"number": "0401"})
+        ChangeSet.objects.filter(token=old["token"]).update(created_on=timezone.now() - timedelta(days=2))
+        self.assertEqual(safe_write.purge_drafts(), 1)
+        self.assertEqual(ChangeSet.objects.filter(status="draft").count(), 1)
+        self.assertTrue(ChangeSet.objects.filter(pk=kept.pk).exists())

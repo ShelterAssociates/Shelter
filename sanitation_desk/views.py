@@ -143,12 +143,13 @@ def desk_config(request, slum=None):
     form = register.form() if slum is not None else None
     config = {
         "can_save": permissions.can_save(request.user),
-        "writes_enabled": safe_write.writes_enabled(),
+        "writes_enabled": safe_write.writes_enabled(request.user),
         "categories": [list(pair) for pair in REASON_CATEGORIES],
         "min_reason": MIN_REASON_LENGTH,
         "phases": list(register.PHASES),
         "materials": {phase: register.materials(phase, form) for phase in register.ITEMS} if form else {},
         "inline_limit": safe_write.inline_limit(),
+        "max_records": int(getattr(settings, "SANITATION_DESK_MAX_RECORDS", 100)),
         "urls": {"home": reverse("sanitation_desk:home"), "confirm": reverse("sanitation_desk:confirm"),
                  "changes": reverse("sanitation_desk:changes")},
     }
@@ -164,6 +165,7 @@ def desk_config(request, slum=None):
             "notes": reverse("sanitation_desk:notes_json", args=[slum.id]),
             "note_add": reverse("sanitation_desk:note_add", args=[slum.id]),
             "note_done": reverse("sanitation_desk:note_done", args=[0]),
+            "revert": reverse("sanitation_desk:revert", args=[0]),
             "slum_changes": reverse("sanitation_desk:changes_json", args=[slum.id]),
             "households": reverse("sanitation_desk:households_json", args=[slum.id]),
             "entry": reverse("sanitation_desk:entry_json", args=[slum.id, "KIND", "UUID"]),
@@ -520,8 +522,13 @@ def clean_item(item, source="challan"):
                 raise ValueError
         return value
 
+    def flag(value):
+        if value is not True:
+            raise ValueError
+        return True
+
     readers = {"number": text, "date": text, "phase": text, "materials": lambda v: listed(v, text),
-               "add": lambda v: listed(v, uuid), "remove": lambda v: listed(v, uuid)}
+               "add": lambda v: listed(v, uuid), "remove": lambda v: listed(v, uuid), "void": flag}
     if source != "challan":
         readers = {"set": answers, "clear": lambda v: listed(v, text)}
     wanted = {}
@@ -566,6 +573,23 @@ def confirm(request):
         str(data.get("reason") or ""), note=str(data.get("note") or ""), api=api(),
     )
     return JsonResponse(result_of(change_set))
+
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_POST
+@answering_avni
+def revert(request, pk):
+    """A review of the opposite of one saved change. Nothing is written until it is confirmed like any other."""
+    record = get_object_or_404(RecordChange.objects.select_related("change_set__slum", "change_set__user"), pk=pk)
+    chosen = record.change_set.slum
+    if chosen is None or not permissions.slum_allowed(request.user, chosen):
+        raise PermissionDenied
+    source, item = safe_write.revert_item(record)
+    data = safe_write.preview(request.user, chosen, source, [item], api=api())
+    data.update({"source": source, "undo_of": record.change_set_id, "label": record.label,
+                 "slum_url": reverse("sanitation_desk:slum", args=[chosen.id])})
+    return JsonResponse(data)
 
 
 @login_required(login_url=LOGIN)

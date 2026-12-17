@@ -35,8 +35,11 @@ class Refused(Exception):
     """The request cannot go ahead; the message is for the user."""
 
 
-def writes_enabled():
-    return bool(getattr(settings, "SANITATION_DESK_WRITES_ENABLED", False))
+def writes_enabled(user=None):
+    """Whether this user's saves reach AVNI. Off for everyone by default; trial users save for real first."""
+    if getattr(settings, "SANITATION_DESK_WRITES_ENABLED", False):
+        return True
+    return bool(user is not None and user.username in (getattr(settings, "SANITATION_DESK_TRIAL_USERS", None) or ()))
 
 
 def inline_limit():
@@ -60,6 +63,10 @@ def preview(user, slum, source, items, api=None):
     if len(items) > inline_limit():
         raise Refused("At most {} records can be saved together here.".format(inline_limit()))
     api = api or default_api()
+    try:
+        purge_drafts()
+    except Exception:  # noqa: BLE001 - housekeeping must never stop a preview
+        logger.exception("Sanitation desk: old previews not purged")
     cache, planned = {}, []
     for item in items:
         fetched, plan = handler.plan_for(slum, item, api, cache)
@@ -69,7 +76,7 @@ def preview(user, slum, source, items, api=None):
     changing = [(item, fetched, plan) for item, fetched, plan in planned if not plan.is_empty]
     notice = rule_history.notice(handler.FORM_UUID)
     if any(plan.errors for item, fetched, plan in planned) or not changing:
-        return {"token": None, "records": records, "rule_notice": notice, "dry_run": not writes_enabled()}
+        return {"token": None, "records": records, "rule_notice": notice, "dry_run": not writes_enabled(user)}
 
     change_set = ChangeSet.objects.create(
         user=user, slum=slum, city=city_of(slum), source=source, token=secrets.token_hex(24),
@@ -83,7 +90,7 @@ def preview(user, slum, source, items, api=None):
             plan={"item": item, "planned": plan.as_dict()}, before=fetched,
             avni_modified_before=plan.modified, warnings=plan.warnings,
         )
-    return {"token": change_set.token, "records": records, "rule_notice": notice, "dry_run": not writes_enabled()}
+    return {"token": change_set.token, "records": records, "rule_notice": notice, "dry_run": not writes_enabled(user)}
 
 
 def city_of(slum):
@@ -122,7 +129,7 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
     change_set.token_spent = True
     change_set.reason, change_set.reason_category = reason, category
     change_set.confirmed_on, change_set.status = timezone.now(), "running"
-    change_set.dry_run = not writes_enabled()
+    change_set.dry_run = not writes_enabled(user)
     change_set.save(update_fields=["reason", "reason_category", "confirmed_on", "status", "dry_run"])
 
     api = api or default_api()
@@ -251,7 +258,7 @@ def compare(form, before, after, changes, top_level):
     # A program encounter is replaced whole, so the visit itself is compared too: its date, whether it is voided
     # or cancelled, its cancel answers. Only AVNI's audit stamps may differ.
     for key in sorted(before):
-        if key not in ("audit", "observations"):
+        if key not in ("audit", "observations") and key not in top_level:
             check(key, before.get(key), after.get(key))
     # Everything else must be exactly as it was. A group is compared child by child, without the changed children.
     was, now = before.get("observations") or {}, after.get("observations") or {}
@@ -315,6 +322,74 @@ def leave_notes(change_set, records, user, note):
                 slum=change_set.slum, household_uuid=uuid, household_number=number,
                 author=user, text=note, record_uuid=record.record_uuid, change_set=change_set,
             )
+
+
+# -- undo, and forgotten previews ---------------------------------------------------
+
+def revert_item(record):
+    """(source, item) that asks for the opposite of a saved change; it goes through preview and confirm like any other.
+
+    Built from what AVNI held before and after, not from the request, so it undoes what really happened.
+    """
+    change_set = record.change_set
+    if record.status != "verified" or not record.before or not record.after:
+        raise Refused("Only a change that was saved and checked can be undone.")
+    before, after = record.before, record.after
+    if change_set.source == "challan":
+        return "challan", {"uuid": record.record_uuid, "wanted": challan_opposite(before, after)}
+    form = HANDLERS[change_set.source].form()
+    names = [field.concept_name for field in record.fields.filter(automatic=False)]
+    was = payload.current_values(form, before, names)
+    dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
+    wanted = {"set": {}, "clear": []}
+    for name in names:
+        if was.get(name) is None:
+            wanted["clear"].append(name)
+        else:
+            wanted["set"][name] = days.iso(was[name]) if name in dates else was[name]
+    return change_set.source, {"uuid": record.record_uuid, "wanted": wanted}
+
+
+def challan_opposite(before, after):
+    from sanitation_desk.services import register
+
+    if after.get("Voided") and not before.get("Voided"):
+        return {"unvoid": True}
+    if before.get("Voided") and not after.get("Voided"):
+        return {"void": True}
+    was, now = before.get("observations") or {}, after.get("observations") or {}
+    wanted = {}
+    if was.get(register.NUMBER) != now.get(register.NUMBER):
+        wanted["number"] = was.get(register.NUMBER) or ""
+    if not days.same_day(was.get(register.DATE), now.get(register.DATE)):
+        wanted["date"] = days.iso(was.get(register.DATE)) or ""
+    phase = was.get(register.PHASE)
+    concept = register.items_concept(phase)
+    old_items = register.as_list(was.get(concept)) if concept else []
+    new_items = register.as_list(now.get(concept)) if concept else []
+    if phase != now.get(register.PHASE):
+        wanted["phase"] = phase
+    if concept and (phase != now.get(register.PHASE) or sorted(old_items) != sorted(new_items)):
+        wanted["materials"] = old_items
+    old_houses, new_houses = register.as_list(was.get(register.HOUSEHOLDS)), register.as_list(now.get(register.HOUSEHOLDS))
+    added_back = [uuid for uuid in old_houses if uuid not in new_houses]
+    taken_off = [uuid for uuid in new_houses if uuid not in old_houses]
+    if added_back:
+        wanted["add"] = added_back
+    if taken_off:
+        wanted["remove"] = taken_off
+    return wanted
+
+
+def purge_drafts(now=None):
+    """Drop previews that were never confirmed and are more than a day old. A saved change is never touched."""
+    stale = ChangeSet.objects.filter(status="draft", token_spent=False,
+                                     created_on__lt=(now or timezone.now()) - timedelta(days=1))
+    count = stale.count()
+    if count:
+        RecordChange.objects.filter(change_set__in=stale).delete()
+        stale.delete()
+    return count
 
 
 # -- helpers the views use ------------------------------------------------------

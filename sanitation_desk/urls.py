@@ -24,5 +24,6 @@ urlpatterns = [
     url(r"^changes/$", views.changes, name="changes"),
     url(r"^changes/(?P<pk>[0-9]+)/$", views.change_detail, name="change_detail"),
     url(r"^changes/record/(?P<pk>[0-9]+)/recheck\.json$", views.recheck, name="recheck"),
+    url(r"^changes/record/(?P<pk>[0-9]+)/revert\.json$", views.revert, name="revert"),
     url(r"^rules/$", views.rules, name="rules"),
 ]

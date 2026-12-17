@@ -237,11 +237,12 @@
   function dropDraft(uuid) { try { window.sessionStorage.removeItem(draftKey(uuid)); } catch (e) { /* ignore */ } }
 
   function freshWanted(data) {
-    return { number: data.number, date: data.day || "", phase: data.phase, materials: data.materials.slice(), add: [], remove: {} };
+    return { number: data.number, date: data.day || "", phase: data.phase, materials: data.materials.slice(), add: [], remove: {}, voided: false };
   }
   function sameSet(a, b) { return a.length === b.length && a.slice().sort().join("|") === b.slice().sort().join("|"); }
   function wantedOf(card) {
     var d = card.data, w = card.w, wanted = {};
+    if (w.voided) return { void: true };       // a void goes alone; other edits typed here are not sent with it
     if (w.number.trim() !== d.number) wanted.number = w.number;
     if (w.date !== (d.day || "")) wanted.date = w.date;
     if (w.phase !== d.phase) wanted.phase = w.phase;
@@ -354,6 +355,9 @@
         '<p class="ac-note">From the web app\'s copy of AVNI' + (card.copySynced ? ", synced " + esc(card.copySynced) : "") + ". The households you add are read from AVNI again before the review.</p>") +
       (notes ? '<div class="sd-section">Open notes for these households</div><ul class="sd-warnings">' + notes + "</ul>" : "") +
       (history ? '<div class="sd-section">Earlier desk changes to this challan</div><ul class="sd-warnings">' + history + "</ul>" : "") +
+      (w.voided ? '<div class="sd-error">This challan will be voided: it disappears from the app and the mastersheet. Nothing else typed here is sent. ' +
+        '<button type="button" class="sd-linkbtn sd-void" data-on="0">Do not void</button></div>' :
+        config.can_save ? '<p class="sd-voidline"><button type="button" class="sd-linkbtn sd-void" data-on="1">Void this challan (entered twice or by mistake)</button></p>' : "") +
       "</div>";
   }
 
@@ -373,6 +377,7 @@
         bits.push('<span class="sd-minus">− ' + esc(h ? h.number : uuid) + "</span>");
       });
       ["number", "date", "phase", "materials"].forEach(function (key) { if (w[key] !== undefined) bits.push(key); });
+      if (w.void) bits = ['<span class="sd-minus">void this challan</span>'];
       parts.push("<strong>" + esc(card.data.number || "challan") + ":</strong> " + bits.join(", "));
     });
     $("#sd-editor-summary").html(parts.length ? parts.join(" &nbsp;·&nbsp; ") : "No changes yet.");
@@ -422,6 +427,7 @@
       else card.w.add = card.w.add.filter(function (h) { return h.uuid !== uuid; });
       saveDraft(card); renderEditor();
     })
+    .on("click", ".sd-void", function () { var card = cardOf(this); card.w.voided = String($(this).data("on")) === "1"; saveDraft(card); renderEditor(); })
     .on("keydown", "[data-field='paste']", function (event) { if (event.key === "Enter") { event.preventDefault(); $(this).siblings(".sd-paste-go").trigger("click"); } })
     .on("click", ".sd-paste-go", function () {
       var card = cardOf(this), text = $(this).siblings("[data-field='paste']").val();
@@ -490,10 +496,28 @@
   });
 
   function startReview(source, items, after) {
+    /* More records than one save takes are reviewed in batches and shown as one review; each batch is its own
+       logged change with the same reason. */
     S.review = { source: source, done: after.done, reopen: after.reopen };
-    return postJSON(urls.preview, { source: source, items: items }).done(renderReview).fail(function (xhr) {
-      renderReview({ token: null, records: [], failure: message(xhr) });
-    });
+    var size = config.inline_limit, chunks = [], merged = { tokens: [], records: [], dry_run: false, rule_notice: "" }, finished = $.Deferred();
+    for (var at = 0; at < items.length; at += size) chunks.push(items.slice(at, at + size));
+    var next = function (index) {
+      if (index >= chunks.length) {
+        merged.token = merged.tokens.length && merged.tokens.every(Boolean) ? merged.tokens[0] : null;
+        if (!merged.token) merged.tokens = merged.tokens.filter(Boolean);
+        renderReview(merged); finished.resolve(); return;
+      }
+      if (chunks.length > 1) $("#sd-track-review, #sd-review").text("Reading from AVNI: batch " + (index + 1) + " of " + chunks.length + "…");
+      postJSON(urls.preview, { source: source, items: chunks[index] }).done(function (data) {
+        var changing = data.records.some(function (r) { return !r.empty; });
+        if (changing || data.records.some(function (r) { return r.errors.length; })) merged.tokens.push(data.token);
+        merged.records = merged.records.concat(data.records);
+        merged.dry_run = merged.dry_run || data.dry_run; merged.rule_notice = merged.rule_notice || data.rule_notice;
+        next(index + 1);
+      }).fail(function (xhr) { renderReview({ token: null, tokens: [], records: [], failure: message(xhr) }); finished.resolve(); });
+    };
+    next(0);
+    return finished.promise();
   }
 
   function renderReview(data) {
@@ -504,6 +528,8 @@
       !data.token ? "Nothing would change" : "Review: " + plural(changing.length, "record", "records") + " will change in AVNI");
     var html = data.failure ? '<div class="sd-error">' + esc(data.failure) + "</div>" : "";
     if (data.rule_notice) html += '<div class="sd-warning">' + esc(data.rule_notice) + "</div>";
+    if (data.undo_of) html += '<p class="ac-note">This undoes change #' + esc(data.undo_of) + " (" + esc(data.label) + "). It is saved and logged as a new change.</p>";
+    if (data.tokens && data.tokens.length > 1) html += '<p class="ac-note">These are saved in ' + data.tokens.length + " batches of up to " + config.inline_limit + ", one after the other. Each batch is checked and logged on its own.</p>";
     if (data.token && data.dry_run) html += '<div class="sd-warning"><span><strong>Dry run.</strong> Saving is switched off on this server: this will be checked and logged, and nothing will be sent to AVNI.</span></div>';
     data.records.forEach(function (record) {
       if (record.empty && !record.errors.length) return;
@@ -541,16 +567,28 @@
     .on("click", "#sd-review-back", function () { $("#sd-review-panel").prop("hidden", true); setStep("#sd-editor", 0); setStep("#sd-track", 0); })
     .on("click", "#sd-save", function () {
       var $button = $(this).prop("disabled", true).text("Saving… do not close this page");
+      var tokens = (S.preview.tokens && S.preview.tokens.length ? S.preview.tokens : [S.preview.token]).slice();
+      var body = { acknowledged: $(".sd-ack:checked").map(function () { return this.value; }).get(),
+                   category: $("#sd-category").val(), reason: $("#sd-reason").val(), note: $("#sd-note").val() };
+      var done = { records: [], dry_run: false, summary: [], url: urls.changes, batches: tokens.length };
       S.saving = true;
-      postJSON(urls.confirm, {
-        token: S.preview.token, acknowledged: $(".sd-ack:checked").map(function () { return this.value; }).get(),
-        category: $("#sd-category").val(), reason: $("#sd-reason").val(), note: $("#sd-note").val(),
-      }).done(renderResult).fail(function (xhr) {
-        var known = xhr.status === 400 || xhr.status === 403 || xhr.status === 429;
-        $("#sd-save-error").text(known ? message(xhr) : "The save did not answer (" + (xhr.status || "no connection") +
-          "). It may or may not have gone through. Open the change log to see what was written before you try again.").prop("hidden", false);
-        if (xhr.status === 400) updateSave(); else $button.text(known ? "Not saved. Review the changes again." : "Outcome unknown. Check the change log.");
-      }).always(function () { S.saving = false; });
+      var next = function (index) {
+        if (index >= tokens.length) { S.saving = false; done.summary = done.summary.join(" · "); renderResult(done); return; }
+        if (tokens.length > 1) $button.text("Saving batch " + (index + 1) + " of " + tokens.length + "… do not close this page");
+        postJSON(urls.confirm, $.extend({ token: tokens[index] }, body)).done(function (data) {
+          done.records = done.records.concat(data.records); done.dry_run = done.dry_run || data.dry_run;
+          done.summary.push(data.summary); if (tokens.length === 1) done.url = data.url;
+          next(index + 1);
+        }).fail(function (xhr) {
+          S.saving = false;
+          var known = xhr.status === 400 || xhr.status === 403 || xhr.status === 429;
+          var before = index ? plural(index, "batch was", "batches were") + " saved before this (see the change log). " : "";
+          $("#sd-save-error").text(before + (known ? message(xhr) : "The save did not answer (" + (xhr.status || "no connection") +
+            "). It may or may not have gone through. Open the change log to see what was written before you try again.")).prop("hidden", false);
+          if (xhr.status === 400 && !index) updateSave(); else $button.text(known ? "Not saved. Review the changes again." : "Outcome unknown. Check the change log.");
+        });
+      };
+      next(0);
     })
     .on("click", "#sd-result-done", function () { $("#sd-review-panel").prop("hidden", true); S.review.done(); })
     .on("click", "#sd-result-edit", function () { $("#sd-review-panel").prop("hidden", true); S.review.reopen(); });
@@ -704,7 +742,7 @@
     var kind = $("#sd-grid-kind").val() || H.order[0], label = H.forms[kind] ? H.forms[kind].label : kind;
     var entries = Object.keys(H.ticked).map(function (house) { return H.byUuid[house] && H.byUuid[house].forms[kind]; }).filter(Boolean);
     if (!entries.length) { window.alert("None of the ticked households has a " + label + " record. Choose another form beside the button."); return; }
-    if (entries.length > config.inline_limit) { window.alert("At most " + config.inline_limit + " entries can be corrected together. Untick some."); return; }
+    if (entries.length > config.max_records) { window.alert("At most " + config.max_records + " households can be corrected together. Untick some."); return; }
     var skipped = Object.keys(H.ticked).length - entries.length;
     if (skipped && !window.confirm(skipped + " of the ticked households have no " + label + " record and will be left out. Continue?")) return;
     openTracking(entries, "grid", false, kind, null);
@@ -1022,8 +1060,22 @@
     }).always(trackSummary);
   });
 
+  /* ---- undo, opened from the change log ------------------------------------------------------------ */
+  function openUndo(recordId) {
+    var back = function () { window.location.href = urls.changes; };
+    S.review = { source: "", done: back, reopen: back };
+    $("#sd-review-title").text("Reading from AVNI…"); $("#sd-review-body, #sd-review-foot").empty(); $("#sd-review-panel").prop("hidden", false);
+    postJSON(urls.revert.replace("/0/", "/" + encodeURIComponent(recordId) + "/")).done(function (data) {
+      S.review.source = data.source;
+      renderReview(data);
+      if (data.token) { $("#sd-category").val("undo"); $("#sd-reason").val("Undo of change #" + data.undo_of + ": "); updateSave(); }
+    }).fail(function (xhr) { renderReview({ token: null, records: [], failure: message(xhr) }); });
+  }
+
   /* ---- start ----------------------------------------------------------------------------------- */
   var opening = readUrl();
+  var undo = new URLSearchParams(window.location.search).get("undo");
+  if (undo) { writeUrl([], false); openUndo(undo); }
   Object.keys(FILTER_IDS).forEach(function (key) { $(FILTER_IDS[key]).val(S.filters[key]); });
   Object.keys(HFILTER_IDS).forEach(function (key) { $(HFILTER_IDS[key]).val(H.filters[key]); });
   openMoreIfUsed();

@@ -16,6 +16,7 @@ from dateutil import parser
 from sanitation_desk.services import days, live, register, register_rules
 
 NUMBER_LABEL = "Challan number"
+VOIDED = "Voided"
 FIELD_TEAM_DAYS = 2      # the app lets the field team save a challan up to this many days after its delivery date
 RECENT_HOURS = 24
 PHONE_LINE = "The field team will not be able to save this challan in the app until this is corrected."
@@ -60,7 +61,21 @@ def build(fetched, wanted, context):
     """`wanted`: any of number, date, phase, materials, add, remove; a missing key leaves that part alone."""
     plan = Plan(fetched)
     if fetched.get("Voided"):
+        if wanted.get("unvoid") is True and len(wanted) == 1:      # only as the undo of a void made on the desk
+            plan.top_level[VOIDED] = False
+            plan.field("Challan", "voided", "in use again", "set")
+            plan.warn("V2", "This brings a voided challan back into the app and the mastersheet.")
+            return plan
         plan.errors.append("This challan is voided in AVNI.")
+        return plan
+    if wanted.get("void") is True:
+        if len(wanted) > 1:
+            plan.errors.append("Void a challan on its own, not together with other changes.")
+            return plan
+        plan.top_level[VOIDED] = True
+        plan.field("Challan", "in use", "voided", "set")
+        plan.warn("V1", "Voiding takes this challan out of the app and the mastersheet for everyone. Use it for a challan "
+                        "entered twice or by mistake; it can be brought back only by undoing this change from the change log.")
         return plan
     if fetched.get("Subject type") not in (None, register.SUBJECT_TYPE):
         plan.errors.append("This record is a {}, not a challan.".format(fetched.get("Subject type")))

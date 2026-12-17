@@ -162,9 +162,11 @@ AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
 # Off: every save is a dry run (planned, checked and logged, but nothing is sent to AVNI).
 # Development machines talk to production AVNI, so only the production server turns this on.
 SANITATION_DESK_WRITES_ENABLED = False
+# Usernames who save for real while the switch above is off: for the first real saves, before the team gets it.
+SANITATION_DESK_TRIAL_USERS = []
 # Up to this many records are saved inside the request; more go to the job queue.
 SANITATION_DESK_INLINE_RECORDS = 15
-SANITATION_DESK_MAX_RECORDS = 200
+SANITATION_DESK_MAX_RECORDS = 100
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
 SANITATION_DESK_CALLS_PER_MINUTE = 100
 # Timeout for every AVNI HTTP call, seconds.

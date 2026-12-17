@@ -195,6 +195,15 @@ class SheetAccessTests(SheetCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("spreadsheetml", response["Content-Type"])
 
+    def test_the_drawer_links_to_the_sanitation_desk_for_those_who_can_open_it(self):
+        self.client.force_login(self.boss)
+        links = dict(self.client.get("/mastersheet/sheet/household/", {"slum": self.slum.id, "house": "0042"}, **AJAX).json()["admin"])
+        self.assertEqual(links["Correct in the Sanitation desk"],
+                         "/sanitation-desk/slum/{}/?tab=households&hq=42".format(self.slum.id))
+        self.client.force_login(self.user("viewer", "ulb:Thane"))
+        links = dict(self.client.get("/mastersheet/sheet/household/", {"slum": self.slum.id, "house": "0042"}, **AJAX).json()["admin"])
+        self.assertNotIn("Correct in the Sanitation desk", links)
+
     def test_drawer_lists_the_household_records(self):
         self.client.force_login(self.boss)
         response = self.client.get("/mastersheet/sheet/household/", {"slum": self.slum.id, "house": "0042"}, **AJAX)

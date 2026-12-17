@@ -125,7 +125,37 @@ head of family, type of house, ownership, member counts) are read-only here too;
 source. The other answers can be corrected. The form's three-month lock is for the field team and does not
 apply on the desk. No checks of the factsheet form are copied.
 
+## Undo, void, large batches, the summary email
+
+- **Undo:** a change that was saved and checked has an "Undo this change" button on its page in the change
+  log. It opens a review of the opposite change, built from what AVNI held before and after, and is saved and
+  logged as a new change with its own reason. It is refused if the record has moved on in a way that cannot
+  be reviewed.
+- **Void a challan:** at the bottom of the challan editor, for a challan entered twice or by mistake. It goes
+  alone, through the same review with a warning to tick and a reason, and can be undone from the change log.
+  The desk never voids anything by itself.
+- **Large batches:** the grid takes up to `SANITATION_DESK_MAX_RECORDS` households (100). They are reviewed
+  and saved in batches of `SANITATION_DESK_INLINE_RECORDS` (15), one after the other, shown as one review with
+  one reason. Each batch is its own entry in the change log; if one fails, the ones before it stay saved and
+  the page says how many.
+- **9 AM summary email:** changes saved from the desk are listed with the other AVNI updates, with the
+  reason and a link to the change. Dry runs are left out.
+- **From the new mastersheet:** a household's drawer has "Correct in the Sanitation desk", for those who can
+  open the desk.
+- Previews that were never confirmed are dropped after a day.
+
+## The first real saves
+
+Saving is off for everyone until `SANITATION_DESK_WRITES_ENABLED = True`. To try it yourself first, leave that
+off and name yourself in `local_settings.py`:
+
+    SANITATION_DESK_TRIAL_USERS = ["your-username"]
+
+You then save for real while everyone else stays in dry run (their pages keep the dry-run notice). Correct one
+challan and one tracking entry, read both in the change log, and open them in the app as a field user who is
+not in `MasterUpdate(sanitation)`: the entry must open and save without an error.
+
 ## Not yet built
 
-Saving more than 15 entries in one go (queued batches with a progress page), creating or voiding records,
-photos, one-click undo of a change. See section 14 of the design.
+Creating a challan or a tracking entry, photos, and a background queue for saves (batches run from the open
+page, so the page must stay open until they finish). See section 14 of the design.

@@ -84,3 +84,28 @@ class DailyEntryTests(TestCase):
         self.api.routes[paths.program_encounter("day-1")]["Encounter type"] = "Toilet Material & Construction Tracking"
         self.assertEqual(self.plan({"set": {BRICKS: "2026-07-12"}}).errors,
                          ["This record is a Toilet Material & Construction Tracking visit, not a daily reporting entry."])
+
+
+class MoreDailyRuleTests(SimpleTestCase):
+    def test_a_quantity_outside_the_forms_range(self):
+        self.assertEqual(found({"Number of bricks given": 700}), [("D9", "Bricks Count Should be 1 to 670 !!")])
+        self.assertEqual(found({"Number of cement bags given": 9, CEMENT: "2026-07-12",
+                                "Chalan Number for first phase material Cement": "1"}), [("D9", "Cement Bags Count Should be 1 to 8 !!")])
+        self.assertEqual(found({"Number of sand bags given": 40}), [])
+
+    def test_the_first_material_more_than_ninety_days_after_the_agreement(self):
+        late = found({BRICKS: "2026-10-05"})
+        self.assertEqual(late, [("D6", BRICKS + " is the first material given, so it cannot be more than 90 days after the Date of agreement.")])
+        self.assertEqual(found({BRICKS: "2026-09-29"}), [])
+
+    def test_a_phase_marked_given_without_any_date(self):
+        base = {"Date of agreement": "2026-07-01", GATE: "No"}
+        self.assertEqual(daily_rules.warnings(dict(base, **{GATE: "Yes"}), [GATE], TODAY),
+                         [("D7", "You had selected First Phase Material is Given as Yes but not provided date for first phase. Please check!!!")])
+
+    def test_completion_before_a_later_phases_delivery(self):
+        values = dict(BASE, **{"Second Phase Material is Given ?": "Yes", "Date on which pan is given": "2026-08-20",
+                               "Chalan Number for second phase Pan": "9", "Date on which toilet construction has started": "2026-08-01",
+                               "Date on which toilet construction is complete": "2026-08-10"})
+        codes = daily_rules.warnings(values, ["Date on which toilet construction is complete"], TODAY)
+        self.assertEqual(codes, [("D8", "You have selected Toilet Completion Date before the Second Phase Material delivery date. Please check!!!")])

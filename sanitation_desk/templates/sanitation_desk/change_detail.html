@@ -32,6 +32,7 @@
       <h2 class="ph-card-title">{{ item.row.label }}</h2>
       <span class="sd-status sd-status--{{ item.row.status }}" data-record-status="{{ item.row.pk }}">{{ item.row.get_status_display }}</span>
       {% if item.unknown and can_save %}<button type="button" class="ph-btn ph-btn--sm sd-recheck" data-url="{% url 'sanitation_desk:recheck' item.row.pk %}">Outcome unknown: check against AVNI</button>{% endif %}
+      {% if item.row.status == "verified" and can_save and change.slum_id %}<a class="ph-btn ph-btn--sm" href="{% url 'sanitation_desk:slum' change.slum_id %}?undo={{ item.row.pk }}">Undo this change</a>{% endif %}
     </div>
     <div class="ph-card-body ph-card-body--tight">
       {% if item.row.error %}<div class="ac-result ac-result--bad" data-record-error="{{ item.row.pk }}">{{ item.row.error }}</div>{% endif %}

@@ -70,6 +70,28 @@ class MorningDigestTests(TestCase):
     def gis_body(self):
         return next(m for m in mail.outbox if self.gis.email in m.to).alternatives[0][0]
 
+    def desk_change(self, dry_run=False, status="done"):
+        from sanitation_desk.models import ChangeSet
+
+        return ChangeSet.objects.create(
+            user=self.user, source="challan", token="t-{}-{}".format(dry_run, status), status=status, dry_run=dry_run,
+            reason_category="missed_household", reason="Challan photo shows two more houses.", record_count=1,
+            summary="1 saved and checked", confirmed_on=self.hour_ago, finished_on=self.hour_ago,
+        )
+
+    def test_changes_made_on_the_sanitation_desk_are_listed_with_the_avni_updates(self):
+        change = self.desk_change()
+        self.desk_change(dry_run=True)
+        self.run_digest()
+        message = next(m for m in mail.outbox if self.data.email in m.to)
+        html = message.alternatives[0][0]
+        self.assertIn("Sanitation desk: Challan editor", html)
+        self.assertIn("Challan photo shows two more houses.", html)
+        self.assertIn("/sanitation-desk/changes/{}/".format(change.pk), html)
+        self.assertIn(">Open change</a>", html)
+        self.assertEqual(html.count("Sanitation desk: Challan editor"), 1)       # the dry run is left out
+        self.assertIn("Sanitation desk: Challan editor by priya: success", message.body)
+
     def test_each_person_gets_one_email_with_only_their_sections(self):
         self.kml_change()
         self.request("rhs_sync")
