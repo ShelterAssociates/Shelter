@@ -163,7 +163,7 @@ AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
 # Development machines talk to production AVNI, so only the production server turns this on.
 SANITATION_DESK_WRITES_ENABLED = False
 # Up to this many records are saved inside the request; more go to the job queue.
-SANITATION_DESK_INLINE_RECORDS = 25
+SANITATION_DESK_INLINE_RECORDS = 15
 SANITATION_DESK_MAX_RECORDS = 200
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
 SANITATION_DESK_CALLS_PER_MINUTE = 100

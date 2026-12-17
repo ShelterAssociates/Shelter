@@ -569,7 +569,8 @@
     $("#sd-review-title").text(data.dry_run ? "Dry run finished: nothing was sent to AVNI" : bad ? "Finished, with problems" : "Saved and checked");
     $("#sd-review-body").html(rows + '<p class="ac-note">' + esc(data.summary) + "</p>");
     $("#sd-review-foot").html('<a class="ph-btn" href="' + esc(data.url) + '">See this change in the log</a><span class="sd-grow"></span>' +
-      (bad ? '<button type="button" class="ph-btn" id="sd-result-edit">Open these again</button>' : "") +
+      (data.dry_run ? '<button type="button" class="ph-btn" id="sd-review-back">Back to my changes</button>' :
+        bad ? '<button type="button" class="ph-btn" id="sd-result-edit">Open these again</button>' : "") +
       '<button type="button" class="ph-btn ph-btn--primary" id="sd-result-done">Back to the slum</button>');
   }
 
@@ -763,7 +764,7 @@
   }
 
   function openTracking(uuids, mode, push, kind, row) {
-    T.mode = mode; T.typed = {}; T.row = row || null;
+    T.mode = mode; T.typed = {}; T.row = row || null; T.pasteNote = "";
     T.quick = { phase: 0, materials: {}, date: "", challan: "", bill: "", note: "" };
     if (kind && H.forms[kind]) useForm(kind);
     T.entries = uuids.map(function (uuid) { return { uuid: uuid, data: null, error: "" }; });
@@ -822,19 +823,21 @@
       return '<optgroup label="' + esc(pg) + '">' + pages[pg].map(function (q) { return '<option value="' + esc(q.name) + '">' + esc(q.label) + "</option>"; }).join("") + "</optgroup>";
     }).join("") + '</select><span class="sd-muted">' + (loaded < T.entries.length ? "Reading from AVNI: " + loaded + " of " + T.entries.length + "…" : plural(T.entries.length, "entry", "entries") + " read from AVNI.") +
       " An empty cell changes nothing. To remove a value, tick “remove value”. You can paste a column or block copied from Excel.</span></div>";
+    if (T.pasteNote) html += '<div class="ac-result ac-result--warn">' + esc(T.pasteNote) + "</div>";
     if (!T.chosen.length) return html + '<p class="sd-muted">Choose the questions you want to correct. Each becomes a column.</p>';
     var qs = T.chosen.map(function (name) { return H.byName[name]; });
     html += '<div class="sd-grid-wrap"><table class="sd-grid"><thead><tr><th>House</th>' + qs.map(function (q) {
       return "<th>" + esc(q.label) + ' <button type="button" class="ph-btn ph-btn--sm sd-grid-drop" data-q="' + esc(q.name) + '" title="Take this column out">✕</button><div class="sd-muted">' + esc(q.page) + "</div></th>";
     }).join("") + '</tr></thead><tbody><tr class="sd-fill"><td>Fill every row</td>' + qs.map(function (q) {
-      return "<td>" + widget(Object.assign({}, q, { mandatory: true }), null, typedOf("fill", q.name), false, "fill") + '<button type="button" class="ph-btn ph-btn--sm sd-grid-fill" data-q="' + esc(q.name) + '">Apply to all rows</button></td>';
+      return "<td>" + widget(Object.assign({}, q, { mandatory: true }), null, typedOf("fill", q.name), false, "fill") + '<button type="button" class="ph-btn ph-btn--sm sd-grid-fill" data-q="' + esc(q.name) + '">Apply to all rows</button>' +
+        (q.type === "Coded" && q.multi ? '<div class="sd-muted">replaces the whole answer in every row</div>' : "") + "</td>";
     }).join("") + "</tr>";
     T.entries.forEach(function (entry) {
       html += "<tr><td>" + esc(entry.data ? entry.data.household.number : "…") + (entry.error ? '<div class="sd-error">' + esc(entry.error) + "</div>" : "") + "</td>";
       qs.forEach(function (q) {
         if (!entry.data) { html += '<td class="sd-muted">' + (entry.error ? "" : "reading…") + "</td>"; return; }
         var cur = entry.data.values[q.name], state = typedOf(entry.uuid, q.name);
-        html += '<td class="' + (decide(q, cur, state) ? "is-changed" : "") + '"><div class="sd-now" title="' + esc(show(cur)) + '">now: ' + esc(show(cur) || "—") + "</div>" + widget(q, cur, state, false, entry.uuid) + "</td>";
+        html += '<td class="' + (decide(q, cur, state) ? "is-changed" : "") + '"><div class="sd-now" title="' + esc(show(cur)) + '">now: ' + esc(show(cur) || "—") + "</div>" + widget(q, cur, state, q.type === "Coded" && q.multi, entry.uuid) + "</td>";
       });
       html += "</tr>";
     });
@@ -928,18 +931,21 @@
     return m ? m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2) : text;
   }
   function typeInto(uuid, q, text) {
+    /* true when the text was understood (or empty); false when the cell is left as it was */
     text = String(text).trim();
-    if (!text) return;
+    if (!text) return true;
     var raw = text;
-    if (q.type === "Date") raw = isoDay(text);
+    if (q.type === "Date") { raw = isoDay(text); if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false; }
+    if (q.type === "Numeric" && (text === "" || !isFinite(Number(text)))) return false;
     if (q.type === "Coded") {
       var parts = q.multi ? text.split(/\s*[;,]\s*/) : [text], found = [];
       parts.forEach(function (part) { q.answers.forEach(function (a) { if (a.toLowerCase() === part.toLowerCase()) found.push(a); }); });
-      if (found.length !== parts.length) return;       // not an answer of the form: the cell stays as it was
+      if (found.length !== parts.length) return false;       // not an answer of the form: the cell stays as it was
       raw = q.multi ? found : found[0];
     }
     T.typed[uuid] = T.typed[uuid] || {};
     T.typed[uuid][q.name] = { raw: raw, rm: false };
+    return true;
   }
   $("#sd-track-body").on("input change", ".sd-in, .sd-rm", function (event) {
     remember(this);
@@ -951,12 +957,15 @@
     event.preventDefault();
     var startRow = T.entries.map(function (e) { return e.uuid; }).indexOf(String($(this).data("uuid"))), startCol = T.chosen.indexOf(String($(this).data("q")));
     if (startRow < 0 || startCol < 0) return;
+    var skipped = 0;
     text.replace(/\r/g, "").replace(/\n+$/, "").split("\n").forEach(function (line, r) {
       line.split("\t").forEach(function (cell, c) {
         var entry = T.entries[startRow + r], q = H.byName[T.chosen[startCol + c]];
-        if (entry && entry.data && q) typeInto(entry.uuid, q, cell);
+        if (!String(cell).trim()) return;
+        if (!(entry && entry.data && q) || !typeInto(entry.uuid, q, cell)) skipped += 1;
       });
     });
+    T.pasteNote = skipped ? plural(skipped, "pasted cell was", "pasted cells were") + " not understood (not a date, a number or an answer of the form, or outside the grid) and left as they were." : "";
     renderTracking();
   }).on("change", "#sd-grid-add", function () {
     if (!this.value) return;

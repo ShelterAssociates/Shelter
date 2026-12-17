@@ -128,7 +128,7 @@ def plan_date(plan, observations, wanted, today):
         if wanted.get("date") == "":
             plan.errors.append("The delivery date cannot be removed.")
         return days.to_day(old), False
-    new = days.to_day(wanted["date"])
+    new = days.strict_day(wanted["date"])
     if new is None:
         plan.errors.append("'{}' is not a date.".format(wanted["date"]))
         return days.to_day(old), False

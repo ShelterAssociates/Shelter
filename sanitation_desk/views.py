@@ -8,6 +8,7 @@ whatever the browser sent.
 import csv
 import json
 import logging
+import math
 import re
 
 import requests
@@ -461,6 +462,9 @@ def entry_json(request, slum_id, kind, uuid):
         value = current.get(row["name"])
         if value is None or row["type"] == "QuestionGroup":
             continue
+        if row["type"] not in tracking.EDITABLE_TYPES:
+            values[row["name"]] = {"value": True, "shown": "on record"}       # photos and files: their addresses stay on the server
+            continue
         values[row["name"]] = {"value": days.iso(value) if row["type"] == "Date" else value,
                                "shown": days.show(value) if row["type"] == "Date" else value}
     holder = safe_write.busy(uuid)
@@ -503,8 +507,14 @@ def clean_item(item, source="challan"):
         """{question: text | number | [text]} for a tracking entry."""
         if not isinstance(value, dict):
             raise ValueError
+        if len(value) > 300:
+            raise ValueError
         for name, answer in value.items():
             plain = isinstance(answer, (str, int, float)) and not isinstance(answer, bool)
+            if isinstance(answer, float) and not math.isfinite(answer):
+                raise ValueError
+            if (isinstance(answer, str) and len(answer) > 4000) or (isinstance(answer, list) and len(answer) > 200):
+                raise ValueError
             if not isinstance(name, str) or not (plain or (isinstance(answer, list) and all(isinstance(a, str) for a in answer))):
                 raise ValueError
         return value

@@ -248,6 +248,11 @@ def compare(form, before, after, changes, top_level):
         check(concept, value, held_changed.get(concept))
     for field, value in top_level.items():
         check(field, value, (after.get("observations") or {}).get(field, after.get(field)))
+    # A program encounter is replaced whole, so the visit itself is compared too: its date, whether it is voided
+    # or cancelled, its cancel answers. Only AVNI's audit stamps may differ.
+    for key in sorted(before):
+        if key not in ("audit", "observations"):
+            check(key, before.get(key), after.get(key))
     # Everything else must be exactly as it was. A group is compared child by child, without the changed children.
     was, now = before.get("observations") or {}, after.get("observations") or {}
     parents = {questions.parent_of[concept] for concept in changes if concept in questions.parent_of}

@@ -126,3 +126,31 @@ class TrackingIoTests(TestCase):
     def test_an_entry_changed_since_it_was_opened_is_refused(self):
         plan = self.plan({"uuid": "trk-1", "seen": "2026-11-30T00:00:00.000Z", "wanted": {"set": {COMMENT: "x"}}})
         self.assertIn("was changed in AVNI since you opened it", plan.errors[0])
+
+
+# -- findings of the review of the tracking desk and grid ---------------------------------
+
+class ReviewFindingTests(TrackingPlanCase):
+    def test_a_date_must_be_written_as_a_date(self):
+        for text in ("5", "180", "45000", "4.5", "2026", "Dec", "tomorrow", "12-2026", "2026-13-45"):
+            plan = self.plan({"set": {P1: text}})
+            self.assertEqual(plan.errors, ["Phase 1 delivery date (latest): '{}' is not a date. Write it as DD-MM-YYYY.".format(text)], text)
+        for text in ("2026-11-08", "08-11-2026", "08/11/2026", "8-11-2026"):
+            self.assertEqual(self.plan({"set": {P1: text}}).changes[P1], "2026-11-08", text)
+
+    def test_an_empty_list_changes_nothing_and_cannot_empty_a_mandatory_answer(self):
+        self.assertTrue(self.plan({"set": {"Phase 1 items given": []}}).is_empty)
+
+    def test_a_list_is_refused_for_a_question_with_one_answer_and_repeats_are_dropped(self):
+        self.assertEqual(self.plan({"set": {COMMENT: ["a", "b"]}}).errors, ["Comments - Page 5 (Construction) takes one answer, not a list."])
+        self.assertEqual(self.plan({"set": {"Phase 1 vendors": ["v1", "V1", "V2"]}}).changes, {"Phase 1 vendors": ["V1", "V2"]})
+
+    def test_an_answer_the_form_cache_cannot_name_stops_the_change(self):
+        odd = support.tracking_entry(**{"Phase 1 material quantities": {"c-p5": 180, "c-unknown": 9}})
+        plan = self.plan({"set": {COMMENT: "x"}}, fetched=odd)
+        self.assertIn("the form cache cannot name", plan.errors[0])
+
+    def test_a_visit_that_is_only_scheduled_cannot_be_changed(self):
+        scheduled = dict(self.fetched, **{"Encounter date time": None})
+        self.assertEqual(self.plan({"set": {COMMENT: "x"}}, fetched=scheduled).errors,
+                         ["This tracking entry is only scheduled in AVNI; it has not been filled yet."])

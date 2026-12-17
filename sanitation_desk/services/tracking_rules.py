@@ -9,8 +9,10 @@ Not copied: quantities fixed per city (the form holds those tables per question)
 A check is reported only when the change touches one of the answers it reads.
 """
 
+import json
 from datetime import timedelta
 
+from avni_console.services.locks import VERSIONED
 from sanitation_desk.services import days, tracking as t
 
 AGREEMENT_FIRST = (t.P1_DATE, t.P2_DATE, t.DOOR, t.SEPTIC, t.STARTED, t.DRAINAGE, t.CANCELLED_ON)
@@ -54,6 +56,16 @@ def given(value):
     return bool(value) if not isinstance(value, (list, tuple)) else len(value) > 0
 
 
+def versions_of(values, spec):
+    """The delivery versions the form keeps in a phase's lock ([] when it keeps none)."""
+    try:
+        lock = json.loads(values.get(spec["lock"]) or "{}")
+        found = lock["_v"][spec["key"]]
+    except (TypeError, ValueError, KeyError):
+        return []
+    return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+
+
 def warnings(values, changed, today=None):
     """[(code, text)] for the entry as it would be after the change. `values`: {concept: value}."""
     today = today or days.today()
@@ -66,7 +78,11 @@ def warnings(values, changed, today=None):
             found.append((code, text))
 
     agreement = day[t.AGREEMENT]
+    # First material given: the earliest of the four dates. A "(latest)" delivery date can have moved later,
+    # so the earliest delivery the form kept in its lock counts too, as in the form's own rule.
     materials = [day[concept] for concept in MATERIAL if day[concept]]
+    for spec in VERSIONED.get(t.FORM_UUID, ()):
+        materials.extend(found for found in (days.to_day(entry.get("d")) for entry in versions_of(values, spec)) if found)
     first = min(materials) if materials else None
 
     for concept in ALL_DATES:
@@ -84,7 +100,7 @@ def warnings(values, changed, today=None):
             warn("T2", label(concept) + " cannot be before the Phase 1 delivery date.", concept, t.P1_DATE)
         elif concept in MATERIAL and agreement and value == first and value > agreement + timedelta(days=60):
             warn("T3", label(concept) + " is the first material given, so it cannot be more than 60 days after the Date of agreement.",
-                 concept, t.AGREEMENT)
+                 t.AGREEMENT, *MATERIAL)
         elif concept in AFTER_FIRST_MATERIAL and first and value > first + timedelta(days=45):
             warn("T4", "{} cannot be more than 45 days after the first material given ({}).".format(label(concept), days.show(first)),
                  concept, *MATERIAL)
@@ -95,8 +111,31 @@ def warnings(values, changed, today=None):
     if day[t.COMPLETED] and later and day[t.COMPLETED] < later:
         warn("T6", "Date on which toilet construction is complete cannot be before the latest material delivery date. Please check!!!",
              t.COMPLETED, t.DOOR, t.P2_DATE)
-    if day[t.COMPLETED] and not day[t.STARTED]:
-        warn("T7", "Please enter the Date construction started. The completion date shows after it.", t.COMPLETED, t.STARTED)
+    status = values.get(t.STATUS)
+    if (day[t.COMPLETED] or status == "Toilet completed") and not day[t.STARTED]:
+        warn("T7", "Please enter the Date construction started. The completion date shows after it.", t.COMPLETED, t.STARTED, t.STATUS)
+    # The form freezes a status once its date is saved. Those dates are mandatory, so the desk cannot remove
+    # them; a status moved away from one leaves an entry the app flags for the field team.
+    for concept, fits in ((t.CANCELLED_ON, "Agreement cancelled"), (t.COMPLETED, "Toilet completed")):
+        if day[concept] and status and status != fits:
+            warn("T12", "The status is no longer {}, but {} stays on the entry (it is mandatory and cannot be removed here). "
+                        "The app will show the field team an error.".format(fits, concept), t.STATUS)
+    # A delivery entered today is still compared by the form with the delivery before it.
+    for spec in VERSIONED.get(t.FORM_UUID, ()):
+        kept = versions_of(values, spec)
+        if len(kept) < 2 or kept[-1].get("on") != today.isoformat():
+            continue
+        before, now = kept[-2], days.to_day(values.get(spec["date"]))
+        items = values.get(spec["items"]) or []
+        items = items if isinstance(items, (list, tuple)) else [items]
+        earlier = bool(before.get("d") and now and now.isoformat() < before["d"])
+        dropped = any(item not in items for item in before.get("items") or [])
+        lowered = any(number(values.get(name)) is None or number(values.get(name)) < amount
+                      for name, amount in (before.get("qty") or {}).items())
+        if earlier or dropped or lowered:
+            warn("T13", "This delivery was entered today, and the correction contradicts the delivery before it ({}). The app "
+                        "shows the field team an error on this entry until tomorrow.".format(days.show(before.get("d")) or "no date"),
+                 spec["date"], spec["items"], *[name for name, text in spec["qty"]])
 
     city = values.get(t.CITY)
     for date_concept, vendor, name, cities in VENDORS:

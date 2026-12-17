@@ -229,7 +229,7 @@ def version_locks(form, names, fetched, changes):
         for name in watched:
             if name in changes:
                 current[name] = None if cleared(changes[name]) else changes[name]
-        versions = list(lock["_v"][key])
+        versions = [entry for entry in lock["_v"][key] if isinstance(entry, dict)]
         entered = (versions[-1].get("on") if versions and isinstance(versions[-1], dict) else None) or ENTERED_EARLIER
         latest = snapshot(spec, current)
         latest["on"] = entered
@@ -274,7 +274,7 @@ def as_number(value):
         number = float(value)
     except (TypeError, ValueError):
         return None
-    if number != number:
+    if number != number or number in (float("inf"), float("-inf")):
         return None
     return int(number) if number == int(number) else number
 

@@ -80,8 +80,8 @@ class Handler(object):
         from notification.services import queue
 
         uuids = record.household_uuids.split()
-        if uuids:
-            queue.enqueue(SYNC_JOB, {"subject_ids": uuids}, record.change_set.user)
+        if uuids:       # one request for the whole save: requests still waiting are merged into one
+            queue.enqueue(SYNC_JOB, {"subject_ids": uuids}, record.change_set.user, dedupe_key="sanitation-desk-households")
 
 
 HANDLERS = OrderedDict((key, Handler(profile)) for key, profile in PROFILES.items())

@@ -88,3 +88,36 @@ class OtherTests(SimpleTestCase):
     def test_only_what_the_change_touches_is_reported(self):
         old_fault = dict(BASE, **{"Number of cement bags given": 9})
         self.assertEqual(found({"Number of bricks given": 180}, base=old_fault), [])
+
+
+class ReviewFindingRuleTests(SimpleTestCase):
+    def test_an_earlier_delivery_kept_in_the_lock_counts_as_the_first_material(self):
+        lock = '{"p1":"2026-11-10","_on":{"p1":"2026-11-10"},"_v":{"p1":[{"d":"2026-10-20","items":[],"qty":{},"on":"earlier"},{"d":"2026-11-10","items":[],"qty":{},"on":"2026-11-10"}]}}'
+        base = dict(BASE, **{"Saved dates (locked) - Phase 1": lock, t.AGREEMENT: "2026-10-01", t.GIVEN: ["Phase 1", "Phase 2"],
+                             "Phase 2 vendors": ["V"]})
+        self.assertEqual(found({t.P2_DATE: "2026-12-10"}, base=base),
+                         [("T4", "Phase 2 delivery date cannot be more than 45 days after the first material given (20-10-2026).")])
+
+    def test_status_completed_without_a_start_date(self):
+        self.assertIn(("T7", "Please enter the Date construction started. The completion date shows after it."),
+                      found({t.STATUS: "Toilet completed"}))
+
+    def test_a_status_that_no_longer_fits_a_date_kept_on_the_entry(self):
+        cancelled = dict(BASE, **{t.STATUS: "Agreement cancelled", t.CANCELLED_ON: "2026-11-20"})
+        texts = [text for code, text in found({t.STATUS: "Under construction"}, base=cancelled) if code == "T12"]
+        self.assertEqual(texts, ["The status is no longer Agreement cancelled, but Date on which agreement is cancelled stays on the "
+                                 "entry (it is mandatory and cannot be removed here). The app will show the field team an error."])
+        done = dict(BASE, **{t.STATUS: "Toilet completed", t.STARTED: "2026-11-12", t.COMPLETED: "2026-11-20"})
+        self.assertIn("T12", [code for code, text in found({t.STATUS: "Under construction"}, base=done)])
+
+    def test_a_date_that_becomes_the_first_material_because_another_moved_is_checked(self):
+        base = dict(BASE, **{t.AGREEMENT: "2026-09-01", t.P1_DATE: "2026-09-10", t.GIVEN: ["Phase 1", "Phase 2"],
+                             t.P2_DATE: "2026-10-01", "Phase 2 vendors": ["V"]})
+        codes = [code for code, text in found({t.P1_DATE: "2026-12-10", t.P2_DATE: "2026-12-01"}, base=base)]
+        self.assertIn("T3", codes)
+
+    def test_correcting_todays_delivery_against_the_one_before_it_is_flagged(self):
+        lock = '{"p1":"2026-12-17","_on":{"p1":"2026-12-17"},"_v":{"p1":[{"d":"2026-12-10","items":["Bricks"],"qty":{"Number of bricks given":100},"on":"earlier"},{"d":"2026-12-17","items":["Bricks","Cement"],"qty":{"Number of bricks given":180},"on":"2026-12-17"}]}}'
+        base = dict(BASE, **{"Saved dates (locked) - Phase 1": lock, t.P1_DATE: "2026-12-17", "Phase 1 items given": ["Bricks", "Cement"]})
+        self.assertIn("T13", [code for code, text in found({t.P1_DATE: "2026-12-05"}, base=base)])
+        self.assertNotIn("T13", [code for code, text in found({"Number of bricks given": 200}, base=base)])

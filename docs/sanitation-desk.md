@@ -45,7 +45,7 @@ The desk warns when a challan was changed in AVNI in the last 24 hours.
 | Setting | Default | Meaning |
 |---|---|---|
 | `SANITATION_DESK_WRITES_ENABLED` | `False` | Off: every save is a dry run (planned, checked, logged, nothing sent). Development machines talk to production AVNI, so only the production server sets this to `True`. |
-| `SANITATION_DESK_INLINE_RECORDS` | `10` | Most challans saved in one go |
+| `SANITATION_DESK_INLINE_RECORDS` | `15` | Most records saved in one go (each costs about 5 AVNI calls) |
 | `SANITATION_DESK_MAX_RECORDS` | `200` | Ceiling for queued batches (used from phase 3) |
 | `SANITATION_DESK_CALLS_PER_MINUTE` | `100` | AVNI calls the desk may make per minute, counted across all web workers |
 
@@ -76,7 +76,7 @@ covers each phase given.
   any answer, or tick **remove value** on an optional one, then **Review changes**.
 - **Many households:** tick them and press **Edit ticked in the grid**. Add the questions to correct; each
   becomes a column. An empty cell changes nothing. "Fill every row" sets a whole column, and a block copied
-  from Excel can be pasted in. Up to `SANITATION_DESK_INLINE_RECORDS` entries (25) are saved together.
+  from Excel can be pasted in. Up to `SANITATION_DESK_INLINE_RECORDS` entries (15) are saved together.
 
 What is different from a challan:
 
@@ -119,5 +119,5 @@ apply on the desk. No checks of the factsheet form are copied.
 
 ## Not yet built
 
-Saving more than 25 entries in one go (queued batches with a progress page), creating or voiding records,
+Saving more than 15 entries in one go (queued batches with a progress page), creating or voiding records,
 photos, one-click undo of a change. See section 14 of the design.

@@ -6,6 +6,7 @@ The phone app stores a day as the UTC instant of India midnight
 forms are the same day.
 """
 
+import re
 from datetime import date, datetime, timedelta, timezone
 
 from dateutil import parser
@@ -31,6 +32,34 @@ def to_day(value):
     except (ValueError, OverflowError):
         return None
     return moment.astimezone(IST).date() if moment.tzinfo else moment.date()
+
+
+YEAR_FIRST = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+DAY_FIRST = re.compile(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$")
+
+
+def strict_day(value):
+    """A day somebody typed or pasted: YYYY-MM-DD or DD-MM-YYYY and nothing else, or None.
+
+    Deliberately narrow. A looser reader turns "5", an Excel serial or "tomorrow" into some date, and a
+    quantity pasted into a date column would then be saved as one.
+    """
+    if isinstance(value, datetime):
+        return to_day(value)
+    if isinstance(value, date):
+        return value
+    text = str(value).strip() if isinstance(value, str) else ""
+    match = YEAR_FIRST.match(text)
+    parts = (match.group(1), match.group(2), match.group(3)) if match else None
+    if parts is None:
+        match = DAY_FIRST.match(text)
+        parts = (match.group(3), match.group(2), match.group(1)) if match else None
+    if parts is None:
+        return None
+    try:
+        return date(int(parts[0]), int(parts[1]), int(parts[2]))
+    except ValueError:
+        return None
 
 
 def same_day(first, second):

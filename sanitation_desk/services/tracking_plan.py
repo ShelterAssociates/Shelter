@@ -33,16 +33,39 @@ def build(fetched, wanted, context):
     if fetched.get("Cancel date time"):
         plan.errors.append("This {} was cancelled in AVNI.".format(noun))
         return plan
+    if not fetched.get("Encounter date time"):
+        plan.errors.append("This {} is only scheduled in AVNI; it has not been filled yet.".format(noun))
+        return plan
 
     form = context["form"]
     questions = {row["name"]: row for row in tracking.questions(form)}
-    by_name = payload.QuestionMap(form).questions
+    question_map = payload.QuestionMap(form)
+    by_name = question_map.questions
+    # The entry goes back whole. An answer inside a group that the form cache cannot name would be sent under
+    # its uuid, which AVNI does not take, so such an entry is not written until the cache knows the question.
+    for group, value in (fetched.get("observations") or {}).items():
+        for key in (value if isinstance(value, dict) else ()):
+            if key not in question_map.name_by_concept_uuid and key not in by_name:
+                plan.errors.append("This entry holds an answer in “{}” that the form cache cannot name ({}). Refresh the AVNI "
+                                   "form cache, then open it again.".format(group, key))
     asked = {}
     for concept, raw in (wanted.get("set") or {}).items():
         row = questions.get(concept)
         if row is None or not row["editable"]:
             plan.errors.append("{} cannot be changed on the desk.".format(concept))
             continue
+        if isinstance(raw, list):
+            if not (row["type"] == "Coded" and row["multi"]):
+                plan.errors.append("{} takes one answer, not a list.".format(concept))
+                continue
+            if not raw:
+                continue        # nothing ticked changes nothing; a mandatory answer is never emptied this way
+        if row["type"] == "Date":
+            day = days.strict_day(raw)
+            if day is None:
+                plan.errors.append("{}: '{}' is not a date. Write it as DD-MM-YYYY.".format(concept, raw))
+                continue
+            raw = day.isoformat()
         try:
             value = values.coerce(raw, by_name[concept])
         except values.CellError as exc:
@@ -50,6 +73,8 @@ def build(fetched, wanted, context):
             continue
         if value is values.NO_CHANGE or value is values.CLEAR:
             continue        # an empty value changes nothing; removing is asked for by name in "clear"
+        if isinstance(value, list):
+            value = [answer for index, answer in enumerate(value) if answer not in value[:index]]
         asked[concept] = value
     for concept in wanted.get("clear") or ():
         row = questions.get(concept)

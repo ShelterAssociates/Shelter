@@ -466,3 +466,32 @@ class TrackingLostAnswerTests(TrackingWriteTestCase):
         record = self.save({"set": {"Comments - Page 5 (Construction)": "Checked."}}).records.get()
         self.assertEqual(record.status, "unverified")
         self.assertIn("Phase 1 vendors", record.error)
+
+
+class WholeRecordCheckTests(TrackingWriteTestCase):
+    def test_a_read_back_whose_visit_fields_changed_is_never_called_saved(self):
+        original = self.api.put
+
+        def cancelling(path, body, timeout=None):
+            response = original(path, body, timeout)
+            self.api.routes[path]["Cancel date time"] = "2026-12-30T10:00:00.000Z"
+            return response
+
+        self.api.put = cancelling
+        record = self.save({"set": {"Comments - Page 5 (Construction)": "Checked."}}).records.get()
+        self.assertEqual(record.status, "unverified")
+        self.assertIn("Cancel date time", record.error)
+
+    def test_one_sync_is_queued_for_the_whole_save_not_one_per_record(self):
+        from notification.models import JobRequest
+        from sanitation_desk.services import entries
+
+        self.refresh.side_effect = lambda source, record: entries.HANDLERS[source].refresh(record)
+        self.api.routes[paths.program_encounter("trk-2")] = support.tracking_entry("trk-2", "hh-2")
+        self.api.routes[paths.subject("hh-2")] = support.household("hh-2", "0579")
+        items = [{"uuid": uuid, "wanted": {"set": {"Comments - Page 5 (Construction)": "Checked."}}} for uuid in ("trk-1", "trk-2")]
+        preview = safe_write.preview(self.user, self.slum, "tracking", items, api=self.api)
+        safe_write.confirm(self.user, preview["token"], [], "other", "Checked both against the bills.", api=self.api)
+        queued = JobRequest.objects.filter(job_key="subject_sync", status="queued")
+        self.assertEqual(queued.count(), 1)
+        self.assertEqual(sorted(queued.get().params["subject_ids"]), ["hh-1", "hh-2"])
