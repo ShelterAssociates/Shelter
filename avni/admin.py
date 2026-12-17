@@ -1,7 +1,12 @@
+from django import forms
 from django.contrib import admin
+from django.forms.models import BaseInlineFormSet
+from django.utils.html import format_html, format_html_join
 
+from . import filter_menu, filter_rules
 from .models import (
     AvniAppRelease,
+    AvniFilterMenuItem,
     AvniFilterPreset,
     AvniFilterPresetItem,
     AvniFilterPresetScope,
@@ -11,6 +16,8 @@ from .models import (
     AvniMapFilter,
     AvniStageFilter,
     AvniFollowUpRule,
+    AvniRuleFilter,
+    AvniRuleFilterRow,
 )
 
 
@@ -123,7 +130,7 @@ class AvniFilterPresetAdmin(admin.ModelAdmin):
     search_fields = ("name", "notes")
     autocomplete_fields = ("occupancy_question",)
     inlines = [AvniFilterPresetItemInline, AvniFilterPresetScopeInline]
-    actions = ["copy_as_next_version"]
+    actions = ["copy_as_next_version", "fill_filter_menu"]
 
     def form_count(self, preset):
         return preset.items.count()
@@ -133,25 +140,16 @@ class AvniFilterPresetAdmin(admin.ModelAdmin):
 
     def copy_as_next_version(self, request, queryset):
         for preset in queryset:
-            highest = AvniFilterPreset.objects.filter(name=preset.name).order_by("-version").first()
-            copy = AvniFilterPreset.objects.create(
-                name=preset.name, version=highest.version + 1, is_active=False, notes=preset.notes)
-            # pairs_with points inside the preset, so the copies are linked after every item exists.
-            new_items = {}
-            for item in preset.items.all():
-                original_id, original_pair = item.id, item.pairs_with_id
-                item.pk, item.preset = None, copy
-                item.save()
-                new_items[original_id] = (item, original_pair)
-            for item, original_pair in new_items.values():
-                if original_pair and original_pair in new_items:
-                    item.pairs_with = new_items[original_pair][0]
-                    item.save(update_fields=["pairs_with"])
-            for original_id, (item, _) in new_items.items():
-                for stage in AvniStageFilter.objects.filter(item_id=original_id):
-                    stage.pk, stage.item = None, item
-                    stage.save()
+            filter_menu.copy_preset(preset)
         self.message_user(request, "Copied {} preset(s) as a new, switched-off version.".format(queryset.count()))
+
+    def fill_filter_menu(self, request, queryset):
+        for preset in queryset:
+            added = filter_menu.sync_menu(preset)
+            self.message_user(request, "{}: {} line(s) added to its filter menu, {} in all.".format(
+                preset, added, preset.menu_items.count()))
+
+    fill_filter_menu.short_description = "Fill the filter menu (adds any filter it does not list yet)"
 
     copy_as_next_version.short_description = "Copy as the next version (switched off)"
 
@@ -198,3 +196,123 @@ class AvniFollowUpRuleAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "item__preset")
     raw_id_fields = ("item", "starts_with")
     autocomplete_fields = ("question",)
+
+
+RULE_HELP = (
+    ("Answer", '"Do you have a toilet at home?" is "No"'),
+    ("Several answers", '"Type of structure occupancy_1" is one of "Locked house", "Shop"'),
+    ("Not that answer (also true when not answered)", '"Whether toilet is Completed?" is not "Yes"'),
+    ("Answered or not", '"Do you have a toilet at home?" is answered   /   is not answered'),
+    ("Number", '"Number of household members" is more than 5   (also: is at least, is less than, is at most, is 5)'),
+    ("Date", '"Date of agreement" is before 2026-04-01   /   is after 2026-04-01   /   is in the last 30 days   /   is more than 30 days ago'),
+    ("Form filled or not", 'form "Toilet (old form)" is filled   /   is not filled'),
+    ("When a form was filled", 'form "Water" filled in the last 30 days   (also: filled before, filled after, filled more than 30 days ago)'),
+    ("Stage", 'stage of "Toilet (new form)" is "Phase 1 material"   /   has reached "Toilet complete"   /   has not reached "Toilet complete"'),
+    ("Follow-up", 'follow-up "Cup follow-up" is "Take cup back"   /   is one of "Follow-up due", "Follow-up overdue"'),
+)
+
+
+def rule_help():
+    return format_html(
+        "<p>Each legend row is one colour on the map. In <b>When</b>, write one condition per line; a house must meet "
+        "<b>every</b> line of a row. Rows are tried from the lowest order, and a house is counted under the <b>first</b> "
+        "row it meets. Leave <b>When</b> blank on the last row to catch every house left over. To say "
+        "<i>this or that</i>, give two rows the same label and colour.</p>"
+        "<p>Names go in double quotes, spelled as on the AVNI form or as the preset names the form. "
+        "Only household questions can be used, not questions asked of each member.</p>"
+        "<table>{}</table>",
+        format_html_join("", "<tr><td>{}</td><td><code>{}</code></td></tr>", RULE_HELP),
+    )
+
+
+class RuleRowFormSet(BaseInlineFormSet):
+    """Reads every row's conditions against the filter's preset, so a mistake is shown on the row and nothing is saved."""
+
+    def clean(self):
+        super(RuleRowFormSet, self).clean()
+        preset = getattr(self.instance, "preset", None) if self.instance.preset_id else None
+        if preset is None:
+            return
+        context = filter_rules.Context(preset)
+        for form in self.forms:
+            data = getattr(form, "cleaned_data", None)
+            # A row of a filter that already exists was read by the row itself (AvniRuleFilterRow.clean).
+            if not data or data.get("DELETE") or form.errors:
+                continue
+            try:
+                filter_rules.compile_rule(data.get("when", ""), preset, context)
+            except filter_rules.RuleError as problem:
+                form.add_error("when", str(problem))
+
+
+class AvniRuleFilterRowInline(admin.TabularInline):
+    model = AvniRuleFilterRow
+    formset = RuleRowFormSet
+    extra = 1
+    fields = ("order", "label", "color", "when")
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "when":
+            kwargs["widget"] = forms.Textarea(attrs={"rows": 4, "cols": 80, "style": "font-family: monospace"})
+        return super(AvniRuleFilterRowInline, self).formfield_for_dbfield(db_field, request, **kwargs)
+
+
+@admin.register(AvniRuleFilter)
+class AvniRuleFilterAdmin(admin.ModelAdmin):
+    """A filter the team defines itself from conditions; the phone works it out from its own AVNI data."""
+
+    list_display = ("label", "preset", "is_active", "row_count", "state")
+    list_filter = ("is_active", "preset")
+    search_fields = ("label", "notes")
+    inlines = [AvniRuleFilterRowInline]
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            (None, {"fields": ("preset", "label", "is_active", "notes")}),
+            ("How to write the conditions", {"fields": (), "description": rule_help()}),
+        )
+
+    def row_count(self, rule_filter):
+        return rule_filter.rows.count()
+
+    row_count.short_description = "legend rows"
+
+    def state(self, rule_filter):
+        if not rule_filter.is_active:
+            return "Switched off"
+        problems = filter_rules.problems_of(rule_filter)
+        return "Sent to phones" if not problems else "NOT sent: " + " | ".join(problems)
+
+
+@admin.register(AvniFilterMenuItem)
+class AvniFilterMenuItemAdmin(admin.ModelAdmin):
+    """The app's "Colour houses by" list, top to bottom. Change the order numbers, names and headings here.
+
+    Lines are added by the server (preset action "Fill the filter menu", or as a filter is saved),
+    so there is nothing to add by hand; untick "show" to hide a filter, or delete a line whose
+    filter no longer exists.
+    """
+
+    list_display = ("description", "order", "label", "heading", "is_active", "preset", "exists")
+    list_editable = ("order", "label", "heading", "is_active")
+    list_filter = ("preset", "is_active", "heading")
+    search_fields = ("description", "label", "heading")
+    ordering = ("preset", "order", "id")
+    list_per_page = 200
+    fields = ("preset", "description", "key", "order", "label", "heading", "is_active")
+    readonly_fields = ("preset", "description", "key")
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_queryset(self, request):
+        self._current_keys = {}
+        return super(AvniFilterMenuItemAdmin, self).get_queryset(request).select_related("preset")
+
+    def exists(self, line):
+        if line.preset_id not in self._current_keys:
+            self._current_keys[line.preset_id] = {key for key, _ in filter_menu.candidates(line.preset)}
+        return line.key in self._current_keys[line.preset_id]
+
+    exists.boolean = True
+    exists.short_description = "filter exists"

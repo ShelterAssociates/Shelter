@@ -21,6 +21,7 @@ cached form. It makes no calls to AVNI itself.
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from avni import filter_menu
 from avni.metadata import active_mappings
 from avni.models import (DATE_QUESTION, AvniFilterPreset, AvniFilterPresetItem, AvniFilterPresetScope,
                          AvniFollowUpRule, AvniFormQuestion, AvniMapFilter, AvniStageFilter)
@@ -175,6 +176,76 @@ FOLLOW_UP_RULES = [
     },
 ]
 
+# The order and headings the filter menu starts with, as the team asked for it (18 Dec 2026). Used
+# when the preset's menu is first filled, and again only when asked with --arrange-menu; after that
+# the order is the admin's (Filter menu lines). A filter not named here goes last, with no heading.
+MENU_LAYOUT = [
+    ("Structure", [
+        ("question", "Type of structure occupancy_1"),
+        ("question", "Functioning of the structure"),
+        ("question", "Type of structure of the house_1"),
+    ]),
+    ("Toilet construction", [
+        ("stage", TRACKING),
+        ("stage", DAILY_REPORTING),
+        ("form", TRACKING),
+        ("form", DAILY_REPORTING),
+        ("question", "Whether toilet is Completed ?"),
+        ("question", "Construction status"),
+        ("question", "Construction stage ?"),
+        ("question", "Material given so far"),
+        ("question", "Use of toilet"),
+        ("question", "Toilet in Use ?"),
+    ]),
+    ("Work to do", [
+        ("built-in", "required"),
+        ("follow-up", "Cup follow-up"),
+        ("built-in", "duplicates"),
+        ("built-in", "anomaly"),
+    ]),
+    ("Menstrual hygiene and impact", [
+        ("form", MHM_ENROLMENT),
+        ("form", MHM_FOLLOW_UP),
+        ("pair", MHM_PRE),
+        ("pair", OHOT_PRE),
+    ]),
+    ("Toilet at home", [
+        ("question", "Do you have a toilet at home?"),
+        ("question", "Current place of defecation"),
+        ("question", "Are you interested in an individual toilet ?"),
+        ("question", "Can individual toilet be connected ?"),
+        ("question", "Can individual toilet be connected"),
+    ]),
+    ("Water, electricity and waste", [
+        ("question", "Do you have pipe water connection at home?"),
+        ("question", "What is the source of drinking water ?"),
+        ("question", "Do you have a metered connection ?"),
+        ("question", "How do you dispose your solid waste ?"),
+        ("question", "How do you dispose your solid waste"),
+        ("question", "Do you segregated wet and dry garbage at source?"),
+    ]),
+    ("Surveys filled", [
+        ("form", (HOUSEHOLD, "", "Water")),
+        ("form", (HOUSEHOLD, "", "Waste")),
+        ("form", (HOUSEHOLD, "", "Sanitation")),
+        ("form", (HOUSEHOLD, "", "Electricity")),
+        ("form", (DETAILED, "", "Water INP")),
+        ("form", (DETAILED, "", "Waste INP")),
+        ("form", (DETAILED, "", "Sanitation INP")),
+        ("form", (DETAILED, "", "Electricity INP")),
+        ("form", (DETAILED, "", "Housing INP")),
+        ("form", (HOUSEHOLD, "", "Monitoring Form")),
+        ("form", (DETAILED, "", "Monitoring Form")),
+        ("form", (HOUSEHOLD, "", "Property tax")),
+        ("form", (HOUSEHOLD, SANITATION, "Family factsheet")),
+    ]),
+    ("Housing programme and other", [
+        ("question", "Would like to engage in a housing programme, under the PMAY ?"),
+        ("question", "Do you have any problems due to leakage/moulds in rains ?"),
+        ("question", "Name of the surveyor(coded)"),
+    ]),
+]
+
 # Forms are only expected where the structure is occupied.
 OCCUPANCY_QUESTION = "Type of structure occupancy_1"
 OCCUPIED_ANSWERS = ["Occupied house"]
@@ -205,6 +276,9 @@ class Command(BaseCommand):
         parser.add_argument("--with-answer-filters", action="store_true", dest="answer_filters",
                             help="Also switch on the chosen questions (Map filters). These are not tied to a "
                                  "preset, so every phone gets them at its next sync.")
+        parser.add_argument("--arrange-menu", action="store_true",
+                            help="Put an existing filter menu back in the seeded order and headings. Names and "
+                                 "hidden lines are kept. A menu filled for the first time is always arranged.")
         parser.add_argument("--dry-run", action="store_true", help="Say what would change and write nothing.")
 
     def handle(self, *args, **options):
@@ -242,7 +316,15 @@ class Command(BaseCommand):
                      "every phone at its next sync; re-run with --with-answer-filters when ready.", warn=True)
         self.seed_follow_up_rules(items)
         self.seed_scopes(preset, options)
+        # One menu line per filter. The order and headings are only set on a first fill or when
+        # asked: after that they belong to the admin (Filter menu lines).
+        arrange = options["arrange_menu"] or not preset.menu_items.exists()
+        menu_added = filter_menu.sync_menu(preset)
+        if arrange:
+            filter_menu.arrange_menu(preset, self.menu_layout(items))
+            self.say("filter menu arranged under {} headings".format(len(MENU_LAYOUT)))
         return [
+            "filter menu: {} line(s) added, {} in all".format(menu_added, preset.menu_items.count()),
             "{} form(s) added, {} already present".format(added, len(items) - added),
             "{} stage(s) added, {} pair(s) linked, {} answer filter(s) added".format(stages, pairs, map_filters),
             "preset now holds {} forms ({} offered as filters, {} required) and {} stages".format(
@@ -251,6 +333,29 @@ class Command(BaseCommand):
                 AvniStageFilter.objects.filter(item__preset=preset).count()),
             "{} answer filter(s) are switched on".format(AvniMapFilter.objects.filter(is_active=True).count()),
         ]
+
+    # -- filter menu ---------------------------------------------------------
+
+    def menu_layout(self, items):
+        """MENU_LAYOUT as [(heading, [menu keys])]; what this preset does not have is left out."""
+        questions = dict(AvniMapFilter.objects.values_list("concept_name", "concept_uuid"))
+        preset_ids = [item.id for item in items.values()]
+        rules = dict(AvniFollowUpRule.objects.filter(item_id__in=preset_ids).values_list("label", "id"))
+
+        def menu_key(kind, name):
+            if kind == "built-in":
+                return name
+            if kind == "question":
+                return "concept:{}".format(questions[name]) if name in questions else None
+            if kind == "follow-up":
+                return "followup:{}".format(rules[name]) if name in rules else None
+            item = items.get(name)
+            if item is None:
+                return None
+            return "pair:{}".format(item.id) if kind == "pair" else "{}:{}".format(kind, item.filter_id)
+
+        return [(heading, [key for key in (menu_key(kind, name) for kind, name in entries) if key])
+                for heading, entries in MENU_LAYOUT]
 
     # -- forms ---------------------------------------------------------------
 

@@ -6,6 +6,7 @@ phone against its own AVNI data, so the figures are as current as the worker's l
 
 from django.db.models import Q
 
+from avni import filter_menu, filter_rules
 from avni.models import FILTER_KIND, AvniFilterPresetScope, AvniFollowUpRule, city_id_of
 from helpers.financial_year import current_financial_year, financial_year_label, financial_year_range
 
@@ -166,4 +167,9 @@ def payload(slum):
     }
     if any(form["required"] for form in forms):
         block["completeness"] = {"label": COMPLETENESS_LABEL, "default_window": "overall"}
+    # Both are read by app builds that know them and ignored by older ones.
+    block["rule_filters"] = filter_rules.rule_filters_of(preset)
+    menu = filter_menu.menu_of(preset)
+    if menu is not None:
+        block["menu"] = menu
     return block

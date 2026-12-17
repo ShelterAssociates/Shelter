@@ -1,6 +1,7 @@
 """Cached AVNI form definitions: which forms exist, what they are for, what they ask."""
 
 from colorfield.fields import ColorField
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
@@ -252,6 +253,78 @@ class AvniFollowUpRule(models.Model):
 
     def __str__(self):
         return self.label
+
+
+class AvniRuleFilter(models.Model):
+    """A filter the team defines itself: legend rows, each with the conditions a house must meet.
+
+    The phone works every house out from its own AVNI data, so the figures are as fresh as the
+    worker's last sync. The first row a house matches is the one it is counted and coloured under.
+    """
+
+    preset = models.ForeignKey(AvniFilterPreset, on_delete=models.CASCADE, related_name="rule_filters")
+    label = models.CharField(max_length=200, help_text="The filter's name on the map, e.g. Stuck toilets.")
+    notes = models.TextField(blank=True, help_text="For the office only: why this filter exists, who asked for it.")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ("preset", "id")
+        verbose_name = "Custom map filter"
+
+    def __str__(self):
+        return self.label
+
+
+class AvniRuleFilterRow(models.Model):
+    """One legend row of a custom filter, and the conditions (one per line) a house must all meet."""
+
+    rule_filter = models.ForeignKey(AvniRuleFilter, on_delete=models.CASCADE, related_name="rows", verbose_name="filter")
+    label = models.CharField(max_length=100, help_text="Shown in the legend, e.g. Stuck over 30 days.")
+    color = ColorField(default="#C0392B")
+    when = models.TextField(
+        blank=True, verbose_name="when",
+        help_text="One condition per line; a house must meet every line. Blank matches every house left over.",
+    )
+    order = models.FloatField(default=0, help_text="Rows are tried lowest first; the first one a house meets wins.")
+
+    class Meta:
+        ordering = ("rule_filter", "order", "id")
+        verbose_name = "Legend row"
+
+    def clean(self):
+        from avni.filter_rules import RuleError, compile_rule  # filter_rules reads these models
+
+        if not self.rule_filter_id:
+            return  # a row saved along with a new filter is checked by the admin formset
+        try:
+            compile_rule(self.when, self.rule_filter.preset)
+        except RuleError as problem:
+            raise ValidationError({"when": str(problem)})
+
+    def __str__(self):
+        return self.label
+
+
+class AvniFilterMenuItem(models.Model):
+    """One line of the app's "Colour houses by" list: which filter, where it sits, what it is called."""
+
+    preset = models.ForeignKey(AvniFilterPreset, on_delete=models.CASCADE, related_name="menu_items")
+    key = models.CharField(max_length=300, editable=False, help_text="Which filter this line is; set by the server.")
+    description = models.CharField(max_length=300, editable=False, verbose_name="filter")
+    label = models.CharField(max_length=200, blank=True, help_text="Blank keeps the filter's own name.")
+    heading = models.CharField(
+        max_length=100, blank=True,
+        help_text="Lines with the same heading are grouped under it in the app. Blank stands alone.")
+    order = models.FloatField(default=0, help_text="Lowest first.")
+    is_active = models.BooleanField(default=True, verbose_name="show")
+
+    class Meta:
+        unique_together = ("preset", "key")
+        ordering = ("preset", "order", "id")
+        verbose_name = "Filter menu line"
+
+    def __str__(self):
+        return self.label or self.description
 
 
 class AvniFilterPresetScope(models.Model):

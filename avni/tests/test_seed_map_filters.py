@@ -6,6 +6,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from avni import map_filters
+from avni.management.commands.seed_map_filters import FORMS, MAP_FILTERS, MENU_LAYOUT, PAIRS, STAGE_QUESTIONS
 from avni.models import (
     AvniFilterPreset,
     AvniFilterPresetItem,
@@ -257,3 +258,76 @@ class SeedMapFiltersTests(TestCase):
         AvniFilterPresetScope.objects.create(preset=old)
         self.seed("--global-scope")
         self.assertEqual(map_filters.resolve_preset(self.slum), self.preset())
+
+    # -- the filter menu -----------------------------------------------------
+
+    def menu(self):
+        return list(self.preset().menu_items.order_by("order"))
+
+    def test_the_seeded_preset_gets_one_menu_line_per_filter(self):
+        from avni import filter_menu
+
+        output = self.seed("--global-scope", "--with-answer-filters")
+        keys = [line.key for line in self.menu()]
+        self.assertEqual(sorted(keys), sorted(key for key, _ in filter_menu.candidates(self.preset())))
+        self.assertEqual([line["key"] for line in map_filters.payload(self.slum)["menu"]], keys)
+        self.assertIn("filter menu: {} line(s) added".format(len(keys)), output)
+
+    def test_the_menu_starts_in_the_order_the_team_chose_under_its_headings(self):
+        self.seed("--with-answer-filters")
+        lines = self.menu()
+        headings = []
+        for line in lines:
+            if not headings or headings[-1] != line.heading:
+                headings.append(line.heading)
+        chosen = [heading for heading, _ in MENU_LAYOUT]
+        self.assertEqual(chosen, [
+            "Structure", "Toilet construction", "Work to do", "Menstrual hygiene and impact", "Toilet at home",
+            "Water, electricity and waste", "Surveys filled", "Housing programme and other"])
+        # Every heading is one unbroken run, in that order, and no line is left without one.
+        self.assertEqual(headings, [heading for heading in chosen if heading in headings])
+        toilets = [line.key for line in lines if line.heading == "Toilet construction"]
+        self.assertEqual(toilets[:4], ["stage:" + TRACKING_ID, "stage:" + DAILY_ID, "form:" + TRACKING_ID, "form:" + DAILY_ID])
+        self.assertEqual([line.order for line in lines], [10.0 * (index + 1) for index in range(len(lines))])
+
+    def test_the_layout_places_every_curated_filter_exactly_once(self):
+        placed = [entry for _, entries in MENU_LAYOUT for entry in entries]
+        self.assertEqual(len(placed), len(set(placed)))
+        self.assertEqual(sorted(name for kind, name in placed if kind == "question"), sorted(MAP_FILTERS))
+        self.assertEqual({key for kind, key in placed if kind == "form"},
+                         {key for key, extra in FORMS if extra.get("show", True)})
+        self.assertEqual({key for kind, key in placed if kind == "stage"}, set(STAGE_QUESTIONS))
+        self.assertEqual({key for kind, key in placed if kind == "pair"}, {pre for pre, _ in PAIRS})
+
+    def test_a_filter_the_layout_does_not_name_goes_last(self):
+        AvniMapFilter.objects.create(
+            question=AvniFormQuestion.objects.filter(concept_name="Current place of defecation").first())
+        AvniFormQuestion.objects.create(
+            form=AvniFormQuestion.objects.first().form, uuid="extra-el", question_name="Extra", concept_name="Extra",
+            concept_uuid="c-extra", data_type="Coded", answers=["Yes"])
+        AvniMapFilter.objects.create(question=AvniFormQuestion.objects.get(concept_uuid="c-extra"))
+        self.seed("--with-answer-filters")
+        self.assertEqual((self.menu()[-1].key, self.menu()[-1].heading), ("concept:c-extra", ""))
+
+    def test_arrange_menu_puts_an_existing_menu_back_in_that_order_keeping_names_and_hidden_lines(self):
+        self.seed("--with-answer-filters")
+        before = [(line.key, line.heading) for line in self.menu()]
+        line = self.preset().menu_items.get(key="duplicates")
+        line.order, line.label, line.heading, line.is_active = 1, "Same house twice", "Mine", False
+        line.save()
+        self.seed("--arrange-menu")
+        self.assertEqual([(line.key, line.heading) for line in self.menu()], before)
+        line.refresh_from_db()
+        self.assertEqual((line.label, line.is_active), ("Same house twice", False))
+
+    def test_a_menu_an_admin_arranged_survives_a_re_run(self):
+        self.seed("--with-answer-filters")
+        line = self.preset().menu_items.get(key="duplicates")
+        line.order, line.label, line.heading, line.is_active = 900, "Same house twice", "Checks", False
+        line.save()
+        count = self.preset().menu_items.count()
+        output = self.seed("--with-answer-filters")
+        line.refresh_from_db()
+        self.assertEqual((line.order, line.label, line.heading, line.is_active), (900, "Same house twice", "Checks", False))
+        self.assertEqual(self.preset().menu_items.count(), count)
+        self.assertIn("filter menu: 0 line(s) added", output)

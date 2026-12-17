@@ -15,8 +15,10 @@ class SurveyShopsTests(TestCase):
         with mock.patch.object(views, "SURVEY_SHOP_CITY_IDS", [self.city.id]):
             self.assertTrue(views.survey_shops(self.slum))
 
+    # slum_list holds real slum ids. A test slum's id depends on how many slums earlier tests made,
+    # so it is emptied wherever the answer must not come from it.
     def test_other_cities_keep_the_shops_layer(self):
-        with mock.patch.object(views, "SURVEY_SHOP_CITY_IDS", []):
+        with mock.patch.object(views, "SURVEY_SHOP_CITY_IDS", []), mock.patch.object(views, "slum_list", []):
             self.assertFalse(views.survey_shops(self.slum))
 
     def test_a_slum_list_slum_matches_by_its_integer_id(self):
@@ -25,7 +27,8 @@ class SurveyShopsTests(TestCase):
 
     def test_a_slum_without_a_ward_keeps_the_shops_layer(self):
         self.slum.electoral_ward = None
-        self.assertFalse(views.survey_shops(self.slum))
+        with mock.patch.object(views, "slum_list", []):
+            self.assertFalse(views.survey_shops(self.slum))
 
 
 class AreaSummaryShopsTests(TestCase):
