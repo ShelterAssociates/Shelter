@@ -1,8 +1,10 @@
 """The new mastersheet page (/mastersheet/sheet/) and its JSON and Excel endpoints. Internal only."""
 
+import datetime
 import io
 import json
 import logging
+from collections import OrderedDict
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required, permission_required
@@ -17,7 +19,7 @@ from openpyxl import Workbook
 from graphs.models import MemberData, MemberEncounterData, MemberProgramData
 from master.models import Slum
 from mastersheet.forms import SponsorForm
-from mastersheet.sheet import build, challans, columns, monitoring, select, visits
+from mastersheet.sheet import build, challans, checks, columns, forms, mhm, monitoring, select, visits
 from mastersheet.sheet.legacy import normalize_household_number
 from photos.utils import household_number_variants
 from utils.utils_permission import apply_permissions_ajax
@@ -27,11 +29,18 @@ logger = logging.getLogger(__name__)
 VIEW = "mastersheet.can_view_mastersheet"
 MEMBERS = "mastersheet.can_view_mastersheet_members"
 EXPORT = "mastersheet.can_export_mastersheet_report"
+# The old Progress tracking page let people with this older permission download; it still sits on many accounts.
+LEGACY_EXPORT = "mastersheet.can_export_mastersheet"
 GENDERS = {"1": "Male", "2": "Female", "3": "Other"}
 
 
 def is_accounts(user):
     return user.is_superuser or user.groups.filter(name="Account").exists()
+
+
+def can_export(user):
+    """Downloads: the new export permission or the one the old Progress tracking page checked."""
+    return user.has_perm(EXPORT) or user.has_perm(LEGACY_EXPORT)
 
 
 def permitted_slum(request, params=None):
@@ -84,7 +93,7 @@ def sheet_page(request):
     allowed = {
         "upload": user.has_perm("mastersheet.can_upload_mastersheet"),
         "sync": user.has_perm("mastersheet.can_sync_toilet_status"),
-        "export": user.has_perm(EXPORT),
+        "export": can_export(user),
         "accounts": is_accounts(user),
         "members": user.has_perm(MEMBERS),
         "sponsor": user.is_superuser,
@@ -101,6 +110,9 @@ def sheet_page(request):
         "page_config": {
             "allowed": allowed,
             "tabs": [{"key": key, "title": title, "groups": groups} for key, title, groups in columns.TABS],
+            "repeats": list(columns.REPEATS),
+            "check_sections": [{"key": key, "title": title, "checks": list(keys)} for key, title, keys in checks.SECTIONS],
+            "max_forms": forms.MAX_FORMS,
             "urls": {
                 "data": reverse("sheet_data"),
                 "rows": reverse("sheet_rows"),
@@ -108,6 +120,7 @@ def sheet_page(request):
                 "accounts": reverse("sheet_accounts"),
                 "members": reverse("sheet_members"),
                 "export": reverse("sheet_export"),
+                "form": reverse("sheet_form"),
                 "upload": reverse("file_ops"),
                 "sync": reverse("sync_kobo_data"),
                 "sponsor": "/mastersheet/addSponsor/",
@@ -145,21 +158,70 @@ def posted(request):
     return found if isinstance(found, dict) else {}
 
 
+def form_keys(params):
+    """The AVNI form sections asked for (`forms`: a list, or newline separated text from the export form)."""
+    asked = params.get("forms") or []
+    if isinstance(asked, str):
+        asked = asked.split("\n")
+    found = []
+    for key in asked if isinstance(asked, (list, tuple)) else []:
+        key = str(key).strip()
+        if key and key not in found:
+            found.append(key)
+    return found[:forms.MAX_FORMS]
+
+
+def form_catalog(data, slum_id):
+    return remember("forms:" + data["key"], lambda: forms.catalog(slum_id))
+
+
+def form_sections(data, params):
+    """[section] of the asked forms that the slum has, each built once per built sheet."""
+    if not form_keys(params):
+        return []
+    slum_id = data.get("slum_id")
+    catalog = {item["key"]: item for item in form_catalog(data, slum_id)}
+    return [remember("form:" + data["key"] + ":" + key, lambda item=catalog[key]: forms.section(slum_id, item))
+            for key in form_keys(params) if key in catalog]
+
+
+def base_rows(data, params):
+    """The slum's rows, with the cells of any AVNI form section asked for."""
+    sections = form_sections(data, params)
+    if not sections:
+        return data["rows"]
+
+    def merge():
+        rows = []
+        for row in data["rows"]:
+            extra = {}
+            for item in sections:
+                extra.update(item["values"].get(row["Household_number"], {}))
+            rows.append(dict(row, **extra) if extra else row)
+        return rows
+    return remember("merged:" + data["key"] + select.signature(form_keys(params)), merge)
+
+
 def scoped(data, params):
     """The slum's rows inside the agreement window and the household numbers asked for."""
-    return remember("scope:" + data["key"] + select.signature([params.get(k) for k in select.SCOPE_KEYS]),
-                    lambda: select.scope(data["rows"], params))
+    return remember("scope:" + data["key"] + select.signature([params.get(k) for k in select.SCOPE_KEYS],
+                                                               form_keys(params)),
+                    lambda: select.scope(base_rows(data, params), params))
 
 
-def grid_keys(data):
-    return [col["data"] for group in data["groups"] for col in group["columns"]]
+def grid_keys(data, params=None):
+    keys = [col["data"] for group in data["groups"] for col in group["columns"]]
+    for item in form_sections(data, params or {}):
+        keys += [col["data"] for col in item["group"]["columns"]]
+    return list(OrderedDict.fromkeys(keys))
 
 
 def view_rows(data, params):
     """Rows of a grid view: scope, journey stage or fact or check, legend, column filters, search and order."""
-    shape = select.signature([params.get(k) for k in select.VIEW_KEYS])
+    shape = select.signature([params.get(k) for k in select.VIEW_KEYS], form_keys(params))
     return remember("view:" + data["key"] + shape,
-                    lambda: select.ordered(select.narrowed(scoped(data, params), params), params, grid_keys(data)))
+                    lambda: select.ordered(select.narrowed(scoped(data, params), params), params,
+                                           grid_keys(data, params)))
 
 
 @require_GET
@@ -181,7 +243,22 @@ def sheet_data(request):
         "monitoring_from": data["monitoring_from"],
         "built": data["built"],
         "avni": settings.AVNI_URL,
+        "forms": [{key: item[key] for key in ("key", "name", "visits", "houses")}
+                  for item in form_catalog(data, slum.id)],
     })
+
+
+@require_GET
+@apply_permissions_ajax(VIEW)
+def sheet_form(request):
+    """The columns of one AVNI form section, so the page can add it to the grid."""
+    slum = permitted_slum(request)
+    data = build.sheet(slum.id)
+    found = form_sections(data, {"forms": [request.GET.get("key", "")]})
+    if not found:
+        return JsonResponse({"error": "This slum has no visits on that form."}, status=404)
+    item = found[0]
+    return as_json({"group": item["group"], "houses": len(item["values"])})
 
 
 @require_POST
@@ -194,7 +271,7 @@ def sheet_rows(request):
     data = build.sheet(slum.id)
     rows = view_rows(data, params)
     start, length = select.window(params)
-    every = set(grid_keys(data))
+    every = set(grid_keys(data, params))
     keys = [key for key in params.get("keys") or [] if key in every] + list(FLAG_KEYS)
     return as_json({
         "draw": int(params.get("draw") or 0),
@@ -443,32 +520,45 @@ MEMBER_COLUMNS = [
     columns.column("born", "Date of birth", "date"),
     columns.column("programmes", "Programmes"),
     columns.column("visits", "Programme visits"),
-    columns.column("cup", "Cup use"),
+    columns.column("mhm", "In MHM programme"),
+    columns.column("cup_given", "Cup given", "date"),
+    columns.column("followups", "Cup follow-ups", "number"),
+    columns.column("last_followup", "Last follow-up", "date"),
+    columns.column("cup", "Cup used (latest answer)"),
+    columns.column("cup_status", "Cup follow-up", "status"),
     columns.column("updated", "Last modified", "date"),
 ]
 
 
 def member_rows(slum_id):
     members = list(MemberData.objects.filter(slum_id=slum_id).order_by("household_number", "member_first_name"))
-    programmes, encounters, cups = {}, {}, {}
+    programmes, encounters = {}, {}
     for member_id, name, exited in MemberProgramData.objects.filter(slum_id=slum_id).values_list(
             "member_id", "program_name", "program_exit_date"):
         programmes.setdefault(member_id, []).append(name + (" (exited)" if exited else ""))
-    for encounter in MemberEncounterData.objects.filter(slum_id=slum_id).only("member_id", "encounter_name", "encounter_data"):
-        encounters.setdefault(encounter.member_id, []).append(encounter.encounter_name or "")
-        if encounter.cup_use_status:
-            cups[encounter.member_id] = encounter.cup_use_status
-    return [{
-        "house": normalize_household_number(m.household_number) if m.household_number else "",
-        "name": " ".join(part for part in (m.member_first_name, m.member_last_name) if part),
-        "gender": GENDERS.get(m.gender, ""),
-        "age": m.age if m.date_of_birth else "",
-        "born": m.date_of_birth,
-        "programmes": ", ".join(programmes.get(m.id, [])),
-        "visits": ", ".join(sorted(set(encounters.get(m.id, [])))),
-        "cup": cups.get(m.id, ""),
-        "updated": m.submission_date,
-    } for m in members]
+    for member_id, name in MemberEncounterData.objects.filter(slum_id=slum_id).values_list("member_id", "encounter_name"):
+        encounters.setdefault(member_id, []).append(name or "")
+    cups = mhm.members_of(slum_id)
+    rows = []
+    for m in members:
+        cup = cups.get(m.member_uuid) or {}
+        rows.append({
+            "house": normalize_household_number(m.household_number) if m.household_number else "",
+            "name": " ".join(part for part in (m.member_first_name, m.member_last_name) if part),
+            "gender": GENDERS.get(m.gender, ""),
+            "age": m.age if m.date_of_birth else "",
+            "born": m.date_of_birth,
+            "programmes": ", ".join(programmes.get(m.id, [])),
+            "visits": ", ".join(sorted(set(encounters.get(m.id, [])))),
+            "mhm": ("Left" if cup.get("exited") else "Yes") if cup.get("enrolled") else "",
+            "cup_given": cup.get("cup_given"),
+            "followups": len(cup.get("followups") or []) or "",
+            "last_followup": cup.get("last_followup"),
+            "cup": cup.get("last_answer", ""),
+            "cup_status": cup.get("status", ""),
+            "updated": m.submission_date,
+        })
+    return rows
 
 
 @require_POST
@@ -484,12 +574,21 @@ def cached_members(slum_id):
     return remember("member-rows:" + build.cache_key(slum_id), lambda: member_rows(slum_id))
 
 
-def workbook(title, cols, rows):
-    book = Workbook(write_only=True)
-    sheet = book.create_sheet(title[:31])
+def add_sheet(book, title, cols, rows):
+    sheet = book.create_sheet(safe_title(title))
     sheet.append([col["title"] for col in cols])
     for row in rows:
         sheet.append([cell(row.get(col["data"])) for col in cols])
+
+
+def safe_title(title):
+    """An Excel sheet name: at most 31 characters, none of []:*?/\\."""
+    return "".join(ch for ch in str(title) if ch not in "[]:*?/\\")[:31] or "Sheet"
+
+
+def workbook(title, cols, rows):
+    book = Workbook(write_only=True)
+    add_sheet(book, title, cols, rows)
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()
@@ -497,18 +596,154 @@ def workbook(title, cols, rows):
 
 def cell(value):
     if isinstance(value, (list, tuple)):
-        return ", ".join(str(item) for item in value)
+        value = ", ".join(str(item) for item in value)
     if isinstance(value, bool):
         return "Yes" if value else "No"
+    if isinstance(value, str) and value.startswith("="):
+        # Excel would run a typed answer starting with "=" as a formula.
+        return "'" + value
     return value
+
+
+HOUSE = columns.column("Household_number", "House")
+CHECKS_COLUMN = columns.column("check_titles", "Needs a look")
+
+
+def unique(cols):
+    """Columns with each key once, first title kept."""
+    seen = OrderedDict()
+    for col in cols:
+        seen.setdefault(col["data"], col)
+    return list(seen.values())
+
+
+def section_columns(data, group_keys):
+    """House first, then the columns of the given sections, each key once."""
+    by_key = {group["key"]: group for group in data["groups"]}
+    cols = [HOUSE]
+    for key in group_keys:
+        cols += by_key.get(key, {}).get("columns", [])
+    return unique(cols)
+
+
+def every_column(data, params):
+    keys = columns.tab_groups("everything", data["groups"])
+    cols = section_columns(data, keys) + [CHECKS_COLUMN]
+    for item in form_sections(data, params):
+        cols += item["group"]["columns"]
+    return unique(cols)
+
+
+def check_rows(data, rows):
+    """One row per household and data check it fails, with what the check means and the section it belongs to."""
+    titles = {key: (title, text) for key, title, text in checks.CHECKS}
+    sections = {key: title for key, title, _ in checks.SECTIONS}
+    found = []
+    for row in rows:
+        for key in row.get("checks") or []:
+            title, text = titles.get(key, (key, ""))
+            found.append({
+                "Household_number": row.get("Household_number"),
+                "head": row.get("group_og5bx85/Full_name_of_the_head_of_the_household", ""),
+                "section": sections.get(checks.SECTION_OF.get(key), ""),
+                "check": title,
+                "means": text,
+                "status": row.get("status", ""),
+                "agreement": row.get("agreement_date_str", ""),
+            })
+    return found
+
+
+CHECK_LIST_COLUMNS = [
+    HOUSE,
+    columns.column("head", "Head of household"),
+    columns.column("section", "Section"),
+    columns.column("check", "Needs a look"),
+    columns.column("means", "What it means"),
+    columns.column("status", "Toilet status"),
+    columns.column("agreement", "Agreement", "date"),
+]
+
+
+def about_rows(slum, data, params, rows):
+    """The workbook's first sheet: where the data comes from, the filters used and the numbers at a glance."""
+    summary = select.summary(rows, data["checks"])
+    lines = [
+        ("Slum", place(slum)["name"]),
+        ("Ward and city", ", ".join(part for part in (place(slum)["ew"], place(slum)["aw"], place(slum)["city"]) if part)),
+        ("Built from the database", data["built"]),
+        ("Downloaded", datetime.datetime.now().strftime("%d %b %Y, %H:%M")),
+        ("Households in this file", len(rows)),
+        ("Households in the slum", len(data["rows"])),
+        ("Agreements from", params.get("from") or "any date"),
+        ("Agreements to", params.get("to") or "any date"),
+        ("Household numbers", params.get("houses") or "all"),
+        ("", ""),
+        ("Toilet journey", "households"),
+    ]
+    lines += [(stage["name"], stage["count"]) for stage in summary["stages"]]
+    lines += [("", ""), ("At a glance", "households")]
+    lines += [(fact["label"].capitalize(), fact["count"]) for fact in summary["facts"]]
+    lines += [("", ""), ("Data checks", "households")]
+    lines += [(check["title"] + ": " + check["help"], check["count"]) for check in summary["checks"]]
+    return [{"what": what, "value": value} for what, value in lines]
+
+
+ABOUT_COLUMNS = [columns.column("what", "What"), columns.column("value", "Value")]
+
+
+def full_workbook(request, slum, data, params):
+    """Every section of the slum in one file, a sheet each, as the old page's one-click Excel had it all."""
+    rows = select.ordered(scoped(data, params), {"order": "Household_number"}, ["Household_number"])
+    book = Workbook(write_only=True)
+    add_sheet(book, "About", ABOUT_COLUMNS, about_rows(slum, data, params, rows))
+    for key, title, _ in columns.TABS:
+        if key == "everything":
+            continue
+        cols = section_columns(data, columns.tab_groups(key, data["groups"]))
+        if key != "overview":
+            cols = unique(cols + [CHECKS_COLUMN])
+        add_sheet(book, title, cols, rows)
+    for item in form_sections(data, params):
+        add_sheet(book, item["group"]["title"], [HOUSE] + item["group"]["columns"],
+                  [row for row in rows if row["Household_number"] in item["values"]])
+    add_sheet(book, "Data checks", CHECK_LIST_COLUMNS, check_rows(data, rows))
+    if is_accounts(request.user):
+        add_sheet(book, "Challans", CHALLAN_COLUMNS, challan_rows(data))
+        add_sheet(book, "Accounts by phase", ACCOUNT_COLUMNS, accounts_rows(data, rows))
+    if request.user.has_perm(MEMBERS):
+        members = cached_members(slum.id)
+        if any(params.get(key) for key in select.SCOPE_KEYS):
+            houses = {row["Household_number"] for row in rows}
+            members = [m for m in members if m["house"] in houses]
+        add_sheet(book, "Members", MEMBER_COLUMNS, members)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def download(content, slum, grid):
+    name = "{}-{}-{}".format(slum.name, grid, datetime.date.today().isoformat()).replace(" ", "-")
+    response = HttpResponse(content, content_type=EXCEL)
+    response["Content-Disposition"] = 'attachment; filename="{}.xlsx"'.format(
+        "".join(ch for ch in name if ch.isalnum() or ch in "-_"))
+    return response
 
 
 @require_POST
 @login_required(login_url="/accounts/login/")
 @permission_required(VIEW, raise_exception=True)
 def sheet_export(request):
-    """Excel of a grid with the filters the grid shows: journey stage, agreement window, household numbers, search.
-    POST, so the CSRF check applies."""
+    """Excel downloads, POST so the CSRF check applies.
+
+    grid=households  the grid as shown: visible columns, journey stage, agreement window, numbers, legend, search
+    grid=flagged     every household with a data check, every column, with the checks named first
+    grid=all         every household (inside the agreement window and numbers, if set), every column
+    grid=workbook    one file, a sheet per section plus About, Data checks, and Accounts/Members where allowed
+    grid=accounts, challans, members  the side grids"""
     slum = permitted_slum(request)
     asked = request.POST
     grid = asked.get("grid", "households")
@@ -520,26 +755,31 @@ def sheet_export(request):
         cols, rows = ((ACCOUNT_COLUMNS, accounts_rows(data, scoped(data, asked))) if grid == "accounts"
                       else (CHALLAN_COLUMNS, challan_rows(data)))
         rows = select.ordered(rows, search, [col["data"] for col in cols])
-    elif grid == "members":
+        return download(workbook(grid, cols, rows), slum, grid)
+    if grid == "members":
         if not request.user.has_perm(MEMBERS):
             raise PermissionDenied
         cols = MEMBER_COLUMNS
         rows = select.ordered(cached_members(slum.id), search, [col["data"] for col in cols])
-    else:
-        if not request.user.has_perm(EXPORT):
-            raise PermissionDenied
-        data = build.sheet(slum.id)
-        every = {col["data"]: col for group in data["groups"] for col in group["columns"]}
-        keys = [key for key in asked.get("keys", "").split("\n") if key in every]
-        cols = [every[key] for key in keys] or list(every.values())
-        params = {key: asked.get(key, "") for key in select.VIEW_KEYS}
-        rows = view_rows(data, params)
-    name = "{}-{}".format(slum.name, grid).replace(" ", "-")
-    response = HttpResponse(
-        workbook(grid, cols, rows),
-        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
-    response["Content-Disposition"] = 'attachment; filename="{}.xlsx"'.format(
-        "".join(ch for ch in name if ch.isalnum() or ch in "-_"))
-    return response
-
+        return download(workbook(grid, cols, rows), slum, grid)
+    if not can_export(request.user):
+        raise PermissionDenied
+    data = build.sheet(slum.id)
+    params = {key: asked.get(key, "") for key in select.VIEW_KEYS}
+    params["forms"] = asked.get("forms", "")
+    if grid == "workbook":
+        return download(full_workbook(request, slum, data, params), slum, "all-sections")
+    if grid == "flagged":
+        rows = [row for row in select.ordered(scoped(data, params), {"order": "Household_number"},
+                                              ["Household_number"]) if row.get("checks")]
+        cols = unique([HOUSE, CHECKS_COLUMN] + every_column(data, params))
+        return download(workbook("Flagged households", cols, rows), slum, "flagged")
+    if grid == "all":
+        rows = select.ordered(scoped(data, params), {"order": "Household_number"}, ["Household_number"])
+        return download(workbook("All households", every_column(data, params), rows), slum, "all-columns")
+    every = {}
+    for col in every_column(data, params) + section_columns(data, ["overview"]):
+        every.setdefault(col["data"], col)
+    keys = list(OrderedDict.fromkeys(key for key in asked.get("keys", "").split("\n") if key in every))
+    cols = [every[key] for key in keys] or every_column(data, params)
+    return download(workbook("households", cols, view_rows(data, params)), slum, "view")
