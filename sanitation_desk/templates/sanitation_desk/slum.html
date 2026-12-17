@@ -2,6 +2,7 @@
 {% load static donor_card %}
 {% block title %}{{ slum.name }} | Sanitation desk{% endblock %}
 {% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" with current=slum.name %}{% endblock %}
 {% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
 {% block extrahead %}
 <script src="{% static "js/slum_search.js" %}"></script>
@@ -22,22 +23,24 @@
     <button type="button" class="sd-tab" data-tab="households" role="tab">Households <span class="sd-count" id="sd-count-households"></span></button>
     <button type="button" class="sd-tab" data-tab="changes" role="tab">Changes</button>
     <button type="button" class="sd-tab" data-tab="notes" role="tab">Notes <span class="sd-count" id="sd-count-notes"></span></button>
-    <span class="sd-fresh" id="sd-fresh" aria-live="polite"></span>
-    <button type="button" class="ph-btn ph-btn--sm" id="sd-refresh">Read again from AVNI</button>
   </div>
+  <p class="sd-hint" id="sd-hint"></p>
 
   <section class="sd-pane" data-pane="challans">
     <div class="sd-filters">
       <input type="search" class="ph-input" id="sd-q" placeholder="Search challan or house number" aria-label="Search challan or house number">
-      <select class="ph-select" id="sd-phase" aria-label="Phase"><option value="">All phases</option></select>
-      <select class="ph-select" id="sd-flag" aria-label="Flag">
-        <option value="">All challans</option><option value="flagged">With a flag</option><option value="clean">Without a flag</option>
+      <select class="ph-select" id="sd-flag" aria-label="Which challans">
+        <option value="">All challans</option><option value="flagged">Only those with a problem flagged</option><option value="clean">Only those without</option>
       </select>
-      <label class="sd-inline">From <input type="date" class="ph-input" id="sd-from"></label>
-      <label class="sd-inline">To <input type="date" class="ph-input" id="sd-to"></label>
-      <button type="button" class="ph-btn ph-btn--sm" id="sd-clear">Clear filters</button>
+      <button type="button" class="sd-linkbtn sd-more-toggle" data-target="sd-more-challans" aria-expanded="false">More filters</button>
       <span class="sd-grow"></span>
       <button type="button" class="ph-btn ph-btn--primary" id="sd-edit-ticked" disabled>Edit ticked (0)</button>
+    </div>
+    <div class="sd-filters sd-more" id="sd-more-challans" hidden>
+      <select class="ph-select" id="sd-phase" aria-label="Phase"><option value="">All phases</option></select>
+      <label class="sd-inline">Delivered from <input type="date" class="ph-input" id="sd-from"></label>
+      <label class="sd-inline">to <input type="date" class="ph-input" id="sd-to"></label>
+      <button type="button" class="sd-linkbtn" id="sd-clear">Clear filters</button>
     </div>
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table" id="sd-challans">
@@ -46,6 +49,7 @@
         <tbody id="sd-challan-rows"><tr><td colspan="8" class="sd-muted">Asking AVNI…</td></tr></tbody>
       </table>
     </div></div>
+    <p class="sd-freshline"><span id="sd-fresh" aria-live="polite"></span> <button type="button" class="sd-linkbtn" id="sd-refresh">Read again from AVNI</button></p>
 
     <div class="ph-card sd-gap" id="sd-missing-card" hidden>
       <div class="ph-card-head"><h2 class="ph-card-title">Households that may be missing a challan</h2></div>
@@ -59,18 +63,20 @@
   <section class="sd-pane" data-pane="households" hidden>
     <div class="sd-filters">
       <input type="search" class="ph-input" id="sd-hq" placeholder="Search house number" aria-label="Search house number">
+      <select class="ph-select" id="sd-hflag" aria-label="Which households">
+        <option value="">All households</option><option value="nochallan">A phase given without a challan</option><option value="notes">With open notes</option>
+      </select>
+      <button type="button" class="sd-linkbtn sd-more-toggle" data-target="sd-more-households" aria-expanded="false">More filters</button>
+      <span class="sd-grow"></span>
+      <button type="button" class="ph-btn ph-btn--primary" id="sd-grid-open" disabled>Edit ticked in the grid (0)</button>
+    </div>
+    <div class="sd-filters sd-more" id="sd-more-households" hidden>
       <select class="ph-select" id="sd-hstatus" aria-label="Construction status"><option value="">Any status</option></select>
       <select class="ph-select" id="sd-hphase" aria-label="Phase given">
         <option value="">Any phase</option><option value="none">No tracking entry</option>
       </select>
-      <select class="ph-select" id="sd-hflag" aria-label="Flag">
-        <option value="">All households</option><option value="nochallan">A phase given without a challan</option><option value="notes">With open notes</option>
-      </select>
-      <button type="button" class="ph-btn ph-btn--sm" id="sd-hclear">Clear filters</button>
-      <span class="sd-grow"></span>
-      <button type="button" class="ph-btn ph-btn--primary" id="sd-grid-open" disabled>Edit ticked in the grid (0)</button>
+      <button type="button" class="sd-linkbtn" id="sd-hclear">Clear filters</button>
     </div>
-    <p class="ac-note">Tracking entries from the web app's copy of AVNI, synced <span id="sd-hsynced"></span>, most recently changed first. An entry is read from AVNI again when you open it. ✔ a challan covers that phase, ✖ none does.</p>
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table">
         <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-htick-all" aria-label="Tick every household shown"></th>
@@ -78,7 +84,7 @@
         <tbody id="sd-household-rows"><tr><td colspan="9" class="sd-muted">Loading…</td></tr></tbody>
       </table>
     </div></div>
-    <p class="ac-note" id="sd-hmore"></p>
+    <p class="sd-freshline"><span class="sd-yes">✔</span> a challan covers that phase, <span class="sd-no">✖</span> none does. From the web app's copy of AVNI, synced <span id="sd-hsynced"></span>; an entry is read from AVNI again when you open it. <span id="sd-hmore"></span></p>
   </section>
 
   <section class="sd-pane" data-pane="changes" hidden>
@@ -105,6 +111,7 @@
     <div class="sd-panel">
       <div class="sd-panel-head">
         <h2 class="ph-card-title" id="sd-editor-title">Challan</h2>
+        <ol class="sd-steps" aria-label="Progress"><li class="is-now">Change</li><li>Review</li><li>Saved</li></ol>
         <button type="button" class="ph-btn ph-btn--sm" id="sd-editor-close">Close</button>
       </div>
       <div class="sd-panel-body" id="sd-editor-body"></div>
@@ -121,6 +128,7 @@
     <div class="sd-panel">
       <div class="sd-panel-head">
         <h2 class="ph-card-title" id="sd-track-title">Tracking entry</h2>
+        <ol class="sd-steps" aria-label="Progress"><li class="is-now">Change</li><li>Review</li><li>Saved</li></ol>
         <button type="button" class="ph-btn ph-btn--sm" id="sd-track-close">Close</button>
       </div>
       <div class="sd-panel-body" id="sd-track-body"></div>
@@ -135,7 +143,8 @@
 
   <div class="sd-overlay sd-overlay--top" id="sd-review-panel" hidden role="dialog" aria-modal="true" aria-label="Review changes">
     <div class="sd-panel sd-panel--narrow">
-      <div class="sd-panel-head"><h2 class="ph-card-title" id="sd-review-title">Review</h2></div>
+      <div class="sd-panel-head"><h2 class="ph-card-title" id="sd-review-title">Review</h2>
+        <ol class="sd-steps" id="sd-review-steps" aria-label="Progress"><li class="is-done">Change</li><li class="is-now">Review</li><li>Saved</li></ol></div>
       <div class="sd-panel-body" id="sd-review-body"></div>
       <div class="sd-panel-foot" id="sd-review-foot"></div>
     </div>

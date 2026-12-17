@@ -2,6 +2,7 @@
 {% load static donor_card %}
 {% block title %}Sanitation desk{% endblock %}
 {% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" %}{% endblock %}
 {% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
 {% block extrahead %}
 <script src="{% static "js/slum_search.js" %}"></script>
@@ -9,57 +10,89 @@
 {% endblock %}
 
 {% block content %}
-<div class="ph-page" id="sd-home">
-  {% include "sanitation_desk/partials/header.html" with title="Sanitation desk" sub="Correct challans of the Material Delivery Register in AVNI. Every change asks for a reason and is kept in the change log with your name." %}
+<div class="ph-page sd-home" id="sd-home">
+  {% include "sanitation_desk/partials/header.html" with title="Sanitation desk" sub="Correct challans and toilet tracking entries in AVNI. Every change asks for a reason and is kept with your name." hero=True %}
 
-  <div class="sd-three">
-    <div class="ph-card">
-      <div class="ph-card-head"><h2 class="ph-card-title">Your recent slums</h2></div>
-      <div class="ph-card-body ph-card-body--tight">
-        <ul class="sd-list" id="sd-recent-slums">
-          {% for row in recent_slums %}
-          <li><a href="{% url 'sanitation_desk:slum' row.id %}">{{ row.name }}</a><span class="sd-muted">{{ row.when }}</span></li>
-          {% empty %}
-          <li class="sd-muted" id="sd-no-recent">Pick a slum with the search box above to start.</li>
-          {% endfor %}
-        </ul>
+  <section class="sd-start" aria-labelledby="sd-start-label">
+    <label class="sd-start-label" id="sd-start-label" for="sd-slum-input">Which slum do you want to work on?</label>
+    <div class="ac-slum-search sd-start-search">
+      <input type="search" class="ph-input" id="sd-slum-input" placeholder="Type a slum name" autocomplete="off" autofocus>
+      <div class="ac-slum-search-results" id="sd-slum-results" role="listbox"></div>
+    </div>
+    {% if recent_slums %}
+    <p class="sd-recent">You opened recently:
+      {% for row in recent_slums %}<a href="{% url 'sanitation_desk:slum' row.id %}">{{ row.name }}</a>{% endfor %}
+    </p>
+    {% endif %}
+  </section>
+
+  <section class="sd-block">
+    <h2 class="sd-h2">What you can correct</h2>
+    <div class="sd-tasks">
+      <div class="sd-task">
+        <h3>A challan</h3>
+        <p>Add a household that was missed, take one off, or fix the phase, materials, challan number or delivery date.</p>
+        <p class="sd-where">Open the slum, then the Challans tab.</p>
+      </div>
+      <div class="sd-task">
+        <h3>One household's toilet tracking</h3>
+        <p>Fix a date, a quantity, a vendor or the construction status in a household's tracking entry.</p>
+        <p class="sd-where">Open the slum, then the Households tab, and click the house.</p>
+      </div>
+      <div class="sd-task">
+        <h3>Many households at once</h3>
+        <p>Tick the households, choose the questions, and type the corrections in a grid like a spreadsheet.</p>
+        <p class="sd-where">Households tab, then “Edit ticked in the grid”.</p>
       </div>
     </div>
+  </section>
 
-    <div class="ph-card">
-      <div class="ph-card-head"><h2 class="ph-card-title">Your recent changes</h2></div>
-      <div class="ph-card-body ph-card-body--tight">
-        <ul class="sd-list">
-          {% for row in recent_changes %}
-          <li>
-            <a href="{{ row.url }}">{{ row.slum|default:"Several slums" }}: {{ row.records }} record{{ row.records|pluralize }}</a>
-            <span class="sd-status sd-status--{{ row.status }}">{{ row.status_label }}{% if row.dry_run %} (dry run){% endif %}</span>
-            <div class="sd-muted">{{ row.when }} · {{ row.reason|truncatechars:70 }}</div>
-          </li>
-          {% empty %}
-          <li class="sd-muted">Nothing yet.</li>
-          {% endfor %}
-        </ul>
-      </div>
-    </div>
+  <section class="sd-block">
+    <h2 class="sd-h2">How a change is saved</h2>
+    <ol class="sd-flow">
+      <li><strong>Make the change.</strong> Nothing is sent yet.</li>
+      <li><strong>Review it.</strong> You see before and after, and tick each warning the AVNI form would give.</li>
+      <li><strong>Say why.</strong> Choose a reason and write a line about it.</li>
+      <li><strong>Save.</strong> The desk writes to AVNI, reads it back to check, and records it in the change log.</li>
+    </ol>
+  </section>
 
-    <div class="ph-card">
-      <div class="ph-card-head"><h2 class="ph-card-title">Open notes</h2></div>
-      <div class="ph-card-body ph-card-body--tight">
-        <ul class="sd-list">
-          {% for note in open_notes %}
-          <li>
-            {% if note.slum_id %}<a href="{% url 'sanitation_desk:slum' note.slum_id %}?tab=notes">House {{ note.household_number|default:note.household_uuid }}, {{ note.slum.name }}</a>
-            {% else %}<strong>House {{ note.household_number|default:note.household_uuid }}</strong>{% endif %}
-            <div>{{ note.text|truncatechars:90 }}</div>
-            <div class="sd-muted">{{ note.author.username }} · {{ note.created_on|date:"d M Y H:i" }}</div>
-          </li>
-          {% empty %}
-          <li class="sd-muted">No open notes.</li>
-          {% endfor %}
-        </ul>
-      </div>
-    </div>
-  </div>
+  <section class="sd-block">
+    <h2 class="sd-h2">Your recent changes</h2>
+    {% if recent_changes %}
+    <table class="ph-table sd-table sd-plain">
+      <thead><tr><th>When</th><th>Slum</th><th>What</th><th>Result</th></tr></thead>
+      <tbody>
+        {% for row in recent_changes|slice:":5" %}
+        <tr>
+          <td class="sd-nowrap"><a href="{{ row.url }}">{{ row.when }}</a></td>
+          <td>{{ row.slum|default:"Several slums" }}</td>
+          <td>{{ row.source }}, {{ row.records }} record{{ row.records|pluralize }}<div class="sd-muted">{{ row.reason|truncatechars:80 }}</div></td>
+          <td><span class="sd-status sd-status--{{ row.status }}">{{ row.status_label }}{% if row.dry_run %} (dry run){% endif %}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="sd-more-link"><a href="{% url 'sanitation_desk:changes' %}">See every change in the change log</a></p>
+    {% else %}
+    <p class="sd-muted">You have not changed anything yet. Changes you save appear here and in the change log.</p>
+    {% endif %}
+  </section>
+
+  {% if open_notes %}
+  <section class="sd-block">
+    <h2 class="sd-h2">Open notes from the team</h2>
+    <ul class="sd-list">
+      {% for note in open_notes %}
+      <li>
+        {% if note.slum_id %}<a href="{% url 'sanitation_desk:slum' note.slum_id %}?tab=notes">House {{ note.household_number|default:note.household_uuid }}, {{ note.slum.name }}</a>
+        {% else %}<strong>House {{ note.household_number|default:note.household_uuid }}</strong>{% endif %}
+        <span>{{ note.text|truncatechars:110 }}</span>
+        <span class="sd-muted">{{ note.author.username }}, {{ note.created_on|date:"d M Y" }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

@@ -1,23 +1,24 @@
-{% comment %}Title, slum search and the desk's own links. `title` and `sub` come from the page.{% endcomment %}
-<div class="ph-header">
-  <div>
-    <h1 class="ph-title">{{ title }}</h1>
-    {% if sub %}<p class="ph-sub">{{ sub }}</p>{% endif %}
+{% comment %}Title and the desk's own links. `title`, `sub` come from the page; `hero` means the page places the slum search itself.{% endcomment %}
+<div class="sd-head">
+  <div class="sd-head-text">
+    <h1 class="sd-title">{{ title }}</h1>
+    {% if sub %}<p class="sd-sub">{{ sub }}</p>{% endif %}
   </div>
-  <div class="sd-nav">
+  <div class="sd-head-tools">
+    {% if not hero %}
     <div class="ac-slum-search sd-search">
-      <input type="search" class="ph-input" id="sd-slum-input" placeholder="Find a slum by name" autocomplete="off" aria-label="Find a slum">
+      <input type="search" class="ph-input" id="sd-slum-input" placeholder="Go to another slum" autocomplete="off" aria-label="Go to another slum">
       <div class="ac-slum-search-results" id="sd-slum-results" role="listbox"></div>
     </div>
-    <a class="ph-btn" href="{% url 'sanitation_desk:home' %}">Desk home</a>
-    <a class="ph-btn" href="{% url 'sanitation_desk:changes' %}">Change log</a>
-    <a class="ph-btn" href="{% url 'sanitation_desk:rules' %}">Form rules</a>
+    {% endif %}
+    <nav class="sd-links" aria-label="Sanitation desk">
+      <a href="{% url 'sanitation_desk:changes' %}">Change log</a>
+      <a href="{% url 'sanitation_desk:rules' %}">Form rules</a>
+    </nav>
   </div>
 </div>
 {% if not config.writes_enabled %}
-<div class="ac-result ac-result--warn sd-banner" role="status">
-  <strong>Dry run.</strong> Saving is switched off on this server: every change is planned, checked and logged, but nothing is sent to AVNI.
-</div>
+<p class="sd-dry" role="status"><strong>Dry run on this server.</strong> You can try everything: changes are checked and logged, but not sent to AVNI.</p>
 {% endif %}
 {{ slum_index|json_script:"sd-slum-index" }}
 {{ config|json_script:"sd-config" }}

@@ -2,6 +2,7 @@
 {% load static donor_card %}
 {% block title %}Change log | Sanitation desk{% endblock %}
 {% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" with current="Change log" %}{% endblock %}
 {% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
 {% block extrahead %}
 <script src="{% static "js/slum_search.js" %}"></script>

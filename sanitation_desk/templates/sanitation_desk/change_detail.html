@@ -2,6 +2,7 @@
 {% load static donor_card %}
 {% block title %}Change {{ change.pk }} | Sanitation desk{% endblock %}
 {% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% url 'sanitation_desk:changes' as log_url %}{% include "sanitation_desk/partials/crumbs.html" with current=title parent_label="Change log" parent_url=log_url %}{% endblock %}
 {% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
 {% block extrahead %}
 <script src="{% static "js/slum_search.js" %}"></script>
@@ -22,7 +23,7 @@
       {% if change.summary %}<div class="sd-wide"><span class="sd-muted">Summary</span>{{ change.summary }}</div>{% endif %}
     </div>
   </div>
-  {% if change.dry_run %}<div class="ac-result ac-result--warn sd-banner"><strong>Dry run.</strong> Nothing in this change was sent to AVNI.</div>{% endif %}
+  {% if change.dry_run %}<p class="sd-dry"><strong>Dry run.</strong> Nothing in this change was sent to AVNI.</p>{% endif %}
   {% if change.rule_notice %}<div class="ac-result ac-result--warn sd-banner">{{ change.rule_notice }}</div>{% endif %}
 
   {% for item in records %}

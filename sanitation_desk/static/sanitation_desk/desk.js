@@ -84,8 +84,18 @@
   function openUuids() { return S.cards.map(function (card) { return card.uuid; }); }
 
   /* ---- tabs ------------------------------------------------------------------------------------ */
+  var HINTS = {
+    challans: "Click a challan to correct it. Tick several to correct them together.",
+    households: "Click a house to correct its toilet tracking entry. Tick several to correct the same questions for all of them in a grid.",
+    changes: "Every change made to this slum from the desk, newest first.",
+    notes: "Notes the team has left about households in this slum.",
+  };
+  function setStep(panel, step) {
+    $(panel).find(".sd-steps li").each(function (index) { $(this).toggleClass("is-done", index < step).toggleClass("is-now", index === step); });
+  }
   function showTab(tab) {
     S.tab = $(".sd-tab[data-tab='" + tab + "']").length ? tab : "challans";
+    $("#sd-hint").text(HINTS[S.tab] || "");
     $(".sd-tab").each(function () { $(this).toggleClass("is-on", $(this).data("tab") === S.tab).attr("aria-selected", $(this).data("tab") === S.tab); });
     $(".sd-pane").each(function () { this.hidden = $(this).data("pane") !== S.tab; });
     if (S.tab === "households" && !S.loaded.households) loadHouseholds();
@@ -103,7 +113,7 @@
       data.rows.forEach(function (row) { S.byUuid[row.uuid] = row; });
       S.missing = data.missing || [];
       $("#sd-count-challans").text(data.rows.length);
-      $("#sd-fresh").text("Challans: live from AVNI at " + data.read_at + (data.copy_synced ? " · Households: copy synced " + data.copy_synced : ""));
+      $("#sd-fresh").text("This list was read from AVNI at " + data.read_at + ".");
       $("#sd-copy-synced").text(data.copy_synced || "never");
       $("#sd-rule-notice").text(data.rule_notice || "").prop("hidden", !data.rule_notice);
       var phases = {};
@@ -158,6 +168,15 @@
     Object.keys(FILTER_IDS).forEach(function (key) { S.filters[key] = ""; $(FILTER_IDS[key]).val(""); });
     renderChallans(); writeUrl(openUuids(), false);
   });
+  $(".sd-more-toggle").on("click", function () {
+    var $more = $("#" + $(this).data("target")), open = $more.prop("hidden");
+    $more.prop("hidden", !open);
+    $(this).attr("aria-expanded", open).text(open ? "Fewer filters" : "More filters");
+  });
+  function openMoreIfUsed() {
+    if (S.filters.phase || S.filters.from || S.filters.to) $(".sd-more-toggle[data-target='sd-more-challans']").trigger("click");
+    if (H.filters.hstatus || H.filters.hphase) $(".sd-more-toggle[data-target='sd-more-households']").trigger("click");
+  }
   $("#sd-refresh").on("click", function () { S.loaded = {}; loadChallans(); if (S.tab !== "challans") showTab(S.tab); });
   $("#sd-challan-rows").on("click", "tr.sd-click", function (event) {
     var uuid = $(this).data("uuid");
@@ -231,6 +250,7 @@
   function openEditor(uuids, push, prefill) {
     S.cards = uuids.map(function (uuid) { return { uuid: uuid, data: null, error: "" }; });
     $("#sd-editor").prop("hidden", false);
+    setStep("#sd-editor", 0);
     $("#sd-editor-title").text(uuids.length === 1 ? "Challan" : plural(uuids.length, "challan", "challans") + " edited together");
     if (push) writeUrl(uuids, true);
     renderEditor();
@@ -502,6 +522,7 @@
       (data.token ? '<button type="button" class="ph-btn ph-btn--primary" id="sd-save" disabled>' + (data.dry_run ? "Dry run: check " : "Save ") +
         plural(changing.length, "record", "records") + (data.dry_run ? "" : " to AVNI") + "</button>" : ""));
     $("#sd-review-panel").prop("hidden", false);
+    setStep("#sd-review-panel", 1); setStep("#sd-editor", 1); setStep("#sd-track", 1);
     updateSave();
   }
   function updateSave() {
@@ -510,7 +531,7 @@
     $("#sd-save").prop("disabled", !ready);
   }
   $("#sd-review-panel").on("change input", ".sd-ack, #sd-category, #sd-reason", updateSave)
-    .on("click", "#sd-review-back", function () { $("#sd-review-panel").prop("hidden", true); })
+    .on("click", "#sd-review-back", function () { $("#sd-review-panel").prop("hidden", true); setStep("#sd-editor", 0); setStep("#sd-track", 0); })
     .on("click", "#sd-save", function () {
       var $button = $(this).prop("disabled", true).text("Saving… do not close this page");
       S.saving = true;
@@ -537,6 +558,7 @@
       return '<div class="sd-review-record"><h3>' + esc(record.label) + ' <span class="sd-status sd-status--' + esc(record.status) + '">' + esc(record.status_label) + "</span></h3>" +
         (record.error ? '<div class="sd-error">' + esc(record.error) + "</div>" : "") + "</div>";
     }).join("");
+    setStep("#sd-review-panel", 2);
     $("#sd-review-title").text(data.dry_run ? "Dry run finished: nothing was sent to AVNI" : bad ? "Finished, with problems" : "Saved and checked");
     $("#sd-review-body").html(rows + '<p class="ac-note">' + esc(data.summary) + "</p>");
     $("#sd-review-foot").html('<a class="ph-btn" href="' + esc(data.url) + '">See this change in the log</a><span class="sd-grow"></span>' +
@@ -720,6 +742,7 @@
     T.entries = uuids.map(function (uuid) { return { uuid: uuid, data: null, error: "" }; });
     try { T.chosen = JSON.parse(window.localStorage.getItem("sd-grid-questions") || "[]"); } catch (e) { T.chosen = []; }
     $("#sd-track").prop("hidden", false);
+    setStep("#sd-track", 0);
     if (push || mode === "one") writeUrl(openUuids(), !!push);
     var ready = H.questions.length ? $.Deferred().resolve() : loadHouseholds();
     $.when(ready).always(function () {
@@ -897,6 +920,7 @@
   var opening = readUrl();
   Object.keys(FILTER_IDS).forEach(function (key) { $(FILTER_IDS[key]).val(S.filters[key]); });
   Object.keys(HFILTER_IDS).forEach(function (key) { $(HFILTER_IDS[key]).val(H.filters[key]); });
+  openMoreIfUsed();
   showTab(S.tab);
   loadChallans().always(function () {
     if (opening.length) openEditor(opening, false);

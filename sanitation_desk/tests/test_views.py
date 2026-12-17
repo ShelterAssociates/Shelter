@@ -283,3 +283,17 @@ class TrackingViewTests(ViewCase):
             body = {"source": "tracking", "items": [{"uuid": "trk-1", "wanted": wanted}]}
             self.assertEqual(self.post("preview", body, self.slum.id).status_code, 400, wanted)
         self.assertEqual(self.post("preview", {"source": "other", "items": []}, self.slum.id).status_code, 400)
+
+    def test_the_breadcrumb_leads_back_through_the_avni_sync_console(self):
+        self.login(self.writer)
+        console = 'href="{}"'.format(reverse("avni_console:index"))
+        desk = 'href="{}"'.format(self.url("home"))
+        home = self.client.get(self.url("home")).content.decode()
+        self.assertIn(console, home)
+        self.assertIn('<span class="crumb-current">Sanitation desk</span>', home)
+        for url, current in ((self.url("slum", self.slum.id), "Lokmanya Nagar"), (self.url("changes"), "Change log"),
+                             (self.url("rules"), "Form rules")):
+            html = self.client.get(url).content.decode()
+            self.assertIn(console, html)
+            self.assertIn(desk, html)
+            self.assertIn('<span class="crumb-current">{}</span>'.format(current), html)
