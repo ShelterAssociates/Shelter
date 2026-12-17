@@ -90,3 +90,76 @@ def household_routes(uuid="hh-1", number="0578", track=None, **kwargs):
         routes[paths.program_enrolment(enrolment_uuid)] = enrolment(enrolment_uuid, encounters=(tracking_uuid,))
         routes[paths.program_encounter(tracking_uuid)] = track or tracking(tracking_uuid)
     return routes
+
+
+# -- the Tracking form ------------------------------------------------------------
+
+P1_DATE_CONCEPT = "53075a94-153f-4bc4-b467-d75379549cdb"
+DOOR_CONCEPT = "ee41ce0e-33a0-4913-a044-298114e82fd6"
+TYPE_B = "Type B - 2 walls and 1 door wall"
+
+
+def make_tracking_form():
+    from avni_console.services import locks
+    from sanitation_desk.services import tracking
+
+    specs = [     # (uuid, concept, concept uuid, type, answers, multi, mandatory, parent, page, read-only)
+        ("t1", "Choose City ?", "c-t1", "Coded", ["Thane", "Pune", "Other"], False, True, "", "Agreement", False),
+        ("t2", "Date of agreement", locks.AGREEMENT, "Date", None, False, True, "", "Agreement", False),
+        ("t3", "Material given so far", "c-t3", "Coded", ["Phase 1", "Phase 2", "Phase 3 (door)", "Septic tank"], True, False, "", "Agreement", False),
+        ("t4", "Type of material support provided", "c-t4", "Coded", ["Type A - 3 walls and 1 door wall", TYPE_B], False, True, "", "Agreement", False),
+        ("t5", "Date of agreement (locked)", locks.AGREEMENT_LOCK, "Date", None, False, True, "", "Agreement", True),
+        ("t6", "Photo of Agreement - Front", "c-t6", "Image", None, False, True, "", "Agreement", False),
+        ("p1", "Phase 1 items given", "c-p1", "Coded", ["Bricks", "Cement", "Sanala"], True, True, "", "Phase 1 material", False),
+        ("p2", "Phase 1 delivery date (latest)", P1_DATE_CONCEPT, "Date", None, False, True, "", "Phase 1 material", False),
+        ("p3", "Phase 1 delivery history", "c-p3", "Text", None, False, False, "", "Phase 1 material", True),
+        ("p4", "Phase 1 material quantities", "c-p4", "QuestionGroup", None, False, False, "", "Phase 1 material", False),
+        ("p5", "Number of bricks given", "c-p5", "Numeric", None, False, False, "p4", "Phase 1 material", False),
+        ("p6", "Number of cement bags given", "c-p6", "Numeric", None, False, False, "p4", "Phase 1 material", False),
+        ("p7", "Phase 1 vendors", "c-p7", "Coded", ["V1", "V2"], True, True, "", "Phase 1 material", False),
+        ("p8", "Saved dates (locked) - Phase 1", locks.PHASE1_LOCK, "Text", None, False, False, "", "Phase 1 material", True),
+        ("d1", "Date on which door is given", DOOR_CONCEPT, "Date", None, False, True, "", "Phase 3 (door)", False),
+        ("d2", "Saved dates (locked) - Phase 3 door", locks.DOOR_LOCK, "Text", None, False, False, "", "Phase 3 (door)", True),
+        ("c1", "Construction status", "c-c1", "Coded", ["Not started yet", "Under construction", "Toilet completed", "Agreement cancelled"], False, True, "", "Construction and completion", False),
+        ("c2", "Date on which toilet construction has started", "c-c2", "Date", None, False, False, "", "Construction and completion", False),
+        ("c3", "Comments - Page 5 (Construction)", "c-c3", "Notes", None, False, False, "", "Construction and completion", False),
+    ]
+    pages = []
+    for uuid, concept, concept_uuid, data_type, answers, multi, mandatory, parent, page, read_only in specs:
+        group = next((g for g in pages if g["name"] == page), None)
+        if group is None:
+            group = {"uuid": "g-" + str(len(pages)), "name": page, "displayOrder": len(pages) + 1, "formElements": []}
+            pages.append(group)
+        group["formElements"].append({"uuid": uuid, "name": concept, "concept": {"name": concept, "uuid": concept_uuid},
+                                      "keyValues": [{"key": "editable", "value": False}] if read_only else []})
+    form = AvniForm.objects.create(uuid=tracking.FORM_UUID, name="Toilet Material & Construction Tracking",
+                                   form_type="ProgramEncounter", definition={"formElementGroups": pages})
+    for order, (uuid, concept, concept_uuid, data_type, answers, multi, mandatory, parent, page, read_only) in enumerate(specs, 1):
+        AvniFormQuestion.objects.create(
+            form=form, uuid=uuid, question_name=concept, concept_name=concept, concept_uuid=concept_uuid, data_type=data_type,
+            answers=answers, is_multi_select=multi, is_mandatory=mandatory, parent_uuid=parent, group_name=page, display_order=order,
+        )
+    return form
+
+
+def tracking_entry(uuid="trk-1", household="hh-1", modified="2026-12-01T06:00:00.000Z", lock=True, **changes):
+    """A tracking entry as GET returns it: the quantity group is keyed by its children's concept uuids."""
+    observations = {
+        "Choose City ?": "Thane", "Date of agreement": "2026-10-31T18:30:00.000Z", "Date of agreement (locked)": "2026-10-31T18:30:00.000Z",
+        "Material given so far": ["Phase 1"], "Type of material support provided": TYPE_B,
+        "Photo of Agreement - Front": "https://example.test/a.jpg", "Phase 1 items given": ["Bricks", "Cement"],
+        "Phase 1 delivery date (latest)": "2026-11-09T18:30:00.000Z", "Phase 1 material quantities": {"c-p5": 180, "c-p6": 4},
+        "Phase 1 vendors": ["V1"], "Construction status": "Not started yet",
+    }
+    if lock:
+        observations["Saved dates (locked) - Phase 1"] = (
+            '{"p1":"2026-11-10","_on":{"p1":"2026-11-10"},"_v":{"p1":[{"d":"2026-11-10","items":["Bricks","Cement"],'
+            '"qty":{"Number of bricks given":180,"Number of cement bags given":4},"on":"2026-11-10"}]}}')
+    observations.update(changes)
+    return {
+        "ID": uuid, "Subject ID": household, "Subject type": "Household", "Enrolment ID": "enr-" + household,
+        "Program": "Sanitation program", "Voided": False, "External ID": None, "Encounter type": register.TRACKING,
+        "Encounter date time": "2026-11-10T06:00:00.000Z", "Earliest scheduled date": None, "Max scheduled date": None,
+        "observations": observations, "Cancel date time": None, "cancelObservations": {},
+        "audit": {"Last modified at": modified, "Last modified by": "field@shelter"},
+    }

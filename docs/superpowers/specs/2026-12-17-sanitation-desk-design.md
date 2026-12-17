@@ -2,6 +2,16 @@
 
 Date: 2026-12-17. Branch: `feature/sanitation-desk` (from `live`). Status: approved by the owner on 2026-12-17 (answers in section 17).
 
+**As built on 2026-12-17** (phases 0 to 3). Differences from the text below:
+- A mandatory answer cannot be removed (owner's decision), and every date the nightly sync copies into
+  `ToiletConstruction` is mandatory, so "remove a phase" (section 8) and the `ToiletConstruction` mirror were not needed.
+- The grid saves up to 25 entries inside the request; queued batches and the progress page are not built.
+- Quantity standards that differ per city are not copied; the form's other data checks are (section 7.2).
+- The challan and household lists are filtered in the browser, not paged on the server.
+- Drafts in `sessionStorage` exist for the challan editor only.
+- The golden cases for the lock table were run by hand against the real form rules (same text returned in
+  all cases) and are pinned as expected strings in `avni_console/tests/test_locks.py`; no Node script is kept in the repo.
+
 ## 1. Why
 
 The field team fills two AVNI forms for toilet material:

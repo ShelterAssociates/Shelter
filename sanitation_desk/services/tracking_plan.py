@@ -1,0 +1,109 @@
+"""From what the user asked for on one tracking entry to the exact changes, hard errors and warnings.
+
+Pure, like challan_plan. `wanted` is {"set": {concept: value}, "clear": [concept]}: only the answers named are
+touched. The form's lock and history fields are moved along by avni_console.services.locks and logged as automatic.
+"""
+
+from datetime import datetime, timedelta, timezone
+
+from dateutil import parser
+
+from avni_console.services import locks, payload, values
+from sanitation_desk.services import days, live, tracking, tracking_rules
+from sanitation_desk.services.challan_plan import RECENT_HOURS, Plan
+
+PHONE_LINE = "The field team will not be able to save this entry in the app until this is corrected."
+
+
+def build(fetched, wanted, context):
+    number = context.get("household_number") or ""
+    plan = Plan(fetched)
+    plan.label = "Tracking, house {}".format(number or fetched.get("Subject ID") or "")
+    household = str(fetched.get("Subject ID") or "")
+    if fetched.get("Voided"):
+        plan.errors.append("This tracking entry is voided in AVNI.")
+        return plan
+    if fetched.get("Cancel date time"):
+        plan.errors.append("This tracking visit was cancelled in AVNI.")
+        return plan
+
+    form = context["form"]
+    questions = {row["name"]: row for row in tracking.questions(form)}
+    by_name = payload.QuestionMap(form).questions
+    asked = {}
+    for concept, raw in (wanted.get("set") or {}).items():
+        row = questions.get(concept)
+        if row is None or not row["editable"]:
+            plan.errors.append("{} cannot be changed on the desk.".format(concept))
+            continue
+        try:
+            value = values.coerce(raw, by_name[concept])
+        except values.CellError as exc:
+            plan.errors.append("{}: {}".format(concept, exc))
+            continue
+        if value is values.NO_CHANGE or value is values.CLEAR:
+            continue        # an empty value changes nothing; removing is asked for by name in "clear"
+        asked[concept] = value
+    for concept in wanted.get("clear") or ():
+        row = questions.get(concept)
+        if row is None or not row["editable"]:
+            plan.errors.append("{} cannot be changed on the desk.".format(concept))
+        elif row["mandatory"]:
+            plan.errors.append("{} is mandatory in the form: it can be changed, not removed.".format(concept))
+        else:
+            asked[concept] = values.CLEAR
+    if plan.errors:
+        return plan
+
+    current = payload.current_values(form, fetched, list(asked))
+    for concept in list(asked):       # a day already held in the app's stored form is not a change
+        if questions[concept]["type"] == "Date" and asked[concept] is not values.CLEAR and current.get(concept) is not None \
+                and days.same_day(current[concept], asked[concept]):
+            del asked[concept]
+    changes = payload.real_changes(form, fetched, asked)
+    if not changes:
+        return plan
+    merged = locks.sync_lock_fields(form, fetched, changes, plan.record_uuid, today=context.get("today"))
+    before = payload.current_values(form, fetched, list(merged))
+    for concept, value in merged.items():
+        cleared = value is values.CLEAR
+        plan.changes[concept] = None if cleared else value
+        plan.field(concept, shown(before.get(concept), questions.get(concept)), None if cleared else shown(value, questions.get(concept)),
+                   "clear" if cleared else "set", automatic=concept not in changes)
+    moved = [concept for concept in merged if concept not in changes]
+    if moved:
+        plan.notes.append("The form's lock fields are moved along with this correction ({}), so the app accepts the entry "
+                          "and keeps it locked for the field team.".format(", ".join(sorted(moved))))
+    plan.household_uuids = [household] if household else []
+    plan.household_numbers = [number] if number else []
+
+    after = flat_values(form, fetched, questions)
+    after.update(plan.changes)
+    for code, text in tracking_rules.warnings(after, list(changes), context.get("today")):
+        plan.warn(code, text, household=household, blocks_phone=True)
+    recently_changed(plan, fetched, context)
+    return plan
+
+
+def flat_values(form, fetched, questions):
+    """{concept: value} for every question the entry answers, group children by their own names."""
+    return payload.current_values(form, fetched, [name for name, row in questions.items() if row["type"] != "QuestionGroup"])
+
+
+def shown(value, row):
+    """A value for the log and the review: a date as its day, everything else as it is."""
+    if value is not None and row is not None and row["type"] == "Date":
+        return days.show(value) or value
+    return value
+
+
+def recently_changed(plan, fetched, context):
+    stamp = live.modified(fetched)
+    try:
+        changed = parser.isoparse(stamp) if stamp else None
+    except ValueError:
+        changed = None
+    now = context.get("now") or datetime.now(timezone.utc)
+    if changed is not None and changed.tzinfo and now - changed < timedelta(hours=RECENT_HOURS):
+        plan.warn("P1", "This entry was changed in AVNI in the last {} hours ({}). A phone with an edit that has not synced "
+                        "yet would overwrite this change.".format(RECENT_HOURS, live.modified_by(fetched) or "in the app"))

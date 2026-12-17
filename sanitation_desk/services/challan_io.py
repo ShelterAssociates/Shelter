@@ -81,8 +81,8 @@ def copy_numbers(uuids):
     return {uuid: number for uuid, number in rows.values_list("external_id", "household_number") if number}
 
 
-def refresh(record_uuid):
+def refresh(record):
     """Bring the web app's copy of this challan up to date (one AVNI call)."""
     from survey import connector
 
-    connector.sync_subject(record_uuid)
+    connector.sync_subject(record.record_uuid)

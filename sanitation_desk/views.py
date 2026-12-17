@@ -32,7 +32,10 @@ from mastersheet.sheet_views import place, slum_index
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD_STATUSES, SET_STATUSES, SOURCES,
                                     ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange)
-from sanitation_desk.services import budget, days, live, register, rule_history, safe_write, slum_view
+from avni import paths
+from avni_console.services import payload
+from sanitation_desk.services import (budget, days, live, register, rule_history, safe_write, slum_view, tracking,
+                                      tracking_io)
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +163,8 @@ def desk_config(request, slum=None):
             "note_add": reverse("sanitation_desk:note_add", args=[slum.id]),
             "note_done": reverse("sanitation_desk:note_done", args=[0]),
             "slum_changes": reverse("sanitation_desk:changes_json", args=[slum.id]),
+            "households": reverse("sanitation_desk:households_json", args=[slum.id]),
+            "tracking": reverse("sanitation_desk:tracking_json", args=[slum.id, "UUID"]),
         })
     return config
 
@@ -409,10 +414,65 @@ def changes_json(request, slum_id):
     return JsonResponse({"rows": [set_row(change_set) for change_set in rows]})
 
 
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_GET
+def households_json(request, slum_id):
+    """The Households tab: every household with its newest tracking entry, from the synced copy."""
+    chosen = permitted_slum(request, slum_id)
+    found = slum_view.households(chosen)
+    open_notes = {}
+    for uuid in HouseholdNote.objects.filter(slum=chosen, status="open").values_list("household_uuid", flat=True):
+        open_notes[uuid] = open_notes.get(uuid, 0) + 1
+    try:
+        questions = tracking.questions(tracking.form())
+    except Exception:  # noqa: BLE001 - the form cache has not been refreshed yet: the list still shows
+        questions = []
+    return JsonResponse({"rows": slum_view.household_rows(chosen, found, open_notes), "questions": questions,
+                         "copy_synced": stamp(slum_view.freshness(found))})
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_GET
+@answering_avni
+def tracking_json(request, slum_id, uuid):
+    """One tracking entry as AVNI holds it now: every answer by question, ready for the editor."""
+    chosen = permitted_slum(request, slum_id)
+    connection = api()
+    fetched = connection.get_json(paths.program_encounter(uuid))
+    if fetched.get("Encounter type") != tracking.ENCOUNTER_TYPE:
+        raise PermissionDenied
+    household = live.household(str(fetched.get("Subject ID") or ""), connection)
+    if household.get("Location ID") not in slum_view.locations(chosen):
+        raise PermissionDenied
+    form = tracking.form()
+    questions = tracking.questions(form)
+    names = [row["name"] for row in questions if row["type"] != "QuestionGroup"]
+    current = payload.current_values(form, fetched, names)
+    values = {}
+    for row in questions:
+        value = current.get(row["name"])
+        if value is None or row["type"] == "QuestionGroup":
+            continue
+        values[row["name"]] = {"value": days.iso(value) if row["type"] == "Date" else value,
+                               "shown": days.show(value) if row["type"] == "Date" else value}
+    holder = safe_write.busy(uuid)
+    history = RecordChange.objects.filter(record_uuid=uuid).exclude(change_set__status="draft").select_related(
+        "change_set__user").order_by("-id")[:10]
+    return JsonResponse({
+        "uuid": uuid, "household": {"uuid": household.get("ID"), "number": live.number(household)},
+        "values": values, "modified": live.modified(fetched), "modified_shown": days.show(live.modified(fetched)),
+        "modified_by": live.modified_by(fetched), "voided": bool(fetched.get("Voided")),
+        "cancelled": bool(fetched.get("Cancel date time")), "busy": holder.username if holder else "",
+        "history": [dict(set_row(item.change_set), result=item.get_status_display()) for item in history],
+    })
+
+
 # -- JSON: saving -----------------------------------------------------------------
 
-def clean_item(item):
-    """One challan's request, exactly as the desk sends it. Anything else raises ValueError.
+def clean_item(item, source="challan"):
+    """One record's request, exactly as the desk sends it. Anything else raises ValueError.
 
     Uuids are written into AVNI as they are, so they must be plain uuids and nothing more.
     """
@@ -433,8 +493,20 @@ def clean_item(item):
 
     if not isinstance(item, dict) or not isinstance(item.get("wanted"), dict):
         raise ValueError
+    def answers(value):
+        """{question: text | number | [text]} for a tracking entry."""
+        if not isinstance(value, dict):
+            raise ValueError
+        for name, answer in value.items():
+            plain = isinstance(answer, (str, int, float)) and not isinstance(answer, bool)
+            if not isinstance(name, str) or not (plain or (isinstance(answer, list) and all(isinstance(a, str) for a in answer))):
+                raise ValueError
+        return value
+
     readers = {"number": text, "date": text, "phase": text, "materials": lambda v: listed(v, text),
                "add": lambda v: listed(v, uuid), "remove": lambda v: listed(v, uuid)}
+    if source == "tracking":
+        readers = {"set": answers, "clear": lambda v: listed(v, text)}
     wanted = {}
     for key, value in item["wanted"].items():
         if key not in readers:
@@ -453,13 +525,17 @@ def clean_item(item):
 @answering_avni
 def preview(request, slum_id):
     chosen = permitted_slum(request, slum_id)
+    data = body_of(request)
+    source = data.get("source") or "challan"
     try:
-        items = [clean_item(item) for item in body_of(request).get("items") or []]
+        if source not in safe_write.HANDLERS:
+            raise ValueError
+        items = [clean_item(item, source) for item in data.get("items") or []]
     except ValueError:
         return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
     if not items:
         return problem("Nothing to review: no change was made.", 400)
-    return JsonResponse(safe_write.preview(request.user, chosen, "challan", items, api=api()))
+    return JsonResponse(safe_write.preview(request.user, chosen, source, items, api=api()))
 
 
 @login_required(login_url=LOGIN)

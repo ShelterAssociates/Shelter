@@ -112,3 +112,29 @@ body.ph-body .sd-reason-box textarea.ph-input { width: 100%; min-height: 70px; }
            overflow-x: auto; max-height: 360px; white-space: pre; }
 .sd-missing-row { display: grid; grid-template-columns: 80px 150px 1fr auto; gap: 10px; padding: 7px 0; font-size: 13px;
                   border-bottom: 1px solid var(--ph-line-soft); align-items: center; }
+
+/* ---- households tab, tracking editor, grid ---- */
+.sd-yes { color: var(--ph-green); font-weight: 700; }
+.sd-no { color: var(--ph-red); font-weight: 700; }
+.sd-tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; background: var(--ph-accent-soft); color: var(--ph-accent-dark); }
+.sd-page-title { font-size: 14px; font-weight: 650; margin: 18px 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--ph-line); }
+.sd-q { display: grid; grid-template-columns: minmax(200px, 300px) 1fr; gap: 6px 16px; padding: 7px 0; border-bottom: 1px solid var(--ph-line-soft); align-items: start; }
+.sd-q > .sd-q-label { font-size: 13px; color: var(--ph-ink-2); }
+.sd-q.is-child > .sd-q-label { padding-left: 16px; }
+.sd-q.is-changed { background: #fffbeb; }
+.sd-q .sd-readonly { font-size: 13px; color: var(--ph-muted); white-space: pre-line; }
+.sd-w { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+body.ph-body .sd-w .ph-input, body.ph-body .sd-w .ph-select { width: auto; min-width: 150px; max-width: 320px; padding: 6px 10px; }
+.sd-w select[multiple] { min-height: 84px; }
+.sd-w .sd-remove { font-size: 12px; color: var(--ph-muted); display: inline-flex; gap: 4px; align-items: center; }
+.sd-w.is-removed .ph-input, .sd-w.is-removed .ph-select { opacity: .4; text-decoration: line-through; }
+.sd-grid-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.sd-grid-wrap { overflow: auto; max-height: 62vh; border: 1px solid var(--ph-line); border-radius: 4px; background: #fff; }
+table.sd-grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+table.sd-grid th, table.sd-grid td { padding: 6px 8px; border-bottom: 1px solid var(--ph-line-soft); border-right: 1px solid var(--ph-line-soft); vertical-align: top; white-space: nowrap; }
+table.sd-grid thead th { position: sticky; top: 0; background: var(--ph-surface); z-index: 2; text-align: left; }
+table.sd-grid th:first-child, table.sd-grid td:first-child { position: sticky; left: 0; background: var(--ph-surface); z-index: 1; font-weight: 650; }
+table.sd-grid .sd-now { color: var(--ph-muted); max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+table.sd-grid td.is-changed { background: #fffbeb; }
+table.sd-grid tr.sd-fill td { background: var(--ph-accent-soft); }
+body.ph-body table.sd-grid .ph-input, body.ph-body table.sd-grid .ph-select { min-width: 120px; padding: 4px 8px; font-size: 12.5px; }

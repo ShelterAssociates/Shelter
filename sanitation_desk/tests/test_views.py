@@ -6,6 +6,7 @@ from unittest import mock
 from django.contrib.auth.models import Group, User
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from avni import paths
 from avni.client import reset_client, use_client
@@ -228,3 +229,57 @@ class ReviewFindingViewTests(ViewCase):
         response = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id)
         self.assertEqual(response.status_code, 502)
         self.assertEqual(ChangeSet.objects.count(), 0)
+
+
+class TrackingViewTests(ViewCase):
+    def setUp(self):
+        super().setUp()
+        from sanitation_desk.tests.test_safe_write import PutApi
+        support.make_tracking_form()
+        entry = Record.objects.create(provider="avni", kind="program_encounter", external_id="trk-1", subject_external_id="hh-1",
+                                      subject_type="Household", encounter_type=register.TRACKING, slum=self.slum, city=self.city,
+                                      record_datetime=timezone.now(), last_modified_at=timezone.now())
+        self.api = PutApi({paths.program_encounter("trk-1"): support.tracking_entry(),
+                           paths.subject("hh-1"): support.household("hh-1", "0578")})
+        use_client(self.api)
+        self.entry = entry
+
+    def test_the_households_tab_lists_each_household_with_its_entry_and_the_forms_questions(self):
+        HouseholdNote.objects.create(slum=self.slum, household_uuid="hh-1", household_number="0578", author=self.reader, text="Check")
+        self.login(self.reader)
+        data = self.client.get(self.url("households_json", self.slum.id), **AJAX).json()
+        first = data["rows"][0]
+        self.assertEqual((first["number"], first["entry"], first["notes"]), ("0578", "trk-1", 1))
+        self.assertEqual([row["number"] for row in data["rows"]], ["0578", "0583"])
+        editable = {row["name"]: row["editable"] for row in data["questions"]}
+        self.assertTrue(editable["Phase 1 delivery date (latest)"])
+        self.assertFalse(editable["Saved dates (locked) - Phase 1"] or editable["Photo of Agreement - Front"])
+
+    def test_one_entry_is_read_live_with_days_ready_for_the_editor(self):
+        self.login(self.reader)
+        data = self.client.get(self.url("tracking_json", self.slum.id, "trk-1"), **AJAX).json()
+        self.assertEqual(data["household"], {"uuid": "hh-1", "number": "0578"})
+        self.assertEqual(data["values"]["Phase 1 delivery date (latest)"], {"value": "2026-11-10", "shown": "10-11-2026"})
+        self.assertEqual(data["values"]["Number of bricks given"]["value"], 180)
+
+    def test_an_entry_of_another_slum_cannot_be_read(self):
+        self.api.routes[paths.subject("hh-1")] = support.household("hh-1", "0578", location="loc-elsewhere")
+        self.login(self.reader)
+        self.assertEqual(self.client.get(self.url("tracking_json", self.slum.id, "trk-1"), **AJAX).status_code, 403)
+
+    def test_several_entries_are_corrected_in_one_reviewed_save(self):
+        self.login(self.writer)
+        body = {"source": "tracking", "items": [{"uuid": "trk-1", "wanted": {"set": {"Number of bricks given": 180,
+                "Comments - Page 5 (Construction)": "Bill checked."}, "clear": []}}]}
+        preview = self.post("preview", body, self.slum.id).json()
+        self.assertEqual([field["concept"] for field in preview["records"][0]["fields"]], ["Comments - Page 5 (Construction)"])
+        result = self.post("confirm", {"token": preview["token"], "category": "other", "reason": "Vendor bill checked."}).json()
+        self.assertEqual((result["status"], result["records"][0]["status"], result["source"]), ("done", "verified", "Tracking editor"))
+        self.assertEqual(self.api.writes[0][0], "PUT")
+
+    def test_a_tracking_request_in_the_wrong_shape_is_refused(self):
+        self.login(self.writer)
+        for wanted in ({"set": ["x"]}, {"set": {"A": {"b": 1}}}, {"clear": "A"}, {"add": ["hh-1"]}):
+            body = {"source": "tracking", "items": [{"uuid": "trk-1", "wanted": wanted}]}
+            self.assertEqual(self.post("preview", body, self.slum.id).status_code, 400, wanted)
+        self.assertEqual(self.post("preview", {"source": "other", "items": []}, self.slum.id).status_code, 400)

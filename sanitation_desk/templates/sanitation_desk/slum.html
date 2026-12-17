@@ -19,6 +19,7 @@
 
   <div class="sd-tabs" role="tablist">
     <button type="button" class="sd-tab" data-tab="challans" role="tab">Challans <span class="sd-count" id="sd-count-challans"></span></button>
+    <button type="button" class="sd-tab" data-tab="households" role="tab">Households <span class="sd-count" id="sd-count-households"></span></button>
     <button type="button" class="sd-tab" data-tab="changes" role="tab">Changes</button>
     <button type="button" class="sd-tab" data-tab="notes" role="tab">Notes <span class="sd-count" id="sd-count-notes"></span></button>
     <span class="sd-fresh" id="sd-fresh" aria-live="polite"></span>
@@ -55,6 +56,31 @@
     </div>
   </section>
 
+  <section class="sd-pane" data-pane="households" hidden>
+    <div class="sd-filters">
+      <input type="search" class="ph-input" id="sd-hq" placeholder="Search house number" aria-label="Search house number">
+      <select class="ph-select" id="sd-hstatus" aria-label="Construction status"><option value="">Any status</option></select>
+      <select class="ph-select" id="sd-hphase" aria-label="Phase given">
+        <option value="">Any phase</option><option value="none">No tracking entry</option>
+      </select>
+      <select class="ph-select" id="sd-hflag" aria-label="Flag">
+        <option value="">All households</option><option value="nochallan">A phase given without a challan</option><option value="notes">With open notes</option>
+      </select>
+      <button type="button" class="ph-btn ph-btn--sm" id="sd-hclear">Clear filters</button>
+      <span class="sd-grow"></span>
+      <button type="button" class="ph-btn ph-btn--primary" id="sd-grid-open" disabled>Edit ticked in the grid (0)</button>
+    </div>
+    <p class="ac-note">Tracking entries from the web app's copy of AVNI, synced <span id="sd-hsynced"></span>, most recently changed first. An entry is read from AVNI again when you open it. ✔ a challan covers that phase, ✖ none does.</p>
+    <div class="ph-card"><div class="ac-table-wrap">
+      <table class="ph-table sd-table">
+        <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-htick-all" aria-label="Tick every household shown"></th>
+          <th>House</th><th>Status</th><th>Phase 1</th><th>Phase 2</th><th>Door</th><th>Septic tank</th><th>Changed in AVNI</th><th>Notes</th></tr></thead>
+        <tbody id="sd-household-rows"><tr><td colspan="9" class="sd-muted">Loading…</td></tr></tbody>
+      </table>
+    </div></div>
+    <p class="ac-note" id="sd-hmore"></p>
+  </section>
+
   <section class="sd-pane" data-pane="changes" hidden>
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Reason</th><th>Result</th></tr></thead>
@@ -87,6 +113,22 @@
         <span class="sd-grow"></span>
         <button type="button" class="ph-btn" id="sd-discard">Discard changes</button>
         <button type="button" class="ph-btn ph-btn--primary" id="sd-review" disabled>Review changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-overlay" id="sd-track" hidden role="dialog" aria-modal="true" aria-label="Tracking entry">
+    <div class="sd-panel">
+      <div class="sd-panel-head">
+        <h2 class="ph-card-title" id="sd-track-title">Tracking entry</h2>
+        <button type="button" class="ph-btn ph-btn--sm" id="sd-track-close">Close</button>
+      </div>
+      <div class="sd-panel-body" id="sd-track-body"></div>
+      <div class="sd-panel-foot">
+        <span class="sd-summary" id="sd-track-summary">No changes yet.</span>
+        <span class="sd-grow"></span>
+        <button type="button" class="ph-btn" id="sd-track-discard">Discard changes</button>
+        <button type="button" class="ph-btn ph-btn--primary" id="sd-track-review" disabled>Review changes</button>
       </div>
     </div>
   </div>

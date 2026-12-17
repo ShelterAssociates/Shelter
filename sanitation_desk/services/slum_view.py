@@ -36,10 +36,11 @@ def households(slum):
             "external_id", "household_number", "synced_on"):
         found[uuid] = {"uuid": uuid, "number": number or uuid, "tracking": None, "synced_on": synced}
 
-    newest = {}
+    newest, counts = {}, defaultdict(int)
     entries = live_records.filter(kind="program_encounter", encounter_type=register.TRACKING, cancel_datetime__isnull=True,
                                   record_datetime__isnull=False)
     for row in entries.values("id", "external_id", "subject_external_id", "record_datetime", "last_modified_at", "synced_on"):
+        counts[row["subject_external_id"]] += 1
         best = newest.get(row["subject_external_id"])
         if best is None or row["record_datetime"] > best["record_datetime"]:
             newest[row["subject_external_id"]] = row
@@ -48,6 +49,7 @@ def households(slum):
         if household in found:
             found[household]["tracking"] = as_record(row, answers[row["id"]])
             found[household]["synced_on"] = row["synced_on"]
+            found[household]["entries"] = counts[household]
     return found
 
 
@@ -96,6 +98,28 @@ def summary(tracking, phase):
     if concept:
         parts.append(", ".join(register.as_list(observations.get(concept))) or "no materials")
     return " · ".join(parts)
+
+
+def household_rows(slum, found=None, open_notes=None):
+    """One row per household for the Households tab: its newest tracking entry from the copy, newest change first."""
+    found = households(slum) if found is None else found
+    open_notes = open_notes or {}
+    rows = []
+    for uuid, row in found.items():
+        tracking = row["tracking"]
+        observations = tracking["observations"] if tracking else {}
+        stamp = (tracking.get("modified") or tracking.get("when")) if tracking else None
+        rows.append({
+            "uuid": uuid, "number": row["number"], "entry": tracking["ID"] if tracking else "",
+            "entries": row.get("entries", 0), "status": observations.get(register.STATUS) or "",
+            "given": register.as_list(observations.get(register.GIVEN)),
+            "dates": {phase: days.show(observations.get(concept)) for phase, concept in register.PHASE_DATE.items()
+                      if observations.get(concept)},
+            "updated": stamp.isoformat() if stamp else "", "updated_shown": days.show(stamp) if stamp else "",
+            "notes": open_notes.get(uuid, 0),
+        })
+    rows.sort(key=lambda entry: (entry["updated"], ), reverse=True)
+    return rows
 
 
 # -- suggestions ----------------------------------------------------------------

@@ -66,7 +66,36 @@ Python copies of the register form's rules (`sanitation_desk/services/register_r
 copied rules changes in AVNI the desk shows a notice until `rule_history.PORTED` and the Python copy are
 brought back in step.
 
+## Tracking entries (Households tab)
+
+The **Households** tab lists every household of the slum with its newest Toilet Material & Construction
+Tracking entry, most recently changed first, from the web app's synced copy. ✔ / ✖ shows whether a challan
+covers each phase given.
+
+- **One household:** click a row. The entry is read from AVNI and shown page by page as in the app. Change
+  any answer, or tick **remove value** on an optional one, then **Review changes**.
+- **Many households:** tick them and press **Edit ticked in the grid**. Add the questions to correct; each
+  becomes a column. An empty cell changes nothing. "Fill every row" sets a whole column, and a block copied
+  from Excel can be pasted in. Up to `SANITATION_DESK_INLINE_RECORDS` entries (25) are saved together.
+
+What is different from a challan:
+
+- A tracking entry is written whole (AVNI has no partial update for program encounters), then read back and
+  compared answer by answer, including the answers that were not touched.
+- The form's lock fields are kept in step automatically: the agreement date lock, each page's saved-dates
+  lock, and for Phase 1 and 2 the delivery version list and the history text. A correction replaces the
+  latest delivery version; it never adds a delivery. The real AVNI lock rules were run against the text the
+  web app writes and return the same text.
+- A mandatory answer can be changed but not removed. Photos, lock fields and the history are not editable.
+- The form's field-team locks (today or the previous working day, saved on an earlier day) are not applied:
+  correcting those is what the desk is for. Checks on the data itself are warnings to tick: future dates,
+  dates out of order, 60 and 45 day windows, quantity ranges and standards, a delivery without a vendor.
+  Quantities fixed per city are not checked.
+- After a save the household is queued for a sync (`subject_sync`), so the mastersheet catches up in minutes.
+
+Each household has a **notes** thread in its panel and on the Notes tab.
+
 ## Not yet built
 
-The tracking desk (Toilet Material & Construction Tracking entries), the Excel-like grid for bulk changes,
-creating or voiding challans, and photos. See sections 13 and 14 of the design.
+Saving more than 25 entries in one go (queued batches with a progress page), creating or voiding records,
+photos, one-click undo of a change. See section 14 of the design.

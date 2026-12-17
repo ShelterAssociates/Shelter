@@ -21,11 +21,11 @@ from avni_console.services import payload, values
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, ChangeSet, FieldChange, HouseholdNote,
                                     RecordChange)
-from sanitation_desk.services import budget, challan_io, days, live, rule_history
+from sanitation_desk.services import budget, challan_io, days, live, rule_history, tracking_io
 
 logger = logging.getLogger(__name__)
 
-HANDLERS = {"challan": challan_io}
+HANDLERS = {"challan": challan_io, "tracking": tracking_io}
 PREVIEW_MINUTES = 30
 BUSY_MINUTES = 10
 SAVED = ("verified", "unchanged", "dry_run")
@@ -139,7 +139,7 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
                    "{}: {}".format(type(exc).__name__, exc))
         if record.status in ("verified", "written", "unverified"):
             try:
-                refresh_copy(change_set.source, record.record_uuid)
+                refresh_copy(change_set.source, record)
             except Exception as exc:  # noqa: BLE001 - the change stands; the copy catches up at the next sync
                 notes.append("{}: the web app's copy was not refreshed ({}).".format(record.label, exc))
     try:
@@ -234,19 +234,33 @@ def settle(record, handler, before, after, changes, top_level):
 
 def compare(form, before, after, changes, top_level):
     """What differs between the read-back and (the record before + the planned changes). Empty when it matches."""
-    expected = dict(before.get("observations") or {})
-    for concept, value in changes.items():
-        if value is None:
-            expected.pop(concept, None)
-        else:
-            expected[concept] = value
-    expected.update(top_level)
-    held = after.get("observations") or {}
+    questions = payload.QuestionMap(form)
     dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
     differences = []
-    for concept in sorted(set(expected) | set(held)):
-        if not same(expected.get(concept), held.get(concept), concept in dates):
-            differences.append("{} (expected {}, AVNI has {})".format(concept, show(expected.get(concept)), show(held.get(concept))))
+
+    def check(concept, wanted, held):
+        if not same(wanted, held, concept in dates):
+            differences.append("{} (expected {}, AVNI has {})".format(concept, show(wanted), show(held)))
+
+    # What was changed: read by name, so an answer inside a question group is found whichever way AVNI keys it.
+    held_changed = payload.current_values(form, after, list(changes))
+    for concept, value in changes.items():
+        check(concept, value, held_changed.get(concept))
+    for field, value in top_level.items():
+        check(field, value, (after.get("observations") or {}).get(field, after.get(field)))
+    # Everything else must be exactly as it was. A group is compared child by child, without the changed children.
+    was, now = before.get("observations") or {}, after.get("observations") or {}
+    parents = {questions.parent_of[concept] for concept in changes if concept in questions.parent_of}
+    for concept in sorted(set(was) | set(now)):
+        if concept in changes or concept in top_level:
+            continue
+        if concept in parents:
+            old_group, new_group = questions.group_by_name(was.get(concept) or {}), questions.group_by_name(now.get(concept) or {})
+            for child in sorted(set(old_group) | set(new_group)):
+                if child not in changes:
+                    check(child, old_group.get(child), new_group.get(child))
+        else:
+            check(concept, questions.group_by_name(was.get(concept)), questions.group_by_name(now.get(concept)))
     return differences
 
 
@@ -333,5 +347,5 @@ def recheck(record, api=None):
     return status
 
 
-def refresh_copy(source, record_uuid):
-    HANDLERS[source].refresh(record_uuid)
+def refresh_copy(source, record):
+    HANDLERS[source].refresh(record)

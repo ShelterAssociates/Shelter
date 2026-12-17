@@ -9,6 +9,7 @@ when its concept is a question of the form, so forms without it are left alone.
 
 import json
 import logging
+from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 
 from dateutil import parser
@@ -85,6 +86,25 @@ JSON_LOCKS = {
     },
 }
 
+# Phase 1 and Phase 2 of the Tracking form (since 2026-12-04): their lock also holds `_v`, the list of delivery
+# versions (date, items, quantities, the day each was entered), and `_on`, the day the current date was entered.
+# The form compares what is on the page with the latest version, so a correction made here must replace that
+# version, or the app shows the field team an error on the entry. Names are the form's concept names.
+VERSIONED = {
+    TRACKING: (
+        {"key": "p1", "date": "Phase 1 delivery date (latest)", "items": "Phase 1 items given",
+         "lock": "Saved dates (locked) - Phase 1", "history": "Phase 1 delivery history",
+         "qty": (("Number of bricks given", "bricks"), ("Number of Pre mix plaster bags are given ?", "pre-mix plaster bags"),
+                 ("Number of sand bags given", "sand bags"), ("Number of crush sand bags given", "crush sand bags"),
+                 ("Number of fine sand bags given", "fine sand bags"), ("Number of river sand bags given", "river sand bags"),
+                 ("Number of cement bags given", "cement bags"), ("Number of Sanala bags given", "Sanala bags"))},
+        {"key": "p2", "date": "Phase 2 delivery date (latest)", "items": "Phase 2 items given",
+         "lock": "Saved dates (locked) - Phase 2", "history": "Phase 2 delivery history",
+         "qty": (("Number of tile boxes given", "tile boxes"),)},
+    ),
+}
+ENTERED_EARLIER = "earlier"
+
 TOILET_FORMS = (SANITATION, SANITATION_INP)
 COMPLETED = "Completed, connected and in use"
 SBM_TOILET = "Toilet under SBM"
@@ -98,6 +118,7 @@ def sync_lock_fields(form, fetched, changes, record_uuid="", today=None):
     locks = {}
     locks.update(date_locks(form, names, changes))
     locks.update(json_locks(form, names, fetched, changes, record_uuid))
+    locks.update(version_locks(form, names, fetched, changes))
     locks.update(activity_lock(form, names, changes, today))
     locks.update(toilet_lock(form, names, fetched, changes, today))
     locks = {name: value for name, value in locks.items() if name not in changes}
@@ -174,11 +195,108 @@ def json_lock(form, fetched, changes, lock_name, fields, record_uuid):
     for name, key in fields:
         if name not in changes:
             continue
+        # A lock that records the day each date was entered (`_on`) keeps it in step: a date written from here
+        # counts as entered earlier, which is what the app itself writes for a date saved on an earlier day.
+        entered = lock.get("_on") if isinstance(lock.get("_on"), dict) else None
         if cleared(changes[name]):
             lock.pop(key, None)
+            if entered is not None:
+                entered.pop(key, None)
         else:
             lock[key] = ist_day(changes[name])
+            if entered is not None:
+                entered[key] = ENTERED_EARLIER
     return dump(lock)
+
+
+def version_locks(form, names, fetched, changes):
+    """Phase 1 / 2: the corrected date, items and quantities replace the latest delivery version in the lock.
+
+    The day that version was entered is kept, so the correction is a correction and not a further delivery.
+    A lock that is missing, unreadable or from before versions were kept is left to the plain-key handler.
+    """
+    present = set(names.values())
+    locks = {}
+    for spec in VERSIONED.get(form.uuid, ()):
+        watched = [spec["date"], spec["items"]] + [name for name, label in spec["qty"]]
+        if spec["lock"] not in present or not any(name in changes for name in watched):
+            continue
+        lock = parsed_lock(payload.current_values(form, fetched, [spec["lock"]])[spec["lock"]])
+        key = spec["key"]
+        if lock is None or not isinstance(lock.get("_v"), dict) or not isinstance(lock["_v"].get(key), list):
+            continue
+        current = payload.current_values(form, fetched, watched)
+        for name in watched:
+            if name in changes:
+                current[name] = None if cleared(changes[name]) else changes[name]
+        versions = list(lock["_v"][key])
+        entered = (versions[-1].get("on") if versions and isinstance(versions[-1], dict) else None) or ENTERED_EARLIER
+        latest = snapshot(spec, current)
+        latest["on"] = entered
+        versions = versions[:-1] + [latest]
+        rebuilt = OrderedDict()
+        if latest["d"]:
+            rebuilt[key] = latest["d"]
+            rebuilt["_on"] = {key: entered}
+        rebuilt["_v"] = {key: versions}
+        locks[spec["lock"]] = dump(rebuilt)
+        if spec["history"] in present:
+            locks[spec["history"]] = history_text(spec, versions)
+    return locks
+
+
+def parsed_lock(raw):
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        lock = raw if isinstance(raw, dict) else json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return lock if isinstance(lock, dict) else None
+
+
+def snapshot(spec, current):
+    """One delivery as the form keeps it: {d, items (sorted), qty (only the numbers present)}."""
+    items = current.get(spec["items"])
+    items = sorted(items) if isinstance(items, list) else ([items] if items else [])
+    quantities = OrderedDict()
+    for name, label in spec["qty"]:
+        number = as_number(current.get(name))
+        if number is not None:
+            quantities[name] = number
+    day = current.get(spec["date"])
+    return OrderedDict([("d", None if cleared(day) else ist_day(day)), ("items", items), ("qty", quantities)])
+
+
+def as_number(value):
+    """A stored quantity as JSON would print it in the app: 180, not 180.0."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return int(number) if number == int(number) else number
+
+
+def history_text(spec, versions):
+    """The read-only history question, in the form's own wording."""
+    labels = dict(spec["qty"])
+
+    def day_first(day):
+        return "{}-{}-{}".format(day[8:10], day[5:7], day[0:4]) if day else "-"
+
+    lines = []
+    for number, entry in enumerate(versions, 1):
+        entered = entry.get("on")
+        when = " (saved before versions were kept)" if entered == ENTERED_EARLIER else " (entered on {})".format(day_first(entered))
+        quantities = entry.get("qty") or {}
+        line = "Version {}{}: delivery date {}; items: {}".format(
+            number, when, day_first(entry.get("d")), ", ".join(entry.get("items") or []) or "-")
+        if quantities:
+            line += "; " + ", ".join("{} {}".format(labels.get(name, name), quantities[name]) for name in quantities)
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def dump(lock):

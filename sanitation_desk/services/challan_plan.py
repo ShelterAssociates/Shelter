@@ -31,6 +31,7 @@ class Plan(object):
         self.fields = []         # what the log and the review show
         self.errors = []
         self.warnings = []
+        self.notes = []          # said in the review and the log; nothing to tick
         self.household_uuids = []
         self.household_numbers = []
 
@@ -50,7 +51,7 @@ class Plan(object):
         return {
             "record_uuid": self.record_uuid, "label": self.label, "modified": self.modified,
             "changes": self.changes, "top_level": self.top_level, "fields": self.fields,
-            "errors": self.errors, "warnings": self.warnings,
+            "errors": self.errors, "warnings": self.warnings, "notes": self.notes,
             "household_uuids": self.household_uuids, "household_numbers": self.household_numbers,
         }
 

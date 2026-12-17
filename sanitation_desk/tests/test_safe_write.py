@@ -101,7 +101,7 @@ class HappyPathTests(SafeWriteTestCase):
         self.assertEqual(record.avni_modified_after, "2026-12-30T10:00:00.000Z")
         field = FieldChange.objects.get()
         self.assertEqual((field.action, field.new_value), ("add", {"uuid": "hh-3", "number": "0583"}))
-        self.refresh.assert_called_once_with("challan", "ch-1")
+        self.assertEqual((self.refresh.call_args[0][0], self.refresh.call_args[0][1].record_uuid), ("challan", "ch-1"))
 
     def test_the_number_goes_as_a_top_level_field(self):
         change_set = self.confirm(self.preview({"number": "0367"})["token"])
@@ -392,3 +392,77 @@ class RecheckSetTests(SafeWriteTestCase):
         with self.assertRaises(safe_write.Refused):
             safe_write.recheck(RecordChange.objects.get(), api=self.api)
         self.assertEqual(RecordChange.objects.get().status, "pending")
+
+
+# -- tracking entries: written with PUT, the whole record goes back ------------------------
+
+class PutApi(support.FakeApi):
+    """A fake AVNI that replaces a program encounter's observations on PUT, as the real one does."""
+
+    def put(self, path, body, timeout=None):
+        self.writes.append(("PUT", path, body))
+        record = self.routes[path]
+        record["observations"] = self.kept(dict(body["observations"]))
+        record["audit"]["Last modified at"] = "2026-12-30T10:00:00.000Z"
+        return support.FakeResponse(200, {})
+
+    def kept(self, observations):
+        return observations
+
+
+class DroppingApi(PutApi):
+    def kept(self, observations):
+        observations.pop("Phase 1 vendors", None)      # the server loses an answer nobody touched
+        return observations
+
+
+@override_settings(SANITATION_DESK_WRITES_ENABLED=True)
+class TrackingWriteTestCase(TestCase):
+    api_class = PutApi
+
+    def setUp(self):
+        support.make_tracking_form()
+        self.slum = located(make_slum(make_city("Thane")))
+        self.user = User.objects.create(username="data", is_superuser=True)
+        self.path = paths.program_encounter("trk-1")
+        self.api = self.api_class({self.path: support.tracking_entry(), paths.subject("hh-1"): support.household("hh-1", "0578")})
+        patcher = mock.patch("sanitation_desk.services.safe_write.refresh_copy")
+        self.refresh = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def save(self, wanted):
+        preview = safe_write.preview(self.user, self.slum, "tracking", [{"uuid": "trk-1", "wanted": wanted}], api=self.api)
+        keys = [warning["key"] for record in preview["records"] for warning in record["warnings"]]
+        return safe_write.confirm(self.user, preview["token"], keys, "wrong_date", "Vendor bill shows the 8th.", api=self.api)
+
+
+class TrackingWriteTests(TrackingWriteTestCase):
+    def test_a_corrected_date_is_put_with_its_lock_and_checked(self):
+        change_set = self.save({"set": {"Phase 1 delivery date (latest)": "2026-11-08"}})
+        record = change_set.records.get()
+        self.assertEqual((change_set.status, record.status, record.kind), ("done", "verified", "program_encounter"))
+        method, path, body = self.api.writes[0]
+        self.assertEqual((method, path), ("PUT", self.path))
+        self.assertEqual(body["observations"]["Phase 1 delivery date (latest)"], "2026-11-08")
+        self.assertEqual(body["observations"]["Phase 1 vendors"], ["V1"])
+        self.assertEqual(body["observations"]["Phase 1 material quantities"], {"Number of bricks given": 180, "Number of cement bags given": 4})
+        self.assertIn('"d":"2026-11-08"', body["observations"]["Saved dates (locked) - Phase 1"])
+        self.assertEqual(body["Encounter type"], "Toilet Material & Construction Tracking")
+        automatic = sorted(FieldChange.objects.filter(automatic=True).values_list("concept_name", flat=True))
+        self.assertEqual(automatic, ["Phase 1 delivery history", "Saved dates (locked) - Phase 1"])
+        self.assertEqual((record.household_uuids, record.household_numbers, record.label), ("hh-1", "0578", "Tracking, house 0578"))
+        self.assertEqual(self.refresh.call_args[0][0], "tracking")
+
+    def test_a_quantity_inside_a_group_is_verified(self):
+        change_set = self.save({"set": {"Number of bricks given": 130}})
+        self.assertEqual(change_set.records.get().status, "verified")
+        self.assertEqual(self.api.writes[0][2]["observations"]["Phase 1 material quantities"]["Number of bricks given"], 130)
+
+
+class TrackingLostAnswerTests(TrackingWriteTestCase):
+    api_class = DroppingApi
+
+    def test_an_untouched_answer_that_avni_dropped_is_never_called_saved(self):
+        record = self.save({"set": {"Comments - Page 5 (Construction)": "Checked."}}).records.get()
+        self.assertEqual(record.status, "unverified")
+        self.assertIn("Phase 1 vendors", record.error)
