@@ -18,7 +18,7 @@ from mastersheet.models import (
     MaterialType,
     ToiletConstruction,
 )
-from mastersheet.sheet import challans, checks, columns, monitoring, visits
+from mastersheet.sheet import challans, checks, columns, mhm, monitoring, visits
 from mastersheet.sheet.legacy import household_rows, is_delayed, normalize_household_number
 from survey.models import Record
 
@@ -68,6 +68,7 @@ def sheet(slum_id, fresh=False):
     if data is None:
         data = build(slum_id)
         data["key"] = key
+        data["slum_id"] = slum_id
         memory.put(key, data)
     return data
 
@@ -179,25 +180,33 @@ def member_counts(slum_id):
             entry["women"] += 1
             if born and (today - born).days < 18 * 365.25:
                 entry["girls"] += 1
-    mhm = MemberProgramData.objects.filter(slum_id=slum_id, program_name__icontains="menstrual").values_list("member_id", flat=True)
-    for member_id in set(mhm):
+    enrolled = MemberProgramData.objects.filter(slum_id=slum_id, program_name__icontains="menstrual").values_list(
+        "member_id", flat=True)
+    for member_id in set(enrolled):
         if member_id in house_of:
             houses[house_of[member_id]]["mhm"] += 1
     return houses
 
 
-def activity_counts(slum_id):
-    """{house: distinct mobilisation activity types attended}."""
-    attended = defaultdict(set)
-    for activity, numbers in CommunityMobilization.objects.filter(slum_id=slum_id).values_list("activity_type", "household_number"):
+def activity_details(slum_id):
+    """{house: {"kinds": set of activity names, "last": newest activity day}} from both mobilisation tables."""
+    attended = defaultdict(lambda: {"kinds": set(), "last": None})
+
+    def note(number, name, when):
+        if not number:
+            return
+        entry = attended[normalize_household_number(number)]
+        entry["kinds"].add(name)
+        if when and (entry["last"] is None or when > entry["last"]):
+            entry["last"] = when
+    for name, when, numbers in CommunityMobilization.objects.filter(slum_id=slum_id).values_list(
+            "activity_type__name", "activity_date", "household_number"):
         for number in numbers or []:
-            if number:
-                attended[normalize_household_number(number)].add(activity)
-    for activity, number in CommunityMobilizationActivityAttendance.objects.filter(slum_id=slum_id).values_list(
-            "activity_type", "household_number"):
-        if number:
-            attended[normalize_household_number(number)].add(activity)
-    return {house: len(kinds) for house, kinds in attended.items()}
+            note(number, name, when)
+    for name, when, number in CommunityMobilizationActivityAttendance.objects.filter(slum_id=slum_id).values_list(
+            "activity_type__name", "date_of_activity", "household_number"):
+        note(number, name, when)
+    return attended
 
 
 def assign_status(row):
@@ -226,7 +235,7 @@ def joined(values):
 
 
 def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, household, members, activities, invoiced_phases,
-           required_from=None):
+           required_from=None, mhm_row=None, activity_names=()):
     house = row["Household_number"]
     row["tc_id"] = row.pop("tc_id_" + house, None)
     row["sbm_id"] = row.pop("sbm_id_" + house, None)
@@ -301,7 +310,20 @@ def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, househ
     row["members_women"] = members["women"] or ""
     row["members_girls"] = members["girls"] or ""
     row["members_mhm"] = members["mhm"] or ""
-    row["activities"] = activities or ""
+    activities = activities or {}
+    kinds, last = activities.get("kinds") or set(), activities.get("last")
+    row["activities"] = len(kinds) or ""
+    row["mob_last"] = iso(last)
+    row["mob_attended"] = joined(sorted(str(name) for name in kinds if name))
+    if activity_names and kinds:
+        row["mob_missing"] = joined(name for name in activity_names if name not in kinds)
+    row.update(mhm_row or {})
+    for key in ("mhm_first_cup", "mhm_last_followup"):
+        if key in row:
+            row[key] = iso(row[key])
+    statuses = [row.get(phase + "_monitoring") for phase in ("p1", "p2", "p3")]
+    row["mon_status"] = (monitoring.DUE if monitoring.DUE in statuses
+                         else monitoring.DONE if monitoring.DONE in statuses else "")
 
     if row["tc_id"] is not None:
         for number, phase in (("1", "p1"), ("2", "p2"), ("3", "p3")):
@@ -312,6 +334,7 @@ def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, househ
             row["completion_delayed"] = "Yes" if not row.get("completion_date_str") and is_delayed(p2) else "No"
     row["assign_status"] = assign_status(row)
     row["checks"] = checks.row_checks(row)
+    row["check_titles"] = joined(checks.TITLES.get(key, key) for key in row["checks"])
 
 
 def impact(rows):
@@ -361,7 +384,11 @@ def build(slum_id):
     monitored = monitoring.visits_by_house(slum_id)
     household = household_visits(slum_id)
     members = member_counts(slum_id)
-    activities = activity_counts(slum_id)
+    activities = activity_details(slum_id)
+    activity_names = list(ActivityType.objects.filter(display_flag=True).order_by("display_order")
+                          .values_list("name", flat=True))
+    rule = mhm.active_rule()
+    mhm_houses = mhm.by_house(mhm.members_of(slum_id, rule=rule), rule)
     required_from = monitoring.compulsory_from()
     empty_household = {"programmes": [], "visits": {}}
     empty_members = {"members": 0, "women": 0, "girls": 0, "mhm": 0}
@@ -370,14 +397,20 @@ def build(slum_id):
         house = row["Household_number"]
         enrich(row, extras, tracking, daily, deliveries, lines, monitored.get(house, []),
                household.get(house, empty_household), members.get(house, empty_members),
-               activities.get(house, 0), invoiced_phases, required_from)
+               activities.get(house), invoiced_phases, required_from, mhm_houses.get(house), activity_names)
         visit_types.update(household.get(house, empty_household)["visits"])
+    if not activities:
+        # A slum with no mobilisation recorded at all would flag every agreement: the check says nothing there.
+        for row in rows:
+            if "no_mobilisation" in row["checks"]:
+                row["checks"].remove("no_mobilisation")
+                row["check_titles"] = joined(checks.TITLES.get(key, key) for key in row["checks"])
     counts = defaultdict(int)
     for row in rows:
         for key in row["checks"]:
             counts[key] += 1
     groups = columns.sheet_groups(
-        list(ActivityType.objects.filter(display_flag=True).order_by("display_order").values_list("name", flat=True)),
+        activity_names,
         [str(name) for name in MaterialType.objects.filter(display_flag=True).order_by("display_order").values_list("name", flat=True)],
         sorted(visit_types),
     )
