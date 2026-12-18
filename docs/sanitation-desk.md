@@ -54,8 +54,9 @@ The desk warns when a challan was changed in AVNI in the last 24 hours.
 |---|---|---|
 | `SANITATION_DESK_WRITES_ENABLED` | `False` | Off: every save is a dry run (planned, checked, logged, nothing sent). Development machines talk to production AVNI, so only the production server sets this to `True`. |
 | `SANITATION_DESK_INLINE_RECORDS` | `15` | Most records saved in one go (each costs about 5 AVNI calls) |
-| `SANITATION_DESK_MAX_RECORDS` | `200` | Ceiling for queued batches (used from phase 3) |
-| `SANITATION_DESK_CALLS_PER_MINUTE` | `100` | AVNI calls the desk may make per minute, counted across all web workers |
+| `SANITATION_DESK_MAX_RECORDS` | `100` | Ceiling for queued batches |
+| `SANITATION_DESK_CALLS_PER_MINUTE` | `90` | AVNI calls the desk may make per minute, counted across all web workers |
+| `SANITATION_DESK_BATCH_CALLS` | calls per minute − 10 | AVNI calls one save request may plan for; a large change is split into batches of about this size |
 
 ## Deploying
 
@@ -163,10 +164,16 @@ apply on the desk. No checks of the factsheet form are copied.
 - **Void a challan:** at the bottom of the challan editor, for a challan entered twice or by mistake. It goes
   alone, through the same review with a warning to tick and a reason, and can be undone from the change log.
   The desk never voids anything by itself.
-- **Large batches:** the grid takes up to `SANITATION_DESK_MAX_RECORDS` households (100). They are reviewed
-  and saved in batches of `SANITATION_DESK_INLINE_RECORDS` (15), one after the other, shown as one review with
-  one reason. Each batch is its own entry in the change log; if one fails, the ones before it stay saved and
-  the page says how many.
+- **Large batches:** the grid takes up to `SANITATION_DESK_MAX_RECORDS` households (100), and up to
+  `SANITATION_DESK_INLINE_RECORDS` (15) challans can be edited together. Before reading anything from AVNI, the
+  page asks the server how to split the change (`batches.json`): each batch holds at most 15 records and about a
+  minute of AVNI calls (`SANITATION_DESK_BATCH_CALLS`), worked out from the synced copy. A challan costs one read,
+  plus, for each household it judges, the household, its enrolments and its sanitation visits; a date, phase,
+  materials or unvoid change judges every household on the challan, adding a household judges only that one. Saving
+  adds a last read, the write and its read-back. The batches are reviewed and saved one after the other, shown as one
+  review with one reason, and the review says about how many minutes it takes in all. Each batch is its own entry
+  in the change log; if one fails, the ones before it stay saved and the page says how many. A challan that alone
+  needs more than a minute gets a batch of its own.
 - **9 AM summary email:** changes saved from the desk are listed with the other AVNI updates, with the
   reason and a link to the change. Dry runs are left out.
 - **From the new mastersheet:** a household's drawer has "Correct in the Sanitation desk", for those who can

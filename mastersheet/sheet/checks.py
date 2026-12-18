@@ -26,7 +26,25 @@ CHECKS = (
     ("invoice_no_delivery", "Invoice, no delivery", "An invoice line covers the house for a phase with no delivery date"),
     ("monitoring_due", "Monitoring due",
      "Material delivered on or after the day monitoring became compulsory, and no toilet monitoring visit has covered it"),
+    ("cup_take_back", "Cup to take back",
+     "A member's cup follow-ups reached the stop rule (three 'No' answers in total)"),
+    ("cup_followup_overdue", "Cup follow-up overdue",
+     "More than 35 days since the cup was given or since the last follow-up, and the follow-up is not finished"),
+    ("no_mobilisation", "Agreement without mobilisation",
+     "An SA toilet agreement exists but no mobilisation activity lists the house"),
 )
+
+# Which section of the page each check belongs to, for the Data checks tab and the workbook.
+SECTIONS = (
+    ("rhs", "RHS", ("no_registration", "incorrect_cpod")),
+    ("toilet", "Toilet", ("missing_date", "date_order", "late_p1", "late_p2", "late_p3", "late_completion",
+                          "material_shifted", "written_off", "both_forms")),
+    ("monitoring", "Monitoring", ("monitoring_due",)),
+    ("accounts", "Challans and invoices", ("no_challan", "challan_no_invoice", "invoice_no_delivery")),
+    ("mhm", "MHM", ("cup_take_back", "cup_followup_overdue")),
+    ("mobilisation", "Mobilisation", ("no_mobilisation",)),
+)
+SECTION_OF = {key: section for section, _, keys in SECTIONS for key in keys}
 
 TITLES = {key: title for key, title, _ in CHECKS}
 LATE = {"#f9a4a4": "late_p1", "#f2f29f": "late_p2", "#aaf9a4": "late_p3", "#aaa4f4": "late_completion"}
@@ -100,4 +118,11 @@ def row_checks(row):
         found.append("invoice_no_delivery")
     if any(p["monitoring"] == "Due" for p in phases.values()):
         found.append("monitoring_due")
+    if row.get("mhm_take_back"):
+        found.append("cup_take_back")
+    if row.get("mhm_overdue"):
+        found.append("cup_followup_overdue")
+    if (row.get(AGREEMENT) and row.get("status") != "Agreement cancel" and not row.get("activities")
+            and not row.get("no_rhs_flag")):
+        found.append("no_mobilisation")
     return found

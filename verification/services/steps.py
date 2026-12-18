@@ -1,6 +1,8 @@
 """The chain of levels an item passes through, and who may decide at each."""
 
-from verification.models import PASSES, Event, Responsible, Step
+from verification.models import CHALLAN, CHALLAN_HOUSE, PASSES, REJECTED, Event, Item, Responsible, Step
+
+HELD = "The challan was sent back to the field team; its houses are checked when it comes again"
 
 
 def chains():
@@ -36,6 +38,15 @@ def group_ids(user):
     return user.vf_group_ids
 
 
+def covers(user, slum):
+    """The slum is in the user's cities; worked out once per slum and request."""
+    if not hasattr(user, "vf_slums"):
+        user.vf_slums = {}
+    if slum.pk not in user.vf_slums:
+        user.vf_slums[slum.pk] = slum.has_permission(user)
+    return user.vf_slums[slum.pk]
+
+
 def holds(user, step):
     return bool(user.is_superuser or step.group_id in group_ids(user))
 
@@ -47,14 +58,41 @@ def passed_other_level(user, item, step):
     ).exclude(step_order=step.order).exists()
 
 
-def may_decide(user, item, cache=None):
+def sent_back_challans(record_uuids=None):
+    """Record ids of challans now sent back: their houses wait for the challan to come again."""
+    rows = Item.objects.filter(kind=CHALLAN, status=REJECTED)
+    if record_uuids is not None:
+        rows = rows.filter(record_uuid__in=list(record_uuids))
+    return set(rows.values_list("record_uuid", flat=True))
+
+
+def held(item, sent_back=None):
+    """True for a house on a challan that is sent back."""
+    if item.kind != CHALLAN_HOUSE:
+        return False
+    found = sent_back if sent_back is not None else sent_back_challans([item.record_uuid])
+    return item.record_uuid in found
+
+
+def passed_by(user, items):
+    """{item id: {(fingerprint, level)}} the user passed, for many items in one query."""
+    found = {}
+    rows = Event.objects.filter(user=user, kind__in=PASSES, item__in=[item.pk for item in items])
+    for item_id, print_of, order in rows.values_list("item_id", "fingerprint", "step_order"):
+        found.setdefault(item_id, set()).add((print_of, order))
+    return found
+
+
+def may_decide(user, item, cache=None, sent_back=None):
     """(allowed, reason). The user must hold the level, cover the city and not have passed another level."""
     step = due_step(item, cache)
     if step is None or not item.is_open:
         return False, "Nothing is waiting here"
+    if held(item, sent_back):
+        return False, HELD
     if not holds(user, step):
         return False, "This is waiting for {}".format(step.name)
-    if not item.slum.has_permission(user):
+    if not covers(user, item.slum):
         return False, "This slum is outside your cities"
     if passed_other_level(user, item, step):
         return False, "You already checked this at another level; a second person must do this one"
@@ -62,9 +100,14 @@ def may_decide(user, item, cache=None):
 
 
 def my_steps(user, cache=None):
-    """Ids of the levels the user may decide at."""
+    """Ids of the levels whose lists the user works through: the levels of their groups. An administrator in none
+    of those groups works through every level."""
     cache = cache if cache is not None else chains()
-    return {step.id for steps in cache.values() for step in steps if holds(user, step)}
+    every = [step for steps in cache.values() for step in steps]
+    own = {step.id for step in every if step.group_id in group_ids(user)}
+    if own:
+        return own
+    return {step.id for step in every} if user.is_superuser else set()
 
 
 def responsible(step, city_id):

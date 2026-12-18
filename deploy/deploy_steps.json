@@ -99,7 +99,7 @@
       "args": [
         "seed_verification"
       ],
-      "when": "Safe on every deploy. Adds only what is missing; rows edited in admin are kept. Pick notification-config too on the first deploy (the verification emails and jobs, all switched off).",
+      "when": "Safe on every deploy. Adds only what is missing; rows edited in admin are kept. Pick notification-config too on the first deploy (the verification emails and jobs: the daily list and the weekly overview are on, the city team emails stay off until switched on in admin).",
       "pick_when_new": true
     },
     {

@@ -107,7 +107,8 @@ def household_block(uuid, own, user, cache, points, ready):
 def bundle(item, user):
     """An item with its history and, around it, the household(s) it concerns."""
     cache, points = steps.chains(), present.points_by_kind()
-    data = {"item": present.item(item, user, cache, points, history=True), "houses": []}
+    sent_back = steps.sent_back_challans([item.record_uuid])
+    data = {"item": present.item(item, user, cache, points, history=True, sent_back=sent_back), "houses": []}
     siblings = Item.objects.filter(slum_id=item.slum_id).exclude(status=WITHDRAWN).select_related("slum")
     if item.kind == CHALLAN:
         lines = list(siblings.filter(kind=CHALLAN_HOUSE, record_uuid=item.record_uuid).order_by("household_number", "id"))
@@ -122,7 +123,7 @@ def bundle(item, user):
             continue
         block = household_block(uuid, own, user, cache, points, ready)
         line = next((entry for entry in own if entry.kind == CHALLAN_HOUSE), None)
-        block["line"] = present.item(line, user, cache, points) if line else None
+        block["line"] = present.item(line, user, cache, points, sent_back=sent_back) if line else None
         data["houses"].append(block)
     return data
 
@@ -314,7 +315,7 @@ def household(request, slum_id, house):
                     visit_item=present.item(entry["visit"], request.user, cache, points) if entry["visit"] else None)
                for phase, entry in sorted(phases.items())]
     context.update(
-        desk_notes=desk_notes(uuid), desk_link=present.desk_url(items[0], request.user) if items else "",
+        desk_notes=desk_notes(uuid, slum.id), desk_link=present.desk_url(items[0], request.user) if items else "",
         watched=watched, household_uuid=uuid, can_link=decide.may_link(request.user, slum, city_id),
         links=MonitoringLink.objects.filter(household_uuid=uuid).select_related("user", "removed_by"),
         slum=slum, house=items[0].household_number, head=next((item.facts.get("head") for item in items if item.facts.get("head")), ""),
@@ -324,13 +325,14 @@ def household(request, slum_id, house):
     return render(request, "verification/household.html", context)
 
 
-def desk_notes(household_uuid):
-    """The Sanitation desk's notes on this household, open ones first; none when the desk is not installed."""
+def desk_notes(household_uuid, slum_id):
+    """The Sanitation desk's notes on this household made in this slum, open ones first; none when the desk is not
+    installed. Kept to the slum, so a note never shows in a city it was not written for."""
     try:
         from sanitation_desk.models import HouseholdNote
     except ImportError:
         return []
-    return sorted(HouseholdNote.objects.filter(household_uuid=household_uuid).select_related("author", "closed_by"),
+    return sorted(HouseholdNote.objects.filter(household_uuid=household_uuid, slum_id=slum_id).select_related("author", "closed_by"),
                   key=lambda note: (note.status != "open", -note.created_on.timestamp()))
 
 
@@ -448,22 +450,112 @@ def present_state(cell):
 
 # -- tasks and history --------------------------------------------------------
 
+def challan_key(item):
+    return item.record_uuid if item.kind in (CHALLAN, CHALLAN_HOUSE) else None
+
+
+def task_rows(items, user, cache, one, extra=lambda item: {}):
+    """One row per paper; unless `one`, a challan and the houses on it share one row, with the houses listed. When
+    only houses matched the list (the challan itself did not), the row's state is theirs, not the challan's."""
+    sent_back = steps.sent_back_challans()
+
+    def shown(item):
+        return dict(present.item(item, user, cache, {}, sent_back=sent_back), houses=[], **extra(item))
+
+    if one:
+        return [shown(item) for item in items]
+    keys = {challan_key(item) for item in items} - {None}
+    heads = {row.record_uuid: row for row in in_cities(
+        Item.objects.filter(kind=CHALLAN, record_uuid__in=keys).exclude(status=WITHDRAWN).select_related("slum"), user)}
+    rows, groups = [], {}
+    for item in items:
+        key = challan_key(item)
+        if key not in heads:
+            rows.append(shown(item))
+            continue
+        group = groups.get(key)
+        if group is None:
+            group = groups[key] = dict(present.item(heads[key], user, cache, {}, sent_back=sent_back), houses=[],
+                                       matched=[], own=False)
+            rows.append(group)
+        for name, value in extra(item).items():
+            group[name] = group.get(name) or value
+        if item.kind == CHALLAN:
+            group["own"] = True
+        else:
+            group["matched"].append(item)
+            group["houses"].append({"house": item.household_number or "?", "status": item.status,
+                                    "status_name": present.SHOWN_STATUS[item.status]})
+    for group in groups.values():
+        matched = group.pop("matched")
+        if not group.pop("own") and matched:
+            first = present.item(matched[0], user, cache, {}, sent_back=sent_back)
+            for name in ("status", "status_name", "exception", "level", "can", "waiting_days"):
+                group[name] = first[name]
+            group["rejected_on"] = present.shown_moment(max(
+                (item.rejected_on for item in matched if item.status == REJECTED and item.rejected_on), default=None))
+    return rows
+
+
+JOINED = ("verified", "verified_exception")
+
+
+def grouped_events(rows):
+    """Verifications done together on one challan and its houses (one person, same level, within two minutes) as one
+    row. Rejections, notes and everything else stay one line each, so each reason stays with its paper."""
+    merged = []
+    for row in rows:
+        last = merged[-1] if merged else None
+        if (last and row["kind"] in JOINED and row["group"] and row["user_id"] and last["group"] == row["group"]
+                and last["user_id"] == row["user_id"] and last["kind"] == row["kind"] and last["level"] == row["level"]
+                and abs((last["at"] - row["at"]).total_seconds()) <= 120):
+            if row["house"] and row["house"] not in last["houses"]:
+                last["houses"].append(row["house"])
+            if row["is_challan"]:
+                last["label"], last["item"] = row["label"], row["item"]
+            for reason in row["wrong"]:
+                if reason not in last["wrong"]:
+                    last["wrong"].append(reason)
+            if row["comment"] and row["comment"] not in last["comments"]:
+                last["comments"].append(row["comment"])
+                last["comment"] = "; ".join(last["comments"])
+            for change in row["changes"]:
+                if change not in last["changes"]:
+                    last["changes"].append(change)
+            continue
+        merged.append(dict(row, label=row["challan_label"] or row["label"], houses=[row["house"]] if row["house"] else [],
+                           wrong=list(row["wrong"]), changes=list(row["changes"]),
+                           comments=[row["comment"]] if row["comment"] else []))
+    return merged
+
+
+def event_row(event, texts):
+    """One line of history. A house line keeps its own label ("House 42 on challan 351") for the one-line view and
+    names its challan for the grouped view."""
+    item = event.item
+    house = item.kind == CHALLAN_HOUSE
+    return dict(present.event(event, texts), label=item.label, slum=item.slum.name, item=item.pk, at=event.created_on,
+                user_id=event.user_id, group=challan_key(item), is_challan=item.kind == CHALLAN,
+                house=item.household_number if house else "",
+                challan_label="Challan {}".format(item.info.get("challan") or "(no number)") if house else "")
+
+
 @view_required
 @require_GET
 def tasks(request):
     user, tab = request.user, request.GET.get("tab") or "mine"
+    one = request.GET.get("one") == "1"
     cache = steps.chains()
-    mine = steps.my_steps(user, cache)
     items = in_cities(Item.objects.exclude(status=WITHDRAWN).select_related("slum"), user)
     gaps = in_cities(Gap.objects.select_related("slum", "excepted_by"), user)
     context = page_context(request, "tasks", [("Tasks and history", "")])
     if tab == "mine":
-        waiting = [item for item in items.filter(status__in=OPEN_STATUSES).order_by("due_since") if queue.for_me(item, mine, cache)]
-        rows = [dict(present.item(item, user, cache, {}), overdue=queue.overdue(item, cache)) for item in waiting]
+        waiting = queue.waiting_for(user, list(items.filter(status__in=OPEN_STATUSES).order_by("due_since")), cache)
+        rows = task_rows(waiting, user, cache, one, lambda item: {"overdue": queue.overdue(item, cache)})
     elif tab == "sent_back":
-        rows = [present.item(item, user, cache, {}) for item in items.filter(status=REJECTED).order_by("rejected_on")]
+        rows = task_rows(list(items.filter(status=REJECTED).order_by("rejected_on")), user, cache, one)
     elif tab == "exceptions":
-        rows = [present.item(item, user, cache, {}) for item in items.filter(exception=True).order_by("-decided_on")]
+        rows = task_rows(list(items.filter(exception=True).order_by("-decided_on")), user, cache, one)
     elif tab == "gaps":
         closed = request.GET.get("closed") == "1"
         rows = [dict(present.gap(gap), slum=gap.slum.name, slum_id=gap.slum_id)
@@ -486,10 +578,15 @@ def tasks(request):
         if request.GET.get("format") == "csv":
             return history_csv(events)
         texts = present.point_texts()
-        rows = [dict(present.event(event, texts), label=event.item.label, slum=event.item.slum.name, item=event.item_id)
-                for event in Paginator(events, 100).get_page(request.GET.get("page"))]
         context["pager"] = Paginator(events, 100).get_page(request.GET.get("page"))
-    context.update(tab=tab, rows=rows, kinds=KIND_NAMES.items(), whats=EVENT_NAMES.items())
+        rows = [event_row(event, texts) for event in context["pager"]]
+        if not one:
+            rows = grouped_events(rows)
+    keep = request.GET.copy()
+    keep.pop("page", None)
+    keep.pop("one", None)
+    keep["tab"] = tab
+    context.update(tab=tab, rows=rows, one=one, keep=keep.urlencode(), kinds=KIND_NAMES.items(), whats=EVENT_NAMES.items())
     return render(request, "verification/tasks.html", context)
 
 

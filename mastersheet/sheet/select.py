@@ -12,7 +12,8 @@ from mastersheet.sheet.legacy import normalize_household_number
 TICKED = ("p1", "p2", "p3")
 PHASES = ("p1", "p2", "st", "p3")
 SCOPE_KEYS = ("from", "to", "houses")
-VIEW_KEYS = SCOPE_KEYS + ("view", "legend", "search", "order", "dir", "filters")
+VIEW_KEYS = SCOPE_KEYS + ("view", "legend", "search", "order", "dir", "filters", "monitor", "given_from", "given_to")
+MONITOR_WANTED = ("open", "done")
 
 
 def has(row, key):
@@ -46,6 +47,9 @@ WAITING = {"monitored": monitoring_due}
 FACTS = (
     ("households", "households registered", False, lambda row: not has(row, "no_rhs_flag")),
     ("due", "with monitoring due", True, monitoring_due),
+    ("mhm", "with a member in the MHM programme", False, lambda row: has(row, "mhm_enrolled")),
+    ("cup_back", "with a cup to take back", True, lambda row: has(row, "mhm_take_back")),
+    ("mobilised", "attended a mobilisation activity", False, lambda row: has(row, "activities")),
     ("invoiced", "invoiced", False, lambda row: any(has(row, p + "_invoices") for p in PHASES)),
     ("unpaid", "with an unpaid invoice", True, lambda row: any(row.get(p + "_paid") == "Unpaid" for p in PHASES)),
     ("checks", "with a data check to look at", True, lambda row: bool(row.get("checks"))),
@@ -119,14 +123,58 @@ def scope(rows, params):
     return rows
 
 
+def text_day(value):
+    """A day the page sent (2026-10-31), or "" for anything else."""
+    return value[:10] if isinstance(value, str) else ""
+
+
+def given_in(row, phase, start, end):
+    """The phase's material was given, inside the chosen days when there are any."""
+    day = str(row.get(phase + "_delivered") or "")[:10]
+    return bool(day) and (not start or day >= start) and (not end or day <= end)
+
+
+def monitored_as(row, phase, wanted, start="", end=""):
+    """`open`: given and no toilet monitoring visit has covered it yet; `done`: given and covered."""
+    if not given_in(row, phase, start, end):
+        return False
+    status = row.get(phase + "_monitoring")
+    return status == "Done" if wanted == "done" else status in ("Due", "Not required")
+
+
+def monitor_choices(params):
+    """[(phase, wanted)] ticked in the monitoring filter, from a list or 'p1:open,p2:done'."""
+    asked = params.get("monitor") or []
+    asked = asked.split(",") if isinstance(asked, str) else asked if isinstance(asked, (list, tuple)) else []
+    found = []
+    for entry in asked:
+        phase, _, wanted = str(entry).partition(":")
+        if phase in TICKED and wanted in MONITOR_WANTED:
+            found.append((phase, wanted))
+    return found
+
+
+def monitor_counts(rows, params):
+    """{phase: {open, done}} of the scoped rows, for the material given inside the chosen days."""
+    start, end = text_day(params.get("given_from")), text_day(params.get("given_to"))
+    return {phase: {wanted: sum(1 for row in rows if monitored_as(row, phase, wanted, start, end)) for wanted in MONITOR_WANTED}
+            for phase in TICKED}
+
+
 def narrowed(rows, params):
-    """Scoped rows narrowed to the chosen view and to any ticked colour legend entry."""
+    """Scoped rows narrowed to the chosen view, to any ticked colour legend entry and to the monitoring filter
+    (a household matches when any ticked phase and state does)."""
     rows = scope(rows, params)
     test = view_test(params.get("view"))
     if test:
         rows = [row for row in rows if test(row)]
+    choices = monitor_choices(params)
+    if choices:
+        start, end = text_day(params.get("given_from")), text_day(params.get("given_to"))
+        rows = [row for row in rows if any(monitored_as(row, phase, wanted, start, end) for phase, wanted in choices)]
     legend = params.get("legend") or []
-    legend = set(legend.split(",") if isinstance(legend, str) else legend) - {""}
+    legend = legend.split(",") if isinstance(legend, str) else legend if isinstance(legend, (list, tuple)) else []
+    legend = {str(key) for key in legend} - {""}
     if legend:
         rows = [row for row in rows if legend & set(row.get("checks") or [])]
     return rows
@@ -199,14 +247,20 @@ def ordered(rows, params, keys):
     return rows
 
 
+MAX_PAGE = 10000
+
+
 def window(params):
-    """(start, length) of the page asked for; at most 1,000 rows a page."""
+    """(start, length) of the page asked for. A length of -1 ("All") asks for every row, up to MAX_PAGE: a slum's
+    whole sheet on one screen, as the old Progress tracking page showed it."""
     try:
         start = max(int(params.get("start") or 0), 0)
-        length = int(params.get("length") or 10)
+        length = int(params.get("length") or 100)
     except (TypeError, ValueError):
-        start, length = 0, 10
-    return start, min(length if length > 0 else 10, 1000)
+        start, length = 0, 100
+    if length < 0:
+        return start, MAX_PAGE
+    return start, min(length if length > 0 else 100, MAX_PAGE)
 
 
 def signature(*parts):

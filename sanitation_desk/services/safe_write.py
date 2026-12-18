@@ -89,7 +89,7 @@ def preview(user, slum, source, items, api=None):
 
     change_set = ChangeSet.objects.create(
         user=user, slum=slum, city=city_of(slum), source=source, token=secrets.token_hex(24),
-        record_count=len(changing), rule_notice=notice,
+        record_count=len(changing), rule_notice=notice, dry_run=not writes_enabled(user),
     )
     for item, fetched, plan in changing:
         RecordChange.objects.create(
@@ -133,6 +133,11 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
     if missing:
         raise Refused("Tick every warning before saving: " + "; ".join(missing))
 
+    if change_set.dry_run != (not writes_enabled(user)):
+        # The review promised a dry run (or a real save) and saving was switched since: what was shown is not what
+        # would happen now.
+        raise Refused("Saving to AVNI was switched {} since you reviewed this. Nothing was sent. Review the changes "
+                      "again.".format("off" if change_set.dry_run is False else "on"), redo=True)
     if not ChangeSet.objects.filter(pk=change_set.pk, token_spent=False).update(token_spent=True):
         raise Refused("This review was already saved. Nothing was sent again.", redo=True)
     change_set.token_spent = True
@@ -142,7 +147,7 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
     change_set.save(update_fields=["reason", "reason_category", "confirmed_on", "status", "dry_run"])
 
     api = api or default_api()
-    handler, cache, notes = HANDLERS[change_set.source], {}, []
+    handler, cache, notes = HANDLERS[change_set.source], {"written_only": not change_set.dry_run}, []
     for record in records:
         record.acknowledged = True
         try:
@@ -236,6 +241,8 @@ def write_one(change_set, record, handler, acknowledged, api, cache):
         return finish(record, "written", "{} AVNI did not confirm the write and still shows the earlier version; it may still "
                       "be applying it. Use “check against AVNI” on this change in a few minutes.".format(error))
     settle(record, handler, fetched, after, plan.changes, plan.top_level)
+    if record.status in ("verified", "unverified") and hasattr(handler, "accepted"):
+        handler.accepted(cache, after)
 
 
 def log_fields(record, plan):

@@ -57,9 +57,21 @@ def plan_for(slum, item, api, cache):
         "challans": cache["challans"], "numbers": copy_numbers(current + challan_plan.unique(wanted.get("remove"))),
     }
     plan = challan_plan.build(fetched, wanted, context)
-    if not plan.errors and not plan.is_empty:
+    if not plan.errors and not plan.is_empty and not cache.get("written_only"):
         overlay(cache["challans"], fetched, plan)
     return fetched, plan
+
+
+def accepted(cache, after):
+    """While saving, the slum's challan list takes a challan only once AVNI holds it (`after`, the read-back), so a
+    record that failed never changes how the later records of the same save are judged."""
+    challans = cache.get("challans")
+    if challans is None or not after:
+        return
+    kept = [challan for challan in challans if challan.get("ID") != after.get("ID")]
+    if not after.get("Voided"):
+        kept.append(after)
+    challans[:] = kept
 
 
 def overlay(challans, fetched, plan):

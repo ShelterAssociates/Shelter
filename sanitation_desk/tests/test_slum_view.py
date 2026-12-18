@@ -49,6 +49,20 @@ class SlumCase(TestCase):
         concept, _ = Concept.objects.get_or_create(key=question.lower().replace(" ", "-")[:120], defaults={"name": question})
         Answer.objects.create(record=record, question=concept, value_text=text, value_date=moment)
 
+    def copy_challan(self, uuid, number, phase="Phase 1", items=("Bricks", "Cement"), households=("hh-1",), voided=False):
+        record = Record.objects.create(provider="avni", kind="subject", external_id=uuid, subject_external_id=uuid,
+                                       subject_type=register.SUBJECT_TYPE, slum=self.slum, city=self.city, household_number=number,
+                                       record_datetime=WHEN, last_modified_at=WHEN, is_voided=voided)
+        self.answer(record, "First name", number)
+        self.answer(record, "Material phase", phase)
+        self.answer(record, "Delivery date", "2026-12-16", moment=datetime(2026, 12, 15, 18, 30, tzinfo=timezone.utc))
+        for item in items:
+            self.answer(record, "Phase 1 items given", item)
+        for household in households:
+            self.answer(record, "Households served", household)
+        self.answer(record, "Challan photo", "https://example.test/photo.jpg")
+        return record
+
     def listing(self, location=support.LOCATION):
         return paths.subjects(register.SUBJECT_TYPE, live.EVERYTHING, location, size=live.PAGE_SIZE)
 
@@ -145,20 +159,6 @@ class ChallanRowTests(SlumCase):
                     support.challan("ch-2", number=" 0366 ", households=("hh-1",))]
         rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
         self.assertIn("Same number as another challan", rows[0]["flags"])
-
-    def copy_challan(self, uuid, number, phase="Phase 1", items=("Bricks", "Cement"), households=("hh-1",), voided=False):
-        record = Record.objects.create(provider="avni", kind="subject", external_id=uuid, subject_external_id=uuid,
-                                       subject_type=register.SUBJECT_TYPE, slum=self.slum, city=self.city, household_number=number,
-                                       record_datetime=WHEN, last_modified_at=WHEN, is_voided=voided)
-        self.answer(record, "First name", number)
-        self.answer(record, "Material phase", phase)
-        self.answer(record, "Delivery date", "2026-12-16", moment=datetime(2026, 12, 15, 18, 30, tzinfo=timezone.utc))
-        for item in items:
-            self.answer(record, "Phase 1 items given", item)
-        for household in households:
-            self.answer(record, "Households served", household)
-        self.answer(record, "Challan photo", "https://example.test/photo.jpg")
-        return record
 
     def test_the_challan_list_comes_from_our_own_copy_without_asking_avni(self):
         self.copy_challan("ch-1", "0366", households=("hh-1", "hh-2"))

@@ -150,7 +150,7 @@ def reject(user, item_id, fingerprint, step_order, points=(), comment=""):
 
 
 def may_reopen(user, item):
-    if item.status not in (VERIFIED, REJECTED, WAITING) or not item.slum.has_permission(user):
+    if item.status not in (VERIFIED, REJECTED, WAITING) or not steps.covers(user, item.slum):
         return False
     return any(steps.holds(user, step) for step in steps.chain(item.kind, item.city_id))
 

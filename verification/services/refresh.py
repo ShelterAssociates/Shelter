@@ -218,7 +218,7 @@ def apply(slum, city_id, drafts, now):
     records = {draft.record_uuid for draft in drafts.values()}
     existing = {(item.kind, item.record_uuid, item.household_uuid): item
                 for item in Item.objects.select_for_update().filter(Q(slum=slum) | Q(record_uuid__in=records))}
-    counts = Counter()
+    counts, again = Counter(), set()
     for key, draft in drafts.items():
         item = existing.get(key)
         print_of = reader.fingerprint(draft.facts)
@@ -276,6 +276,8 @@ def apply(slum, city_id, drafts, now):
             item.facts, item.fingerprint = draft.facts, print_of
             if item.status == REJECTED:
                 item.status = SENT_AGAIN
+                if item.kind == CHALLAN:
+                    again.add(item.record_uuid)
             elif decided and item.status in (VERIFIED, WAITING):
                 item.status = CHANGED
             if decided:
@@ -297,7 +299,26 @@ def apply(slum, city_id, drafts, now):
                                  step_order=item.step_order, category=before,
                                  comment="No longer in AVNI or no longer in scope (voided, taken off the challan, or moved)")
             counts["withdrawn"] += 1
+    counts.update(lined_up(again, cache, now))
     counts.update(settle(slum, cache, now))
+    return counts
+
+
+def lined_up(challans, cache, now):
+    """The houses of a challan that came again are due from now, and from the first level: they waited while it
+    was sent back, and the paper they are checked on is new."""
+    counts = Counter()
+    if not challans:
+        return counts
+    for line in Item.objects.select_for_update().filter(kind=CHALLAN_HOUSE, record_uuid__in=challans,
+                                                         status__in=OPEN_STATUSES):
+        first = first_order(CHALLAN_HOUSE, line.city_id, cache)
+        line.due_since = now
+        if line.step_order > first:
+            line.step_order = first
+            log(line, "changed", now, comment="Its challan came again; checked again from the first level")
+            counts["lined_up"] += 1
+        line.save(update_fields=["due_since", "step_order"])
     return counts
 
 

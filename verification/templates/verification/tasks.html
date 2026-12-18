@@ -15,9 +15,17 @@
     <a href="?tab=all"{% if tab == "all" %} class="is-active"{% endif %}>Everything</a>
   </nav>
 
+  {% if tab != "gaps" %}
+  <nav class="vf-nav vf-nav--small" aria-label="How the list is shown">
+    <a href="?{{ keep }}"{% if not one %} class="is-active"{% endif %}>Challan with its houses</a>
+    <a href="?{{ keep }}&amp;one=1"{% if one %} class="is-active"{% endif %}>One line each</a>
+  </nav>
+  {% endif %}
+
   {% if tab == "all" %}
   <form class="vf-toolbar" method="get">
     <input type="hidden" name="tab" value="all">
+    {% if one %}<input type="hidden" name="one" value="1">{% endif %}
     <select class="ph-select" name="kind" aria-label="Kind"><option value="">Every kind</option>{% for value, label in kinds %}<option value="{{ value }}"{% if request.GET.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="ph-select" name="what" aria-label="What happened"><option value="">Everything that happened</option>{% for value, label in whats %}<option value="{{ value }}"{% if request.GET.what == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="ph-select" name="city" aria-label="City"><option value="">Every city</option>{% for city in cities %}<option value="{{ city.id }}"{% if request.GET.city == city.id|stringformat:"s" %} selected{% endif %}>{{ city.name }}</option>{% endfor %}</select>
@@ -52,7 +60,7 @@
       <tbody>
       {% for event in rows %}
         <tr><td>{{ event.when }}</td><td>{{ event.kind_name }}{% if event.level %}<br><span class="vf-muted">{{ event.level }}</span>{% endif %}</td>
-            <td><button type="button" class="vf-link" data-vf-review="{{ event.item }}">{{ event.label }}</button></td><td>{{ event.slum }}</td><td>{{ event.who }}</td>
+            <td><button type="button" class="vf-link" data-vf-review="{{ event.item }}">{{ event.label }}</button>{% if event.houses %}<br><span class="vf-muted">House{{ event.houses|pluralize }} {{ event.houses|join:", " }}</span>{% endif %}</td><td>{{ event.slum }}</td><td>{{ event.who }}</td>
             <td>{% if event.category %}{{ event.category }}. {% endif %}{% if event.wrong %}Wrong: {{ event.wrong|join:"; " }}. {% endif %}{{ event.comment }}
                 {% for change in event.changes %}<br><span class="vf-change">{{ change.field }}: <s>{{ change.before }}</s> &rarr; {{ change.after }}</span>{% endfor %}</td></tr>
       {% empty %}<tr><td colspan="6" class="vf-muted">Nothing here.</td></tr>
@@ -64,7 +72,8 @@
       <thead><tr><th>Item</th><th>Photos</th><th>Slum</th><th>Uploaded by</th><th>State</th><th>Level</th><th>{% if tab == "sent_back" %}Sent back on{% else %}Waiting{% endif %}</th><th></th></tr></thead>
       <tbody>
       {% for item in rows %}
-        <tr><td><strong>{{ item.label }}</strong>{% if item.phase_name %}<br><span class="vf-muted">{{ item.phase_name }}</span>{% endif %}</td>
+        <tr><td><strong>{{ item.label }}</strong>{% if item.phase_name %}<br><span class="vf-muted">{{ item.phase_name }}</span>{% endif %}
+              {% if item.houses %}<ul class="vf-houses">{% for house in item.houses %}<li>House {{ house.house }} <span class="vf-state vf-state--{{ house.status }}"><i></i>{{ house.status_name }}</span></li>{% endfor %}</ul>{% endif %}</td>
             <td>{% include "verification/partials/tiles.html" %}</td>
             <td><a class="vf-link" href="{% url 'verification:slum' item.slum_id %}">{{ item.slum }}</a></td>
             <td>{{ item.uploaded_by|default:"Not recorded" }}</td>
@@ -81,8 +90,8 @@
   {% if pager and pager.paginator.num_pages > 1 %}
   <div class="vf-pager">
     <span>Page {{ pager.number }} of {{ pager.paginator.num_pages }}</span>
-    <span>{% if pager.has_previous %}<a class="vf-link" href="?tab={{ tab }}&amp;page={{ pager.previous_page_number }}">Newer</a>{% endif %}
-          {% if pager.has_next %} <a class="vf-link" href="?tab={{ tab }}&amp;page={{ pager.next_page_number }}">Older</a>{% endif %}</span>
+    <span>{% if pager.has_previous %}<a class="vf-link" href="?{{ keep }}{% if one %}&amp;one=1{% endif %}&amp;page={{ pager.previous_page_number }}">Newer</a>{% endif %}
+          {% if pager.has_next %} <a class="vf-link" href="?{{ keep }}{% if one %}&amp;one=1{% endif %}&amp;page={{ pager.next_page_number }}">Older</a>{% endif %}</span>
   </div>
   {% endif %}
 </div>

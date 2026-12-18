@@ -18,16 +18,32 @@
   <button type="button" class="ms-btn" id="ms-stop" hidden>Stop loading</button>
   <span class="ms-place" id="ms-place"></span>
   <span class="ms-updated" id="ms-updated"></span>
+  <div class="ms-menu" id="ms-download" hidden>
+    <button type="button" class="ms-btn ms-btn-main" id="ms-download-toggle" aria-haspopup="true" aria-expanded="false">Download</button>
+    <div class="ms-menu-list" role="menu">
+      {% if allowed.export %}
+      <button type="button" data-export="view">This view, as you see it</button>
+      <button type="button" data-export="flagged">Households that need a look (every column)</button>
+      <button type="button" data-export="all">All households, every column</button>
+      <button type="button" data-export="workbook">Everything in one file (a sheet per section)</button>
+      {% endif %}
+      {% if allowed.accounts or allowed.members %}{% if allowed.export %}<hr>{% endif %}{% endif %}
+      {% if allowed.accounts %}<button type="button" data-export="accounts">Accounts, households by phase</button>
+      <button type="button" data-export="challans">Challans</button>{% endif %}
+      {% if allowed.members %}<button type="button" data-export="members">Members</button>{% endif %}
+      {% if allowed.gis %}{% if allowed.export or allowed.accounts or allowed.members %}<hr>{% endif %}<button type="button" data-export="gis">GIS data for this slum</button>{% endif %}
+      {% if not allowed.export %}
+      <p class="ms-menu-note">The household downloads need the "Can export mastersheet report" permission. Ask an admin to add it to your account.</p>
+      {% endif %}
+    </div>
+  </div>
   <div class="ms-menu" id="ms-actions" hidden>
     <button type="button" class="ms-btn" id="ms-actions-toggle" aria-haspopup="true" aria-expanded="false">Actions</button>
     <div class="ms-menu-list" role="menu">
       <button type="button" data-action="refresh">Reload from the database</button>
-      {% if allowed.export %}<button type="button" data-action="export-view">Download this view (Excel)</button>
-      <button type="button" data-action="export-all">Download all columns (Excel)</button>{% endif %}
       {% if allowed.upload %}<button type="button" data-action="upload">Upload an Excel update</button>{% endif %}
       {% if allowed.sync %}<button type="button" data-action="sync">Sync RIM and toilet blocks from AVNI</button>{% endif %}
       {% if allowed.sponsor %}<button type="button" data-action="sponsor">Assign a sponsor to ticked households</button>{% endif %}
-      {% if allowed.gis %}<button type="button" data-action="gis">Download GIS data for this slum</button>{% endif %}
       {% if allowed.add_toilet or allowed.add_sbm or allowed.add_mobilisation or allowed.add_invoice %}<hr>{% endif %}
       {% if allowed.add_toilet %}<button type="button" data-popup="/accounts/mastersheet/toiletconstruction/add/">Add toilet progress</button>{% endif %}
       {% if allowed.add_sbm %}<button type="button" data-popup="/accounts/mastersheet/sbmupload/add/">Add SBM record</button>{% endif %}
@@ -46,7 +62,8 @@
 <div class="ms-page" id="ms-page">
   <div class="ms-empty" id="ms-start">
     <h2>Pick a slum to open its mastersheet</h2>
-    <p>Type a slum name in the box above. Every household, its toilet journey, monitoring, challans and invoices load together.</p>
+    <p>Type a slum name in the box above. Every household loads together: RHS, toilet journey, MHM, mobilisation,
+      monitoring, challans and invoices, and any AVNI form you add.</p>
   </div>
 
   <div class="ms-skeleton" id="ms-skeleton" hidden aria-busy="true" aria-label="Loading the slum">
@@ -59,46 +76,69 @@
 
   <div id="ms-sheet" hidden>
     <div class="ms-scope" id="ms-scope">
-      <label for="ms-from">Agreements from</label>
-      <input type="date" id="ms-from" class="ms-date">
+      <span class="ms-scope-lead">Show only</span>
+      <label for="ms-from">agreements from</label>
+      <input type="date" id="ms-from" class="ms-date" title="Households whose agreement is on or after this day">
       <label for="ms-to">to</label>
-      <input type="date" id="ms-to" class="ms-date">
-      <button type="button" class="ms-link" id="ms-since-monitoring" hidden></button>
-      <label for="ms-houses">Household numbers</label>
-      <input type="search" id="ms-houses" class="ms-houses" placeholder="e.g. 12, 40-75" autocomplete="off">
-      <button type="button" class="ms-btn" id="ms-apply">Apply</button>
-      <button type="button" class="ms-link" id="ms-reset" hidden>Clear</button>
-      <span class="ms-grow"></span>
-      <button type="button" class="ms-btn" id="ms-journey-toggle" aria-expanded="true" aria-controls="ms-journey">Hide journey</button>
+      <input type="date" id="ms-to" class="ms-date" title="Households whose agreement is on or before this day">
+      <button type="button" class="ms-link" id="ms-since-monitoring" hidden title="Fill the first day with the day monitoring became compulsory"></button>
+      <label for="ms-houses">household numbers</label>
+      <input type="search" id="ms-houses" class="ms-houses" placeholder="e.g. 12, 40-75" autocomplete="off" title="One or more numbers or ranges, separated by commas">
+      <button type="button" class="ms-btn" id="ms-apply" title="Show only the households inside these dates and numbers">Apply</button>
+      <button type="button" class="ms-link" id="ms-reset" hidden title="Show every household of the slum again">Show all households</button>
     </div>
 
-    <section class="ms-journey" id="ms-journey" aria-labelledby="ms-journey-title">
+    <section class="ms-journey" id="ms-journey">
       <div class="ms-journey-head">
-        <h2 id="ms-journey-title">Toilet journey</h2>
+        <h2 class="ms-journey-h"><button type="button" class="ms-journey-switch" id="ms-journey-toggle" aria-expanded="true" aria-controls="ms-journey-body" title="Hide or show the toilet journey">
+          <span class="ms-arrow" aria-hidden="true"></span><span id="ms-journey-title">Toilet journey</span><span class="ms-journey-word" id="ms-journey-word">Hide</span>
+        </button></h2>
         <span id="ms-journey-note">Click a stage to list its households, or the number under it to list those still waiting</span>
+        <span class="ms-journey-brief" id="ms-journey-brief" hidden></span>
       </div>
-      <div class="ms-ladder" id="ms-ladder"></div>
-      <div class="ms-facts" id="ms-facts"></div>
+      <div id="ms-journey-body">
+        <div class="ms-ladder" id="ms-ladder"></div>
+        <div class="ms-facts" id="ms-facts"></div>
+      </div>
     </section>
 
     <nav class="ms-tabs" id="ms-tabs" aria-label="Views"></nav>
 
     <div class="ms-panel">
       <div id="ms-grid-view">
+        <div class="ms-sections" id="ms-sections" aria-label="Sections shown in the grid">
+          <span class="ms-sections-label">Sections</span>
+          <span class="ms-chips" id="ms-chips"></span>
+          <label class="ms-form-pick">
+            <span class="ms-visually-hidden">Add an AVNI form as a section</span>
+            <select id="ms-form-pick"><option value="">+ Add an AVNI form</option></select>
+          </label>
+        </div>
         <div class="ms-bar">
           <span id="ms-filters"></span>
           <input type="search" class="ms-find" id="ms-find" placeholder="Search these households" aria-label="Search households">
           <span class="ms-grow"></span>
           <span class="ms-shown" id="ms-shown"></span>
-          <button type="button" class="ms-btn" id="ms-columns-toggle" aria-expanded="false">Columns</button>
+        </div>
+        <div class="ms-monitor" id="ms-monitor" hidden aria-label="Monitoring filter">
+          <div class="ms-monitor-days">
+            <b>Monitoring of material given</b>
+            <label for="ms-given-from">from</label><input type="date" id="ms-given-from" class="ms-date" title="Material given on or after this day">
+            <label for="ms-given-to">to</label><input type="date" id="ms-given-to" class="ms-date" title="Material given on or before this day; empty means up to today">
+            <button type="button" class="ms-link" id="ms-monitor-clear" hidden>Clear the monitoring filter</button>
+          </div>
+          <div class="ms-monitor-phases" id="ms-monitor-phases"></div>
         </div>
         <div class="ms-legend" id="ms-legend" aria-label="Highlight legend: tick to list those households"></div>
-        <div class="ms-columns" id="ms-columns"></div>
-        <table id="ms-grid" class="display" width="100%"></table>
+        <div class="ms-grid-wrap">
+          <table id="ms-grid" class="display" width="100%"></table>
+          <div class="ms-cover" id="ms-grid-cover" hidden aria-hidden="true">{% for i in "123456" %}<div class="ms-bone ms-bone-row"></div>{% endfor %}</div>
+        </div>
       </div>
 
       <div id="ms-checks-view" hidden>
-        <p class="ms-note">Each card counts households whose data needs a look. Click one to list them.</p>
+        <p class="ms-note">Each card counts households whose data needs a look. Click a card to list them in the grid, or
+          download them to check in Excel.</p>
         <div class="ms-checks" id="ms-checks"></div>
       </div>
 
@@ -108,18 +148,12 @@
             <button type="button" class="ms-tab is-on" data-grid="accounts">Households by phase</button>
             <button type="button" class="ms-tab" data-grid="challans">Challans</button>
           </div>
-          <span class="ms-grow"></span>
-          <button type="button" class="ms-btn" id="ms-account-export">Download (Excel)</button>
         </div>
         <p class="ms-note" id="ms-account-note">Each phase shows the delivery, its challans from the Material Delivery Register, the invoices covering the house, payment, and whether a toilet monitoring visit has covered it.</p>
         <table id="ms-accounts" class="display" width="100%"></table>
       </div>
 
       <div id="ms-members-view" hidden>
-        <div class="ms-bar">
-          <span class="ms-grow"></span>
-          <button type="button" class="ms-btn" id="ms-members-export">Download (Excel)</button>
-        </div>
         <table id="ms-members" class="display" width="100%"></table>
       </div>
     </div>
@@ -180,6 +214,9 @@
   <input type="hidden" name="slum"><input type="hidden" name="grid"><input type="hidden" name="keys">
   <input type="hidden" name="view"><input type="hidden" name="from"><input type="hidden" name="to">
   <input type="hidden" name="houses"><input type="hidden" name="search"><input type="hidden" name="legend">
+  <input type="hidden" name="forms">
+  <input type="hidden" name="monitor"><input type="hidden" name="given_from"><input type="hidden" name="given_to">
+  <input type="hidden" name="filters"><input type="hidden" name="order"><input type="hidden" name="dir">
 </form>
 
 {{ slum_index|json_script:"ms-slum-index" }}
