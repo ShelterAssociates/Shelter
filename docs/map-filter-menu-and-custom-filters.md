@@ -32,6 +32,9 @@ Edit the columns in the list and press **Save** at the bottom.
   under the headings the team chose (`MENU_LAYOUT` in the command). For any other preset use the
   action **Fill the filter menu** on **Map filter presets**, or
   `python manage.py sync_filter_menu --name "<preset>"`, which use the app's own order.
+- On a deploy, pick the seed **map-filter-menu** in the deploy menu (it is marked NEW the first
+  time). It runs `seed_map_filters --menu-only`, which creates the menu in the team's order if there
+  is none and otherwise only adds lines for new filters; it changes nothing else.
 - Running `seed_map_filters` again never changes the order you set. To go back to the team's order
   and headings, run `python manage.py seed_map_filters --arrange-menu`; your names and hidden lines
   stay, and a line the team's order does not name (a custom filter, say) keeps its heading and goes last.

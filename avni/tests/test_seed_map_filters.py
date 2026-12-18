@@ -331,3 +331,42 @@ class SeedMapFiltersTests(TestCase):
         self.assertEqual((line.order, line.label, line.heading, line.is_active), (900, "Same house twice", "Checks", False))
         self.assertEqual(self.preset().menu_items.count(), count)
         self.assertIn("filter menu: 0 line(s) added", output)
+
+    # -- menu only (run by deploy/post_deploy.sh after every deploy) ----------
+
+    def test_menu_only_fills_the_menu_in_the_teams_order_and_changes_nothing_else(self):
+        self.seed("--with-answer-filters")
+        preset = self.preset()
+        preset.menu_items.all().delete()
+        water = self.item("enc:Household:Water")
+        water.delete()
+        AvniMapFilter.objects.filter(concept_name="Current place of defecation").delete()
+        before = (preset.items.count(), AvniMapFilter.objects.count(), preset.scopes.count())
+        output = self.seed("--menu-only")
+        self.assertEqual((preset.items.count(), AvniMapFilter.objects.count(), preset.scopes.count()), before)
+        lines = self.menu()
+        self.assertEqual(lines[0].heading, "Structure")
+        self.assertIn("arranged", output)
+
+    def test_menu_only_on_an_arranged_menu_only_adds_what_is_new(self):
+        self.seed("--with-answer-filters")
+        line = self.preset().menu_items.get(key="duplicates")
+        line.order, line.heading = 1, "Mine"
+        line.save()
+        self.preset().menu_items.filter(key="anomaly").delete()
+        output = self.seed("--menu-only")
+        line.refresh_from_db()
+        self.assertEqual((line.order, line.heading), (1, "Mine"))
+        self.assertTrue(self.preset().menu_items.filter(key="anomaly").exists())
+        self.assertIn("1 line(s) added", output)
+
+    def test_menu_only_without_the_preset_does_nothing_and_does_not_fail(self):
+        output = self.seed("--menu-only")
+        self.assertFalse(AvniFilterPreset.objects.exists())
+        self.assertIn("nothing to do", output)
+
+    def test_menu_only_does_not_need_the_form_cache(self):
+        self.seed("--with-answer-filters")
+        from avni.models import AvniFormMapping
+        AvniFormMapping.objects.update(is_active=False)
+        self.assertIn("filter menu", self.seed("--menu-only"))
