@@ -228,6 +228,22 @@ def gap_accept_json(request, pk):
 
 @view_required
 @require_GET
+def records_json(request):
+    """{records: {AVNI id: paper}} for challans shown elsewhere (the Sanitation desk): state, photos, whether it waits
+    for this user. An id with no paper (before the start day, another kind) is left out."""
+    uuids = [uuid for uuid in request.GET.get("uuids", "").split(",") if uuid][:200]
+    cache, points = steps.chains(), present.points_by_kind()
+    found = {}
+    for item in in_cities(Item.objects.filter(kind=CHALLAN, record_uuid__in=uuids).exclude(status=WITHDRAWN)
+                          .select_related("slum"), request.user):
+        row = present.item(item, request.user, cache, points)
+        found[item.record_uuid] = {key: row[key] for key in (
+            "id", "label", "status", "status_name", "exception", "photos", "level", "can")}
+    return JsonResponse({"records": found})
+
+
+@view_required
+@require_GET
 def photo_json(request):
     """A fresh link to one photo of one item the user may see."""
     pk, url = request.GET.get("item", ""), request.GET.get("u", "")

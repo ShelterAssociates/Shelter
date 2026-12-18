@@ -161,6 +161,10 @@ The desk corrects wrong data in AVNI; verification checks papers before a donor.
 - A correction saved in the desk changes what was checked, so that paper comes back to the first level the next
   night ("Changed in AVNI", with before and after). If the desk's **Undo** later puts the data back exactly as it
   was verified, and nobody decided anything in between, the earlier decisions stand again.
+- The desk's challan list has a **Photo and check** column, and each challan open in the desk's editor shows the
+  same block: the challan's photos, its verification state and **Check**, which opens this review window. A
+  decision made there is the same decision, with the same levels, rules and history. People without verification
+  access do not see the column.
 - The three dots of a paper offer **Correct in the Sanitation desk** (for people who may open the desk); the
   household file shows the desk's **notes** on that household.
 - Photos are signed within the same server-wide AVNI limit the desk and the syncs use (`AVNI_CALLS_PER_MINUTE_ALL`),

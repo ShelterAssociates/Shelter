@@ -10,10 +10,10 @@ body.ph-body {
   --vf-stage: #34383d;
 }
 body.ph-body .ph-page.vf-page { max-width: none; }
-body.ph-body .ph-btn { border-radius: 6px; box-shadow: none; }
-body.ph-body .ph-btn--primary { box-shadow: none; color: #fafafa; }
-body.ph-body .ph-card { border-radius: 8px; box-shadow: none; }
-body.ph-body .ph-input, body.ph-body .ph-select { border-radius: 6px; }
+body.vf-body .ph-btn { border-radius: 6px; box-shadow: none; }
+body.vf-body .ph-btn--primary { box-shadow: none; color: #fafafa; }
+body.vf-body .ph-card { border-radius: 8px; box-shadow: none; }
+body.vf-body .ph-input, body.vf-body .ph-select { border-radius: 6px; }
 
 /* ---------- one slim line: the trail on the left, the pages on the right ---------- */
 body.vf-body .page-head { flex-wrap: nowrap; gap: 20px; min-height: 36px; }
@@ -293,3 +293,12 @@ body.ph-body .vf-go { padding: 12px 22px; font-size: 15px; flex: none; }
   .vf-viewer { grid-template-columns: minmax(0, 1fr) 340px; }
 }
 @media (prefers-reduced-motion: reduce) { .vf-banner.is-new, .vf-panel-head.is-new { animation: none; } }
+
+/* the block shown inside other pages (the Sanitation desk): photo tiles, state and the Check button */
+.vf-record { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 20px; }
+body.vf-records-off .vf-record, body.vf-records-off .vf-record-head { display: none; }
+.vf-record-tiles { display: inline-flex; gap: 4px; cursor: pointer; }
+.vf-record-tiles .vf-photo--tile { width: 58px; height: 44px; }
+.vf-record--big { display: flex; margin: 8px 0 10px; padding: 8px 10px; border: 1px solid var(--ph-line); border-radius: 6px; background: #f5f5f5; }
+.vf-record--big .vf-record-tiles .vf-photo--tile { width: 92px; height: 70px; }
+.vf-record-none { font-size: 12px; color: var(--ph-muted); }

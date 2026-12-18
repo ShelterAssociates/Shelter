@@ -14,6 +14,7 @@ urlpatterns = [
     url(r"^item/(?P<pk>\d+)/note\.json$", views.note_json, name="note_json"),
     url(r"^gap/(?P<pk>\d+)/accept\.json$", views.gap_accept_json, name="gap_accept_json"),
     url(r"^photo\.json$", views.photo_json, name="photo_json"),
+    url(r"^records\.json$", views.records_json, name="records_json"),
     url(r"^refresh\.json$", views.refresh_json, name="refresh_json"),
     url(r"^household/(?P<slum_id>\d+)/(?P<house>[0-9A-Za-z]+)/$", views.household, name="household"),
     url(r"^slum/(?P<slum_id>\d+)/visits\.json$", views.visits_json, name="visits_json"),

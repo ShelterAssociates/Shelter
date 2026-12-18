@@ -23,3 +23,10 @@ def vf_state(value):
     from verification.services.readiness import STATE_NAMES
 
     return STATE_NAMES.get(value, value)
+
+
+@register.simple_tag
+def vf_exception_categories():
+    from verification.models import EXCEPTION_CATEGORIES
+
+    return EXCEPTION_CATEGORIES

@@ -1,4 +1,4 @@
-{% load donor_card %}
+{% load donor_card verification_tags %}{% vf_exception_categories as categories %}
 {% comment %}The review pop-up, the small dialog and the page's settings. Filled by verify.js.{% endcomment %}
 <div class="vf-viewer" id="vf-viewer" role="dialog" aria-modal="true" aria-labelledby="vf-viewer-title" tabindex="-1">
   <div class="vf-stage">
@@ -78,6 +78,7 @@
 {{ categories|json_script:"vf-categories" }}
 <script type="application/json" id="vf-urls" nonce="{{ csp_nonce }}">{
   "queue": "{% url 'verification:queue_json' %}",
+  "records": "{% url 'verification:records_json' %}",
   "item": "{% url 'verification:item_json' 0 %}",
   "decide": "{% url 'verification:decide_json' 0 %}",
   "verify": "{% url 'verification:verify_json' %}",

@@ -868,7 +868,10 @@
     var review = event.target.closest("[data-vf-review]"), gap = event.target.closest("[data-vf-gap]");
     if (gap) { openDialog(gap.getAttribute("data-vf-gap"), gap.getAttribute("data-vf-gap-title") || ""); return; }
     if (!review || byId("vf-bench")) { return; }
-    var changed = false, label = review.innerHTML;
+    event.preventDefault();
+    event.stopPropagation();
+    var changed = false, label = review.innerHTML, embedded = Boolean(document.querySelector(".vf-record"));
+    var after = function () { if (embedded) { fillRecords(true); } else { window.location.reload(); } };
     if (review.getAttribute("aria-busy")) { return; }
     review.setAttribute("aria-busy", "true");
     if (review.tagName === "BUTTON" && !review.querySelector("img")) { review.innerHTML = '<i class="vf-spin vf-spin--dark"></i>Opening'; }
@@ -877,11 +880,72 @@
       settle();
       openViewer(stepsOf(bundle), 0, {
         changed: function () { changed = true; },
-        done: function () { window.location.reload(); },
-        closed: function () { if (changed) { window.location.reload(); } }
+        done: after,
+        closed: function () { if (changed) { after(); } }
       });
     }, function (error) { settle(); notice(failure(error)); });
   });
+
+  // ---------- the same checks inside other pages (the Sanitation desk's challans) ----------
+  // An element <span class="vf-record" data-vf-record="AVNI id"> is filled with the paper's photo tiles, its state
+  // and a Check button that opens the review window above. Elements added later (the desk redraws its lists) are
+  // filled too; people without verification access see nothing.
+
+  var records = { known: {}, asking: false, timer: null, off: false };
+
+  function recordHtml(paper) {
+    if (!paper) { return '<span class="vf-record-none">Not checked here (before the start day)</span>'; }
+    var waiting = paper.can.decide, words = paper.status === "waiting" && paper.level ? "Waiting for " + paper.level.name : STATE_NAMES[paper.status] || paper.status_name;
+    var tiles = paper.photos.slice(0, 2).map(function (photo) { return thumb(paper, photo, 0, "vf-photo--tile"); }).join("");
+    return (tiles ? '<span class="vf-record-tiles" data-vf-review="' + paper.id + '" title="Open the photos">' + tiles + "</span>" : '<span class="vf-record-none">No photo</span>') +
+      state(paper.exception && paper.status === "verified" ? "exception" : paper.status, words) +
+      '<button type="button" class="ph-btn ph-btn--sm' + (waiting ? " ph-btn--primary" : "") + '" data-vf-review="' + paper.id + '">' + (waiting ? "Check" : "Open") + "</button>";
+  }
+
+  function fillRecords(again) {
+    if (records.off || records.asking) { return; }
+    var nodes = Array.prototype.slice.call(document.querySelectorAll(again ? ".vf-record" : ".vf-record:not([data-vf-filled])"));
+    if (!nodes.length) { return; }
+    if (again) { records.known = {}; }
+    var wanted = nodes.map(function (node) { return node.getAttribute("data-vf-record"); })
+      .filter(function (uuid, index, all) { return uuid && all.indexOf(uuid) === index && !(uuid in records.known); });
+    var draw = function () {
+      nodes.forEach(function (node) {
+        var uuid = node.getAttribute("data-vf-record");
+        if (!(uuid in records.known)) { return; }
+        node.setAttribute("data-vf-filled", "1");
+        node.innerHTML = recordHtml(records.known[uuid]);
+      });
+      watchThumbs(document);
+    };
+    if (!wanted.length) { draw(); return; }
+    nodes.forEach(function (node) { if (!node.getAttribute("data-vf-filled")) { node.innerHTML = '<i class="vf-skel vf-skel--w44"></i>'; } });
+    records.asking = true;
+    api("GET", URLS.records + "?uuids=" + encodeURIComponent(wanted.slice(0, 200).join(","))).then(function (data) {
+      records.asking = false;
+      wanted.forEach(function (uuid) { records.known[uuid] = data.records[uuid] || null; });
+      draw();
+      fillRecords(false);
+    }, function (error) {
+      records.asking = false;
+      if (error.status === 401 || error.status === 403) {
+        records.off = true;
+        document.body.classList.add("vf-records-off");
+      } else {
+        nodes.forEach(function (node) { node.innerHTML = '<span class="vf-record-none">' + esc(failure(error)) + "</span>"; });
+      }
+    });
+  }
+
+  if (document.querySelector(".vf-record") || !byId("vf-bench")) {
+    fillRecords(false);
+    if ("MutationObserver" in window) {
+      new MutationObserver(function () {
+        clearTimeout(records.timer);
+        records.timer = setTimeout(function () { if (document.querySelector(".vf-record:not([data-vf-filled])")) { fillRecords(false); } }, 150);
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  }
 
   // ---------- the check screen ----------
 
