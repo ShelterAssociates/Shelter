@@ -123,7 +123,8 @@ def build(fetched, wanted, context):
     after = flat_values(form, fetched, questions)
     after.update(plan.changes)
     mark_groups(question_map, fetched, questions, after)
-    for code, text in (rules(after, list(changes), context.get("today")) if rules else ()):
+    touched = list(changes) + [question_map.parent_of[name] for name in changes if name in question_map.parent_of]
+    for code, text in (rules(after, touched, context.get("today")) if rules else ()):
         plan.warn(code, text, household=household, blocks_phone=True)
     hidden_after = visibility.hidden(profile, form, after)
     for concept in removed_hidden:

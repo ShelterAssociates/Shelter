@@ -166,8 +166,7 @@ SANITATION_DESK_WRITES_ENABLED = False
 SANITATION_DESK_TRIAL_USERS = []
 # Up to this many records are saved inside the request; more go to the job queue.
 SANITATION_DESK_INLINE_RECORDS = 15
-# One batch for now: the page does not yet show which records of an earlier batch were saved when a later one fails.
-SANITATION_DESK_MAX_RECORDS = 15
+SANITATION_DESK_MAX_RECORDS = 100
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
 SANITATION_DESK_CALLS_PER_MINUTE = 90
 # AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a

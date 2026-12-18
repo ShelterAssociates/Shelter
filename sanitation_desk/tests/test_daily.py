@@ -15,7 +15,8 @@ BRICKS = "Date on which bricks are given"
 CEMENT = "Date on which cement is given"
 GATE = "First Phase Material is Given ?"
 BASE = {"Date of agreement": "2026-07-01", GATE: "Yes", BRICKS: "2026-07-10", "Number of bricks given": 180,
-        "Chalan number for first phase material Bricks": "351"}
+        "Chalan number for first phase material Bricks": "351", "vendor name for first phase material Bricks": True,
+        "Vendor name for first phase material Cement": True}
 
 
 def found(changes, base=BASE):
@@ -76,11 +77,12 @@ class DailyEntryTests(TestCase):
         self.assertNotIn(GATE, plan.changes)       # already Yes: not a change
         self.assertEqual(json.loads(plan.changes["Saved dates (locked)"]), {"bricks": "2026-07-12", "cement": "2026-07-12"})
         self.assertEqual((plan.label, [w["text"] for w in plan.warnings]), ("Daily reporting, house 0578", [
-            "Brand of cement bags given is empty. The app asks for it once cement has a date."]))
+            "Brand of cement bags given is empty. The app asks for it once cement has a date.",
+            "Date of Cement is Defined But Vendor Not defined !!!"]))
 
     def test_warnings_come_from_the_daily_checks(self):
         plan = self.plan({"set": {CEMENT: "2026-07-12"}})
-        self.assertEqual(sorted(w["code"] for w in plan.warnings), ["D4", "D4", "D4"])
+        self.assertEqual(sorted(w["code"] for w in plan.warnings), ["D10", "D4", "D4", "D4"])
 
     # -- two questions under one concept name (review finding C1)
 
@@ -96,7 +98,8 @@ class DailyEntryTests(TestCase):
         self.assertEqual(plan.errors, ["Number of bricks given is mandatory while the app shows it: it can be changed, not removed."])
 
     def test_a_material_is_taken_off_with_its_date_quantity_and_challan_in_one_save(self):
-        plan = self.plan({"clear": [BRICKS, "Number of bricks given", "Chalan number for first phase material Bricks"]})
+        plan = self.plan({"clear": [BRICKS, "Number of bricks given", "Chalan number for first phase material Bricks",
+                                    "Vendor name for PMC for Bricks"]})
         self.assertEqual(plan.errors, [])
         self.assertIsNone(plan.changes["Number of bricks given"])
 
@@ -140,3 +143,47 @@ class MoreDailyRuleTests(SimpleTestCase):
                                "Date on which toilet construction is complete": "2026-08-10"})
         codes = daily_rules.warnings(values, ["Date on which toilet construction is complete"], TODAY)
         self.assertEqual(codes, [("D8", "You have selected Toilet Completion Date before the Second Phase Material delivery date. Please check!!!")])
+
+
+class FormSaveCheckTests(SimpleTestCase):
+    """The checks the Daily Reporting form makes when the field team saves it, word for word."""
+
+    def check(self, values, changed):
+        return daily_rules.warnings(dict({"Date of agreement": "2026-07-01"}, **values), changed, TODAY)
+
+    def test_phase_one_counts_only_the_materials_the_form_lists(self):
+        values = {GATE: "Yes", "Date on which Sanala are given ?": "2026-07-10"}
+        self.assertIn("D7", [code for code, text in self.check(values, [GATE])])       # Sanala alone does not count
+
+    def test_phase_three_counts_the_door_only(self):
+        values = {"Third Phase Material is Given ?": "Yes", "Date on which septic tank is given": "2026-07-10"}
+        self.assertEqual(self.check(values, ["Third Phase Material is Given ?"]), [
+            ("D7", "You had selected Third Phase Material is Given as Yes but not provided date for Third phase. Please check!!!")])
+
+    def test_completion_is_compared_with_phases_marked_given_only_door_first(self):
+        values = {"Third Phase Material is Given ?": "No", "Date on which door is given": "2026-08-20",
+                  "Second Phase Material is Given ?": "Yes", "Date on which pan is given": "2026-08-05",
+                  "vendor name for first phase material Bricks": True, "Vendor name for second phase material Pan": True,
+                  "Date on which toilet construction is complete": "2026-08-10"}
+        self.assertEqual(self.check(values, ["Date on which toilet construction is complete"]), [])
+        values["Date on which pan is given"] = "2026-08-12"
+        self.assertEqual([code for code, text in self.check(values, ["Date on which toilet construction is complete"])], ["D8"])
+
+    def test_a_dated_material_without_its_vendor(self):
+        self.assertEqual(self.check({BRICKS: "2026-07-10", "Number of bricks given": 100, "Chalan number for first phase material Bricks": "1",
+                                     GATE: "Yes"}, [BRICKS]), [("D10", "Date of Bricks is Defined But Vendor Not defined !!!")])
+        self.assertEqual(self.check({"Date on which fine sand is given": "2026-07-10", "Number of fine sand bags given": 10,
+                                     "Chalan number for first phase material Sand": "1", GATE: "Yes"}, ["Date on which fine sand is given"]),
+                         [("D10", "Date of Sand is Defined But Vendor Not defined !!!")])
+        with_vendor = {BRICKS: "2026-07-10", "Number of bricks given": 100, "Chalan number for first phase material Bricks": "1", GATE: "Yes",
+                       "vendor name for first phase material Bricks": True}
+        self.assertEqual(self.check(with_vendor, [BRICKS]), [])
+
+    def test_a_future_agreement_date(self):
+        self.assertEqual(self.check({"Date of agreement": "2026-12-20"}, ["Date of agreement"]),
+                         [("D1", "Date of agreement cannot be a future date.")])
+
+    def test_sand_is_not_offered_for_filling_a_phase(self):
+        labels = [item["label"] for item in daily_rules.open_phases(daily_rules.PHASES)[0]["materials"]]
+        self.assertNotIn("Sand", labels)
+        self.assertIn("River sand", labels)

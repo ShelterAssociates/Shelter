@@ -217,6 +217,7 @@ def daily_entry(uuid="day-1", household="hh-1", **changes):
         "First Phase Material is Given ?": "Yes", "Date on which bricks are given": "2026-07-09T18:30:00.000Z",
         "Number of bricks given": 180, "Chalan number for first phase material Bricks": "351",
         "Saved dates (locked)": '{"bricks":"2026-07-10"}',
+        "vendor name for first phase material Bricks": {"c-y14": "Vendor A"},
     }
     observations.update(changes)
     record = tracking_entry(uuid, household)

@@ -148,7 +148,7 @@ def desk_config(request, slum=None):
         "min_reason": MIN_REASON_LENGTH,
         "phases": list(register.PHASES),
         "materials": {phase: register.materials(phase, form) for phase in register.ITEMS} if form else {},
-        "inline_limit": safe_write.inline_limit(),
+        "inline_limit": safe_write.inline_limit(), "review_minutes": safe_write.PREVIEW_MINUTES,
         "max_records": int(getattr(settings, "SANITATION_DESK_MAX_RECORDS", 100)),
         "urls": {"home": reverse("sanitation_desk:home"), "confirm": reverse("sanitation_desk:confirm"),
                  "changes": reverse("sanitation_desk:changes")},
