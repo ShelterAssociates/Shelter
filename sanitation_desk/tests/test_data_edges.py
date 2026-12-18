@@ -108,3 +108,12 @@ class RuleHistoryEdgeTests(TestCase):
         self.assertEqual([r.sha256 for r in rule_history.history("f")["question:a"]], ["B", "A"])
         self.assertEqual([r.place for r in rule_history.current("f")], ["question:a"])
         self.assertIn("removed", rule_history.notice("f", ported={"f": {"question:gone": "G"}}))
+
+
+class VoidedHouseholdOnChallanTests(SlumCase):
+    def test_a_voided_household_on_a_challan_is_named_and_flagged_not_called_new(self):
+        self.subject("hh-9", "0990", voided=True)
+        row = slum_view.challan_rows(self.slum, challans=[support.challan("ch-1", households=("hh-1", "hh-9"))])["rows"][0]
+        gone = row["households"][1]
+        self.assertEqual((gone["number"], gone["known"], gone["reason"]), ("0990", False, "voided in AVNI"))
+        self.assertIn("House 0990 is voided in AVNI", row["flags"])

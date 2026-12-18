@@ -222,9 +222,12 @@
   function renderChallans() {
     var rows = shownRows();
     var html = rows.map(function (row) {
-      var named = row.households.filter(function (h) { return h.known; }), unnamed = row.households.length - named.length;
-      var houses = named.slice(0, 8).map(function (h) { return esc(h.number); }).join(", ") + (named.length > 8 ? " …" : "") +
-        (unnamed ? (named.length ? " + " : "") + unnamed + " registered since the last sync" : "");
+      var named = row.households.filter(function (h) { return h.known; });
+      var voided = row.households.filter(function (h) { return !h.known && h.reason === "voided in AVNI"; });
+      var unnamed = row.households.length - named.length - voided.length;
+      var houses = [named.slice(0, 8).map(function (h) { return esc(h.number); }).join(", ") + (named.length > 8 ? " …" : ""),
+        voided.length ? voided.map(function (h) { return esc(h.number); }).join(", ") + " voided in AVNI" : "",
+        unnamed ? unnamed + " not in the web app's copy yet" : ""].filter(Boolean).join(" + ");
       return '<tr class="sd-click' + (S.ticked[row.uuid] ? " is-ticked" : "") + '" data-uuid="' + esc(row.uuid) + '">' +
         '<td class="sd-tick"><input type="checkbox" class="sd-tick-one" aria-label="Tick challan ' + esc(row.number) + '"' + (S.ticked[row.uuid] ? " checked" : "") + "></td>" +
         "<td><strong>" + esc(row.number || "(no number)") + "</strong></td><td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +

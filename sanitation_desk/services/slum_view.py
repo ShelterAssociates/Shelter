@@ -11,6 +11,7 @@ from mastersheet.sheet import visits
 from mastersheet.sheet.legacy import normalize_household_number
 from sanitation_desk.services import daily_rules, days, live, register, register_rules
 from survey.models import Answer, Record, SlumAlias
+from survey.window import HOUSEHOLD_SUBJECT_TYPES
 from survey.versions import current_version
 
 PROVIDER = "avni"
@@ -361,12 +362,16 @@ def challan_rows(slum, found=None, challans=None):
         number = live.number(challan)
         exact.setdefault(number.lower(), []).append(challan)
         loose.setdefault((normalize_household_number(number) or "").lower(), []).append(challan)
-    rows = [challan_row(challan, challans, found, exact, loose) for challan in challans]
+    listed = {uuid for challan in challans for uuid in register.as_list((challan.get("observations") or {}).get(register.HOUSEHOLDS))}
+    voided = dict(Record.objects.filter(kind="subject", subject_type__in=HOUSEHOLD_SUBJECT_TYPES, is_voided=True,
+                                        external_id__in=list(listed - set(found))).values_list("external_id", "household_number"))
+    rows = [challan_row(challan, challans, found, exact, loose, voided) for challan in challans]
     rows.sort(key=lambda row: (row["day"] or "", row["modified"]), reverse=True)
     return {"rows": rows, "challans": challans, "households": found}
 
 
-def challan_row(challan, challans, found, exact, loose):
+def challan_row(challan, challans, found, exact, loose, voided=None):
+    voided = voided or {}
     observations = challan.get("observations") or {}
     phase = observations.get(register.PHASE) or ""
     concept = register.items_concept(phase)
@@ -383,6 +388,9 @@ def challan_row(challan, challans, found, exact, loose):
         flags.append("No households")
     if days.to_day(observations.get(register.DATE)) is None:
         flags.append("No delivery date")
+    for uuid in uuids:
+        if uuid in voided:      # a household voided in AVNI that this challan still lists
+            flags.append("House {} is voided in AVNI".format(voided[uuid] or uuid))
     for uuid in sorted({uuid for uuid in listed if listed.count(uuid) > 1}):
         flags.append("House {} is listed twice".format(found[uuid]["number"] if uuid in found else uuid))
     if not number:
@@ -401,8 +409,10 @@ def challan_row(challan, challans, found, exact, loose):
     return {
         "uuid": challan.get("ID"), "number": number, "day": days.iso(observations.get(register.DATE)),
         "day_shown": days.show(observations.get(register.DATE)), "phase": phase, "materials": materials,
-        "households": [dict({"uuid": uuid, "number": found[uuid]["number"] if uuid in found else uuid, "known": uuid in found},
-                            **({"reason": reasons[uuid]} if uuid in reasons else {})) for uuid in uuids],
+        "households": [dict({"uuid": uuid, "number": found[uuid]["number"] if uuid in found else (voided.get(uuid) or uuid),
+                             "known": uuid in found},
+                            **({"reason": reasons[uuid]} if uuid in reasons else
+                               {"reason": "voided in AVNI"} if uuid in voided else {})) for uuid in uuids],
         # which households the form would flag today and why, judged from the synced copy
         "attention": [{"uuid": uuid, "number": found[uuid]["number"] if uuid in found else uuid, "reason": reasons[uuid]}
                       for uuid in uuids if uuid in reasons],
