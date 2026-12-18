@@ -169,10 +169,11 @@ JOBS = [
         "steps": ["morning_digest"],
     },
     # Data verification emails. Nobody gets one until its email purpose is switched on in admin.
-    {"key": "verification_daily", "display_name": "Data verification: waiting to check (daily)", "expected_times": "09:00",
-     "max_runtime_minutes": 30, "steps": ["new_to_check"]},
-    {"key": "verification_weekly", "display_name": "Data verification: overview and team reminders (weekly)", "expected_times": "",
-     "max_runtime_minutes": 30, "steps": ["team_reminders", "checker_status"]},
+    {"key": "verification_daily", "display_name": "Data verification: lists to check and team corrections (Mon-Fri)",
+     "expected_times": "09:00", "expected_days": "mon,tue,wed,thu,fri", "max_runtime_minutes": 30,
+     "steps": ["new_to_check", "team_corrections"]},
+    {"key": "verification_weekly", "display_name": "Data verification: weekly overview", "expected_times": "",
+     "max_runtime_minutes": 30, "steps": ["checker_status"]},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,
@@ -185,7 +186,7 @@ JOBS = [
 
 # Flags the seed enforces even on existing rows, so a job created on first sight
 # by run_job (defaults: in digest) is corrected by the next seed.
-ENFORCED_FLAGS = ("include_in_digest", "alert_on_failure")
+ENFORCED_FLAGS = ("include_in_digest", "alert_on_failure", "expected_days")
 
 
 def enforce_flags(job, spec):
@@ -236,6 +237,7 @@ class Command(BaseCommand):
                 defaults={
                     "display_name": spec["display_name"],
                     "expected_times": spec["expected_times"],
+                    "expected_days": spec.get("expected_days", "*"),
                     "expected_days_of_month": spec.get("expected_days_of_month", ""),
                     "max_runtime_minutes": spec["max_runtime_minutes"],
                     "runner": spec.get("runner", "internal"),
@@ -269,13 +271,15 @@ def duplicate_purposes():
 
 
 def verification_purposes():
-    """Data verification emails: the daily and the weekly overview created switched on, the city team ones off."""
+    """Data verification emails, created switched on: the checkers' daily list, the weekly overview and each city team's
+    daily corrections. An existing row keeps its switch (verification_team_emails switches the team ones on)."""
     from verification.services.mail import DAILY, STATUS, team_purpose
 
     checkers = [{
         "key": DAILY,
         "display_name": "Data verification: waiting to check",
-        "description": "Daily, 9 AM (run by deploy/MORNING_DIGEST.sh), only to the people named as responsible on each "
+        "description": "Monday to Friday, 9 AM (run by deploy/MORNING_DIGEST.sh; Monday's covers the weekend), only to "
+                       "the people named as responsible on each "
                        "level in Admin -> Verification -> Levels: what waits for them, what came in since, and the "
                        "city's challans checked and not checked. A level with nobody named goes to these contacts.",
         "to": ["data"],
@@ -294,9 +298,11 @@ def verification_purposes():
     teams = [{
         "key": team_purpose(city),
         "display_name": "Data verification: upload again - {}".format(city),
-        "description": "Weekly list for the {} team: papers sent back, and material given with no challan.".format(city),
+        "description": "Monday to Friday, 9 AM, for the {} team: papers sent back since the last email, those still to "
+                       "correct from before with how long they have waited, and material given with no challan."
+                       .format(city),
         "to": DUPLICATE_TEAMS.get(city, []),
         "cc": ["dhana", "developer", "data"],
-        "is_active": False,
+        "is_active": True,
     } for city in DUPLICATE_CITIES]
     return checkers + teams

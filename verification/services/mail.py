@@ -1,7 +1,7 @@
 """The three data verification emails: new to check (daily), upload again and status (weekly)."""
 
 import io
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from datetime import timedelta
 
 from django.conf import settings
@@ -15,7 +15,8 @@ from mastersheet.sheet.challans import PHASE_NAMES
 from notification.models import EmailPurpose
 from notification.services import contacts, reporting
 from verification.models import (
-    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, GAP_KINDS, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, VERIFIED, WITHDRAWN,
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, GAP_KINDS, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, SENT_AGAIN, VERIFIED,
+    WITHDRAWN,
     CheckPoint,
     Clearance, Event, Gap, Item,
 )
@@ -62,6 +63,8 @@ def deliver(to, cc, subject, template, context, test_to=None, attachments=None, 
         context = dict(context, test_note="TEST. It would go to {}{}".format(
             ", ".join(to) or "nobody yet", ", CC " + ", ".join(cc) if cc else ""))
         to, cc, bcc, subject = [test_to], [], [], "[TEST] " + subject
+    else:
+        cc = without(list(cc) + list(getattr(settings, "VERIFICATION_ALWAYS_CC", [])), to)
     context = dict(context, home=link("workbench"))
     send_email(to, subject, template_name=template, context=context, cc=list(cc), bcc=list(bcc),
                plain_message="{}\n\n{}".format(subject, context["home"]), attachments=attachments)
@@ -186,11 +189,12 @@ def send_daily(to, cc, context, test_to=None):
     deliver(to, cc, subject, "verification/email/daily.html", context, test_to)
 
 
-# -- weekly: the city team ----------------------------------------------------
+# -- daily: the city team -----------------------------------------------------
 
 def rejected_rows(city_id):
+    """Every paper of the city now sent back, oldest first, with why and how long it has waited."""
     points = {point.code: (point.text, point.text_mr) for point in CheckPoint.objects.all()}
-    rows = []
+    rows, now = [], timezone.now()
     for item in Item.objects.filter(city_id=city_id, status=REJECTED).select_related("slum").order_by("slum__name", "label"):
         event = item.events.filter(kind="rejected").last()
         wrong = [points[code] for code in (event.points if event else {}) if code in points]
@@ -199,7 +203,9 @@ def rejected_rows(city_id):
             "phase": PHASE_NAMES.get(item.phase, ""), "wrong": [text for text, _ in wrong],
             "wrong_mr": [text_mr or text for text, text_mr in wrong], "comment": event.comment if event else "",
             "on": shown_moment(item.rejected_on)[:10], "times": item.reminder_count, "new": item.reminded_on is None,
+            "days": (now - item.rejected_on).days if item.rejected_on else 0,
         })
+    rows.sort(key=lambda row: -row["days"])
     return rows
 
 
@@ -249,7 +255,9 @@ def workbook(rejected, gaps):
 
 
 def send_team(city_id, city_name, test_to=None):
-    """One city's reminder. Returns the number of things listed, 0 when nothing was sent."""
+    """One city's email, sent only when something came in since the last one (a paper sent back, or something
+    found missing); it then lists that and what is still to correct from before. Nothing new, no email: the older
+    items were in the earlier one. Returns the number of things listed, 0 when nothing was sent."""
     purpose = team_purpose(city_name)
     if not EmailPurpose.objects.filter(key=purpose).exists():
         reporting.note_slum("cities_without_team_email", city_name)
@@ -259,8 +267,12 @@ def send_team(city_id, city_name, test_to=None):
         return 0
     rejected, gaps = rejected_rows(city_id), gap_groups(city_id)
     total = len(rejected) + sum(len(group["rows"]) for group in gaps)
-    if not total:
+    fresh = [row for row in rejected if row["new"]]
+    pending = [row for row in rejected if not row["new"]]
+    new_missing = sum(1 for group in gaps for row in group["rows"] if row["new"])
+    if not total or not (fresh or new_missing):
         return 0
+    again = Item.objects.filter(city_id=city_id, status=SENT_AGAIN).count()
     to, cc, bcc = contacts.recipients_for(purpose)
     if not to and not test_to:
         raise LookupError("No To contact on the email purpose {}".format(purpose))
@@ -268,14 +280,31 @@ def send_team(city_id, city_name, test_to=None):
     checkers = [address for step in city_steps(city_id, cache) for address in addresses_of(step, city_id)]
     long = len(rejected) > SHOWN or any(len(group["rows"]) > SHOWN for group in gaps)
     context = {
-        "city": city_name, "rejected": rejected[:SHOWN], "rejected_total": len(rejected), "long": long,
+        "city": city_name, "fresh": fresh[:SHOWN], "fresh_total": len(fresh), "pending": pending[:SHOWN],
+        "pending_total": len(pending), "long": long, "again": again, "most": most_often(rejected),
         "gaps": [dict(group, total=len(group["rows"]), rows=group["rows"][:SHOWN]) for group in gaps],
     }
-    deliver(to, without(cc + checkers, to), "{}: {} papers to upload or correct in AVNI".format(city_name, total),
-            "verification/email/team_weekly.html", context, test_to, [workbook(rejected, gaps)] if long else None, bcc)
+    new = len(fresh) + new_missing
+    subject = "{}: {} papers to upload or correct in AVNI ({} new, {} still from before)".format(
+        city_name, total, new, total - new)
+    deliver(to, without(cc + checkers, to), subject, "verification/email/team_daily.html", context, test_to,
+            [workbook(rejected, gaps)] if long else None, bcc)
     if not test_to:
         stamp(rejected, gaps)
     return total
+
+
+def most_often(rejected):
+    """Who filled most of the papers still to correct, and where most of them are: said gently in the email, and only
+    when there are a few (one mistake is nobody's pattern)."""
+    if len(rejected) < 3:
+        return None
+    people = Counter(row["item"].uploaded_by for row in rejected if row["item"].uploaded_by)
+    places = Counter(row["slum"] for row in rejected)
+    person, person_count = people.most_common(1)[0] if people else ("", 0)
+    place, place_count = places.most_common(1)[0]
+    return {"person": person if person_count >= 2 else "", "person_count": person_count,
+            "place": place if place_count >= 2 else "", "place_count": place_count, "total": len(rejected)}
 
 
 def stamp(rejected, gaps, now=None):

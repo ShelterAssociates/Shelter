@@ -1,4 +1,5 @@
-"""Registry jobs verification_daily and verification_weekly. params {"test_to": address} sends to that address only."""
+"""Registry jobs verification_daily (Monday to Friday: the checkers' lists and the city teams' corrections) and
+verification_weekly (Mondays: the overview). params {"test_to": address} sends to that address only."""
 
 import logging
 from datetime import timedelta
@@ -36,11 +37,12 @@ def daily(recorder, params=None):
     with recorder.step("new_to_check", loggers=LOGGERS) as step:
         if not step.disabled:
             send_each(step, mail.daily_mails(since, test_to), mail.send_daily, test_to)
+    team_corrections(recorder, test_to)
 
 
-def weekly(recorder, params=None):
-    test_to = (params or {}).get("test_to")
-    with recorder.step("team_reminders", loggers=LOGGERS) as step:
+def team_corrections(recorder, test_to=None):
+    """Each city team's list: sent back since the last email, still to correct from before, and missing papers."""
+    with recorder.step("team_corrections", loggers=LOGGERS) as step:
         if not step.disabled:
             for city_id, city_name in sorted(mail.city_names().items(), key=lambda pair: pair[1]):
                 with reporting.record(city=city_name, key=city_name):
@@ -49,6 +51,10 @@ def weekly(recorder, params=None):
                     except Exception as exc:  # noqa: BLE001 - one city must not stop the others
                         logger.exception("Verification reminder for %s not sent", city_name)
                         reporting.fail(exc)
+
+
+def weekly(recorder, params=None):
+    test_to = (params or {}).get("test_to")
     with recorder.step("checker_status", loggers=LOGGERS) as step:
         if not step.disabled:
             send_each(step, mail.status_mails(test_to), mail.send_status, test_to)

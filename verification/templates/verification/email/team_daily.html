@@ -1,0 +1,49 @@
+{% extends "verification/email/base.html" %}
+{% block title %}{{ city }}: upload or correct in AVNI{% endblock %}
+{% block body %}
+<p>नमस्कार टीम लीडर्स,<br>खालील कागदपत्रे तपासणीत परत पाठवली आहेत किंवा अजून आलेली नाहीत. कृपया AVNI ॲपमध्ये तीच नोंद उघडून योग्य फोटो किंवा माहिती भरा आणि सिंक करा. दुरुस्त झाल्यावर ती या यादीतून आपोआप जाईल.</p>
+<p>Hello team leaders,<br>These papers were sent back after checking, or have not arrived. Please open the same entry in the AVNI app, put in the right photo or detail, and sync. An item leaves this list by itself once it is corrected.</p>
+<p class="note"><strong>आज करायचे / To do: {{ fresh_total|add:pending_total }}</strong> परत पाठवलेले कागद ({{ fresh_total }} नवीन, {{ pending_total }} आधीचे) / papers sent back ({{ fresh_total }} new, {{ pending_total }} from before){% if again %}<br>धन्यवाद: {{ again }} दुरुस्त केलेले कागद पुन्हा तपासणीसाठी डेटा टीमकडे आहेत. / Thank you: {{ again }} paper{{ again|pluralize }} you corrected {{ again|pluralize:"is,are" }} back with the data team for checking.{% endif %}</p>
+{% if most and most.person or most and most.place %}
+<p class="gentle">{% if most.person %}यातील बहुतेक नोंदी {{ most.person }} यांनी भरल्या आहेत ({{ most.person_count }} / {{ most.total }}). एकदा सोबत बसून पाहिल्यास मदत होईल.<br>Most of these were filled by {{ most.person }} ({{ most.person_count }} of {{ most.total }}); going through them together once may help.{% endif %}{% if most.person and most.place %}<br>{% endif %}{% if most.place %}सर्वाधिक नोंदी {{ most.place }} मधील आहेत ({{ most.place_count }}). / Most of them are in {{ most.place }} ({{ most.place_count }}).{% endif %}</p>
+{% endif %}
+{% if fresh %}
+<h3>आज नवीन परत पाठवलेले / Sent back since the last email: {{ fresh_total }}</h3>
+<table class="data">
+  <tr><th>What</th><th>Slum</th><th>What is wrong</th><th>Sent back on</th></tr>
+  {% for row in fresh %}
+  <tr>
+    <td><strong>{{ row.what }}</strong>{% if row.phase %}<br><span class="muted">{{ row.phase }}</span>{% endif %}</td>
+    <td>{{ row.slum }}</td>
+    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}</td>
+    <td>{{ row.on }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if pending %}
+<h3>अजून दुरुस्त न झालेले / Still to correct from before: {{ pending_total }}</h3>
+<table class="data">
+  <tr><th>What</th><th>Slum</th><th>What is wrong</th><th>Waiting</th></tr>
+  {% for row in pending %}
+  <tr>
+    <td><strong>{{ row.what }}</strong>{% if row.phase %}<br><span class="muted">{{ row.phase }}</span>{% endif %}</td>
+    <td>{{ row.slum }}</td>
+    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}</td>
+    <td>{{ row.days }} day{{ row.days|pluralize }} since {{ row.on }}<br><span class="muted">in {{ row.times }} email{{ row.times|pluralize }} so far</span></td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% for group in gaps %}
+<h3>{{ group.mr }}<br>{{ group.en }}: {{ group.total }}</h3>
+<table class="data">
+  <tr><th>Slum</th><th>House</th><th>Phase</th><th>Date</th><th>Open for</th></tr>
+  {% for row in group.rows %}
+  <tr><td>{{ row.slum }}{% if row.new %}<br><span class="muted">new</span>{% endif %}</td><td>{{ row.house|default:row.label }}</td><td>{{ row.phase }}{% if row.challan %}<br><span class="muted">challan {{ row.challan }}</span>{% endif %}</td><td>{{ row.on }}</td><td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
+  {% endfor %}
+</table>
+{% endfor %}
+{% if long %}<p>The full list is in the attached sheet. / पूर्ण यादी जोडलेल्या शीटमध्ये आहे.</p>{% endif %}
+<p class="muted">काही अडचण आल्यास डेटा टीमशी संपर्क करा. / For any difficulty, contact the data team.</p>
+{% endblock %}

@@ -210,7 +210,7 @@ class ScreenTests(MonitoringCase):
         call_command("seed_notification_config", stdout=open("/dev/null", "w"))
         EmailPurpose.objects.filter(key="verification-team-thane").update(is_active=True)
         self.refresh()
-        jobs.weekly(reporting.start("verification_weekly"))
+        jobs.team_corrections(reporting.start("verification_daily"))
         html = mail.outbox[0].alternatives[0][0] if mail.outbox else ""
         self.assertIn("no monitoring visit yet", html)
         self.assertIn("05-12-2026", html, "phase 1 was given more than 7 days ago")

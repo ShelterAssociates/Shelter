@@ -122,6 +122,15 @@
       ],
       "when": "On the first deploy, last, after verification-uploaders. Afterwards it runs every night as the last step of avni_daily_sync. No AVNI calls.",
       "pick_when_new": true
+    },
+    {
+      "id": "verification-team-emails",
+      "label": "Data verification: switch on each city team's daily email (papers sent back and missing), where the team has a contact",
+      "args": [
+        "verification_team_emails"
+      ],
+      "when": "Once, after notification-config, when the daily team emails start. Cities with no team contact stay off and are named; add the contact in admin and run it again. Safe to run again: it only switches on.",
+      "pick_when_new": true
     }
   ]
 }
