@@ -11,7 +11,7 @@ from avni import window
 from avni.jobs import duplicates as duplicate_records
 from avni.jobs import resume as resuming
 from avni.jobs.steps import run_step
-from avni.sync import households, mobilization, program_encounters, structures
+from avni.sync import deliveries, households, mobilization, program_encounters, structures
 from graphs.jobs import member_summary
 from survey import connector, switches
 
@@ -35,6 +35,13 @@ def refresh_dashboard_figures(from_date=None):
     return home_insights.warm()
 
 
+def refresh_verification(from_date=None):
+    """Collect what is new to check and send changed papers back to the checkers (data verification)."""
+    from verification.services import refresh
+
+    return refresh.nightly()
+
+
 # (step name, function, kwargs, switch spec or None)
 STEPS = (
     ("households:Household", households.sync_households, {"subject_type": "Household"},
@@ -48,6 +55,8 @@ STEPS = (
      ("Household", "program_encounter", "", program_encounters.DAILY_REPORTING)),
     ("toilet_tracking", program_encounters.sync_tracking, {},
      ("Household", "program_encounter", "", program_encounters.TRACKING)),
+    ("material_deliveries", deliveries.sync_deliveries, {},
+     (deliveries.SUBJECT_TYPE, "subject", "", "")),
     ("family_factsheets", program_encounters.sync_family_factsheets, {},
      ("Household", "program_encounter", "", program_encounters.FAMILY_FACTSHEET)),
     ("mobilization", mobilization.sync_mobilization, {},
@@ -57,6 +66,7 @@ STEPS = (
     ("duplicate_alerts", duplicate_records.alert_step, {}, None),
     ("member_summary", member_summary.refresh, {}, None),
     ("dashboard_figures", refresh_dashboard_figures, {}, None),
+    ("verification", refresh_verification, {}, None),
 )
 
 

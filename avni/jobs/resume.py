@@ -70,5 +70,5 @@ def can_resume(run, job_key=None):
 # count (subject_sync). rim_sync re-reads whole slums, file_import whole files.
 RESUMABLE_JOBS = (
     "avni_daily_sync", "rhs_sync", "mobilization_sync", "family_factsheet_sync", "daily_reporting_sync",
-    "encounter_sync", "household_encounter_sync", "member_sync", "subject_sync",
+    "encounter_sync", "household_encounter_sync", "material_delivery_sync", "member_sync", "subject_sync",
 )

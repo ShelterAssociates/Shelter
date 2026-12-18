@@ -1,0 +1,21 @@
+{% extends "verification/email/base.html" %}
+{% block title %}{{ city }}: {{ new }} new to check{% endblock %}
+{% block body %}
+<p>Hello, these papers in {{ city }} came in since the last email and are waiting to be checked. Each link opens the photos with the Verify and Reject buttons.</p>
+{% for section in sections %}
+<h3>{{ section.title }}: {{ section.count }}</h3>
+<table class="data">
+  <tr><th>What</th><th>Slum</th><th>Details</th><th>Uploaded by</th></tr>
+  {% for line in section.lines %}
+  <tr>
+    <td><a href="{{ line.url }}">{{ line.what }}</a>{% if line.why != "new" %}<br><span class="muted">{{ line.why }}</span>{% endif %}</td>
+    <td>{{ line.slum }}{% if line.phase %}<br><span class="muted">{{ line.phase }}</span>{% endif %}</td>
+    <td>{{ line.detail }}</td>
+    <td>{{ line.by|default:"not recorded" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% if section.more %}<p class="muted">and {{ section.more }} more in the list.</p>{% endif %}
+{% endfor %}
+<p>In all, {{ waiting }} {{ waiting|pluralize:"is,are" }} waiting in {{ city }}{% if late %}, {{ late }} of them overdue{% endif %}.</p>
+{% endblock %}

@@ -1,0 +1,136 @@
+"""Whether each material phase of a household has been monitored: one rule for the gate before Accounts, the gaps,
+the household's readiness for a donor and the screens."""
+
+from collections import defaultdict
+
+from mastersheet.sheet.challans import PHASE_NAMES
+from verification.models import AGREEMENT, MONITORING, REJECTED, VERIFIED, WITHDRAWN, Gap, Item, MonitoringLink
+from verification.services.facts import MONITORED_PHASES
+
+OK, EXCEPTION, WAITING, REJECTED_STATE, MISSING, NOT_DUE = "ok", "exception", "waiting", "rejected", "missing", "not_due"
+COVERED = (OK, EXCEPTION, WAITING)
+
+
+def covers(visit, phase, given, linked):
+    """A visit covers a phase when the form ticks it on or after the day it was given, or the data team linked it."""
+    return linked or (phase in visit["phases"] and visit["day"] >= given)
+
+
+def cover(phase, given, visits, links):
+    """(state, visit) for one phase given on `given` (ISO day): visits = [{id, day, phases, status, exception}],
+    links = {visit id: [phases]}."""
+    found = [visit for visit in visits if covers(visit, phase, given, phase in links.get(visit["id"], []))]
+    live = [visit for visit in found if visit["status"] != REJECTED]
+    done = [visit for visit in live if visit["status"] == VERIFIED]
+    if done:
+        best = done[0]
+        return (EXCEPTION if best["exception"] else OK), best
+    if live:
+        return WAITING, live[0]
+    if found:
+        return REJECTED_STATE, found[0]
+    return MISSING, None
+
+
+def by_household(slum_id, start, uuids=None):
+    """{household uuid: {phase: {state, given, visit, gap, linked}}} for the phases given on or after `start`."""
+    start_text = start.isoformat() if start else ""
+    items = Item.objects.filter(slum_id=slum_id, kind__in=(AGREEMENT, MONITORING)).exclude(status=WITHDRAWN)
+    if uuids is not None:
+        items = items.filter(household_uuid__in=list(uuids))
+    given, visits = {}, defaultdict(list)
+    for item in items:
+        if item.kind == AGREEMENT:
+            given[item.household_uuid] = {phase: day for phase, day in (item.info.get("phases") or {}).items()
+                                          if phase in MONITORED_PHASES and day and day >= start_text}
+        else:
+            visits[item.household_uuid].append(item)
+    links = defaultdict(lambda: defaultdict(list))
+    for link in MonitoringLink.objects.filter(slum_id=slum_id, removed_on__isnull=True):
+        links[link.household_uuid][link.visit_uuid] += list(link.phases)
+    linked_ids = {uuid for house in links.values() for uuid in house}
+    linked_items = {item.record_uuid: item for item in Item.objects.filter(kind=MONITORING, record_uuid__in=linked_ids)
+                    .exclude(status=WITHDRAWN)}
+    excepted = {(gap.household_uuid, gap.phase): gap for gap in Gap.objects.filter(
+        slum_id=slum_id, kind="no_monitoring").exclude(closed_as="corrected")}
+    found = {}
+    for uuid, phases in given.items():
+        own = list(visits[uuid]) + [linked_items[visit] for visit in links[uuid] if visit in linked_items
+                                    and linked_items[visit].household_uuid != uuid]
+        shaped = [{"id": item.record_uuid, "item": item, "day": item.facts.get("day") or "", "status": item.status,
+                   "exception": item.exception, "phases": item.facts.get("phases") or []} for item in own]
+        shaped.sort(key=lambda visit: visit["day"])
+        found[uuid] = {}
+        for phase, day in sorted(phases.items()):
+            state, visit = cover(phase, day, shaped, links[uuid])
+            gap = excepted.get((uuid, phase))
+            if state in (MISSING, REJECTED_STATE) and gap is not None and gap.closed_as == "excepted":
+                state = EXCEPTION
+            found[uuid][phase] = {"state": state, "given": day, "visit": visit["item"] if visit else None,
+                                  "gap": gap, "label": "{} monitoring".format(PHASE_NAMES[phase])}
+    return found
+
+
+def detail(entry):
+    visit = entry["visit"]
+    if entry["state"] == MISSING:
+        return "No monitoring visit since it was given ({})".format(day_text(entry["given"]))
+    if entry["state"] == EXCEPTION and visit is None:
+        return "Accepted without a visit"
+    if entry["state"] == REJECTED_STATE:
+        return "The visit of {} was sent back".format(day_text(visit.facts.get("day")))
+    return "Visit of {}".format(day_text(visit.facts.get("day"))) if visit else ""
+
+
+def day_text(value):
+    parts = str(value or "")[:10].split("-")
+    return "-".join(reversed(parts)) if len(parts) == 3 else ""
+
+
+def wanted_gaps(picture, links, start):
+    """{(household uuid, phase): (number, detail)} of phases given on or after `start` that no visit covers."""
+    found = {}
+    for uuid, toilet in picture["toilets"].items():
+        house = picture["houses"].get(uuid)
+        if house is None:
+            continue
+        visits = [{"id": visit["uuid"], "day": visit["day"].isoformat(), "phases": visit["phases"], "status": "waiting",
+                   "exception": False} for visit in picture.get("monitoring", {}).get(uuid, [])]
+        for visit_uuid in links.get(uuid, {}):
+            if all(visit["id"] != visit_uuid for visit in visits):
+                visits.append({"id": visit_uuid, "day": "", "phases": [], "status": "waiting", "exception": False})
+        for phase in MONITORED_PHASES:
+            day = toilet["dates"].get(phase)
+            if day is None or day < start:
+                continue
+            state, _ = cover(phase, day.isoformat(), visits, links.get(uuid, {}))
+            if state == MISSING:
+                found[(uuid, phase)] = (house["number"], {"given": day.isoformat()})
+    return found
+
+
+def active_links(slum_id):
+    links = defaultdict(lambda: defaultdict(list))
+    for link in MonitoringLink.objects.filter(slum_id=slum_id, removed_on__isnull=True):
+        links[link.household_uuid][link.visit_uuid] += list(link.phases)
+    return links
+
+
+def unmonitored_on_challan(challan):
+    """House numbers on a challan whose phase has no monitoring visit yet (nor an exception)."""
+    phase = challan.phase
+    if phase not in MONITORED_PHASES:
+        return []
+    from verification.services import scope
+    from verification.models import CHALLAN_HOUSE
+
+    setting = scope.setting_for(challan.city_id)
+    lines = Item.objects.filter(kind=CHALLAN_HOUSE, record_uuid=challan.record_uuid).exclude(status=WITHDRAWN)
+    uuids = {line.household_uuid: line.household_number for line in lines}
+    covered = by_household(challan.slum_id, setting.verify_from if setting else None, set(uuids))
+    held = []
+    for uuid, number in sorted(uuids.items(), key=lambda pair: pair[1]):
+        entry = covered.get(uuid, {}).get(phase)
+        if entry is None or entry["state"] not in COVERED:
+            held.append(number or "?")
+    return held

@@ -1,0 +1,1 @@
+&rsaquo; {% if trail %}<a href="{% url 'verification:workbench' %}">Data verification</a>{% for text, href in trail %} &rsaquo; {% if href %}<a href="{{ href }}">{{ text }}</a>{% else %}{{ text }}{% endif %}{% endfor %}{% else %}Data verification{% endif %}

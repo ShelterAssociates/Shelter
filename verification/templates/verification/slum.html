@@ -1,0 +1,53 @@
+{% extends "admin/base_site.html" %}
+{% load verification_tags %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="slum">
+  <div class="vf-head">
+    <div>
+      <h1>{{ slum.name }}</h1>
+      <p>Every household being checked, and what each phase of material has behind it.</p>
+    </div>
+    <div class="vf-toolbar">
+      <a class="ph-btn ph-btn--sm" href="?show={{ show }}&amp;format=csv">Download (CSV)</a>
+      <a class="ph-btn ph-btn--sm" href="{% url 'verification:workbench' %}?slum={{ slum.id }}&amp;status=all">Open in the check screen</a>
+    </div>
+  </div>
+  <nav class="vf-nav" aria-label="Show">
+    <a href="?"{% if not show %} class="is-active"{% endif %}>All households</a>
+    <a href="?show=not_ready"{% if show == "not_ready" %} class="is-active"{% endif %}>Not ready for a donor</a>
+    <a href="?show=gaps"{% if show == "gaps" %} class="is-active"{% endif %}>Something missing</a>
+    <a href="?show=rejected"{% if show == "rejected" %} class="is-active"{% endif %}>Sent back</a>
+  </nav>
+  <div class="ph-card"><div class="ac-table-wrap">
+    <table class="vf-table">
+      <thead><tr><th>House</th>{% for phase in phases %}<th>{{ phase }}</th>{% endfor %}<th>Ready for a donor</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td><a class="vf-link" href="{% url 'verification:household' slum.id row.number %}"><strong>{{ row.number }}</strong></a></td>
+          {% for cell in row.cells %}
+          <td>
+            {% if cell is None %}<span class="vf-state"><i></i>Not due</span>
+            {% elif cell.item %}<button type="button" class="vf-cell" data-vf-review="{{ cell.item }}"><span class="vf-state vf-state--{{ cell.state }}"><i></i>{{ cell.state|vf_state }}</span>{% if cell.detail %}<small>{{ cell.detail }}</small>{% endif %}</button>
+            {% elif cell.gap and cell.state == "missing" and can_decide %}<button type="button" class="vf-cell" data-vf-gap="{{ cell.gap }}" data-vf-gap-title="House {{ row.number }}, {{ cell.label }}"><span class="vf-state vf-state--missing"><i></i>Missing</span><small>{{ cell.detail }}</small></button>
+            {% else %}<span class="vf-state vf-state--{{ cell.state }}"><i></i>{{ cell.state|vf_state }}</span>{% if cell.detail %}<small>{{ cell.detail }}</small>{% endif %}
+            {% endif %}
+          </td>
+          {% endfor %}
+          <td><span class="vf-state vf-state--{% if row.ready %}{% if row.exception %}exception{% else %}ok{% endif %}{% else %}missing{% endif %}"><i></i>{% if row.ready %}Yes{% if row.exception %}, with an exception{% endif %}{% else %}No{% endif %}</span>
+              {% for gap in row.gaps %}<br><span class="vf-word vf-word--look">{{ gap.label }}</span>{% endfor %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="9" class="vf-muted">No household of this slum matches.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+{% include "verification/partials/viewer.html" %}
+{% endblock %}

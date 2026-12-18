@@ -1235,7 +1235,7 @@ $(document).ready(function () {
           },
           error: function (resp) {
             $(".overlay").hide();
-            alert(resp.responseText);
+            alert((resp.responseJSON && resp.responseJSON.error) || resp.responseText);
           },
         });
       });

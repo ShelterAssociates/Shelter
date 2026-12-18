@@ -74,6 +74,9 @@ CORE_DATA_TYPES = {
 LEGACY_HOUSEHOLD_TYPES = ("Household", "Structure", "Detailed Socio Economic Survey")
 MOBILIZATION_ENCOUNTER = "Daily Mobilization Activity"
 MEMBER_SUBJECT_TYPE = "Family Member"
+DELIVERY_REGISTER = "Material Delivery Register"
+# "First name" of these is not a household number (a member's name, a challan number).
+NOT_NUMBERED = (MEMBER_SUBJECT_TYPE, DELIVERY_REGISTER)
 MHM_PROGRAM = "Menstrual hygiene"
 # Household forms whose arrival on a duplicate household is mailed to the city team at once.
 WORK_ENCOUNTERS = {"Sanitation": "Sanitation form", "Sanitation INP": "Sanitation form"}
@@ -357,7 +360,7 @@ class AvniProvider(contracts.Provider):
             slum_name=(location.get("Slum") or "") if is_subject else "",
             household_number=(
                 identity.household_number_from(observations.get("First name"))
-                if is_subject and subject_type != MEMBER_SUBJECT_TYPE else ""
+                if is_subject and subject_type not in NOT_NUMBERED else ""
             ),
             enrolment_external_id=raw.get("Enrolment ID") or "",
         )
@@ -403,7 +406,7 @@ class AvniProvider(contracts.Provider):
             city_name=location.get("City") or "",
             location_id=identity_source.get("Location ID") or "",
             household_number=(
-                "" if subject_type == MEMBER_SUBJECT_TYPE
+                "" if subject_type in NOT_NUMBERED
                 else identity.household_number_from(subject_observations.get("First name"))
             ),
             record_datetime=first_of(raw, DATE_KEYS.get(kind, ())),
@@ -414,6 +417,8 @@ class AvniProvider(contracts.Provider):
             is_voided=bool(raw.get("Voided")),
             created_at=(raw.get("audit") or {}).get("Created at"),
             last_modified_at=(raw.get("audit") or {}).get("Last modified at"),
+            created_by=(raw.get("audit") or {}).get("Created by") or "",
+            last_modified_by=(raw.get("audit") or {}).get("Last modified by") or "",
             observations=walk_observations(raw.get("observations"), form),
         )
 

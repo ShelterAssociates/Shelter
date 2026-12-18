@@ -267,6 +267,7 @@ NEW_GROUPS = (
         column("invoice_phase_3", "Invoiced phase 3"),
         column("activities", "Mobilisation activities attended", "number"),
         column("assign_status", "Factsheet assign status"),
+        column("verification", "Data verification"),
     ]),
     ("household_programmes", "Programmes and members", [
         column("programmes", "Programmes enrolled"),

@@ -1,0 +1,155 @@
+"""Items, events and gaps as the screens show them."""
+
+from django.utils import timezone
+
+from mastersheet.sheet.challans import PHASE_NAMES
+from verification.models import (
+    EVENT_NAMES, EXCEPTION_NAMES, GAP_NAMES, KIND_NAMES, REJECTED, SENT_AGAIN, STATUS_NAMES, CheckPoint,
+)
+from verification.services import decide, steps
+
+FIELD_NAMES = {
+    "number": "Challan number", "day": "Date", "phase": "Phase", "materials": "Materials", "photos": "Photos",
+    "house": "House number", "head": "Head of household", "form_day": "Toilet form date",
+    "cancelled": "Agreement cancelled on", "number_inside": "House number on the factsheet",
+}
+
+
+def shown_day(value):
+    """2026-12-05 -> 05-12-2026."""
+    if not value:
+        return ""
+    parts = str(value)[:10].split("-")
+    return "-".join(reversed(parts)) if len(parts) == 3 else str(value)
+
+
+def shown_moment(moment):
+    return timezone.localtime(moment).strftime("%d-%m-%Y %H:%M") if moment else ""
+
+
+def person(user):
+    if user is None:
+        return "System"
+    return user.get_full_name() or user.username
+
+
+def points_by_kind():
+    """{kind: [{code, text, text_mr}]} of the active points."""
+    found = {}
+    for point in CheckPoint.objects.filter(is_active=True).order_by("order", "id"):
+        found.setdefault(point.kind, []).append({"code": point.code, "text": point.text, "text_mr": point.text_mr})
+    return found
+
+
+def point_texts():
+    texts = {point.code: point.text for point in CheckPoint.objects.all()}
+    texts[decide.OTHER] = "Other (see the comment)"
+    return texts
+
+
+def plain(value):
+    """A fact as short text for the before/after lines."""
+    if isinstance(value, list):
+        return ", ".join(plain(entry) for entry in value) or "none"
+    if isinstance(value, dict):
+        return "{}: {}".format(value.get("q", ""), (value.get("url") or "").rsplit("/", 1)[-1])
+    if value in (None, ""):
+        return "none"
+    return PHASE_NAMES.get(value) or (shown_day(value) if len(str(value)) == 10 and str(value)[4:5] == "-" else str(value))
+
+
+def photos_of(item):
+    """[{q, url}] whatever shape the kind keeps its photos in."""
+    return [photo if isinstance(photo, dict) else {"q": "Challan photo", "url": photo}
+            for photo in item.facts.get("photos", [])]
+
+
+def event(row, texts):
+    return {
+        "kind": row.kind,
+        "kind_name": EVENT_NAMES.get(row.kind, row.kind),
+        "when": shown_moment(row.created_on),
+        "who": person(row.user),
+        "level": row.step_name,
+        "comment": row.comment,
+        "category": EXCEPTION_NAMES.get(row.category, ""),
+        "wrong": [texts.get(code, code) for code, right in sorted(row.points.items()) if right is False],
+        "changes": [{"field": FIELD_NAMES.get(change["field"], change["field"]),
+                     "before": plain(change.get("before")), "after": plain(change.get("after"))}
+                    for change in row.changes],
+    }
+
+
+def same_photo_as_rejected(item, events):
+    """True when an item sent again still shows the photo that was rejected."""
+    if item.status != SENT_AGAIN:
+        return False
+    rejected = [row for row in events if row.kind == "rejected"]
+    return bool(rejected) and rejected[-1].facts.get("photos") == item.facts.get("photos")
+
+
+def item(row, user, cache=None, points=None, history=False):
+    """One item with everything a screen needs to show it and to decide it."""
+    step = steps.due_step(row, cache) if row.is_open else None
+    chain = steps.chain(row.kind, row.city_id, cache)
+    allowed, why = steps.may_decide(user, row, cache) if step else (False, "")
+    waited = (timezone.now() - row.due_since).days if row.is_open else 0
+    data = {
+        "id": row.pk,
+        "kind": row.kind,
+        "kind_name": KIND_NAMES[row.kind],
+        "label": row.label,
+        "status": row.status,
+        "status_name": STATUS_NAMES[row.status],
+        "exception": row.exception,
+        "passed_as_exception": bool(step and row.exception and step.order > chain[0].order),
+        "phase": row.phase,
+        "phase_name": PHASE_NAMES.get(row.phase, ""),
+        "house": row.household_number,
+        "household_uuid": row.household_uuid,
+        "slum": row.slum.name,
+        "slum_id": row.slum_id,
+        "facts": row.facts,
+        "info": row.info,
+        "findings": row.findings,
+        "fingerprint": row.fingerprint,
+        "step_order": row.step_order,
+        "photos": photos_of(row),
+        "level": {"name": step.name, "position": chain.index(step) + 1, "of": len(chain)} if step else None,
+        "can": {
+            "decide": allowed,
+            "why": why,
+            "exception": bool(allowed and (step.allow_exception or user.is_superuser)),
+            "reopen": decide.may_reopen(user, row) and not row.is_open,
+        },
+        "uploaded_by": row.uploaded_by,
+        "uploaded_on": shown_moment(row.uploaded_on),
+        "waiting_days": waited,
+        "overdue": bool(step and waited > step.due_days),
+        "rejected_on": shown_moment(row.rejected_on) if row.status == REJECTED else "",
+        "points": (points if points is not None else points_by_kind()).get(row.kind, []),
+    }
+    if history:
+        events = list(row.events.select_related("user"))
+        texts = point_texts()
+        data["history"] = [event(entry, texts) for entry in reversed(events)]
+        data["same_photo"] = same_photo_as_rejected(row, events)
+    return data
+
+
+def gap(row):
+    return {
+        "id": row.pk,
+        "kind": row.kind,
+        "kind_name": GAP_NAMES[row.kind],
+        "house": row.household_number,
+        "phase_name": PHASE_NAMES.get(row.phase, ""),
+        "detail": row.detail,
+        "since": shown_moment(row.first_seen),
+        "days": (timezone.now() - row.first_seen).days,
+        "closed": shown_moment(row.closed_on),
+        "closed_as": row.closed_as,
+        "reason": row.exception_reason,
+        "category": EXCEPTION_NAMES.get(row.exception_category, ""),
+        "by": person(row.excepted_by) if row.excepted_by_id else "",
+    }

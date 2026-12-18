@@ -45,6 +45,7 @@ import csv
 from django.conf import settings
 import collections
 from mastersheet.sheet.columns import household_columns
+from verification.services import readiness
 from mastersheet.sheet.select import house_number_key
 from mastersheet.sheet.legacy import (  # noqa: F401 (also imported from here by tests)
     FACTSHEET_KEYS,
@@ -3069,6 +3070,23 @@ def addSponsor(request):
             content_type="application/json",
             status=400,
         )
+    slum_row = Slum.objects.filter(pk=slum).first()
+    if slum_row is None or not request.user.is_superuser or not slum_row.has_permission(request.user):
+        return HttpResponse(
+            json.dumps({"error": "Only an administrator can allocate households to a donor."}),
+            content_type="application/json",
+            status=403,
+        )
+    # Data verification: what each household still lacks, and whether the city's rule lets it through.
+    donor_rule = readiness.rule_for(slum_row)
+    checked = readiness.check(slum_row, household_code)
+    held = readiness.not_ready(checked)
+    if donor_rule == "block" and held:
+        return HttpResponse(
+            json.dumps({"error": readiness.refusal(held), "not_ready": held}),
+            content_type="application/json",
+            status=400,
+        )
     return_url_id = None
 
     """ Creating some helper functions ."""
@@ -3157,7 +3175,10 @@ def addSponsor(request):
     admin_url = settings.BASE_APP_URL + reverse(
         "admin:sponsor_sponsorprojectdetails_change", args=[int(return_url_id)]
     )
+    readiness.clear(slum_row, checked, sponsor_project_id, request.user, donor_rule)
     response["response"] = admin_url
+    if donor_rule == "warn" and held:
+        response["not_ready"] = held
     return HttpResponse(json.dumps(response), content_type="application/json")
 
 

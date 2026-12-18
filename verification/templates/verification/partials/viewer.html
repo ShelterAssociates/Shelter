@@ -1,0 +1,94 @@
+{% load donor_card %}
+{% comment %}The review pop-up, the small dialog and the page's settings. Filled by verify.js.{% endcomment %}
+<div class="vf-viewer" id="vf-viewer" role="dialog" aria-modal="true" aria-labelledby="vf-viewer-title" tabindex="-1">
+  <div class="vf-stage">
+    <div class="vf-banner" id="vf-banner"></div>
+    <div class="vf-photos" id="vf-photos"></div>
+    <button type="button" class="vf-arrow vf-arrow--prev" id="vf-prev" aria-label="Previous (left arrow)">&#8249;</button>
+    <button type="button" class="vf-arrow vf-arrow--next" id="vf-next" aria-label="Next (right arrow)">&#8250;</button>
+    <div class="vf-tools">
+      <button type="button" data-zoom="out" title="Zoom out (-)">Smaller</button>
+      <button type="button" data-zoom="reset" title="Fit (0)">Fit</button>
+      <button type="button" data-zoom="in" title="Zoom in (+)">Larger</button>
+      <button type="button" data-zoom="turn" title="Turn (T)">Turn</button>
+    </div>
+  </div>
+  <div class="vf-strip" id="vf-strip"></div>
+  <aside class="vf-panel">
+    <div class="vf-panel-head" id="vf-panel-head">
+      <div><h2 id="vf-viewer-title"></h2><p id="vf-viewer-sub"></p></div>
+      <button type="button" class="vf-close" id="vf-close" aria-label="Close (Esc)">&times;</button>
+    </div>
+    <div class="vf-panel-body" id="vf-panel-body"></div>
+    <div class="vf-panel-foot" id="vf-panel-foot"></div>
+  </aside>
+</div>
+
+<div class="vf-dialog" id="vf-link-dialog" role="dialog" aria-modal="true" aria-labelledby="vf-link-title">
+  <div class="vf-dialog-box vf-dialog-box--wide">
+    <h2 id="vf-link-title">Link a monitoring visit</h2>
+    <p class="vf-note">Pick the visit, then the phases it covered. Use this when one visit saw two phases, a phase was not ticked, or the visit was entered under another house.</p>
+    <div class="vf-visit-list" id="vf-visit-list"></div>
+    <span class="vf-label">Phases it covered</span>
+    <label class="vf-switch"><input type="checkbox" value="p1" data-link-phase><i></i>Phase 1</label>
+    <label class="vf-switch"><input type="checkbox" value="p2" data-link-phase><i></i>Phase 2</label>
+    <label class="vf-switch"><input type="checkbox" value="p3" data-link-phase><i></i>Door (3rd phase)</label>
+    <label class="vf-label" for="vf-link-comment">Why it counts (needed)</label>
+    <textarea class="vf-comment" id="vf-link-comment"></textarea>
+    <p class="vf-msg" id="vf-link-msg" role="alert"></p>
+    <div class="vf-actions">
+      <button type="button" class="ph-btn" data-link-cancel>Cancel</button>
+      <button type="button" class="ph-btn ph-btn--primary" id="vf-link-save">Link the visit</button>
+    </div>
+  </div>
+</div>
+
+<div class="vf-dialog" id="vf-reason-dialog" role="dialog" aria-modal="true" aria-labelledby="vf-reason-title">
+  <div class="vf-dialog-box">
+    <h2 id="vf-reason-title">Remove this link</h2>
+    <label class="vf-label" for="vf-reason-text">Why (needed)</label>
+    <textarea class="vf-comment" id="vf-reason-text"></textarea>
+    <p class="vf-msg" id="vf-reason-msg" role="alert"></p>
+    <div class="vf-actions">
+      <button type="button" class="ph-btn" data-reason-cancel>Cancel</button>
+      <button type="button" class="ph-btn ph-btn--primary" id="vf-reason-save">Remove the link</button>
+    </div>
+  </div>
+</div>
+
+<div class="vf-dialog" id="vf-dialog" role="dialog" aria-modal="true" aria-labelledby="vf-dialog-title">
+  <div class="vf-dialog-box">
+    <h2 id="vf-dialog-title"></h2>
+    <p class="vf-note" id="vf-dialog-text"></p>
+    <label class="vf-label" for="vf-dialog-category">Why is this an exception?</label>
+    <select class="vf-select" id="vf-dialog-category">
+      <option value="">Choose</option>
+      {% for value, label in categories %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+    </select>
+    <label class="vf-label" for="vf-dialog-reason">Reason</label>
+    <textarea class="vf-comment" id="vf-dialog-reason"></textarea>
+    <p class="vf-msg" id="vf-dialog-msg" role="alert"></p>
+    <div class="vf-actions">
+      <button type="button" class="ph-btn" id="vf-dialog-cancel">Cancel</button>
+      <button type="button" class="ph-btn ph-btn--primary" id="vf-dialog-save">Accept as an exception</button>
+    </div>
+  </div>
+</div>
+
+{{ categories|json_script:"vf-categories" }}
+<script type="application/json" id="vf-urls" nonce="{{ csp_nonce }}">{
+  "queue": "{% url 'verification:queue_json' %}",
+  "item": "{% url 'verification:item_json' 0 %}",
+  "decide": "{% url 'verification:decide_json' 0 %}",
+  "verify": "{% url 'verification:verify_json' %}",
+  "reopen": "{% url 'verification:reopen_json' 0 %}",
+  "note": "{% url 'verification:note_json' 0 %}",
+  "gap": "{% url 'verification:gap_accept_json' 0 %}",
+  "photo": "{% url 'verification:photo_json' %}",
+  "household": "{% url 'verification:household' 0 0 %}",
+  "slum": "{% url 'verification:slum' 0 %}",
+  "visits": "{% url 'verification:visits_json' 0 %}",
+  "link": "{% url 'verification:link_json' 0 %}",
+  "unlink": "{% url 'verification:unlink_json' 0 %}"
+}</script>
+<script src="{% fresh_static "verification/verify.js" %}" defer></script>

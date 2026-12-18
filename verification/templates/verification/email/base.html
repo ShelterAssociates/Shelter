@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin:0; padding:0; background:#eceded; font-family:Arial, Helvetica, sans-serif; }
+      .wrapper { padding:28px 0; }
+      .card { width:720px; background:#fafafa; border:1px solid #dcdedf; border-radius:8px; overflow:hidden; }
+      .header { padding:18px 32px; background:#3d6a96; color:#fafafa; font-size:18px; font-weight:bold; }
+      .body-content { padding:22px 32px; color:#2d3033; font-size:14px; line-height:1.5; }
+      .body-content h3 { margin:20px 0 6px; font-size:15px; color:#2d3033; }
+      table.data { width:100%; border-collapse:collapse; font-size:13px; }
+      table.data th { text-align:left; padding:6px 8px; background:#eceded; color:#696e72; font-size:12px; }
+      table.data td { padding:6px 8px; border-bottom:1px solid #e6e7e8; vertical-align:top; }
+      .muted { color:#696e72; font-size:12.5px; }
+      .note { background:#e6ecf2; padding:8px 12px; border-radius:4px; }
+      a { color:#3d6a96; }
+      .footer { padding:18px 32px; background:#f3f4f4; border-top:1px solid #dcdedf; font-size:13px; color:#2d3033; }
+      .footer img { width:150px; display:block; margin-top:12px; }
+    </style>
+  </head>
+<body>
+<table width="100%" cellpadding="0" cellspacing="0" class="wrapper"><tr><td align="center">
+<table cellpadding="0" cellspacing="0" class="card">
+<tr><td class="header">{% block title %}Data verification{% endblock %}</td></tr>
+<tr><td class="body-content">
+  {% if test_note %}<p class="note">{{ test_note }}</p>{% endif %}
+  {% block body %}{% endblock %}
+</td></tr>
+<tr><td class="footer">
+  <a href="{{ home }}">Open data verification</a>
+  <img src="https://app.shelter-associates.org/static/images/shelter.png" alt="Shelter Associates" />
+</td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

@@ -21,6 +21,8 @@ from mastersheet.models import (
 from mastersheet.sheet import challans, checks, columns, monitoring, visits
 from mastersheet.sheet.legacy import household_rows, is_delayed, normalize_household_number
 from survey.models import Record
+from verification.models import Event, Gap
+from verification.services import readiness
 
 CACHE_SECONDS = 600
 ISO_MOMENT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
@@ -52,8 +54,10 @@ def renew(slum_id):
 def cache_key(slum_id):
     newest = Record.objects.filter(slum_id=slum_id).aggregate(newest=Max("synced_on"))["newest"]
     toilets = ToiletConstruction.objects.filter(slum_id=slum_id).aggregate(newest=Max("id"))["newest"]
-    return "mastersheet-sheet:{}:{}:{}:{}".format(
-        slum_id, newest.isoformat() if newest else "", toilets or "", generation(slum_id))
+    checked = "{}-{}".format(Event.objects.filter(item__slum_id=slum_id).aggregate(newest=Max("id"))["newest"],
+                             Gap.objects.filter(slum_id=slum_id).aggregate(newest=Max("closed_on"))["newest"])
+    return "mastersheet-sheet:{}:{}:{}:{}:{}".format(
+        slum_id, newest.isoformat() if newest else "", toilets or "", checked or "", generation(slum_id))
 
 
 def sheet(slum_id, fresh=False):
@@ -372,6 +376,9 @@ def build(slum_id):
                household.get(house, empty_household), members.get(house, empty_members),
                activities.get(house, 0), invoiced_phases, required_from)
         visit_types.update(household.get(house, empty_household)["visits"])
+    verified = readiness.by_number(slum_id)
+    for row in rows:
+        row["verification"] = verified.get(normalize_household_number(row["Household_number"]), "")
     counts = defaultdict(int)
     for row in rows:
         for key in row["checks"]:

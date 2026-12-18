@@ -122,6 +122,7 @@ urlpatterns = (
         url(r"^photos/", include("photos.urls")),
         # Internal-only AVNI sync console (manual syncs, bulk updates into AVNI)
         url(r"^avni-console/", include("avni_console.urls")),
+        url(r"^verification/", include("verification.urls")),
         url(r"^design-studio/", include("design_studio.urls")),
         # Old Plates address (links in emails already sent): same page under /design-studio/.
         url(r"^plates/(?P<rest>.*)$", RedirectView.as_view(url="/design-studio/%(rest)s", permanent=True, query_string=True)),

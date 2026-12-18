@@ -1,0 +1,54 @@
+"""Registry jobs verification_daily and verification_weekly. params {"test_to": address} sends to that address only."""
+
+import logging
+from datetime import timedelta
+
+from notification.models import JobRun
+from notification.services import reporting
+from verification.services import mail
+
+logger = logging.getLogger(__name__)
+LOGGERS = [__name__]
+
+
+def last_run(current_run, until):
+    """Start of the last successful scheduled run, or 24 hours back."""
+    previous = JobRun.objects.filter(
+        job_key=current_run.job_key, status__in=("success", "partial"), trigger__in=("cron", "chained")
+    ).exclude(pk=current_run.pk).order_by("-started_on").first()
+    return previous.started_on if previous else until - timedelta(hours=24)
+
+
+def send_each(step, mails, send, test_to):
+    step.expect(len(mails))
+    for to, cc, context in mails:
+        with reporting.record(key=", ".join(to)):
+            try:
+                send(to, cc, context, test_to)
+            except Exception as exc:  # noqa: BLE001 - one failed email must not stop the others
+                logger.exception("Verification email to %s not sent", to)
+                reporting.fail(exc)
+
+
+def daily(recorder, params=None):
+    test_to = (params or {}).get("test_to")
+    since = last_run(recorder.model, recorder.model.started_on)
+    with recorder.step("new_to_check", loggers=LOGGERS) as step:
+        if not step.disabled:
+            send_each(step, mail.daily_mails(since, test_to), mail.send_daily, test_to)
+
+
+def weekly(recorder, params=None):
+    test_to = (params or {}).get("test_to")
+    with recorder.step("team_reminders", loggers=LOGGERS) as step:
+        if not step.disabled:
+            for city_id, city_name in sorted(mail.city_names().items(), key=lambda pair: pair[1]):
+                with reporting.record(city=city_name, key=city_name):
+                    try:
+                        mail.send_team(city_id, city_name, test_to)
+                    except Exception as exc:  # noqa: BLE001 - one city must not stop the others
+                        logger.exception("Verification reminder for %s not sent", city_name)
+                        reporting.fail(exc)
+    with recorder.step("checker_status", loggers=LOGGERS) as step:
+        if not step.disabled:
+            send_each(step, mail.status_mails(test_to), mail.send_status, test_to)

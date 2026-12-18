@@ -11,7 +11,8 @@ PHASES = ("p1", "p2", "st", "p3")
 PHASE_NAMES = {"p1": "Phase 1", "p2": "Phase 2", "st": "Septic tank", "p3": "Phase 3 (door)"}
 REGISTER_PHASES = {"Phase 1": "p1", "Phase 2": "p2", "Septic tank": "st", "Phase 3 (door)": "p3"}
 INVOICE_PHASES = {"1": "p1", "2": "p2", "3": "p3"}
-QUESTIONS = ("Delivery date", "Material phase", "Households served", "Challan photo", "Comments")
+COMMENTS = "Material delivery comments"
+QUESTIONS = ("First name", "Delivery date", "Material phase", "Households served", "Challan photo", COMMENTS)
 
 
 def houses_of_subjects(uuids):
@@ -41,7 +42,8 @@ def register(slum_id):
             "houses": sorted({houses[uuid] for uuid in answers.get("Households served", []) if uuid in houses}),
             "unmatched": len([uuid for uuid in answers.get("Households served", []) if uuid not in houses]),
             "photos": len(answers.get("Challan photo", [])),
-            "comment": visits.first(answers.get("Comments", [])) or "",
+            "number": str(visits.first(answers.get("First name", [])) or ""),
+            "comment": visits.first(answers.get(COMMENTS, [])) or "",
         })
     return sorted(deliveries, key=lambda item: (item["date"] is None, item["date"]), reverse=True)
 

@@ -1,0 +1,8 @@
+{% comment %}An item's photos as tiles: each loads on its own with a loader and opens the review pop-up.{% endcomment %}
+<div class="vf-tiles">
+  {% for photo in item.photos|slice:":4" %}
+  <button type="button" class="vf-photo vf-photo--tile" data-vf-review="{{ item.id }}" data-item="{{ item.id }}" data-raw="{{ photo.url }}" title="Open {{ photo.q }}"><img alt="{{ photo.q }}"><em class="vf-photo-note">Loading photo</em><span>{{ photo.q|cut:"Photo of Agreement - " }}</span></button>
+  {% empty %}
+  <span class="vf-photo vf-photo--tile vf-photo--none">No photo</span>
+  {% endfor %}
+</div>

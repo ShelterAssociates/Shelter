@@ -1,0 +1,27 @@
+{% extends "verification/email/base.html" %}
+{% block title %}Weekly status{% endblock %}
+{% block body %}
+{% if levels %}
+<h3>{{ city }}: waiting to be checked</h3>
+<table class="data">
+  <tr><th>What</th><th>Level</th><th>Waiting</th><th>Overdue</th><th>Oldest</th></tr>
+  {% for row in levels %}<tr><td>{{ row.what }}</td><td>{{ row.level }}</td><td>{{ row.waiting }}</td><td>{{ row.late }}</td><td>{{ row.oldest }} day{{ row.oldest|pluralize }}</td></tr>{% endfor %}
+</table>
+{% else %}<p>Nothing is waiting in {{ city }}.</p>{% endif %}
+{% for city, row in cities %}
+<h3>{{ city }}</h3>
+<p>Last 7 days: {{ row.verified }} verified, {{ row.rejected }} sent back. {{ row.waiting_team }} waiting for the field team, {{ row.gaps }} things missing.</p>
+{% if row.escalated %}<p><strong>Reminded often and still not corrected:</strong><br>{% for item in row.escalated %}{{ item.what }}, {{ item.slum }} ({{ item.times }} reminders){% if not forloop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
+{% if row.exceptions %}
+<p><strong>Passed with an exception this week</strong></p>
+<table class="data"><tr><th>What</th><th>Slum</th><th>By</th><th>Why</th></tr>
+{% for item in row.exceptions %}<tr><td>{{ item.what }}</td><td>{{ item.slum }}</td><td>{{ item.by }}</td><td>{{ item.category }}<br><span class="muted">{{ item.reason }}</span></td></tr>{% endfor %}</table>
+{% endif %}
+{% if row.changed %}<p><strong>Changed after going to a donor:</strong> {{ row.changed|join:", " }}</p>{% endif %}
+{% if row.held %}
+<p><strong>Not ready for a donor: {{ row.held_total }} household{{ row.held_total|pluralize }}</strong></p>
+<table class="data"><tr><th>Slum</th><th>House</th><th>What is missing</th></tr>
+{% for item in row.held %}<tr><td>{{ item.slum }}</td><td>{{ item.house }}</td><td>{{ item.missing }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% endfor %}
+{% endblock %}

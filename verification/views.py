@@ -1,0 +1,514 @@
+"""Pages and JSON of data verification. Internal only: every route needs a login and the mastersheet permission."""
+
+import csv
+import json
+import logging
+
+from django.core.paginator import Paginator
+from django.http import Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_POST
+
+from master.models import City, Slum
+from mastersheet.sheet.legacy import normalize_household_number
+from notification.models import JobRun
+from verification.models import (
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EVENT_NAMES, EXCEPTION_CATEGORIES, FACTSHEET, KIND_NAMES, MONITORING, OPEN_STATUSES,
+    REJECTED, WITHDRAWN, Clearance, Event, Gap, Item, MonitoringLink,
+)
+from verification.permissions import city_ids, in_cities, view_required
+from verification.services import decide, figures, monitoring, photos, present, queue, readiness, refresh, report, scope, steps
+
+logger = logging.getLogger(__name__)
+DECISIONS = ("verified", "verified_exception", "rejected", "reopened")
+MOST_AT_ONCE = 200
+
+
+def body(request):
+    try:
+        data = json.loads(request.body.decode("utf-8") or "{}")
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def refused(error):
+    return JsonResponse({"error": str(error)}, status=error.status)
+
+
+def freshness():
+    """When the copy of AVNI these pages read was last brought up to date."""
+    run = JobRun.objects.filter(job_key="avni_daily_sync", status__in=("success", "partial")).order_by("-started_on").first()
+    return present.shown_moment(run.finished_on or run.started_on) if run else ""
+
+
+def cities_for(user):
+    allowed = city_ids(user)
+    rows = City.objects.filter(verification_setting__is_on=True).select_related("name")
+    return [{"id": city.id, "name": city.name.city_name} for city in rows if allowed is None or city.id in allowed]
+
+
+def item_for(user, pk):
+    item = get_object_or_404(in_cities(Item.objects.select_related("slum"), user), pk=pk)
+    return item
+
+
+def page_context(request, active, trail=()):
+    return {
+        "active": active,
+        "trail": trail,
+        "cities": cities_for(request.user),
+        "categories": EXCEPTION_CATEGORIES,
+        "fresh": freshness(),
+        "can_decide": bool(request.user.is_superuser or steps.my_steps(request.user)),
+    }
+
+
+# -- workbench ----------------------------------------------------------------
+
+@view_required
+@require_GET
+def workbench(request):
+    return render(request, "verification/workbench.html", page_context(request, "workbench"))
+
+
+@view_required
+@require_GET
+def queue_json(request):
+    tab = request.GET.get("tab")
+    tab = tab if tab in queue.TABS else CHALLAN
+    filters = {key: request.GET.get(key, "") for key in ("city", "slum", "status", "q", "page")}
+    for key in ("city", "slum", "page"):
+        if filters[key] and not filters[key].isdigit():
+            filters[key] = ""
+    data = queue.build(request.user, tab, filters)
+    data.update(tab=tab, fresh=freshness())
+    return JsonResponse(data)
+
+
+def household_block(uuid, own, user, cache, points, ready):
+    """One household as a tile: its line on the challan, agreement, factsheet, monitoring visits and what is missing."""
+    by_kind = {item.kind: item for item in own if item.kind not in (CHALLAN_HOUSE, MONITORING)}
+    first = own[0]
+    entry = ready.get(uuid)
+    return {
+        "uuid": uuid,
+        "number": first.household_number,
+        "head": next((item.facts.get("head") for item in own if item.facts.get("head")), ""),
+        "agreement": present.item(by_kind[AGREEMENT], user, cache, points) if AGREEMENT in by_kind else None,
+        "factsheet": present.item(by_kind[FACTSHEET], user, cache, points) if FACTSHEET in by_kind else None,
+        "monitoring": [present.item(item, user, cache, points) for item in own if item.kind == MONITORING],
+        "ready": entry["ready"] if entry else None,
+        "lines": entry["lines"] if entry else [],
+    }
+
+
+def bundle(item, user):
+    """An item with its history and, around it, the household(s) it concerns."""
+    cache, points = steps.chains(), present.points_by_kind()
+    data = {"item": present.item(item, user, cache, points, history=True), "houses": []}
+    siblings = Item.objects.filter(slum_id=item.slum_id).exclude(status=WITHDRAWN).select_related("slum")
+    if item.kind == CHALLAN:
+        lines = list(siblings.filter(kind=CHALLAN_HOUSE, record_uuid=item.record_uuid).order_by("household_number", "id"))
+        uuids = [line.household_uuid for line in lines]
+    else:
+        lines, uuids = [], [item.household_uuid]
+    papers = list(siblings.filter(kind__in=(AGREEMENT, FACTSHEET, MONITORING), household_uuid__in=uuids).order_by("id"))
+    ready = readiness.households(item.slum_id, set(uuids))
+    for uuid in uuids:
+        own = [line for line in lines if line.household_uuid == uuid] + [paper for paper in papers if paper.household_uuid == uuid]
+        if not own:
+            continue
+        block = household_block(uuid, own, user, cache, points, ready)
+        line = next((entry for entry in own if entry.kind == CHALLAN_HOUSE), None)
+        block["line"] = present.item(line, user, cache, points) if line else None
+        data["houses"].append(block)
+    return data
+
+
+@view_required
+@require_GET
+def item_json(request, pk):
+    return JsonResponse(bundle(item_for(request.user, pk), request.user))
+
+
+@view_required
+@require_POST
+def decide_json(request, pk):
+    item = item_for(request.user, pk)
+    data = body(request)
+    action = data.get("action")
+    seen = [str(code) for code in data.get("seen") or [] if isinstance(code, str)]
+    wrong = [str(code) for code in data.get("points") or [] if isinstance(code, str)]
+    common = (request.user, item.pk, str(data.get("fingerprint") or ""), data.get("step_order") or 0)
+    try:
+        if not str(common[3]).isdigit():
+            raise decide.Refused("The page is out of date. Reload it.", 409)
+        if action == "verify":
+            decide.verify(*common, seen=seen, comment=str(data.get("comment") or ""))
+        elif action == "exception":
+            decide.verify_with_exception(*common, category=str(data.get("category") or ""),
+                                         reason=str(data.get("comment") or ""))
+        elif action == "reject":
+            decide.reject(*common, points=wrong, comment=str(data.get("comment") or ""))
+        else:
+            raise decide.Refused("Unknown action")
+    except decide.Refused as error:
+        answer = {"error": str(error)}
+        if error.status == 409:
+            answer["item"] = present.item(item_for(request.user, pk), request.user, history=True)
+        return JsonResponse(answer, status=error.status)
+    return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True)})
+
+
+@view_required
+@require_POST
+def verify_json(request):
+    """Verify several papers in one click: the houses of a challan, or everything on it. Each one is decided
+    and recorded on its own, so one that is refused does not hold back the others."""
+    data, results = body(request), []
+    rows = [row for row in data.get("items") or [] if isinstance(row, dict) and str(row.get("id", "")).isdigit()]
+    if not rows or len(rows) > MOST_AT_ONCE:
+        return JsonResponse({"error": "Nothing to verify."}, status=400)
+    reachable = {item.pk: item for item in in_cities(Item.objects.select_related("slum"), request.user).filter(
+        pk__in=[int(row["id"]) for row in rows])}
+    for row in rows:
+        item, error = reachable.get(int(row["id"])), ""
+        if item is None:
+            results.append({"id": int(row["id"]), "error": "This is no longer there, or it is outside your cities.", "item": None})
+            continue
+        step = str(row.get("step_order") or "")
+        try:
+            decide.verify(request.user, item.pk, str(row.get("fingerprint") or ""), int(step) if step.isdigit() else 0,
+                          seen=[str(code) for code in row.get("seen") or []], comment=str(data.get("comment") or ""))
+        except decide.Refused as refusal:
+            error = str(refusal)
+        except Exception:  # noqa: BLE001 - this paper is reported, the others still go through
+            logger.exception("Data verification: verifying item %s failed", item.pk)
+            error = "Not saved: something went wrong on the server."
+        results.append({"id": item.pk, "error": error,
+                        "item": present.item(item_for(request.user, item.pk), request.user, history=True)})
+    return JsonResponse({"results": results})
+
+
+@view_required
+@require_POST
+def reopen_json(request, pk):
+    item = item_for(request.user, pk)
+    try:
+        decide.reopen(request.user, item.pk, str(body(request).get("reason") or ""))
+    except decide.Refused as error:
+        return refused(error)
+    return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True)})
+
+
+@view_required
+@require_POST
+def note_json(request, pk):
+    item = item_for(request.user, pk)
+    try:
+        decide.note(request.user, item.pk, str(body(request).get("text") or ""))
+    except decide.Refused as error:
+        return refused(error)
+    return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True)})
+
+
+@view_required
+@require_POST
+def gap_accept_json(request, pk):
+    gap = get_object_or_404(in_cities(Gap.objects.all(), request.user), pk=pk)
+    data = body(request)
+    try:
+        gap = decide.accept_gap(request.user, gap.pk, str(data.get("category") or ""), str(data.get("reason") or ""))
+    except decide.Refused as error:
+        return refused(error)
+    return JsonResponse({"gap": present.gap(gap)})
+
+
+@view_required
+@require_GET
+def photo_json(request):
+    """A fresh link to one photo of one item the user may see."""
+    pk, url = request.GET.get("item", ""), request.GET.get("u", "")
+    if not pk.isdigit():
+        return JsonResponse({"error": "Unknown item."}, status=400)
+    item = item_for(request.user, int(pk))
+    if not photos.belongs(item, url):
+        return JsonResponse({"error": "This photo does not belong to this item."}, status=403)
+    try:
+        signed = photos.sign(url)
+    except photos.Busy as error:
+        return JsonResponse({"error": str(error)}, status=429)
+    if not signed:
+        return JsonResponse({"error": "AVNI gave no link for this photo. Try again."}, status=502)
+    return JsonResponse({"url": signed})
+
+
+@view_required
+@require_POST
+def refresh_json(request):
+    """Read the synced copy again for one slum. Makes no AVNI call."""
+    value = str(body(request).get("slum") or "")
+    slum = get_object_or_404(Slum, pk=int(value) if value.isdigit() else 0)
+    if not slum.has_permission(request.user):
+        return JsonResponse({"error": "This slum is outside your cities."}, status=403)
+    counts = refresh.run(slum_ids=[slum.id])
+    return JsonResponse({"counts": dict(counts)})
+
+
+# -- household file -----------------------------------------------------------
+
+@view_required
+@require_GET
+def household(request, slum_id, house):
+    slum = get_object_or_404(Slum, pk=slum_id)
+    if not slum.has_permission(request.user):
+        raise Http404()
+    key = normalize_household_number(house)
+    items = [item for item in Item.objects.filter(slum=slum).exclude(household_uuid="").exclude(status=WITHDRAWN)
+             .select_related("slum").order_by("-first_seen", "-id") if normalize_household_number(item.household_number) == key]
+    if not items:
+        raise Http404("Nothing of this household is being checked")
+    uuid = items[0].household_uuid
+    items = [item for item in items if item.household_uuid == uuid]
+    cache, points = steps.chains(), present.points_by_kind()
+    challans = {item.record_uuid: item for item in Item.objects.filter(
+        slum=slum, kind=CHALLAN, record_uuid__in=[item.record_uuid for item in items if item.kind == CHALLAN_HOUSE]
+    ).select_related("slum")}
+    order = {AGREEMENT: 0, CHALLAN_HOUSE: 1, MONITORING: 2, FACTSHEET: 3}
+    shown = []
+    for item in sorted(items, key=lambda entry: (order[entry.kind], entry.phase, entry.pk)):
+        row = present.item(item, request.user, cache, points)
+        challan = challans.get(item.record_uuid) if item.kind == CHALLAN_HOUSE else None
+        row["challan"] = present.item(challan, request.user, cache, points) if challan else None
+        shown.append(row)
+    entry = readiness.households(slum.id, {uuid}).get(uuid, {"lines": [], "ready": False, "exception": False})
+    gaps = [present.gap(gap) for gap in Gap.objects.filter(slum=slum, household_uuid=uuid).order_by("closed_on", "-first_seen")]
+    texts = present.point_texts()
+    ids = [item.pk for item in items] + [challan.pk for challan in challans.values()]
+    history = [dict(present.event(event, texts), label=event.item.label)
+               for event in Event.objects.filter(item_id__in=ids).select_related("user", "item").order_by("-id")]
+    context = page_context(request, "household", [
+        (slum.name, reverse("verification:slum", args=[slum.id])), ("House {}".format(items[0].household_number), "")])
+    city_id = slum.electoral_ward.administrative_ward.city_id
+    setting = scope.setting_for(city_id)
+    phases = monitoring.by_household(slum.id, setting.verify_from if setting else None, {uuid}).get(uuid, {})
+    watched = [dict(entry, phase=phase, detail=monitoring.detail(entry),
+                    visit_item=present.item(entry["visit"], request.user, cache, points) if entry["visit"] else None)
+               for phase, entry in sorted(phases.items())]
+    context.update(
+        watched=watched, household_uuid=uuid, can_link=decide.may_link(request.user, slum, city_id),
+        links=MonitoringLink.objects.filter(household_uuid=uuid).select_related("user", "removed_by"),
+        slum=slum, house=items[0].household_number, head=next((item.facts.get("head") for item in items if item.facts.get("head")), ""),
+        items=shown, entry=entry, gaps=gaps, history=history,
+        clearances=Clearance.objects.filter(slum=slum, household_number__in=[house, items[0].household_number]).select_related("sponsor_project", "user"),
+    )
+    return render(request, "verification/household.html", context)
+
+
+@view_required
+@require_GET
+def visits_json(request, slum_id):
+    """The slum's toilet monitoring visits, to pick one to link: this house's first."""
+    from survey.models import Record
+    from verification.services import facts as reader
+
+    slum = get_object_or_404(Slum, pk=slum_id)
+    if not slum.has_permission(request.user):
+        raise Http404()
+    house = normalize_household_number(request.GET.get("house", ""))
+    rows = list(Record.objects.filter(slum=slum, kind="encounter", encounter_type=reader.MONITORING_FORM, is_voided=False)
+                .order_by("-record_datetime").values("id", "external_id", "household_number", "record_datetime")[:400])
+    answers = reader.read([row["id"] for row in rows], (reader.MONITOR_PROJECT, reader.MONITOR_PHASES, reader.MONITOR_PHOTO))
+    found = []
+    for row in rows:
+        own = answers[row["id"]]
+        if reader.text(own, reader.MONITOR_PROJECT) == "MHM":
+            continue
+        number = normalize_household_number(row["household_number"]) or ""
+        found.append({
+            "uuid": row["external_id"], "house": number, "this_house": number == house,
+            "day": present.shown_moment(row["record_datetime"])[:10],
+            "phases": [reader.MONITOR_TICKS[value] for value in reader.texts(own, reader.MONITOR_PHASES) if value in reader.MONITOR_TICKS],
+            "photos": len(reader.texts(own, reader.MONITOR_PHOTO)),
+        })
+    found.sort(key=lambda visit: not visit["this_house"])
+    return JsonResponse({"visits": found})
+
+
+@view_required
+@require_POST
+def link_json(request, slum_id):
+    slum = get_object_or_404(Slum, pk=slum_id)
+    if not slum.has_permission(request.user):
+        raise Http404()
+    data = body(request)
+    try:
+        decide.link_visit(request.user, slum, str(data.get("household") or ""), str(data.get("visit") or ""),
+                          [str(phase) for phase in data.get("phases") or [] if isinstance(phase, str)], str(data.get("comment") or ""))
+    except decide.Refused as error:
+        return refused(error)
+    return JsonResponse({"ok": True})
+
+
+@view_required
+@require_POST
+def unlink_json(request, pk):
+    link = get_object_or_404(in_cities(MonitoringLink.objects.all(), request.user), pk=pk)
+    try:
+        decide.unlink_visit(request.user, link.pk, str(body(request).get("reason") or ""))
+    except decide.Refused as error:
+        return refused(error)
+    return JsonResponse({"ok": True})
+
+
+# -- slum register ------------------------------------------------------------
+
+def register_rows(slum):
+    """One row per household in scope: agreement, each phase, factsheet, ready or not."""
+    rows = []
+    for entry in readiness.households(slum.id).values():
+        cells = {line["key"]: line for line in entry["lines"] if line["key"] != "gap"}
+        rows.append({
+            "uuid": entry["uuid"], "number": entry["number"], "ready": entry["ready"], "exception": entry["exception"],
+            "cells": [cells.get(key) for key in ("agreement", "p1", "p2", "p3", "st", "factsheet")] + [worst_monitoring(entry)],
+            "gaps": [line for line in entry["lines"] if line["key"] == "gap"],
+        })
+    return sorted(rows, key=lambda row: (len(row["number"]), row["number"]))
+
+
+@view_required
+@require_GET
+def slum_register(request, slum_id):
+    slum = get_object_or_404(Slum, pk=slum_id)
+    if not slum.has_permission(request.user):
+        raise Http404()
+    rows = register_rows(slum)
+    show = request.GET.get("show", "")
+    if show == "not_ready":
+        rows = [row for row in rows if not row["ready"]]
+    elif show == "gaps":
+        rows = [row for row in rows if row["gaps"] or any(cell and cell["state"] == "missing" for cell in row["cells"])]
+    elif show == "rejected":
+        rows = [row for row in rows if any(cell and cell["state"] == REJECTED for cell in row["cells"])]
+    if request.GET.get("format") == "csv":
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="verification-slum-{}.csv"'.format(slum.id)
+        writer = csv.writer(response)
+        writer.writerow(["House", "Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet", "Monitoring", "Ready for donor"])
+        for row in rows:
+            writer.writerow([cell(value) for value in [row["number"]] + [present_state(entry) for entry in row["cells"]] + ["Yes" if row["ready"] else "No"]])
+        return response
+    context = page_context(request, "register", [(slum.name, "")])
+    context.update(slum=slum, rows=rows, show=show, phases=("Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet", "Monitoring"))
+    return render(request, "verification/slum.html", context)
+
+
+MONITOR_ORDER = ("missing", "rejected", "sent_again", "changed", "waiting", "exception", "ok")
+
+
+def worst_monitoring(entry):
+    """The household's monitoring in one cell: the phase that needs attention first."""
+    watched = [line for line in entry["lines"] if line["key"].startswith("m_")]
+    if not watched:
+        return None
+    worst = min(watched, key=lambda line: MONITOR_ORDER.index(line["state"]) if line["state"] in MONITOR_ORDER else 0)
+    return dict(worst, detail="{}: {}".format(worst["label"].replace(" monitoring", ""), worst["detail"]) if worst["detail"] else worst["label"])
+
+
+def present_state(cell):
+    if cell is None:
+        return "Not due"
+    name = readiness.STATE_NAMES.get(cell["state"], cell["state"])
+    return "{}{}".format(name, " ({})".format(cell["detail"]) if cell["detail"] else "")
+
+
+# -- tasks and history --------------------------------------------------------
+
+@view_required
+@require_GET
+def tasks(request):
+    user, tab = request.user, request.GET.get("tab") or "mine"
+    cache = steps.chains()
+    mine = steps.my_steps(user, cache)
+    items = in_cities(Item.objects.exclude(status=WITHDRAWN).select_related("slum"), user)
+    gaps = in_cities(Gap.objects.select_related("slum", "excepted_by"), user)
+    context = page_context(request, "tasks", [("Tasks and history", "")])
+    if tab == "mine":
+        waiting = [item for item in items.filter(status__in=OPEN_STATUSES).order_by("due_since") if queue.for_me(item, mine, cache)]
+        rows = [dict(present.item(item, user, cache, {}), overdue=queue.overdue(item, cache)) for item in waiting]
+    elif tab == "sent_back":
+        rows = [present.item(item, user, cache, {}) for item in items.filter(status=REJECTED).order_by("rejected_on")]
+    elif tab == "exceptions":
+        rows = [present.item(item, user, cache, {}) for item in items.filter(exception=True).order_by("-decided_on")]
+    elif tab == "gaps":
+        closed = request.GET.get("closed") == "1"
+        rows = [dict(present.gap(gap), slum=gap.slum.name, slum_id=gap.slum_id)
+                for gap in gaps.filter(closed_on__isnull=not closed).order_by("first_seen")]
+        context["closed"] = closed
+    else:
+        events = Event.objects.filter(item__in=items).select_related("user", "item", "item__slum").order_by("-id")
+        if tab == "done":
+            events = events.filter(user=user, kind__in=DECISIONS)
+        else:
+            tab = "all"
+            if request.GET.get("kind") in KIND_NAMES:
+                events = events.filter(item__kind=request.GET["kind"])
+            if request.GET.get("what") in EVENT_NAMES:
+                events = events.filter(kind=request.GET["what"])
+            if (request.GET.get("city") or "").isdigit():
+                events = events.filter(item__city_id=request.GET["city"])
+            if request.GET.get("who"):
+                events = events.filter(user__username__icontains=request.GET["who"])
+        if request.GET.get("format") == "csv":
+            return history_csv(events)
+        texts = present.point_texts()
+        rows = [dict(present.event(event, texts), label=event.item.label, slum=event.item.slum.name, item=event.item_id)
+                for event in Paginator(events, 100).get_page(request.GET.get("page"))]
+        context["pager"] = Paginator(events, 100).get_page(request.GET.get("page"))
+    context.update(tab=tab, rows=rows, kinds=KIND_NAMES.items(), whats=EVENT_NAMES.items())
+    return render(request, "verification/tasks.html", context)
+
+
+def cell(value):
+    """A value as a spreadsheet will show it: text that starts like a formula is kept as text."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def history_csv(events):
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = 'attachment; filename="verification-history.csv"'
+    writer = csv.writer(response)
+    writer.writerow(["When", "What", "Item", "Slum", "House", "Level", "Who", "Category", "Comment", "Points not right"])
+    texts = present.point_texts()
+    for event in events.iterator():
+        row = present.event(event, texts)
+        writer.writerow([cell(value) for value in (row["when"], row["kind_name"], event.item.label, event.item.slum.name,
+                         event.item.household_number, row["level"], row["who"], row["category"], row["comment"], "; ".join(row["wrong"]))])
+    return response
+
+
+@view_required
+@require_GET
+def city_report(request, city_id):
+    """The audit workbook of one city the user covers."""
+    allowed = city_ids(request.user)
+    city = get_object_or_404(City, pk=city_id)
+    if allowed is not None and city.id not in allowed:
+        raise Http404()
+    name, content = report.workbook(city)
+    response = HttpResponse(content, content_type=report.XLSX)
+    response["Content-Disposition"] = 'attachment; filename="{}"'.format(name)
+    return response
+
+
+# -- overview -----------------------------------------------------------------
+
+@view_required
+@require_GET
+def overview(request):
+    context = page_context(request, "overview", [("Overview", "")])
+    context.update(figures.overview(request.user))
+    return render(request, "verification/overview.html", context)

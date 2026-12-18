@@ -1,0 +1,143 @@
+{% extends "admin/base_site.html" %}
+{% load verification_tags %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="household">
+  <div class="vf-head">
+    <div>
+      <h1>House {{ house }}{% if head %}, {{ head }}{% endif %}</h1>
+      <p><a class="vf-link" href="{% url 'verification:slum' slum.id %}">{{ slum.name }}</a></p>
+    </div>
+    <span class="vf-state vf-state--{% if entry.ready %}{% if entry.exception %}exception{% else %}ok{% endif %}{% else %}missing{% endif %}"><i></i>{% if entry.ready %}Ready for a donor{% if entry.exception %} (with an exception){% endif %}{% else %}Not ready for a donor{% endif %}</span>
+  </div>
+
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <h2>What a donor allocation needs</h2>
+    <ul class="vf-check">
+      {% for line in entry.lines %}
+      <li>
+        <span class="vf-state vf-state--{{ line.state }}"><i></i>{{ line.label }}</span>
+        <small>{% if line.detail %}{{ line.detail }}{% else %}{{ line.state|vf_state }}{% endif %}</small>
+      </li>
+      {% endfor %}
+    </ul>
+  </div></div>
+
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <h2>Papers</h2>
+    <table class="vf-table">
+      <thead><tr><th>What</th><th>Photos</th><th>Details</th><th>Uploaded by</th><th>State</th><th>Level</th><th></th></tr></thead>
+      <tbody>
+      {% for item in items %}
+        <tr>
+          <td><strong>{{ item.kind_name }}</strong>{% if item.phase_name %}<br><span class="vf-muted">{{ item.phase_name }}</span>{% endif %}</td>
+          <td>{% if item.kind == "challan_house" and item.challan %}{% include "verification/partials/tiles.html" with item=item.challan %}{% else %}{% include "verification/partials/tiles.html" %}{% endif %}</td>
+          <td>
+            {% if item.kind == "challan_house" %}Challan {{ item.info.challan }}, toilet form {% if item.facts.form_day %}{{ item.facts.form_day|vf_day }}{% else %}not marked as given{% endif %}{% if item.challan %}<br><span class="vf-state vf-state--{{ item.challan.status }}"><i></i>Challan itself: {{ item.challan.status_name }}</span>{% endif %}
+            {% elif item.kind == "agreement" %}Agreement of {{ item.facts.day|vf_day|default:"no date" }}, {{ item.photos|length }} photo{{ item.photos|length|pluralize }}
+            {% elif item.kind == "monitoring" %}Visit of {{ item.facts.day|vf_day }}, phases ticked: {{ item.facts.phases|join:", "|cut:"p"|default:"none" }}
+            {% else %}{{ item.photos|length }} photo{{ item.photos|length|pluralize }}, head on the factsheet: {{ item.facts.head|default:"none" }}{% endif %}
+            {% for finding in item.findings %}<br><span class="vf-word vf-word--look">{{ finding.text }}</span>{% endfor %}
+          </td>
+          <td>{{ item.uploaded_by|default:"Not recorded" }}<br><span class="vf-muted">{{ item.uploaded_on }}</span></td>
+          <td><span class="vf-state vf-state--{{ item.status }}"><i></i>{{ item.status_name }}</span>{% if item.exception %}<br><span class="vf-state vf-state--exception"><i></i>Exception</span>{% endif %}</td>
+          <td>{% if item.level %}{{ item.level.name }} ({{ item.level.position }} of {{ item.level.of }}){% endif %}</td>
+          <td><button type="button" class="ph-btn ph-btn--sm{% if item.can.decide %} ph-btn--primary{% endif %}" data-vf-review="{{ item.id }}">{% if item.can.decide %}Check{% else %}Open{% endif %}</button>
+              {% if item.challan %}<button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ item.challan.id }}">Open challan</button>{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="vf-muted">Nothing of this household is being checked.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <div class="vf-head"><h2>Monitoring by phase</h2>
+      {% if can_link %}<button type="button" class="ph-btn ph-btn--sm" data-vf-link data-slum="{{ slum.id }}" data-household="{{ household_uuid }}" data-house="{{ house }}">Link a monitoring visit</button>{% endif %}</div>
+    {% if watched %}
+    <table class="vf-table">
+      <thead><tr><th>Phase</th><th>Given on</th><th>Monitoring</th><th>Visit</th><th></th></tr></thead>
+      <tbody>
+      {% for entry in watched %}
+        <tr>
+          <td><strong>{{ entry.label|cut:" monitoring" }}</strong></td>
+          <td>{{ entry.given|vf_day }}</td>
+          <td><span class="vf-state vf-state--{{ entry.state }}"><i></i>{{ entry.state|vf_state }}</span><br><span class="vf-muted">{{ entry.detail }}</span></td>
+          <td>{% if entry.visit_item %}{% include "verification/partials/tiles.html" with item=entry.visit_item %}{% endif %}</td>
+          <td>{% if entry.state == "missing" and entry.gap and can_link %}<button type="button" class="ph-btn ph-btn--sm" data-vf-gap="{{ entry.gap.pk }}" data-vf-gap-title="House {{ house }}, {{ entry.label }}">Accept without a visit</button>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="vf-muted">No material given on or after the start day yet, so no monitoring is due.</p>{% endif %}
+    {% if links %}
+    <h3 class="vf-label">Visits linked by the data team</h3>
+    <ul class="vf-history">
+      {% for link in links %}
+      <li><b>{{ link.phases|join:", "|cut:"p"|default:"" }}</b> visit {{ link.visit_uuid|slice:":8" }} <small>· {{ link.user }} · {{ link.created_on|date:"d-m-Y H:i" }}</small>
+        <p>{{ link.comment }}</p>
+        {% if link.removed_on %}<p class="vf-muted">Removed by {{ link.removed_by }} on {{ link.removed_on|date:"d-m-Y H:i" }}: {{ link.removed_reason }}</p>
+        {% elif can_link %}<button type="button" class="vf-link" data-vf-unlink="{{ link.pk }}">Remove this link</button>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div></div>
+
+  {% if gaps %}
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <h2>Missing</h2>
+    <table class="vf-table">
+      <thead><tr><th>What</th><th>Phase</th><th>Since</th><th>State</th><th></th></tr></thead>
+      <tbody>
+      {% for gap in gaps %}
+        <tr>
+          <td>{{ gap.kind_name }}</td><td>{{ gap.phase_name }}</td><td>{{ gap.since }}</td>
+          <td>{% if not gap.closed %}<span class="vf-state vf-state--missing"><i></i>Open, {{ gap.days }} day{{ gap.days|pluralize }}</span>
+              {% elif gap.closed_as == "excepted" %}<span class="vf-state vf-state--exception"><i></i>Accepted as an exception</span><br><span class="vf-muted">{{ gap.category }}: {{ gap.reason }} ({{ gap.by }}, {{ gap.closed }})</span>
+              {% else %}<span class="vf-state vf-state--ok"><i></i>Corrected {{ gap.closed }}</span>{% endif %}</td>
+          <td>{% if not gap.closed and can_decide %}<button type="button" class="ph-btn ph-btn--sm" data-vf-gap="{{ gap.id }}" data-vf-gap-title="{{ gap.kind_name }}{% if gap.phase_name %}, {{ gap.phase_name }}{% endif %}">Accept as an exception</button>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+  {% endif %}
+
+  {% if clearances %}
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <h2>Donor allocation</h2>
+    <table class="vf-table">
+      <thead><tr><th>When</th><th>Project</th><th>By</th><th>Rule in force</th><th>Was it ready?</th></tr></thead>
+      <tbody>
+      {% for line in clearances %}
+        <tr><td>{{ line.created_on|date:"d-m-Y H:i" }}</td><td>{{ line.sponsor_project }}</td><td>{{ line.user }}</td><td>{{ line.get_rule_display }}</td>
+            <td>{% if line.ready %}Yes{% elif line.ready is None %}Outside the rule{% else %}No: {{ line.missing|join:"; " }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+  {% endif %}
+
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <h2>History</h2>
+    <ul class="vf-history">
+      {% for event in history %}
+      <li><b>{{ event.kind_name }}</b> · {{ event.label }} <small>· {{ event.who }}{% if event.level %}, {{ event.level }}{% endif %} · {{ event.when }}</small>
+        {% if event.category %}<p>{{ event.category }}</p>{% endif %}
+        {% if event.wrong %}<p>Not right: {{ event.wrong|join:"; " }}</p>{% endif %}
+        {% if event.comment %}<p>{{ event.comment }}</p>{% endif %}
+        {% for change in event.changes %}<p class="vf-change">{{ change.field }}: <s>{{ change.before }}</s> &rarr; {{ change.after }}</p>{% endfor %}
+      </li>
+      {% empty %}<li class="vf-muted">Nothing yet.</li>
+      {% endfor %}
+    </ul>
+  </div></div>
+</div>
+{% include "verification/partials/viewer.html" %}
+{% endblock %}

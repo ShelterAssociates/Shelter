@@ -206,6 +206,18 @@ DESIGN_STUDIO_QR_ALLOWED_HOSTS = ["dac.indiapost.gov.in", "www.google.com"]
 # another tool (e.g. "kobo.provider.KoboProvider"); survey/* stays untouched.
 SURVEY_PROVIDER = "avni.provider.AvniProvider"
 
+# Data verification (/verification/). Photos are signed by AVNI on demand; this caps those calls a minute across
+# every web worker, leaving room for the syncs under AVNI's ceiling of 250 (the count is approximate).
+VERIFICATION_PHOTO_CALLS_PER_MINUTE = 60
+# A challan's date and the toilet form's date may differ by this many days before it is flagged.
+VERIFICATION_DATE_TOLERANCE_DAYS = 2
+# A completed toilet with no family factsheet after this many days is reported as missing.
+VERIFICATION_FACTSHEET_DAYS = 15
+# Days after a phase is given before a missing monitoring visit goes into the team's weekly reminder.
+VERIFICATION_MONITORING_DAYS = 7
+# Weekly reminders for a rejected item before it is escalated to management.
+VERIFICATION_ESCALATE_AFTER = 3
+
 # Use BigAutoField by default to avoid Django warnings about auto-created PK types
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -265,6 +277,7 @@ INSTALLED_APPS = (
     "avni.apps.AvniConfig",
     "avni_console.apps.AvniConsoleConfig",
     "survey.apps.SurveyConfig",
+    "verification.apps.VerificationConfig",
     "photos",
     "design_studio.apps.DesignStudioConfig",
     "reports.apps.ReportsConfig",
