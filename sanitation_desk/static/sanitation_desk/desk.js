@@ -14,11 +14,26 @@
     return String(value === null || value === undefined ? "" : value)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
-  function message(xhr) {
+  function loggedOut(xhr) {
+    /* The login ran out: the server answered with its login page instead of data. */
+    /* jQuery reports a page of HTML where JSON was asked for as "parsererror" with status 200 */
+    return !!xhr && xhr.status === 200 && (xhr.statusText === "parsererror" || /^\s*</.test(xhr.responseText || ""));
+  }
+  function staleForm(xhr) {
+    /* Logged in again in another tab: this page's security token is out of date. */
+    return !!xhr && xhr.status === 403 && !(xhr.responseJSON && xhr.responseJSON.error) && /csrf/i.test(xhr.responseText || "");
+  }
+  function nothingSent(xhr) {
+    /* The request was refused before it did anything. */
+    return !!xhr && (xhr.status === 400 || xhr.status === 403 || xhr.status === 409 || xhr.status === 429 || loggedOut(xhr) || staleForm(xhr));
+  }
+  function message(xhr, plain) {
     if (xhr && xhr.responseJSON && xhr.responseJSON.error) return xhr.responseJSON.error;
+    if (loggedOut(xhr)) return "Your login has ended. Reload this page and log in again; nothing was changed.";
+    if (staleForm(xhr)) return "This page is out of date (you logged in again in another tab). Reload it; nothing was changed.";
     if (xhr && xhr.status === 403) return "You do not have access to this.";
     if (xhr && xhr.status === 0) return "The server could not be reached. Check the connection and try again.";
-    return "Something went wrong (" + (xhr ? xhr.status : "no answer") + "). Nothing was changed.";
+    return "Something went wrong (" + (xhr ? xhr.status : "no answer") + ")." + (plain ? "" : " Nothing was changed.");
   }
   function getJSON(url, data) {
     return $.ajax({ url: url, data: data, dataType: "json", headers: { "X-Requested-With": "XMLHttpRequest" } });
@@ -27,6 +42,15 @@
     return $.ajax({ url: url, method: "POST", data: JSON.stringify(body || {}), contentType: "application/json", dataType: "json" });
   }
   function plural(count, one, many) { return count + " " + (count === 1 ? one : many); }
+  function dayText(iso) {
+    /* YYYY-MM-DD as the desk writes every date: DD-MM-YYYY */
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+    return m ? m[3] + "-" + m[2] + "-" + m[1] : "";
+  }
+  function nowText() {
+    var d = new Date(Date.now() + 330 * 60000).toISOString();
+    return dayText(d.slice(0, 10)) + " " + d.slice(11, 16);
+  }
   function today() { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }       // the day in India, as YYYY-MM-DD
 
   /* ---- slum search, on every desk page ---------------------------------------------------- */
@@ -86,7 +110,7 @@
   /* ---- slum page state --------------------------------------------------------------------- */
   var S = { rows: [], byUuid: {}, ticked: {}, cards: [], tab: "challans", loaded: {}, filters: { q: "", phase: "", flag: "", from: "", to: "" } };
   var FILTER_IDS = { q: "#sd-q", phase: "#sd-phase", flag: "#sd-flag", from: "#sd-from", to: "#sd-to" };
-  var H = { rows: [], byUuid: {}, forms: {}, order: [], questions: [], byName: {}, phases: [], ticked: {}, filters: { hq: "", hstatus: "", hphase: "", hflag: "" } };
+  var H = { rows: [], byUuid: {}, forms: {}, order: [], questions: [], byName: {}, phases: [], ticked: {}, shown: [], filters: { hq: "", hstatus: "", hphase: "", hflag: "" } };
   var HFILTER_IDS = { hq: "#sd-hq", hstatus: "#sd-hstatus", hphase: "#sd-hphase", hflag: "#sd-hflag" };
   var T = { mode: "", kind: "", row: null, entries: [], typed: {}, chosen: [], quick: { phase: 0, materials: {}, date: "", challan: "", bill: "", note: "" } };
   var FORM_TAGS = { tracking: "Tracking", daily: "Daily reporting", factsheet: "Factsheet" };
@@ -107,6 +131,10 @@
     S.tab = asked.get("tab") || "challans";
     Object.keys(S.filters).forEach(function (key) { S.filters[key] = asked.get(key) || ""; });
     Object.keys(H.filters).forEach(function (key) { H.filters[key] = asked.get(key) || ""; });
+    // fixed lists: a value from an old link that is not among them is dropped, not applied out of sight
+    if (S.filters.flag && ["flagged", "clean"].indexOf(S.filters.flag) < 0) S.filters.flag = "";
+    if (H.filters.hphase && ["none", "Phase 1", "Phase 2", "Phase 3 (door)", "Septic tank"].indexOf(H.filters.hphase) < 0) H.filters.hphase = "";
+    if (H.filters.hflag && ["notes", "nochallan"].indexOf(H.filters.hflag) < 0) H.filters.hflag = "";
     S.house = asked.get("house") || ""; S.form = asked.get("form") || "";
     return (asked.get("open") || "").split(",").filter(Boolean);
   }
@@ -145,27 +173,38 @@
 
   /* ---- challan list ---------------------------------------------------------------------------- */
   function loadChallans() {
+    S.challans = "loading";
     $("#sd-challan-rows").html(skeletonRows(8, 6));
     return getJSON(urls.challans).done(function (data) {
+      S.challans = "ok"; S.hasLocation = data.has_location !== false;
+      $(".sd-syncnow").prop("hidden", !S.hasLocation);
       S.rows = data.rows;
       S.byUuid = {};
       data.rows.forEach(function (row) { S.byUuid[row.uuid] = row; });
-      S.missing = data.missing || [];
+      S.missing = data.missing || []; S.missingTotal = data.missing_total || S.missing.length;
       $("#sd-count-challans").text(data.rows.length);
       showSync(data.sync);
-      $("#sd-copy-synced").text(data.copy_synced || "never");
+      $("#sd-copy-synced").text(data.copy_synced || "not synced yet");
       $("#sd-rule-notice").text(data.rule_notice || "").prop("hidden", !data.rule_notice);
       var phases = {};
       data.rows.forEach(function (row) { if (row.phase) phases[row.phase] = 1; });
       $("#sd-phase").html('<option value="">All phases</option>' + config.phases.filter(function (p) { return phases[p]; })
-        .map(function (p) { return '<option value="' + esc(p) + '">' + esc(p) + "</option>"; }).join("")).val(S.filters.phase);
+        .map(function (p) { return '<option value="' + esc(p) + '">' + esc(p) + "</option>"; }).join(""));
+      // a filter from an old link that this list cannot show is dropped, not applied out of sight
+      if (S.filters.phase && !phases[S.filters.phase]) { S.filters.phase = ""; writeUrl(openUuids(), false); }
+      $("#sd-phase").val(S.filters.phase);
       renderChallans();
       renderMissing();
+      if (S.loaded.households) renderHouseholds();
     }).fail(function (xhr) {
-      $("#sd-challan-rows").html('<tr><td colspan="8"><div class="sd-error">' + esc(message(xhr)) + "</div></td></tr>");
+      S.challans = "failed";
+      $("#sd-challan-rows").html('<tr><td colspan="8"><div class="sd-error">' + esc(message(xhr)) +
+        ' <button type="button" class="sd-linkbtn sd-retry-challans">Try again</button></div></td></tr>');
+      if (S.loaded.households) renderHouseholds();
     });
   }
 
+  $(document).on("click", ".sd-retry-challans", function () { loadChallans(); });
   function shownRows() {
     var f = S.filters, keys = window.SDMatch.searchKeys(f.q);
     return S.rows.filter(function (row) {
@@ -198,7 +237,11 @@
     }).join("");
     $("#sd-challan-rows").html(html || '<tr><td colspan="8" class="sd-muted">' +
       (S.rows.length ? (window.SDMatch.searchKeys(S.filters.q).length ? "No challan or house numbered " + esc(window.SDMatch.searchKeys(S.filters.q).join(", ")) + " in this slum" +
-        (S.filters.phase || S.filters.flag || S.filters.from || S.filters.to ? " with these filters" : "") + "." : "No challan matches these filters.") : "No challan is registered in AVNI for this slum.") + "</td></tr>");
+        (S.filters.phase || S.filters.flag || S.filters.from || S.filters.to ? " with these filters" : "") + "." : "No challan matches these filters.") :
+        !S.hasLocation ? "This slum has no AVNI location linked in the web app, so its challans cannot be listed or synced." :
+        "No challan of this slum is in the web app's copy. If one was entered today, press Sync now.") + "</td></tr>");
+    var shown = rows.map(function (row) { return row.uuid; });
+    $("#sd-tick-all").prop("checked", shown.length > 0 && shown.every(function (uuid) { return S.ticked[uuid]; }));
     var count = Object.keys(S.ticked).length;
     $("#sd-edit-ticked").prop("disabled", !count).text("Edit ticked (" + count + ")");
   }
@@ -226,7 +269,9 @@
       info.nightly ? "Last nightly sync from AVNI started " + info.nightly + "." : "Not synced from AVNI yet.");
   }
   function syncSlum() {
-    var failed = 0;
+    var failed = [];
+    if (S.syncing) return;
+    S.syncing = true;
     busy($(".sd-syncnow"), "Syncing…");
     $("#sd-challans, #sd-households").addClass("is-refreshing");
     $(".sd-syncinfo").text("Reading challans from AVNI (1 of 5)…");
@@ -234,17 +279,18 @@
       S.loaded = {};
       loadChallans().always(function () {
         if (S.tab === "households") loadHouseholds(); else if (S.tab !== "challans") showTab(S.tab);
-        idle($(".sd-syncnow"), "Sync now from AVNI");
+        idle($(".sd-syncnow"), "Sync now from AVNI"); S.syncing = false;
         $("#sd-challans, #sd-households").removeClass("is-refreshing");
         if (text) $(".sd-syncinfo").text(text);
       });
     };
     var step = function (key) {
       postJSON(urls.sync, { step: key }).done(function (data) {
-        failed += data.failed;
+        failed = failed.concat(data.failed_records || []);
         if (data.next) { $(".sd-syncinfo").text("Reading " + data.next_label + " from AVNI (" + (data.position + 1) + " of " + data.steps + ")…"); step(data.next); }
-        else finish(failed ? "Synced, but " + plural(failed, "record", "records") + " could not be read. Sync again in a minute." : "");
-      }).fail(function (xhr) { finish("The sync stopped: " + message(xhr) + " What was read before that is kept."); });
+        else finish(failed.length ? "Synced, except " + plural(failed.length, "record", "records") + " not taken into the web app's copy: " +
+          failed.slice(0, 8).join("; ") + (failed.length > 8 ? "; and " + (failed.length - 8) + " more" : "") + "." : "");
+      }).fail(function (xhr) { finish("The sync stopped: " + message(xhr, true) + " What was read before that is kept."); });
     };
     step("");
   }
@@ -291,7 +337,7 @@
       }).join(" ");
       return '<div class="sd-missing-row"><strong>' + esc(row.number) + "</strong><span>" + esc(row.phase) + " · " + esc(row.day_shown) +
         '</span><span class="sd-muted">' + esc(row.summary) + "</span><span>" + (fits || '<span class="sd-muted">no challan fits</span>') + "</span></div>";
-    }).join("") + (rows.length > 60 ? '<p class="ac-note">' + (rows.length - 60) + " more not shown.</p>" : ""));
+    }).join("") + (S.missingTotal > 60 ? '<p class="ac-note">' + (S.missingTotal - 60) + " more not shown.</p>" : ""));
   }
   $("#sd-missing").on("click", ".sd-add-to", function () {
     var $b = $(this), prefill = {};
@@ -303,7 +349,7 @@
   function draftKey(uuid) { return "sd-draft-" + config.slum.id + "-" + uuid; }
   function saveDraft(card) {
     try {
-      if (isDirty(card)) window.sessionStorage.setItem(draftKey(card.uuid), JSON.stringify({ base: card.data.modified, at: new Date().toLocaleTimeString(), w: card.w }));
+      if (isDirty(card)) window.sessionStorage.setItem(draftKey(card.uuid), JSON.stringify({ base: card.data.modified, at: nowText(), w: card.w }));
       else window.sessionStorage.removeItem(draftKey(card.uuid));
     } catch (e) { /* storage full or blocked: the edit simply is not kept across reloads */ }
   }
@@ -329,23 +375,36 @@
   function dirtyCards() { return S.cards.filter(isDirty); }
 
   function openEditor(uuids, push, prefill) {
+    if (!S.cards.length) S.returnFocus = document.activeElement;
     S.cards = uuids.map(function (uuid) { return { uuid: uuid, data: null, error: "" }; });
+    S.editorPushed = !!push;
     $("#sd-editor").prop("hidden", false);
     setStep("#sd-editor", 0);
     $("#sd-editor-title").text(uuids.length === 1 ? "Challan" : plural(uuids.length, "challan", "challans") + " edited together");
     if (push) writeUrl(uuids, true);
     renderEditor();
-    S.cards.forEach(function (card) { loadCard(card, prefill && prefill[card.uuid]); });
+    $("#sd-editor-title").attr("tabindex", "-1").trigger("focus");
+    // one after the other: each card is several AVNI reads, and the desk's budget is shared
+    var cards = S.cards.slice(), next = function (index) {
+      if (index >= cards.length || S.cards !== cards && S.cards.indexOf(cards[index]) < 0) return;
+      loadCard(cards[index], prefill && prefill[cards[index].uuid]).always(function () { next(index + 1); });
+    };
+    next(0);
   }
   function closeEditor(fromHistory) {
     if (S.saving) return;
-    S.cards = [];
+    S.cards = []; S.reviewing = false; unlock();
     $("#sd-editor, #sd-review-panel").prop("hidden", true);
-    if (!fromHistory) writeUrl([], true);
+    if (!fromHistory) {
+      // Close takes the history step back that opening took, so Back does not open the editor again
+      if (S.editorPushed) { S.editorPushed = false; window.history.back(); } else writeUrl([], false);
+    }
+    if (S.returnFocus && document.body.contains(S.returnFocus)) S.returnFocus.focus();
   }
 
   function loadCard(card, prefill) {
-    getJSON(urls.challan.replace("UUID", encodeURIComponent(card.uuid))).done(function (data) {
+    card.error = "";
+    return getJSON(urls.challan.replace("UUID", encodeURIComponent(card.uuid))).done(function (data) {
       card.data = data.challan;
       card.candidates = data.candidates;
       card.busy = data.busy;
@@ -356,7 +415,7 @@
       card.restored = "";
       try {
         var draft = JSON.parse(window.sessionStorage.getItem(draftKey(card.uuid)) || "null");
-        if (draft && draft.base === card.data.modified) { card.w = draft.w; card.restored = "Your unsaved changes from " + draft.at + " were restored."; }
+        if (draft && draft.base === card.data.modified) { card.w = draft.w; card.restored = "Your unsaved changes from " + draft.at + " were restored."; card.pasteText = draft.paste || ""; }
         else if (draft) { dropDraft(card.uuid); card.restored = "Your unsaved changes were dropped because this challan was changed in AVNI since."; }
       } catch (e) { /* unreadable draft: start clean */ }
       (prefill || []).forEach(function (h) { addHousehold(card, h); });
@@ -369,7 +428,11 @@
     if (!card || card.reading) return;
     card.reading = true; renderEditor();
     getLatest("challan", uuid).done(function () { loadCard(card); loadChallans(); })
-      .fail(function (xhr) { card.reading = false; card.restored = message(xhr); renderEditor(); });
+      .fail(function (xhr) {
+        card.reading = false; card.restored = message(xhr);
+        if (xhr.status === 409) { loadChallans(); }      // it moved to another slum: the list drops it
+        renderEditor();
+      });
   });
   function loadCardNotes(card) {
     var ids = card.data.households.map(function (h) { return h.uuid; }).concat(card.w.add.map(function (h) { return h.uuid; }));
@@ -377,9 +440,12 @@
     getJSON(urls.notes, { household: ids.join(","), status: "open" }).done(function (data) { card.notes = data.notes; renderEditor(); });
   }
   function addHousehold(card, household) {
-    if (card.w.remove[household.uuid]) { delete card.w.remove[household.uuid]; return; }
+    /* "kept" (it was being taken off), "added", or "already" (on the challan, or added already) */
+    if (card.w.remove[household.uuid]) { delete card.w.remove[household.uuid]; return "kept"; }
     var known = card.data.households.concat(card.w.add).some(function (h) { return h.uuid === household.uuid; });
-    if (!known) card.w.add.push({ uuid: household.uuid, number: household.number });
+    if (known) return "already";
+    card.w.add.push({ uuid: household.uuid, number: household.number });
+    return "added";
   }
 
   function choice(name, value, on, type, index) {
@@ -398,7 +464,8 @@
   }
 
   function cardHtml(card, index) {
-    if (card.error) return '<div class="sd-card"><div class="sd-error">' + esc(card.error) + "</div></div>";
+    if (card.error) return '<div class="sd-card"><div class="sd-error">' + esc(card.error) +
+      ' <button type="button" class="sd-linkbtn sd-card-retry" data-uuid="' + esc(card.uuid) + '">Try again</button></div></div>';
     if (!card.data) return skeletonCard(4);
     var d = card.data, w = card.w, added = {};
     w.add.forEach(function (h) { added[h.uuid] = 1; });
@@ -408,22 +475,28 @@
       var gone = w.remove[h.uuid];
       return '<span class="sd-chip' + (gone ? " is-gone" : "") + (h.known ? "" : " is-unknown") + (h.reason ? " is-warn" : "") + '"' +
         (h.reason ? ' title="' + esc(h.reason) + '"' : "") + ">" + (h.reason ? "⚠ " : "") + esc(h.number) +
-        '<button type="button" class="sd-chip-toggle" data-uuid="' + esc(h.uuid) + '">' + (gone ? "keep" : "remove") + "</button></span>";
+        (!h.known && h.reason ? ' <span class="sd-chip-why">' + esc(h.reason) + "</span>" : "") +
+        '<button type="button" class="sd-chip-toggle" data-uuid="' + esc(h.uuid) + '" aria-label="' + (gone ? "Keep house " : "Take house ") + esc(h.number) +
+        (gone ? " on this challan" : " off this challan") + '">' + (gone ? "keep" : "remove") + "</button></span>";
     }).concat(w.add.map(function (h) {
-      return '<span class="sd-chip is-new">+ ' + esc(h.number) + '<button type="button" class="sd-chip-drop" data-uuid="' + esc(h.uuid) + '">undo</button></span>';
+      return '<span class="sd-chip is-new">+ ' + esc(h.number) + '<button type="button" class="sd-chip-drop" data-uuid="' + esc(h.uuid) +
+        '" aria-label="Do not add house ' + esc(h.number) + '">undo</button></span>';
     })).join("");
     var candidates = card.candidates || { fits: [], attention: [], ready: false };
     var notes = (card.notes || []).map(function (n) { return "<li><strong>" + esc(n.household_number) + "</strong>: " + esc(n.text) + ' <span class="sd-muted">' + esc(n.author) + ", " + esc(n.when) + "</span></li>"; }).join("");
     var history = (card.history || []).map(function (h) { return '<li><a href="' + esc(h.url) + '">' + esc(h.when) + "</a> " + esc(h.who) + ": " + esc(h.reason) + ' <span class="sd-muted">' + esc(h.result) + "</span></li>"; }).join("");
     return '<div class="sd-card" data-card="' + index + '">' +
-      '<div class="sd-card-head"><h3>Challan ' + esc(d.number || "(no number)") + '</h3><span class="sd-muted">' + esc(d.phase) + " · delivered " + esc(d.day_shown) +
+      '<div class="sd-card-head"><h3>Challan ' + esc(d.number || "(no number)") + '</h3><span class="sd-muted">' + esc(d.phase || "no phase") +
+      (d.day_shown ? " · delivered " + esc(d.day_shown) : " · no delivery date") +
       " · last changed in AVNI " + esc(d.modified_shown) + " " + esc(d.modified_by) + " · " + plural(d.photos, "photo", "photos") + " (view only)</span>" + latestButton("sd-card-latest", card.uuid, card.readAt, card.reading) + "</div>" +
       (card.busy ? '<div class="sd-error">' + esc(card.busy) + " is saving this challan right now.</div>" : "") +
       (card.restored ? '<div class="ac-result ac-result--warn">' + esc(card.restored) + "</div>" : "") +
       d.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") +
       '<div class="sd-form">' +
-      '<label for="sd-number-' + index + '">Challan number</label><div><input class="ph-input" id="sd-number-' + index + '" data-field="number" value="' + esc(w.number) + '">' + was(w.number.trim() !== d.number, d.number) + "</div>" +
-      '<label for="sd-date-' + index + '">Delivery date</label><div><input type="date" class="ph-input" id="sd-date-' + index + '" data-field="date" value="' + esc(w.date) + '">' + was(w.date !== (d.day || ""), d.day_shown) + "</div>" +
+      '<label for="sd-number-' + index + '">Challan number</label><div><input class="ph-input" id="sd-number-' + index + '" data-field="number" maxlength="50" value="' + esc(w.number) + '">' +
+        '<span class="sd-was-slot" data-for="number">' + was(w.number.trim() !== d.number, d.number) + "</span></div>" +
+      '<label for="sd-date-' + index + '">Delivery date</label><div><input type="date" class="ph-input" id="sd-date-' + index + '" data-field="date" max="' + today() + '" value="' + esc(w.date) + '">' +
+        '<span class="sd-dayshown">' + esc(dayText(w.date)) + "</span>" + was(w.date !== (d.day || ""), d.day_shown) + "</div>" +
       '<span class="sd-label">Phase</span><div class="sd-choices">' + config.phases.map(function (p) { return choice("phase", p, w.phase === p, "radio", index); }).join("") + was(w.phase !== d.phase, d.phase) + "</div>" +
       '<span class="sd-label">Materials</span><div class="sd-choices">' + (materials ? materials.map(function (m) { return choice("material", m, w.materials.indexOf(m) >= 0, "checkbox", index); }).join("") +
         was(w.phase === d.phase && !sameSet(w.materials, d.materials), d.materials.join(", ")) : '<span class="sd-muted">This phase has no material list.</span>') + "</div>" +
@@ -434,13 +507,15 @@
         " attention</div>" + d.attention.map(function (a) {
           return '<div class="sd-attention-row"><strong>' + esc(a.number) + "</strong><span>" + esc(a.reason) + "</span></div>";
         }).join("") + '<p class="ac-note">This is what the AVNI form would say about them today, judged from the web app\'s copy' +
-        (card.copySynced ? " (synced " + esc(card.copySynced) + ")" : "") + ". Correct the household's tracking entry on the Households tab, or take it off this challan.</p></div>" : "") +
+        (card.copySynced ? " (synced " + esc(card.copySynced) + ")" : " (not synced yet)") + ". Correct the household's tracking entry on the Households tab, or take it off this challan.</p></div>" : "") +
       '<div class="sd-section">Add households</div>' +
-      '<div class="sd-paste"><input class="ph-input sd-grow" data-field="paste" placeholder="Type or paste house numbers: 0583, 0584, 12A"><button type="button" class="ph-btn sd-paste-go">Add these</button></div>' +
+      '<div class="sd-paste"><input class="ph-input sd-grow" id="sd-paste-' + index + '" data-field="paste" value="' + esc(card.pasteText || "") +
+        '" aria-label="House numbers to add to this challan" placeholder="Type or paste house numbers: 0583, 0584, 12A"><button type="button" class="ph-btn sd-paste-go">Add these</button></div>' +
       (card.pasteNote ? '<div class="ac-result ac-result--warn">' + esc(card.pasteNote) + "</div>" : "") +
-      (candidates.ready === false ? '<p class="ac-note">Choose the phase, the materials and the date to see which households fit.</p>' :
+      (card.candError ? '<div class="sd-error">The suggestions could not be refreshed: ' + esc(card.candError) + "</div>" : "") +
+      (candidates.ready === false ? '<p class="ac-note">Choose the phase' + (materials ? ", the materials" : "") + " and the date to see which households fit.</p>" :
         '<div class="sd-two">' + pickList("Fits this challan", candidates.fits, added, "fits") + pickList("Needs attention", candidates.attention, added, "attention") + "</div>" +
-        '<p class="ac-note">From the web app\'s copy of AVNI' + (card.copySynced ? ", synced " + esc(card.copySynced) : "") + ". The households you add are read from AVNI again before the review.</p>") +
+        '<p class="ac-note">From the web app\'s copy of AVNI' + (card.copySynced ? ", synced " + esc(card.copySynced) : ", not synced yet") + ". The households you add are read from AVNI again before the review.</p>") +
       (notes ? '<div class="sd-section">Open notes for these households</div><ul class="sd-warnings">' + notes + "</ul>" : "") +
       (history ? '<div class="sd-section">Earlier desk changes to this challan</div><ul class="sd-warnings">' + history + "</ul>" : "") +
       (w.voided ? '<div class="sd-error">This challan will be voided: it disappears from the app and the mastersheet. Nothing else typed here is sent. ' +
@@ -453,7 +528,25 @@
     var focused = document.activeElement, id = focused && focused.id, position = focused && focused.selectionStart;
     $("#sd-editor-body").html(S.cards.map(cardHtml).join(""));
     if (id) { var again = document.getElementById(id); if (again) { again.focus(); try { again.setSelectionRange(position, position); } catch (e) { /* not a text input */ } } }
+    readOnly("#sd-editor-body");
     renderSummary();
+  }
+  /* Someone who can read but not save sees the values, not inputs that could never be saved. */
+  function readOnly(scope) {
+    if (config.can_save) return;
+    $(scope).find("input, select, textarea, button").not(".sd-card-latest, .sd-track-latest, .sd-card-retry, .sd-formtab, .sd-entry-pick, #sd-entry-note, #sd-entry-note-add")
+      .prop("disabled", true);
+  }
+  /* While a review is open, the edits under it are locked: what is reviewed is what gets saved. */
+  function lock() { S.reviewing = true; $("#sd-editor-body, #sd-track-body").addClass("is-locked").attr("inert", ""); }
+  function unlock() { S.reviewing = false; $("#sd-editor-body, #sd-track-body").removeClass("is-locked").removeAttr("inert"); }
+  function backToEditing() {
+    if (S.saving) return;
+    $("#sd-review-panel").prop("hidden", true); S.resultShown = false; unlock();
+    setStep("#sd-editor", 0); setStep("#sd-track", 0);
+    renderSummary(); trackSummary();
+    var title = !$("#sd-track").prop("hidden") ? "#sd-track-title" : "#sd-editor-title";
+    $(title).attr("tabindex", "-1").trigger("focus");
   }
   function renderSummary() {
     var parts = [];
@@ -469,23 +562,30 @@
       parts.push("<strong>" + esc(card.data.number || "challan") + ":</strong> " + bits.join(", "));
     });
     $("#sd-editor-summary").html(parts.length ? parts.join(" &nbsp;·&nbsp; ") : "No changes yet.");
+    if (S.reviewing) return;       // the review keeps its own state until it is closed
     $("#sd-review").removeClass("sd-busy").prop("disabled", !parts.length || !config.can_save).text(config.can_save ? "Review changes" : "You can read, not save");
     $("#sd-discard").prop("disabled", !parts.length);
   }
 
-  var candidateTimer = null;
   function refreshCandidates(card) {
-    window.clearTimeout(candidateTimer);
-    candidateTimer = window.setTimeout(function () {
-      var params = { phase: card.w.phase, date: card.w.date };
+    /* one timer per card; only the latest answer counts, so a slow earlier one never overwrites it */
+    window.clearTimeout(card.candTimer);
+    card.candTimer = window.setTimeout(function () {
+      var params = { phase: card.w.phase, date: card.w.date }, asked = (card.candSeq = (card.candSeq || 0) + 1);
       if (config.materials[card.w.phase]) params.materials = card.w.materials.join("|");
-      getJSON(urls.candidates.replace("UUID", encodeURIComponent(card.uuid)), params).done(function (data) { card.candidates = data; renderEditor(); });
+      getJSON(urls.candidates.replace("UUID", encodeURIComponent(card.uuid)), params)
+        .done(function (data) { if (asked !== card.candSeq) return; card.candidates = data; card.candError = ""; renderEditor(); })
+        .fail(function (xhr) { if (asked !== card.candSeq) return; card.candError = message(xhr, true) + " The lists below are for what was typed before."; renderEditor(); });
     }, 400);
   }
   function cardOf(element) { return S.cards[Number($(element).closest("[data-card]").data("card"))]; }
 
-  $("#sd-editor-body").on("input", "[data-field='number']", function () { var card = cardOf(this); card.w.number = this.value; saveDraft(card); renderSummary(); })
-    .on("blur", "[data-field='number']", function () { renderEditor(); })
+  $("#sd-editor-body").on("input", "[data-field='number']", function () {
+      // updated in place, not by re-drawing the card: a re-draw between press and release would swallow the next click
+      var card = cardOf(this); card.w.number = this.value; saveDraft(card); renderSummary();
+      $(this).siblings(".sd-was-slot").html(card.w.number.trim() !== card.data.number ? '<span class="sd-was">was ' + esc(card.data.number || "empty") + "</span>" : "");
+    })
+    .on("input", "[data-field='paste']", function () { var card = cardOf(this); card.pasteText = this.value; })
     .on("change", "[data-field='date']", function () { var card = cardOf(this); card.w.date = this.value; saveDraft(card); renderEditor(); refreshCandidates(card); })
     .on("change", "[data-field='phase']", function () {
       var card = cardOf(this);
@@ -522,14 +622,21 @@
       if (!String(text).trim() || card.resolving) return;
       card.resolving = true; busy($(this), "Finding…");
       postJSON(urls.resolve, { text: text }).always(function () { card.resolving = false; }).done(function (data) {
-        data.found.forEach(function (h) { addHousehold(card, h); });
+        var added = [], already = [];
+        data.found.forEach(function (h) { (addHousehold(card, h) === "already" ? already : added).push(h.number); });
         var notes = [];
-        if (data.found.length) notes.push("Added " + data.found.map(function (h) { return h.number; }).join(", ") + ".");
+        if (added.length) notes.push("Added " + added.join(", ") + ".");
+        if (already.length) notes.push("Already on this challan: " + already.join(", ") + ".");
+        card.pasteText = "";
         if (data.missing.length) notes.push("Not found in this slum: " + data.missing.join(", ") + ".");
         data.ambiguous.forEach(function (a) { notes.push("'" + a.text + "' matches more than one household (" + a.matches.join(", ") + "); tick the right one in the lists."); });
         card.pasteNote = notes.join(" ");
         saveDraft(card); renderEditor();
       }).fail(function (xhr) { card.pasteNote = message(xhr); renderEditor(); });
+    })
+    .on("click", ".sd-card-retry", function () {
+      var uuid = String($(this).data("uuid")), card = S.cards.filter(function (c) { return c.uuid === uuid; })[0];
+      if (card) { card.error = ""; renderEditor(); loadCard(card); }
     });
 
   $("#sd-editor-close").on("click", function () { closeEditor(false); });
@@ -539,19 +646,38 @@
     renderEditor();
   });
   $(document).on("keydown", function (event) {
-    if (event.key !== "Escape") return;
-    if (!$("#sd-review-panel").prop("hidden")) { if (!S.saving) $("#sd-review-panel").prop("hidden", true); }
-    else if (!$("#sd-track").prop("hidden")) closeTracking(false);
-    else if (!$("#sd-editor").prop("hidden")) closeEditor(false);
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (!$("#sd-review-panel").prop("hidden")) {
+      if (S.saving || !S.preview && S.reviewing) return;              // saving, or still reading: nothing to leave yet
+      if (S.resultShown && !S.resultDryRun) { $("#sd-review-panel").prop("hidden", true); S.resultShown = false; unlock(); S.review.done(); }
+      else backToEditing();
+    } else if (!$("#sd-track").prop("hidden")) {
+      if (trackItems().length && !window.confirm("Close without saving? The corrections typed here are kept on this computer until you discard them.")) return;
+      closeTracking(false);
+    } else if (!$("#sd-editor").prop("hidden")) closeEditor(false);
   });
   window.addEventListener("beforeunload", function (event) {
-    if (dirtyCards().length || trackItems().length) { event.preventDefault(); event.returnValue = ""; }
+    if (config.can_save && (dirtyCards().length || trackItems().length)) { event.preventDefault(); event.returnValue = ""; }
   });
   window.addEventListener("popstate", function () {
+    if (S.saving) { writeUrl(openUuids(), true); return; }        // a save in progress keeps its page
+    if (T.mode === "grid") {
+      if (trackItems().length) {        // the grid has no address of its own: keep it, and say how to leave it
+        writeUrl(openUuids(), true);
+        T.pasteNote = "Close the grid first (its Close button); your corrections are still here.";
+        renderTracking();
+        return;
+      }
+      closeTracking(true);
+    }
     var open = readUrl();
+    Object.keys(FILTER_IDS).forEach(function (key) { $(FILTER_IDS[key]).val(S.filters[key]); });
+    Object.keys(HFILTER_IDS).forEach(function (key) { $(HFILTER_IDS[key]).val(H.filters[key]); });
     showTab(S.tab);
+    renderChallans();
+    if (S.loaded.households === true) renderHouseholds();
     if (open.length) { if (open.join() !== openUuids().join()) openEditor(open, false); }
-    else closeEditor(true);
+    else if (S.cards.length) closeEditor(true);
     if (S.house) { if (!(T.mode === "one" && T.row && T.row.uuid === S.house && T.kind === S.form)) openHouse(S.house, S.form, false); }
     else if (T.mode === "one") closeTracking(true);
   });
@@ -576,6 +702,7 @@
   }
 
   $("#sd-review").on("click", function () {
+    if (S.reviewing) return;       // one review at a time
     var items = dirtyCards().map(function (card) { return { uuid: card.uuid, seen: card.data.modified, wanted: wantedOf(card) }; });
     if (!items.length) return;
     busy($(this), "Reading from AVNI…");
@@ -589,6 +716,7 @@
     /* More records than one save takes are reviewed in batches and shown as one review; each batch is its own
        logged change with the same reason. */
     S.review = { source: source, done: after.done, reopen: after.reopen };
+    S.preview = null; S.resultShown = false; lock();
     $("#sd-review-title").text("Reading from AVNI…"); $("#sd-review-body").html(skeletonBlocks(Math.min(items.length, 3)));
     $("#sd-review-foot").empty(); $("#sd-review-panel").prop("hidden", false);
     var size = config.inline_limit, chunks = [], finished = $.Deferred();
@@ -610,7 +738,7 @@
         merged.records = merged.records.concat(data.records);
         merged.dry_run = merged.dry_run || data.dry_run; merged.rule_notice = merged.rule_notice || data.rule_notice;
         next(index + 1);
-      }).fail(function (xhr) { renderReview({ token: null, tokens: [], records: [], failure: message(xhr) }); finished.resolve(); });
+      }).fail(function (xhr) { renderReview({ token: null, tokens: [], records: [], failure: message(xhr, true) }); finished.resolve(); });
     };
     next(0);
     return finished.promise();
@@ -618,10 +746,12 @@
 
   function renderReview(data) {
     S.preview = data;
+    $("#sd-review, #sd-track-review").removeClass("sd-busy").prop("disabled", true).text("Review open");
     var changing = data.records.filter(function (r) { return !r.empty; });
     var hasErrors = data.records.some(function (r) { return r.errors.length; });
     $("#sd-review-title").text(data.failure ? "This could not be reviewed" : hasErrors ? "Fix these first" :
-      !data.token ? "Nothing would change" : "Review: " + plural(changing.length, "record", "records") + " will change in AVNI");
+      !data.token ? "Nothing would change" : data.dry_run ? "Dry run: " + plural(changing.length, "record", "records") + " would change (nothing is sent to AVNI)" :
+      "Review: " + plural(changing.length, "record", "records") + " will change in AVNI");
     var html = data.failure ? '<div class="sd-error">' + esc(data.failure) + "</div>" : "";
     if (data.rule_notice) html += '<div class="sd-warning">' + esc(data.rule_notice) + "</div>";
     if (data.undo_of) html += '<p class="ac-note">This undoes change #' + esc(data.undo_of) + " (" + esc(data.label) + "). It is saved and logged as a new change.</p>";
@@ -642,28 +772,28 @@
     if (data.token) {
       html += '<div class="sd-reason-box"><label class="ph-label" for="sd-category">Why is this change needed?</label>' +
         '<select class="ph-select" id="sd-category"><option value="">Choose…</option>' + config.categories.map(function (c) { return '<option value="' + esc(c[0]) + '">' + esc(c[1]) + "</option>"; }).join("") + "</select>" +
-        '<textarea class="ph-input" id="sd-reason" placeholder="Say what was wrong and how you know (at least ' + config.min_reason + ' characters). This is kept in the change log with your name."></textarea>' +
+        '<label class="ph-label" for="sd-reason">' + (S.reasonPrefix ? esc(S.reasonPrefix) + "add why it is undone" : "What was wrong, and how do you know?") + "</label>" +
+        '<textarea class="ph-input" id="sd-reason" placeholder="At least ' + config.min_reason + ' characters. This is kept in the change log with your name."></textarea>' +
         '<label class="ph-label" for="sd-note">Note for the team on the households touched (optional)</label><input class="ph-input" id="sd-note">' +
         '<div class="sd-error" id="sd-save-error" hidden></div></div>';
     }
     $("#sd-review-body").html(html);
-    $("#sd-review-foot").html('<span class="sd-grow"></span><button type="button" class="ph-btn" id="sd-review-back">Back to editing</button>' +
+    $("#sd-review-foot").html('<span class="sd-grow"></span>' + (S.review && S.review.undo ? '<a class="ph-btn" href="' + esc(urls.changes) + '">Back to the change log</a>' :
+      '<button type="button" class="ph-btn" id="sd-review-back">Back to editing</button>') +
       (data.token ? '<button type="button" class="ph-btn ph-btn--primary" id="sd-save" disabled>' + (data.dry_run ? "Dry run: check " : "Save ") +
         plural(changing.length, "record", "records") + (data.dry_run ? "" : " to AVNI") + "</button>" : ""));
     $("#sd-review-panel").prop("hidden", false);
     setStep("#sd-review-panel", 1); setStep("#sd-editor", 1); setStep("#sd-track", 1);
+    $("#sd-review-title").attr("tabindex", "-1").trigger("focus");
     updateSave();
   }
   function updateSave() {
     var ready = $(".sd-ack").length === $(".sd-ack:checked").length && $("#sd-category").val() &&
-      String($("#sd-reason").val() || "").trim().length >= config.min_reason;
+      String($("#sd-reason").val() || "").trim().length >= config.min_reason;       // the reason typed, not a prefilled text
     $("#sd-save").prop("disabled", !ready);
   }
   $("#sd-review-panel").on("change input", ".sd-ack, #sd-category, #sd-reason", updateSave)
-    .on("click", "#sd-review-back", function () {
-      if (S.saving) return;       // the remaining batches are still being sent
-      $("#sd-review-panel").prop("hidden", true); setStep("#sd-editor", 0); setStep("#sd-track", 0);
-    })
+    .on("click", "#sd-review-back", function () { backToEditing(); })
     .on("click", "#sd-save", function () {
       if (S.saving) return;
       // The server keeps a review for 30 minutes; a review read longer ago than that could expire half way.
@@ -676,8 +806,9 @@
       var batches = S.preview.batches && S.preview.batches.length ? S.preview.batches : [{ token: S.preview.token, labels: [] }];
       var tokens = batches.map(function (b) { return b.token; });
       var body = { acknowledged: $(".sd-ack:checked").map(function () { return this.value; }).get(),
-                   category: $("#sd-category").val(), reason: $("#sd-reason").val(), note: $("#sd-note").val() };
-      var done = { records: [], dry_run: false, summary: [], url: urls.changes, batches: tokens.length };
+                   category: $("#sd-category").val(), reason: (S.reasonPrefix || "") + $("#sd-reason").val(), note: $("#sd-note").val() };
+      // several batches are several entries in the log: the link shows this slum's changes
+      var done = { records: [], dry_run: false, summary: [], url: urls.changes + (config.slum ? "?slum=" + config.slum.id : ""), batches: tokens.length };
       S.saving = true;
       var next = function (index) {
         if (index >= tokens.length) { S.saving = false; done.summary = done.summary.join(" · "); renderResult(done); return; }
@@ -688,12 +819,17 @@
           next(index + 1);
         }).fail(function (xhr) {
           S.saving = false;
-          var known = xhr.status === 400 || xhr.status === 403 || xhr.status === 429;
+          var known = nothingSent(xhr);
           var why = known ? message(xhr) : "The save of batch " + (index + 1) + " did not answer (" + (xhr.status || "no connection") +
             "). It may or may not have gone through: its records are shown as unknown below. Open the change log before you try again.";
-          if (!index && xhr.status === 400) {       // nothing was sent: the review stays usable
-            $("#sd-save-error").text(why).prop("hidden", false); $("#sd-review-back").prop("disabled", false); updateSave();
-            $button.text(S.preview.dry_run ? "Dry run: check again" : "Save again"); return;
+          if (!index && known) {       // nothing was sent
+            $("#sd-save-error").text(why).prop("hidden", false); $("#sd-review-back").prop("disabled", false);
+            if (xhr.responseJSON && xhr.responseJSON.redo) {      // the review itself must be read again
+              $button.removeClass("sd-busy").prop("disabled", false).attr("id", "sd-review-again").text("Review again");
+            } else {
+              $button.removeClass("sd-busy").text(S.preview.dry_run ? "Dry run: check again" : "Save again"); updateSave();
+            }
+            return;
           }
           batches.slice(index).forEach(function (batch, offset) {
             batch.labels.forEach(function (label) {
@@ -706,8 +842,9 @@
       };
       next(0);
     })
-    .on("click", "#sd-result-done", function () { $("#sd-review-panel").prop("hidden", true); S.review.done(); })
-    .on("click", "#sd-result-edit", function () { $("#sd-review-panel").prop("hidden", true); S.review.reopen(); });
+    .on("click", "#sd-review-again", function () { backToEditing(); })
+    .on("click", "#sd-result-done", function () { $("#sd-review-panel").prop("hidden", true); S.resultShown = false; unlock(); S.review.done(); })
+    .on("click", "#sd-result-edit", function () { $("#sd-review-panel").prop("hidden", true); S.resultShown = false; unlock(); S.review.reopen(); });
 
   function renderResult(data) {
     var bad = 0;
@@ -721,7 +858,9 @@
         (record.error ? '<div class="sd-error">' + esc(record.error) + "</div>" : "") + "</div>";
     }).join("");
     setStep("#sd-review-panel", 2);
-    $("#sd-review-title").text(data.dry_run ? "Dry run finished: nothing was sent to AVNI" : bad ? "Finished, with problems" : "Saved and checked");
+    S.resultShown = true; S.resultDryRun = !!data.dry_run;
+    $("#sd-review-title").text(data.dry_run ? "Dry run finished: nothing was sent to AVNI" : bad ? "Finished, with problems" : "Saved and checked")
+      .attr("tabindex", "-1").trigger("focus");
     $("#sd-review-body").html((data.failure ? '<div class="sd-error">' + esc(data.failure) + "</div>" : "") + rows +
       (data.summary ? '<p class="ac-note">' + esc(data.summary) + "</p>" : ""));
     $("#sd-review-foot").html('<a class="ph-btn" href="' + esc(data.url) + '">See this change in the log</a><span class="sd-grow"></span>' +
@@ -735,12 +874,16 @@
     var saved = {};
     records.forEach(function (r) { if (r.record_uuid && r.status !== "dry_run" && SAVED[r.status]) saved[r.record_uuid] = true; });
     if (!T.mode || !Object.keys(saved).length) return;
-    T.entries.forEach(function (entry) {
-      if (!saved[entry.uuid]) return;
-      delete T.typed[entry.uuid]; entry.data = null; entry.saved = true;
-      getJSON(urls.entry.replace("KIND", encodeURIComponent(T.kind)).replace("UUID", encodeURIComponent(entry.uuid)))
-        .done(function (data) { entry.data = data; }).fail(function (xhr) { entry.error = message(xhr); }).always(renderTracking);
-    });
+    var kind = T.kind, all = T.entries, again = all.filter(function (entry) { return saved[entry.uuid]; });
+    again.forEach(function (entry) { delete T.typed[entry.uuid]; dropTrackDraft(kind, entry.uuid); entry.data = null; entry.saved = true; });
+    var next = function (index) {       // one after the other, as when the grid opened: each read is AVNI calls
+      if (index >= again.length || T.entries !== all) return;
+      var entry = again[index];
+      getJSON(urls.entry.replace("KIND", encodeURIComponent(kind)).replace("UUID", encodeURIComponent(entry.uuid)))
+        .done(function (data) { entry.data = data; }).fail(function (xhr) { entry.error = message(xhr); })
+        .always(function () { renderTracking(); next(index + 1); });
+    };
+    next(0);
     S.stale = true;
   }
 
@@ -748,7 +891,10 @@
   function loadChanges() {
     S.loaded.changes = true;
     $("#sd-change-rows").html(skeletonRows(5, 4));
-    getJSON(urls.slum_changes).done(function (data) {
+    getJSON(urls.slum_changes).fail(function (xhr) {
+      S.loaded.changes = false;
+      $("#sd-change-rows").html('<tr><td colspan="5"><div class="sd-error">' + esc(message(xhr, true)) + ' <button type="button" class="sd-linkbtn sd-retry-changes">Try again</button></div></td></tr>');
+    }).done(function (data) {
       $("#sd-change-rows").html(data.rows.map(function (row) {
         return '<tr><td><a href="' + esc(row.url) + '">' + esc(row.when) + "</a></td><td>" + esc(row.who) + "</td><td>" + esc(row.source) + ": " + plural(row.records, "record", "records") +
           "</td><td><strong>" + esc(row.category) + "</strong>: " + esc(row.reason) + '</td><td><span class="sd-status sd-status--' + esc(row.status) + '">' + esc(row.status_label) +
@@ -757,13 +903,17 @@
     });
   }
 
+  $(document).on("click", ".sd-retry-changes", loadChanges);
+
   /* ---- notes tab ------------------------------------------------------------------------------- */
   function loadNotes() {
     S.loaded.notes = true;
     $("#sd-notes").html(skeletonBlocks(2));
-    getJSON(urls.notes).done(function (data) {
-      var open = data.notes.filter(function (n) { return n.status === "open"; }).length;
-      $("#sd-count-notes").text(open || "");
+    getJSON(urls.notes).fail(function (xhr) {
+      S.loaded.notes = false;
+      $("#sd-notes").html('<div class="sd-error">' + esc(message(xhr, true)) + ' <button type="button" class="sd-linkbtn sd-retry-notes">Try again</button></div>');
+    }).done(function (data) {
+      $("#sd-count-notes").text(data.open || "");
       $("#sd-notes").html(data.notes.map(function (n) {
         return '<div class="sd-note' + (n.status === "done" ? " is-done" : "") + '"><div class="sd-note-body"><strong>House ' + esc(n.household_number || n.household_uuid) + "</strong> " + esc(n.text) +
           '<div class="sd-muted">' + esc(n.author) + " · " + esc(n.when) + (n.change_set ? ' · <a href="' + esc(urls.changes) + n.change_set + '/">change #' + n.change_set + "</a>" : "") + "</div></div>" +
@@ -771,45 +921,68 @@
       }).join("") || '<p class="sd-muted">No notes for this slum yet.</p>');
     });
   }
+  $(document).on("click", ".sd-retry-notes", loadNotes);
   function noteError(text) { $("#sd-note-error").text(text).prop("hidden", !text); }
   $("#sd-note-add").on("click", function () {
-    var house = $("#sd-note-house").val().trim(), text = $("#sd-note-text").val().trim();
+    var $button = $(this), house = $("#sd-note-house").val().trim(), text = $("#sd-note-text").val().trim();
+    if ($button.prop("disabled")) return;
     if (!house || !text) { noteError("Enter the house number and the note."); return; }
-    postJSON(urls.resolve, { text: house }).done(function (data) {
-      if (data.found.length !== 1) { noteError(data.ambiguous.length ? "More than one household has this number: " + data.ambiguous[0].matches.join(", ") + "." : "No household with this number in this slum."); return; }
+    var numbers = window.SDMatch.splitNumbers(house);
+    if (numbers.length !== 1) { noteError("Enter one house number; a note is about one household."); return; }
+    busy($button, "Adding…");
+    var done = function () { idle($button, "Add note"); };
+    postJSON(urls.resolve, { text: numbers[0] }).done(function (data) {
+      if (data.found.length !== 1) {
+        done();
+        noteError(data.ambiguous.length ? "More than one household has the number " + numbers[0] + ": " + data.ambiguous[0].matches.join(", ") + "." :
+          "No household numbered " + numbers[0] + " in this slum.");
+        return;
+      }
       postJSON(urls.note_add, { household_uuid: data.found[0].uuid, household_number: data.found[0].number, text: text }).done(function () {
         noteError(""); $("#sd-note-text").val(""); loadNotes();
-      }).fail(function (xhr) { noteError(message(xhr)); });
-    }).fail(function (xhr) { noteError(message(xhr)); });
+      }).fail(function (xhr) { noteError(message(xhr, true)); }).always(done);
+    }).fail(function (xhr) { done(); noteError(message(xhr, true)); });
   });
   $("#sd-notes").on("click", ".sd-note-done", function () {
-    postJSON(urls.note_done.replace("/0/", "/" + $(this).data("id") + "/")).done(loadNotes);
+    var $button = busy($(this), "Marking…");
+    postJSON(urls.note_done.replace("/0/", "/" + $(this).data("id") + "/")).done(loadNotes)
+      .fail(function (xhr) { idle($button, "Mark done"); $button.after('<div class="sd-error">' + esc(message(xhr, true)) + "</div>"); });
   });
 
   /* ---- households tab ---------------------------------------------------------------------------- */
   var PHASE_COLUMNS = ["Phase 1", "Phase 2", "Phase 3 (door)", "Septic tank"];
   function covered() {
     var map = {};
-    S.rows.forEach(function (row) { row.households.forEach(function (h) { map[h.uuid + "|" + row.phase] = row.number; }); });
+    S.rows.forEach(function (row) { row.households.forEach(function (h) { map[h.uuid + "|" + row.phase] = row.number || "(no number)"; }); });
     return map;
   }
+  /* One answer for the cell and the filter: a phase the house has (ticked as given, or dated) that no challan lists. */
+  function phaseShown(row, phase) { return row.given.indexOf(phase) >= 0 || !!row.dates[phase]; }
+  function notOnChallan(row, phase, cover) { return S.challans === "ok" && phaseShown(row, phase) && !cover[row.uuid + "|" + phase]; }
   function loadHouseholds() {
-    S.loaded.households = true;
+    if (S.loaded.households === "loading") return H.request;
+    S.loaded.households = "loading";
     if (!H.rows.length) $("#sd-household-rows").html(skeletonRows(10, 8));
-    return getJSON(urls.households).done(function (data) {
+    H.request = getJSON(urls.households).done(function () { S.loaded.households = true; })
+      .fail(function () { S.loaded.households = false; });
+    return H.request.done(function (data) {
       H.rows = data.rows; H.forms = data.forms || {}; H.order = data.order || []; H.byUuid = {};
       data.rows.forEach(function (row) { H.byUuid[row.uuid] = row; });
       useForm(T.kind && H.forms[T.kind] ? T.kind : (H.order[0] || ""));
       $("#sd-grid-kind").html(H.order.map(function (kind) { return '<option value="' + esc(kind) + '">' + esc(H.forms[kind].label) + "</option>"; }).join(""));
       $("#sd-count-households").text(data.rows.length);
-      $("#sd-hsynced").text(data.copy_synced || "never");
+      $("#sd-hsynced").text(data.copy_synced || "not synced yet");
       var statuses = {};
       data.rows.forEach(function (row) { if (row.status) statuses[row.status] = 1; });
-      $("#sd-hstatus").html('<option value="">Any status</option>' + Object.keys(statuses).sort().map(function (st) { return '<option value="' + esc(st) + '">' + esc(st) + "</option>"; }).join("")).val(H.filters.hstatus);
+      $("#sd-hstatus").html('<option value="">Any status</option>' + Object.keys(statuses).sort().map(function (st) { return '<option value="' + esc(st) + '">' + esc(st) + "</option>"; }).join(""));
+      if (H.filters.hstatus && !statuses[H.filters.hstatus]) { H.filters.hstatus = ""; writeUrl(openUuids(), false); }
+      $("#sd-hstatus").val(H.filters.hstatus);
       $("#sd-hphase").html('<option value="">Any phase</option><option value="none">No record yet</option>' + PHASE_COLUMNS.map(function (p) { return '<option value="' + esc(p) + '">' + esc(p) + " given</option>"; }).join("")).val(H.filters.hphase);
       renderHouseholds();
-    }).fail(function (xhr) { $("#sd-household-rows").html('<tr><td colspan="9"><div class="sd-error">' + esc(message(xhr)) + "</div></td></tr>"); });
+    }).fail(function (xhr) { $("#sd-household-rows").html('<tr><td colspan="10"><div class="sd-error">' + esc(message(xhr)) +
+      ' <button type="button" class="sd-linkbtn sd-retry-households">Try again</button></div></td></tr>'); });
   }
+  $(document).on("click", ".sd-retry-households", function () { loadHouseholds(); });
   function shownHouseholds() {
     var f = H.filters, keys = window.SDMatch.searchKeys(f.hq), cover = covered();
     return H.rows.filter(function (row) {
@@ -818,29 +991,39 @@
       if (f.hphase === "none" && Object.keys(row.forms).length) return false;
       if (f.hphase && f.hphase !== "none" && row.given.indexOf(f.hphase) < 0) return false;
       if (f.hflag === "notes" && !row.notes) return false;
-      if (f.hflag === "nochallan" && !row.given.some(function (p) { return !cover[row.uuid + "|" + p]; })) return false;
+      if (f.hflag === "nochallan" && !PHASE_COLUMNS.some(function (p) { return notOnChallan(row, p, cover); })) return false;
       return true;
     });
   }
   function renderHouseholds() {
     var rows = shownHouseholds(), cover = covered(), limit = 400;
-    $("#sd-household-rows").html(rows.slice(0, limit).map(function (row) {
+    H.shown = rows.slice(0, limit);
+    $("#sd-household-rows").html(H.shown.map(function (row) {
       var phases = PHASE_COLUMNS.map(function (p) {
-        if (row.given.indexOf(p) < 0 && !row.dates[p]) return '<td class="sd-muted">—</td>';
+        if (!phaseShown(row, p)) return '<td class="sd-muted">—</td>';
         var number = cover[row.uuid + "|" + p];
-        return '<td class="sd-nowrap">' + esc(row.dates[p] || "no date") + (number ? '<div class="sd-onchallan">on challan ' + esc(number) + "</div>" :
-          '<div class="sd-nochallan">not on any challan</div>') + "</td>";
+        var note = S.challans === "loading" ? bar(50) : S.challans !== "ok" ? '<div class="sd-nochallan">challans not loaded</div>' :
+          number ? '<div class="sd-onchallan">on challan ' + esc(number) + "</div>" : '<div class="sd-nochallan">not on any challan</div>';
+        return '<td class="sd-nowrap">' + esc(row.dates[p] || "no date") + note + "</td>";
       }).join("");
+      var counts = row.counts || {};
       var kinds = H.order.filter(function (kind) { return row.forms[kind]; }), has = kinds.length > 0;
       return '<tr class="' + (has ? "sd-click" : "") + (H.ticked[row.uuid] ? " is-ticked" : "") + '" data-house="' + esc(row.uuid) + '">' +
         '<td class="sd-tick">' + (has ? '<input type="checkbox" class="sd-htick" aria-label="Tick house ' + esc(row.number) + '"' + (H.ticked[row.uuid] ? " checked" : "") + ">" : "") + "</td>" +
-        "<td><strong>" + esc(row.number) + "</strong>" + (row.entries > 1 ? ' <span class="sd-tag">' + row.entries + " entries</span>" : "") + "</td>" +
-        "<td>" + (has ? kinds.map(function (kind) { return '<span class="sd-tag">' + esc(FORM_TAGS[kind] || kind) + "</span>"; }).join(" ") : '<span class="sd-muted">none yet</span>') + "</td>" +
+        "<td><strong>" + esc(row.number) + "</strong></td>" +
+        "<td>" + (has ? kinds.map(function (kind) {
+          return '<span class="sd-tag">' + esc(FORM_TAGS[kind] || kind) + (counts[kind] > 1 ? " ×" + counts[kind] : "") + "</span>";
+        }).join(" ") : '<span class="sd-muted">none yet</span>') + "</td>" +
         "<td>" + esc(row.status) + "</td>" + phases +
         '<td class="sd-nowrap">' + esc(row.updated_shown) + "</td><td>" + (row.notes ? '<span class="sd-flag">' + row.notes + " open</span>" : "") + "</td></tr>";
-    }).join("") || '<tr><td colspan="10" class="sd-muted">' + (window.SDMatch.searchKeys(H.filters.hq).length ? "No house numbered " +
-      esc(window.SDMatch.searchKeys(H.filters.hq).join(", ")) + " in this slum" + (H.filters.hstatus || H.filters.hphase || H.filters.hflag ? " with these filters" : "") + "." : "No household matches these filters.") + "</td></tr>");
+    }).join("") || '<tr><td colspan="10" class="sd-muted">' + (!H.rows.length ? "No household of this slum is in the web app's copy yet." +
+        (S.hasLocation !== false ? " Press Sync now to read them from AVNI." : "") :
+      window.SDMatch.searchKeys(H.filters.hq).length ? "No house numbered " +
+      esc(window.SDMatch.searchKeys(H.filters.hq).join(", ")) + " in this slum" + (H.filters.hstatus || H.filters.hphase || H.filters.hflag ? " with these filters" : "") + "." :
+      H.filters.hflag === "nochallan" && S.challans !== "ok" ? "The challans are not loaded, so this cannot be judged." : "No household matches these filters.") + "</td></tr>");
     $("#sd-hmore").text(rows.length > limit ? "Showing the first " + limit + " of " + rows.length + ". Narrow the filters to see the rest." : "");
+    var tickable = H.shown.filter(function (row) { return Object.keys(row.forms).length; });
+    $("#sd-htick-all").prop("checked", tickable.length > 0 && tickable.every(function (row) { return H.ticked[row.uuid]; }));
     var count = Object.keys(H.ticked).length;
     $("#sd-grid-open").prop("disabled", !count).text("Edit ticked in the grid (" + count + ")");
   }
@@ -864,7 +1047,7 @@
     /* One household: the form asked for, or the first it has (tracking, then daily reporting, then the factsheet). */
     var open = function () {
       var row = H.byUuid[house];
-      if (!row) return;
+      if (!row) { $("#sd-hint").text("The household asked for in the address is not in this slum's copy (it may have moved or been voided)."); return; }
       var chosen = row.forms[kind] ? kind : H.order.filter(function (k) { return row.forms[k]; })[0];
       if (chosen) openTracking([row.forms[chosen]], "one", push, chosen, row);
     };
@@ -872,7 +1055,7 @@
   }
   $("#sd-htick-all").on("change", function () {
     var on = this.checked;
-    shownHouseholds().forEach(function (row) { if (!Object.keys(row.forms).length) return; if (on) H.ticked[row.uuid] = 1; else delete H.ticked[row.uuid]; });
+    (H.shown || []).forEach(function (row) { if (!Object.keys(row.forms).length) return; if (on) H.ticked[row.uuid] = 1; else delete H.ticked[row.uuid]; });
     renderHouseholds();
   });
   $("#sd-grid-open").on("click", function () {
@@ -880,8 +1063,9 @@
     var entries = Object.keys(H.ticked).map(function (house) { return H.byUuid[house] && H.byUuid[house].forms[kind]; }).filter(Boolean);
     if (!entries.length) { window.alert("None of the ticked households has a " + label + " record. Choose another form beside the button."); return; }
     if (entries.length > config.max_records) { window.alert("At most " + config.max_records + " households can be corrected together. Untick some."); return; }
-    var skipped = Object.keys(H.ticked).length - entries.length;
-    if (skipped && !window.confirm(skipped + " of the ticked households have no " + label + " record and will be left out. Continue?")) return;
+    var left = Object.keys(H.ticked).filter(function (house) { return !(H.byUuid[house] && H.byUuid[house].forms[kind]); })
+      .map(function (house) { return H.byUuid[house] ? H.byUuid[house].number : house; });
+    if (left.length && !window.confirm("These ticked houses have no " + label + " record and will be left out: " + left.join(", ") + ". Continue?")) return;
     openTracking(entries, "grid", false, kind, null);
   });
 
@@ -902,10 +1086,11 @@
     if (q.type === "Numeric") return (old !== null && old !== undefined && Number(raw) === Number(old)) || isNaN(Number(raw)) ? null : { value: Number(raw) };
     return old !== null && old !== undefined && raw === String(old) ? null : { value: raw };
   }
-  function widget(q, cur, state, prefill, uuid) {
+  function widget(q, cur, state, prefill, uuid, house) {
     var old = cur ? cur.value : null, has = old !== null && old !== undefined && old !== "";
     var raw = state ? state.raw : (prefill && has ? old : (q.multi ? [] : ""));
-    var attrs = ' data-q="' + esc(q.name) + '" data-uuid="' + esc(uuid) + '" aria-label="' + esc(q.label) + '"', html;
+    var label = q.label + (uuid === "fill" ? ", for every row" : house ? ", house " + house : "");
+    var attrs = ' data-q="' + esc(q.name) + '" data-uuid="' + esc(uuid) + '" aria-label="' + esc(label) + '"', html;
     if (q.type === "Coded" && q.multi && prefill) {
       html = '<div class="sd-choices">' + q.answers.map(function (a) {
         var on = (raw || []).indexOf(a) >= 0;
@@ -916,7 +1101,8 @@
     } else if (q.type === "Coded") {
       html = '<select class="ph-select sd-in"' + attrs + '><option value="">' + (prefill && has ? "" : "(no change)") + "</option>" + q.answers.map(function (a) { return '<option value="' + esc(a) + '"' + (raw === a ? " selected" : "") + ">" + esc(a) + "</option>"; }).join("") + "</select>";
     } else {
-      html = '<input class="ph-input sd-in" type="' + (q.type === "Date" ? "date" : q.type === "Numeric" ? "number" : "text") + '"' + (q.type === "Numeric" ? ' step="any"' : "") + attrs + ' value="' + esc(raw) + '">';
+      html = '<input class="ph-input sd-in" type="' + (q.type === "Date" ? "date" : q.type === "Numeric" ? "number" : "text") + '"' + (q.type === "Numeric" ? ' step="any"' : "") +
+        (q.type === "Date" ? ' max="' + today() + '"' : "") + attrs + ' value="' + esc(raw) + '">' + (q.type === "Date" && raw ? '<span class="sd-dayshown">' + esc(dayText(raw)) + "</span>" : "");
     }
     /* Any answer can be asked to be removed; a mandatory one only goes if the app hides its question (the server decides). */
     if (has && uuid !== "fill") html += '<label class="sd-remove"><input type="checkbox" class="sd-rm"' + attrs + (state && state.rm ? " checked" : "") + "> " +
@@ -936,12 +1122,41 @@
     });
     return Object.keys(set).length || clear.length ? { set: set, clear: clear } : null;
   }
+  /* Corrections typed into an entry are kept on this computer until they are saved or discarded, tied to the
+     version of the entry they were typed on (as challan drafts are). */
+  function trackDraftKey(kind, uuid) { return "sd-tdraft-" + config.slum.id + "-" + kind + "-" + uuid; }
+  function dropTrackDraft(kind, uuid) { try { window.sessionStorage.removeItem(trackDraftKey(kind, uuid)); } catch (e) { /* ignore */ } }
+  function saveTrackDrafts() {
+    T.entries.forEach(function (entry) {
+      if (!entry.data) return;
+      try {
+        if (wantedFor(entry)) window.sessionStorage.setItem(trackDraftKey(T.kind, entry.uuid), JSON.stringify({ base: entry.data.modified, at: nowText(), typed: T.typed[entry.uuid] }));
+        else dropTrackDraft(T.kind, entry.uuid);
+      } catch (e) { /* storage full or blocked: the corrections are simply not kept across reloads */ }
+    });
+  }
+  function restoreTrackDraft(entry) {
+    try {
+      var draft = JSON.parse(window.sessionStorage.getItem(trackDraftKey(T.kind, entry.uuid)) || "null");
+      if (!draft) return;
+      if (draft.base !== entry.data.modified) {
+        dropTrackDraft(T.kind, entry.uuid);
+        entry.restored = "Your unsaved corrections were dropped because this entry was changed in AVNI since.";
+        return;
+      }
+      if (T.typed[entry.uuid] && Object.keys(T.typed[entry.uuid]).length) return;       // what is typed now wins
+      T.typed[entry.uuid] = draft.typed || {};
+      entry.restored = "Your unsaved corrections from " + draft.at + " were restored.";
+      if (T.mode === "grid") Object.keys(T.typed[entry.uuid]).forEach(function (name) { if (T.chosen.indexOf(name) < 0 && H.byName[name]) T.chosen.push(name); });
+    } catch (e) { /* an unreadable draft: start clean */ }
+  }
   function trackItems() {
     return T.entries.map(function (entry) { var wanted = wantedFor(entry); return wanted ? { uuid: entry.uuid, seen: entry.data.modified, wanted: wanted } : null; }).filter(Boolean);
   }
 
-  function openTracking(uuids, mode, push, kind, row) {
-    T.mode = mode; T.typed = {}; T.row = row || null; T.pasteNote = "";
+  function openTracking(uuids, mode, push, kind, row, typed) {
+    if (!T.mode) T.returnFocus = document.activeElement;
+    T.mode = mode; T.typed = typed || {}; T.row = row || null; T.pasteNote = ""; T.pushed = !!push;
     T.quick = { phase: 0, materials: {}, date: "", challan: "", bill: "", note: "" };
     if (kind && H.forms[kind]) useForm(kind);
     T.entries = uuids.map(function (uuid) { return { uuid: uuid, data: null, error: "" }; });
@@ -957,10 +1172,13 @@
       var next = function (index) {
         if (index >= T.entries.length) return;
         var entry = T.entries[index];
-        getJSON(urls.entry.replace("KIND", encodeURIComponent(T.kind)).replace("UUID", encodeURIComponent(entry.uuid))).done(function (data) { entry.data = data; if (mode === "one") loadEntryNotes(entry); })
-          .fail(function (xhr) { entry.error = message(xhr); }).always(function () { renderTracking(); next(index + 1); });
+        if (T.entries[index] !== entry) return;
+        getJSON(urls.entry.replace("KIND", encodeURIComponent(T.kind)).replace("UUID", encodeURIComponent(entry.uuid))).done(function (data) {
+          entry.data = data; restoreTrackDraft(entry); if (mode === "one") loadEntryNotes(entry);
+        }).fail(function (xhr) { entry.error = message(xhr); }).always(function () { renderTracking(); next(index + 1); });
       };
       next(0);       // one after the other: each read is two AVNI calls
+      $("#sd-track-title").attr("tabindex", "-1").trigger("focus");
     });
   }
   function latestEntries() {
@@ -972,7 +1190,8 @@
       var entry = entries[index];
       getLatest(kind, entry.uuid).then(function () {
         return getJSON(urls.entry.replace("KIND", encodeURIComponent(kind)).replace("UUID", encodeURIComponent(entry.uuid)));
-      }).done(function (data) { entry.data = data; entry.error = ""; }).fail(function (xhr) { entry.error = message(xhr); })
+      }).done(function (data) { entry.data = data; entry.latestError = ""; restoreTrackDraft(entry); })
+        .fail(function (xhr) { entry.latestError = "This entry could not be read again: " + message(xhr, true) + " What is shown is from " + (entry.data ? entry.data.read_at : "before") + "."; })
         .always(function () { next(index + 1); });
     };
     next(0);
@@ -981,10 +1200,11 @@
   function closeTracking(fromHistory) {
     if (S.saving) return;
     if (S.stale) { S.stale = false; loadHouseholds(); }
-    var wasOne = T.mode === "one";
-    T.mode = ""; T.entries = []; T.typed = {}; T.row = null;
+    var wasOne = T.mode === "one", pushed = T.pushed;
+    T.mode = ""; T.entries = []; T.typed = {}; T.row = null; T.pushed = false; unlock();
     $("#sd-track").prop("hidden", true);
-    if (!fromHistory && wasOne) writeUrl(openUuids(), true);
+    if (!fromHistory && wasOne) { if (pushed) window.history.back(); else writeUrl(openUuids(), false); }
+    if (T.returnFocus && document.body.contains(T.returnFocus)) T.returnFocus.focus();
   }
   function loadEntryNotes(entry) {
     getJSON(urls.notes, { household: entry.data.household.uuid }).done(function (data) { entry.notes = data.notes; renderTracking(); });
@@ -993,13 +1213,17 @@
   function oneHtml(entry) {
     if (entry.error) return '<div class="sd-error">' + esc(entry.error) + "</div>";
     if (!entry.data) return skeletonCard(8);
-    var d = entry.data, page = "", html = formTabs() + quickHtml(entry);
+    var d = entry.data, page = "", closed = d.voided || d.cancelled, html = formTabs() + entryPicker();
+    if (entry.latestError) html += '<div class="sd-error">' + esc(entry.latestError) + "</div>";
+    if (entry.restored) html += '<div class="ac-result ac-result--warn">' + esc(entry.restored) + "</div>";
+    if (!closed) html += quickHtml(entry);
     if (d.busy) html += '<div class="sd-error">' + esc(d.busy) + " is saving this entry right now.</div>";
-    if (d.voided || d.cancelled) html += '<div class="sd-error">This entry is ' + (d.voided ? "voided" : "cancelled") + " in AVNI and cannot be changed.</div>";
+    if (closed) html += '<div class="sd-error">This entry is ' + (d.voided ? "voided" : "cancelled") + " in AVNI and cannot be changed.</div>";
     H.questions.forEach(function (q) {
       if (q.page !== page) { page = q.page; html += '<div class="sd-page-title">' + esc(page) + "</div>"; }
-      var cur = d.values[q.name], state = typedOf(entry.uuid, q.name), changed = q.editable && decide(q, cur, state);
-      var body = q.type === "QuestionGroup" ? "" : q.editable ? widget(q, cur, state, true, entry.uuid) + (changed ? '<span class="sd-was">was ' + esc(show(cur) || "empty") + "</span>" : "") :
+      var cur = d.values[q.name], state = typedOf(entry.uuid, q.name), changed = q.editable && !closed && decide(q, cur, state);
+      var body = q.type === "QuestionGroup" ? "" : q.editable && !closed ? widget(q, cur, state, true, entry.uuid, d.household.number) +
+          '<span class="sd-was-slot">' + wasText(q, cur, state) + "</span>" :
         '<div class="sd-readonly">' + (/Image|Video|File|Audio/.test(q.type) ? (cur ? "Photo or file on record (view only)" : "—") : esc(show(cur) || "—")) + "</div>";
       var isHidden = (d.hidden || []).indexOf(q.name) >= 0;
       html += '<div class="sd-q' + (q.parent ? " is-child" : "") + (changed ? " is-changed" : "") + '"><div class="sd-q-label">' + esc(q.label) +
@@ -1007,10 +1231,30 @@
         (isHidden ? ' <span class="sd-tag" title="The form\'s rules hide this question for the values this entry holds now">hidden in the app now</span>' : "") + "</div><div>" + body + "</div></div>";
     });
     var notes = (entry.notes || []).map(function (n) { return '<div class="sd-note' + (n.status === "done" ? " is-done" : "") + '"><div class="sd-note-body">' + esc(n.text) + '<div class="sd-muted">' + esc(n.author) + " · " + esc(n.when) + "</div></div></div>"; }).join("");
-    html += '<div class="sd-page-title">Notes for house ' + esc(d.household.number) + '</div><div class="sd-note-form"><input class="ph-input sd-grow" id="sd-entry-note" placeholder="Write a note for the team about this household"><button type="button" class="ph-btn" id="sd-entry-note-add">Add note</button></div>' + (notes || '<p class="sd-muted">No notes yet.</p>');
+    html += '<div class="sd-page-title">Notes for house ' + esc(d.household.number) + '</div><div class="sd-note-form"><input class="ph-input sd-grow" id="sd-entry-note" value="' + esc(T.noteText || "") +
+      '" aria-label="Note for the team about house ' + esc(d.household.number) + '" placeholder="Write a note for the team about this household"><button type="button" class="ph-btn" id="sd-entry-note-add">Add note</button></div>' +
+      (T.noteError ? '<div class="sd-error">' + esc(T.noteError) + "</div>" : "") + (notes || '<p class="sd-muted">No notes yet.</p>');
     var history = (d.history || []).map(function (h) { return '<li><a href="' + esc(h.url) + '">' + esc(h.when) + "</a> " + esc(h.who) + ": " + esc(h.reason) + ' <span class="sd-muted">' + esc(h.result) + "</span></li>"; }).join("");
     if (history) html += '<div class="sd-page-title">Earlier desk changes to this entry</div><ul class="sd-warnings">' + history + "</ul>";
     return html;
+  }
+  /* What the one-entry editor says beside an answer: what it was, or that an emptied box changes nothing. */
+  function wasText(q, cur, state) {
+    var has = cur && cur.value !== null && cur.value !== undefined && cur.value !== "" && !(Array.isArray(cur.value) && !cur.value.length);
+    if (state && !state.rm && has && (Array.isArray(state.raw) ? !state.raw.length : !String(state.raw === null || state.raw === undefined ? "" : state.raw).trim())) {
+      return '<span class="sd-hint">An empty answer changes nothing. To remove it, tick “remove value”.</span>';
+    }
+    return decide(q, cur, state) ? '<span class="sd-was">was ' + esc(show(cur) || "empty") + "</span>" : "";
+  }
+  /* A house with several entries of this form: choose which one to open (the newest is opened first). */
+  function entryPicker() {
+    var all = T.row && T.row.all_entries ? T.row.all_entries[T.kind] || [] : [];
+    if (all.length < 2) return "";
+    var current = T.entries[0] && T.entries[0].uuid;
+    return '<div class="sd-formtabs sd-entrytabs"><span class="sd-muted">' + esc(plural(all.length, "entry", "entries")) + " of this form:</span>" + all.map(function (e, index) {
+      return '<button type="button" class="sd-formtab sd-entry-pick' + (e.uuid === current ? " is-on" : "") + '" data-uuid="' + esc(e.uuid) + '">' +
+        esc(e.day_shown || "no date") + (index ? "" : " (newest)") + "</button>";
+    }).join("") + "</div>";
   }
   function gridHtml() {
     var loaded = T.entries.filter(function (e) { return e.data || e.error; }).length, editable = H.questions.filter(function (q) { return q.editable && T.chosen.indexOf(q.name) < 0; });
@@ -1030,11 +1274,17 @@
         (q.type === "Coded" && q.multi ? '<div class="sd-muted">replaces the whole answer in every row</div>' : "") + "</td>";
     }).join("") + "</tr>";
     T.entries.forEach(function (entry) {
-      html += "<tr><td>" + (entry.data ? esc(entry.data.household.number) : entry.error ? "" : bar(60)) + (entry.error ? '<div class="sd-error">' + esc(entry.error) + "</div>" : "") + "</td>";
+      var closed = entry.data && (entry.data.voided || entry.data.cancelled);
+      html += "<tr><td>" + (entry.data ? esc(entry.data.household.number) : entry.error ? "" : bar(60)) + (entry.error ? '<div class="sd-error">' + esc(entry.error) + "</div>" : "") +
+        (entry.latestError ? '<div class="sd-error">' + esc(entry.latestError) + "</div>" : "") +
+        (entry.restored ? '<div class="sd-muted">' + esc(entry.restored) + "</div>" : "") +
+        (closed ? '<div class="sd-error">' + (entry.data.voided ? "voided" : "cancelled") + " in AVNI: cannot be changed</div>" : "") + "</td>";
       qs.forEach(function (q) {
         if (!entry.data) { html += "<td>" + (entry.error ? "" : bar(WIDTHS[html.length % WIDTHS.length])) + "</td>"; return; }
         var cur = entry.data.values[q.name], state = typedOf(entry.uuid, q.name);
-        html += '<td class="' + (decide(q, cur, state) ? "is-changed" : "") + '"><div class="sd-now" title="' + esc(show(cur)) + '">now: ' + esc(show(cur) || "—") + "</div>" + widget(q, cur, state, q.type === "Coded" && q.multi, entry.uuid) + "</td>";
+        if (closed) { html += '<td><div class="sd-now">now: ' + esc(show(cur) || "—") + "</div></td>"; return; }
+        html += '<td class="' + (decide(q, cur, state) ? "is-changed" : "") + '"><div class="sd-now" title="' + esc(show(cur)) + '">now: ' + esc(show(cur) || "—") + "</div>" +
+          widget(q, cur, state, q.type === "Coded" && q.multi, entry.uuid, entry.data.household.number) + "</td>";
       });
       html += "</tr>";
     });
@@ -1050,10 +1300,13 @@
     var loaded = T.entries.filter(function (entry) { return entry.data; });
     $("#sd-track-body").html((loaded.length ? '<p class="sd-freshline">' + latestButton("sd-track-latest", "", loaded[0].data.read_at, T.reading) + "</p>" : "") +
       (T.mode === "grid" ? gridHtml() : oneHtml(first)));
+    readOnly("#sd-track-body");
     if (key) $("#sd-track-body .sd-in").filter(function () { return $(this).data("uuid") + "|" + $(this).data("q") === key; }).first().trigger("focus");
     trackSummary();
   }
   function trackSummary() {
+    if (S.reviewing) return;
+    saveTrackDrafts();
     var items = trackItems(), cells = 0, removed = 0;
     items.forEach(function (item) { cells += Object.keys(item.wanted.set).length + item.wanted.clear.length; removed += item.wanted.clear.length; });
     $("#sd-track-summary").html(items.length ? esc(plural(cells, "answer", "answers") + " changed in " + plural(items.length, "entry", "entries")) +
@@ -1108,6 +1361,7 @@
       if (q.bill.trim() && m.bill) answers[m.bill] = q.bill.trim();
     });
     var names = Object.keys(answers).filter(function (name) { return H.byName[name] && H.byName[name].editable; });
+    var notHere = Object.keys(answers).filter(function (name) { return names.indexOf(name) < 0; });
     var rows = T.entries.filter(function (e) { return e.data; }), replaced = 0, shared = {};
     rows.forEach(function (entry) {
       T.typed[entry.uuid] = T.typed[entry.uuid] || {};
@@ -1131,6 +1385,7 @@
     if (T.mode === "grid") { names.forEach(function (name) { if (T.chosen.indexOf(name) < 0) T.chosen.push(name); }); saveChosen(); }
     var notes = ["Filled in for " + plural(rows.length, "household", "households") + ": " + chosen.map(function (m) { return m.label; }).join(", ") + "."];
     if (replaced) notes.push("This replaced " + plural(replaced, "answer", "answers") + " you had typed.");
+    if (notHere.length) notes.push("Not filled (correct these in the app): " + notHere.join(", ") + ".");
     Object.keys(shared).forEach(function (name) {
       notes.push("“" + name + "” is also the number for " + Object.keys(shared[name]).join(", ") + " in some entries: it changes for them too.");
     });
@@ -1150,15 +1405,21 @@
     T.typed[uuid][name] = state;
   }
   function isoDay(text) {
-    var m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/.exec(text);
-    return m ? m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2) : text;
+    /* DD-MM-YYYY (or YYYY-MM-DD) to YYYY-MM-DD; "" for anything that is not a real day, such as 31-02-2026 */
+    var m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/.exec(text), y, mo, d;
+    if (m) { y = +m[3]; mo = +m[2]; d = +m[1]; }
+    else if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else return "";
+    var day = new Date(Date.UTC(y, mo - 1, d));
+    if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return "";
+    return day.toISOString().slice(0, 10);
   }
   function typeInto(uuid, q, text) {
     /* true when the text was understood (or empty); false when the cell is left as it was */
     text = String(text).trim();
     if (!text) return true;
     var raw = text;
-    if (q.type === "Date") { raw = isoDay(text); if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false; }
+    if (q.type === "Date") { raw = isoDay(text); if (!raw) return false; }
     if (q.type === "Numeric" && (text === "" || !isFinite(Number(text)))) return false;
     if (q.type === "Coded") {
       var parts = q.multi ? text.split(/\s*[;,]\s*/) : [text], found = [];
@@ -1170,25 +1431,57 @@
     T.typed[uuid][q.name] = { raw: raw, rm: false };
     return true;
   }
-  $("#sd-track-body").on("input change", ".sd-in, .sd-rm", function (event) {
+  /* A typed or ticked answer updates its own cell in place. The panel is not re-drawn, so the next click lands. */
+  function showCell(element) {
+    var $el = $(element), uuid = String($el.data("uuid")), name = String($el.data("q")), q = H.byName[name];
+    var entry = T.entries.filter(function (e) { return e.uuid === uuid; })[0];
+    if (!q || !entry || !entry.data) return;
+    var cur = entry.data.values[name], state = typedOf(uuid, name), changed = !!decide(q, cur, state);
+    var $box = T.mode === "grid" ? $el.closest("td") : $el.closest(".sd-q");
+    $box.toggleClass("is-changed", changed);
+    $el.closest(".sd-w").toggleClass("is-removed", !!(state && state.rm));
+    if ($el.hasClass("sd-in-multi")) $el.closest(".sd-choice").toggleClass("is-on", element.checked);
+    if (q.type === "Date") $el.siblings(".sd-dayshown").text(dayText($el.val()));
+    if (T.mode !== "grid") $box.find(".sd-was-slot").html(wasText(q, cur, state));
+  }
+  $("#sd-track-body").on("input change", ".sd-in, .sd-rm", function () {
     remember(this);
     if ($(this).data("uuid") === "fill") return;
-    if (event.type === "change") renderTracking(); else trackSummary();
+    showCell(this);
+    trackSummary();
   }).on("paste", ".sd-in", function (event) {
     var text = (event.originalEvent.clipboardData || window.clipboardData).getData("text");
-    if (T.mode !== "grid" || !/[\t\n]/.test(text.replace(/\s+$/, ""))) return;
+    var uuid = String($(this).data("uuid")), q = H.byName[String($(this).data("q"))];
+    var block = /[\t\n]/.test(text.replace(/\s+$/, ""));
+    if (!block) {
+      // one value into a date box: a browser's date box takes no pasted text, so it is read here
+      if (q && q.type === "Date") {
+        event.preventDefault();
+        if (!typeInto(uuid, q, text)) T.pasteNote = "“" + text.trim() + "” is not a day. Write it as DD-MM-YYYY.";
+        else T.pasteNote = "";
+        renderTracking();
+      }
+      return;
+    }
+    if (T.mode !== "grid") return;
     event.preventDefault();
-    var startRow = T.entries.map(function (e) { return e.uuid; }).indexOf(String($(this).data("uuid"))), startCol = T.chosen.indexOf(String($(this).data("q")));
+    var startCol = T.chosen.indexOf(String($(this).data("q"))), lines = text.replace(/\r/g, "").replace(/\n+$/, "").split("\n");
+    if (uuid === "fill") {      // the "fill every row" line takes one line of values, one per column
+      if (lines.length > 1) { T.pasteNote = "Paste a block into a house's row; the fill line takes one line."; renderTracking(); return; }
+    }
+    var startRow = uuid === "fill" ? 0 : T.entries.map(function (e) { return e.uuid; }).indexOf(uuid);
     if (startRow < 0 || startCol < 0) return;
-    var skipped = 0;
-    text.replace(/\r/g, "").replace(/\n+$/, "").split("\n").forEach(function (line, r) {
+    var skipped = [];
+    lines.forEach(function (line, r) {
       line.split("\t").forEach(function (cell, c) {
-        var entry = T.entries[startRow + r], q = H.byName[T.chosen[startCol + c]];
+        var entry = uuid === "fill" ? { uuid: "fill", data: true } : T.entries[startRow + r], target = H.byName[T.chosen[startCol + c]];
         if (!String(cell).trim()) return;
-        if (!(entry && entry.data && q) || !typeInto(entry.uuid, q, cell)) skipped += 1;
+        if (!(entry && entry.data && target) || !typeInto(entry.uuid, target, cell)) skipped.push(String(cell).trim());
       });
     });
-    T.pasteNote = skipped ? plural(skipped, "pasted cell was", "pasted cells were") + " not understood (not a date, a number or an answer of the form, or outside the grid) and left as they were." : "";
+    T.pasteNote = skipped.length ? plural(skipped.length, "pasted cell was", "pasted cells were") + " not understood and left as they were: " +
+      skipped.slice(0, 6).map(function (cell) { return "“" + cell + "”"; }).join(", ") + (skipped.length > 6 ? " …" : "") +
+      ". A date is DD-MM-YYYY, a number is digits, a choice is one of the form's answers; cells beyond the grid are left out." : "";
     renderTracking();
   }).on("change", "#sd-grid-add", function () {
     if (!this.value) return;
@@ -1206,11 +1499,20 @@
     if (!state || (Array.isArray(state.raw) ? !state.raw.length : !String(state.raw).trim())) return;
     T.entries.forEach(function (entry) { if (entry.data) T.typed[entry.uuid][name] = { raw: Array.isArray(state.raw) ? state.raw.slice() : state.raw, rm: false }; else typedOf(entry.uuid, name); });
     renderTracking();
-  }).on("click", "#sd-entry-note-add", function () {
+  }).on("input", "#sd-entry-note", function () { T.noteText = this.value; })
+    .on("click", "#sd-entry-note-add", function () {
     var entry = T.entries[0], text = String($("#sd-entry-note").val()).trim();
-    if (!text || !entry.data) return;
+    if (!text || !entry.data || T.noting) return;
+    T.noting = true; busy($(this), "Adding…");
     postJSON(urls.note_add, { household_uuid: entry.data.household.uuid, household_number: entry.data.household.number, text: text, record_uuid: entry.uuid })
-      .done(function () { loadEntryNotes(entry); S.loaded.notes = false; });
+      .always(function () { T.noting = false; })
+      .done(function () { T.noteText = ""; T.noteError = ""; loadEntryNotes(entry); S.loaded.notes = false; })
+      .fail(function (xhr) { T.noteError = "The note was not added: " + message(xhr, true); renderTracking(); });
+  }).on("click", ".sd-entry-pick", function () {
+    var uuid = String($(this).data("uuid"));
+    if (T.entries[0] && T.entries[0].uuid === uuid) return;
+    if (trackItems().length && !window.confirm("Open another entry? The corrections typed here are kept on this computer until you discard them.")) return;
+    openTracking([uuid], "one", false, T.kind, T.row);
   });
   $("#sd-track-body").on("change", "#sd-quick-phase", function () { T.quick.phase = Number(this.value); T.quick.materials = {}; T.quick.note = ""; renderTracking(); })
     .on("change", ".sd-quick-material", function () { T.quick.materials[this.value] = this.checked; $(this).closest(".sd-choice").toggleClass("is-on", this.checked); })
@@ -1228,28 +1530,37 @@
   });
   $("#sd-track-discard").on("click", function () {
     if (!window.confirm("Discard the corrections typed here? Nothing has been sent to AVNI.")) return;
+    T.entries.forEach(function (entry) { dropTrackDraft(T.kind, entry.uuid); delete entry.restored; });
     T.typed = {}; renderTracking();
   });
   $("#sd-track-review").on("click", function () {
+    if (S.reviewing) return;
     var items = trackItems();
     if (!items.length) return;
     busy($(this), "Reading from AVNI…");
     startReview(T.kind, items, {
       done: function () { closeTracking(false); H.ticked = {}; S.loaded.households = false; S.loaded.changes = false; if (S.tab === "households") loadHouseholds(); },
-      reopen: function () { var uuids = T.entries.map(function (e) { return e.uuid; }), mode = T.mode; openTracking(uuids, mode, false, T.kind, T.row); },
+      reopen: function () {
+        // what failed keeps what was typed for it; what was saved is read again fresh
+        var uuids = T.entries.map(function (e) { return e.uuid; }), mode = T.mode, kept = {};
+        T.entries.forEach(function (e) { if (!e.saved && T.typed[e.uuid]) kept[e.uuid] = T.typed[e.uuid]; });
+        openTracking(uuids, mode, false, T.kind, T.row, kept);
+      },
     }).always(trackSummary);
   });
 
   /* ---- undo, opened from the change log ------------------------------------------------------------ */
   function openUndo(recordId) {
     var back = function () { window.location.href = urls.changes; };
-    S.review = { source: "", done: back, reopen: back };
+    S.review = { source: "", done: back, reopen: back, undo: true };
+    S.reasonPrefix = "Undo of change #" + recordId + ": ";
     $("#sd-review-title").text("Reading from AVNI…"); $("#sd-review-body").html(skeletonBlocks(1)); $("#sd-review-foot").empty(); $("#sd-review-panel").prop("hidden", false);
     postJSON(urls.revert.replace("/0/", "/" + encodeURIComponent(recordId) + "/")).done(function (data) {
       S.review.source = data.source;
+      S.reasonPrefix = "Undo of change #" + data.undo_of + ": ";
       renderReview(data);
-      if (data.token) { $("#sd-category").val("undo"); $("#sd-reason").val("Undo of change #" + data.undo_of + ": "); updateSave(); }
-    }).fail(function (xhr) { renderReview({ token: null, records: [], failure: message(xhr) }); });
+      if (data.token) { $("#sd-category").val("undo"); updateSave(); }
+    }).fail(function (xhr) { renderReview({ token: null, records: [], failure: message(xhr, true) }); });
   }
 
   /* ---- start ----------------------------------------------------------------------------------- */
@@ -1265,5 +1576,5 @@
     if (S.house) openHouse(S.house, S.form, false);
     if (S.loaded.households) renderHouseholds();       // the ✔ / ✖ marks need the challans
   });
-  getJSON(urls.notes, { status: "open" }).done(function (data) { $("#sd-count-notes").text(data.notes.length || ""); });
+  getJSON(urls.notes, { status: "open" }).done(function (data) { $("#sd-count-notes").text(data.open || ""); });
 })(jQuery);

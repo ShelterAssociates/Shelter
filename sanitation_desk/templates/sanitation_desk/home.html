@@ -88,7 +88,7 @@
         {% if note.slum_id %}<a href="{% url 'sanitation_desk:slum' note.slum_id %}?tab=notes">House {{ note.household_number|default:note.household_uuid }}, {{ note.slum.name }}</a>
         {% else %}<strong>House {{ note.household_number|default:note.household_uuid }}</strong>{% endif %}
         <span>{{ note.text|truncatechars:110 }}</span>
-        <span class="sd-muted">{{ note.author.username }}, {{ note.created_on|date:"d M Y" }}</span>
+        <span class="sd-muted">{{ note.author.username }}, {{ note.created_on|date:"d-m-Y" }}</span>
       </li>
       {% endfor %}
     </ul>

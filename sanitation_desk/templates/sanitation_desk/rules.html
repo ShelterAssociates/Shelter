@@ -46,7 +46,7 @@
     <div class="ph-card-body ph-card-body--tight">
       {% for rule in current %}
       <details class="sd-rule">
-        <summary><strong>{{ rule.label|default:rule.place }}</strong> <span class="sd-muted">since {{ rule.first_seen|date:"d M Y" }}</span></summary>
+        <summary><strong>{{ rule.label|default:rule.place }}</strong> <span class="sd-muted">since {{ rule.first_seen|date:"d-m-Y" }}</span></summary>
         <pre class="sd-code">{{ rule.rule_text }}</pre>
       </details>
       {% endfor %}

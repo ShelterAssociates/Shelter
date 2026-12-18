@@ -26,8 +26,15 @@ in a change log that cannot be edited. Design: `docs/superpowers/specs/2026-12-1
 6. The result says, per challan: saved and checked, changed by someone else (nothing written), failed, or
    written but not matching the read-back. Only "saved and checked" means AVNI holds the new values.
 
-Unsaved edits are kept in the browser tab until saved or discarded; Back and reload return to the same
-slum, tab, filters and open challan.
+Unsaved edits, on a challan or on a household's entry (one or in the grid), are kept in the browser tab
+until saved or discarded, tied to the version of the record they were typed on: if the record was changed in
+AVNI since, they are dropped and the page says so. Back and reload return to the same slum, tab, filters, open
+challan and open household entry. The grid has no address of its own; Back keeps it open while it holds
+corrections. While a review is open the edits under it are locked, so what is reviewed is what is saved.
+
+House and challan numbers are compared whole everywhere (search, pasting, notes, the change log): spaces and
+leading zeros do not count and letters are compared in capitals, so 42 is 0042 and never 142 or 420; a short
+letter typed apart belongs to the number before it (12 A is 12A). Every date is shown DD-MM-YYYY.
 
 ## What is guaranteed
 
