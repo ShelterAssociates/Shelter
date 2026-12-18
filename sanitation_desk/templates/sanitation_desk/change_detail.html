@@ -36,6 +36,7 @@
     </div>
     <div class="ph-card-body ph-card-body--tight">
       {% if item.row.error %}<div class="ac-result ac-result--bad" data-record-error="{{ item.row.pk }}">{{ item.row.error }}</div>{% endif %}
+      <div class="ac-table-wrap">
       <table class="ph-table sd-table">
         <thead><tr><th>Question</th><th>Change</th><th>Before</th><th>After</th></tr></thead>
         <tbody>
@@ -49,6 +50,7 @@
           {% endfor %}
         </tbody>
       </table>
+      </div>
       {% if item.row.warnings %}
       <p class="ac-note"><strong>Warnings acknowledged before saving:</strong></p>
       <ul class="sd-warnings">{% for warning in item.row.warnings %}<li>{{ warning.text }}{% if warning.blocks_phone %} <em>(the field team cannot save this challan in the app until corrected)</em>{% endif %}</li>{% endfor %}</ul>

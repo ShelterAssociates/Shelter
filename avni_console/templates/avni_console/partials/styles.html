@@ -19,7 +19,11 @@
   .ac-badge-info { background: var(--ph-accent-soft); color: var(--ph-accent-dark); border-color: #c5d2df; }
   .ac-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
   .ac-note { font-size: 12.5px; color: var(--ph-muted); margin: 6px 0 0; }
-  .ac-table-wrap { overflow-x: auto; }
+  /* A long table scrolls inside its card with its header row kept in view (sideways too, when it is wide). */
+  .ac-table-wrap { overflow: auto; max-height: calc(100vh - 170px); }
+  .ac-table-wrap > table > thead > tr > th,
+  .ac-table-wrap > table > tbody > tr:first-child > th { position: sticky; top: 0; z-index: 3; background: var(--ph-surface);
+                                                        box-shadow: inset 0 -1px 0 var(--ph-line); }
   /* Searchable slum/location picker: the shared widget in static/js/slum_search.js
      with the ac-slum-search prefix, as used by the reports and KML upload pages. */
   .ac-slum-search { position: relative; }
