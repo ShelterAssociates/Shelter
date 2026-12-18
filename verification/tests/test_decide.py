@@ -69,6 +69,15 @@ class LevelTests(DecideCase):
         self.do("verify", self.item(CHALLAN))
         self.assertEqual(self.item(CHALLAN).status, VERIFIED)
 
+    def test_an_admin_may_do_every_level_but_not_two_of_one_paper(self):
+        boss = self.user("boss", superuser=True)
+        self.assertEqual(len(steps.my_steps(boss)), 6)
+        self.do("verify", self.item(CHALLAN), boss)
+        self.assertIn("second person", self.refused(403, "verify", self.item(CHALLAN), boss))
+        self.do("verify", self.item(CHALLAN), self.accounts)
+        decide.reopen(boss, self.item(CHALLAN).pk, "Checking the amounts again")
+        self.assertEqual(self.item(CHALLAN).status, WAITING)
+
     def test_the_levels_a_user_holds(self):
         self.assertEqual(len(steps.my_steps(self.data)), 5, "challan, household line, agreement, factsheet, monitoring")
         self.assertEqual(len(steps.my_steps(self.accounts)), 1)

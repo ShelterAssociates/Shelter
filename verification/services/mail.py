@@ -135,25 +135,28 @@ def daily_lines(items, step):
 
 
 def daily_mails(since, test_to=None):
-    """[(to, cc, context)]: one email per city with something new since the last daily email."""
+    """[(to, cc, context)]: per city, one email for each group of responsible people with something new at their levels.
+    Accounts hear only about challans the data team has passed, not about the data team's own list."""
     if not is_on(DAILY) and not test_to:
         return []
     cache, now, mails = steps.chains(), timezone.now(), []
     for city_id, city_name in sorted(city_names().items(), key=lambda pair: pair[1]):
-        sections, people, waiting, late = [], [], 0, 0
+        audiences = OrderedDict()
         for (step, _), items in due_items([(step, city_id) for step in city_steps(city_id, cache)], cache).items():
-            waiting += len(items)
-            late += sum(1 for item in items if (now - item.due_since).days > step.due_days)
+            audience = audiences.setdefault(tuple(without(addresses_of(step, city_id), [])),
+                                            {"sections": [], "waiting": 0, "late": 0})
+            audience["waiting"] += len(items)
+            audience["late"] += sum(1 for item in items if (now - item.due_since).days > step.due_days)
             fresh = [item for item in items if item.due_since >= since]
             if fresh:
                 lines = daily_lines(fresh, step)
-                people += addresses_of(step, city_id)
-                sections.append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
-                                 "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
-        if sections:
-            to, cc = to_and_cc(DAILY, without(people, []))
-            mails.append((to, cc, {"city": city_name, "sections": sections, "waiting": waiting, "late": late,
-                                   "new": sum(section["count"] for section in sections)}))
+                audience["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
+                                             "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
+        for people, audience in audiences.items():
+            if audience["sections"]:
+                to, cc = to_and_cc(DAILY, list(people))
+                mails.append((to, cc, dict(audience, city=city_name,
+                                           new=sum(section["count"] for section in audience["sections"]))))
     return mails
 
 

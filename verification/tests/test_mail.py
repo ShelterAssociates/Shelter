@@ -2,6 +2,7 @@
 
 import datetime
 
+from django.contrib.auth.models import User
 from django.core import mail as django_mail
 from django.core.management import call_command
 from django.test import override_settings
@@ -10,6 +11,7 @@ from notification.models import EmailPurpose, EmailRecipient, EmailContact
 from notification.services import reporting
 from verification.models import AGREEMENT, CHALLAN, Gap, Responsible, Step
 from verification.services import decide, jobs, mail
+from verification.management.commands.seed_verification import seed
 from verification.tests.support import DAY, Case
 
 
@@ -94,12 +96,12 @@ class DailyTests(MailCase):
         message = next(message for message in self.run_job("daily") if message.to == [anil.email])
         self.assertIn("passed by the level before", self.html(message))
 
-    def test_one_email_per_city_even_with_several_responsible_people(self):
+    def test_several_responsible_people_of_a_level_share_one_email(self):
         self.on("verification_daily")
         for name in ("meera", "ravi"):
             person = self.user(name, "Data", "Thane")
             Responsible.objects.create(step=Step.objects.get(kind=AGREEMENT), user=person)
-        message, = self.run_job("daily")
+        message = next(message for message in self.run_job("daily") if "meera@shelter-associates.org" in message.to)
         self.assertEqual(sorted(message.to), ["meera@shelter-associates.org", "ravi@shelter-associates.org"])
         self.assertEqual(message.cc.count("dhana@shelter-associates.org"), 1)
 
@@ -164,3 +166,40 @@ class WeeklyTests(MailCase):
         self.assertIn("The agreement was lost in the flood", html)
         self.assertIn("Not ready for a donor: 1 household", html)
         self.assertIn("Material given, no challan", html)
+
+
+class PeopleTests(MailCase):
+    def name_the_team(self):
+        for name in ("Pratik", "Anita"):
+            User.objects.create_user(name, email="data@shelter-associates.org", is_superuser=True)
+        User.objects.create_user("Sunita", email="sunita@shelter-associates.org")
+        return seed()
+
+    def test_the_seed_names_the_data_team_and_accounts_once(self):
+        made = self.name_the_team()
+        self.assertEqual(made["missing"], "nobody")
+        accounts = Step.objects.get(kind=CHALLAN, order=2)
+        self.assertEqual([row.user.username for row in accounts.responsible.all()], ["Sunita"])
+        for step in Step.objects.filter(group__name="Data"):
+            self.assertEqual(sorted(row.user.username for row in step.responsible.all()), ["Anita", "Pratik"])
+        self.assertTrue(User.objects.get(username="Pratik").groups.filter(name="Data").exists())
+        self.assertTrue(User.objects.get(username="Sunita").groups.filter(name="Account").exists())
+        Responsible.objects.filter(user__username="Anita").delete()
+        self.assertEqual(seed()["people"], 0)
+
+    def test_the_data_team_and_accounts_each_get_their_own_email(self):
+        self.on("verification_daily")
+        self.name_the_team()
+        message, = self.run_job("daily")
+        self.assertEqual(message.to, ["data@shelter-associates.org"])
+        item = self.item(CHALLAN)
+        decide.verify(self.data, item.pk, item.fingerprint, 1)
+        sent = {tuple(message.to): message for message in self.run_job("daily")}
+        accounts = sent[("sunita@shelter-associates.org",)]
+        self.assertIn("Challan 351", self.html(accounts))
+        self.assertNotIn("Agreement, house 42", self.html(accounts))
+        self.assertIn("data@shelter-associates.org", accounts.cc)
+
+    def test_the_team_email_has_the_same_cc_as_the_duplicates_email(self):
+        cc = lambda key: sorted(EmailRecipient.objects.filter(purpose__key=key, kind="cc").values_list("contact__email", flat=True))
+        self.assertEqual(cc(mail.team_purpose("Thane")), cc("duplicates-thane"))

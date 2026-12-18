@@ -289,7 +289,7 @@ def verification_purposes():
         "display_name": "Data verification: upload again - {}".format(city),
         "description": "Weekly list for the {} team: papers sent back, and material given with no challan.".format(city),
         "to": DUPLICATE_TEAMS.get(city, []),
-        "cc": ["dhana", "developer", "data"],
+        "cc": DUPLICATE_CC,
         "is_active": False,
     } for city in DUPLICATE_CITIES]
     return checkers + teams

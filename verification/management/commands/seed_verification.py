@@ -5,11 +5,11 @@ Safe to run again: existing rows are left as they are, unless --reword is given.
 
 import datetime
 
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, User
 from django.core.management.base import BaseCommand
 
 from master.models import City
-from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, CheckPoint, CitySetting, Step
+from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, CheckPoint, CitySetting, Responsible, Step
 
 START = datetime.date(2026, 12, 1)
 DATA, ACCOUNT = "Data", "Account"
@@ -21,6 +21,8 @@ STEPS = (
     (FACTSHEET, 1, "Data team", DATA),
     (MONITORING, 1, "Data team", DATA),
 )
+# Usernames mailed for each group's levels and put in that group. Used only for a level with nobody named yet.
+RESPONSIBLE = {DATA: ("Pratik", "Anita"), ACCOUNT: ("Sunita",)}
 # Accounts verify a challan only once every house on it has a monitoring visit for that phase.
 NEEDS_MONITORING = ((CHALLAN, 2),)
 BLANK = ("Blank photo", "फोटो रिकामा आहे, काहीच दिसत नाही")
@@ -70,10 +72,26 @@ def seed(reword=False):
         else:
             _, created = CheckPoint.objects.get_or_create(code=code, defaults=values)
         made["points"] += created
+    made["people"], made["missing"] = name_responsible(groups)
     for city in City.objects.all():
         _, created = CitySetting.objects.get_or_create(city=city, defaults={"verify_from": START})
         made["cities"] += created
     return made
+
+
+def name_responsible(groups):
+    """Name the default people on every level that has nobody yet, and put them in its group."""
+    named, missing = 0, set()
+    for step in Step.objects.filter(city=None, responsible__isnull=True).select_related("group"):
+        for username in RESPONSIBLE.get(step.group.name if step.group else "", ()):
+            user = User.objects.filter(username=username, is_active=True).first()
+            if user is None:
+                missing.add(username)
+                continue
+            user.groups.add(groups[step.group.name])
+            Responsible.objects.create(step=step, user=user)
+            named += 1
+    return named, ", ".join(sorted(missing)) or "nobody"
 
 
 class Command(BaseCommand):
@@ -84,4 +102,5 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         made = seed(reword=options["reword"])
-        self.stdout.write("{levels} levels, {points} points, {cities} cities added".format(**made))
+        self.stdout.write("{levels} levels, {points} points, {cities} cities added; {people} responsible named "
+                          "(not found: {missing})".format(**made))
