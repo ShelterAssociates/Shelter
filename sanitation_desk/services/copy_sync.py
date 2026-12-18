@@ -34,7 +34,8 @@ def last_nightly():
     """The newest complete nightly sync, or None."""
     from notification.models import JobRun
 
-    return JobRun.objects.filter(job_key=NIGHTLY_JOB, status="success").order_by("-started_on").first()
+    # "partial" = it ran to its end with some records failing: everything else of that night was read
+    return JobRun.objects.filter(job_key=NIGHTLY_JOB, status__in=("success", "partial")).order_by("-started_on").first()
 
 
 def since(kind, subject_type, encounter_type=""):
@@ -50,12 +51,24 @@ def store(kind, raws, api):
     context = sync_context(api)
     read, failed = 0, []
     for raw in raws:
-        before = context.counts.get("failed", 0)
+        before = dict(context.counts)
         connector.sync_record(kind, raw, context)
-        read += 1
-        if context.counts.get("failed", 0) > before:
-            failed.append(describe(kind, raw))
+        why = [KEPT_OUT[name] for name in KEPT_OUT if context.counts.get(name, 0) > before.get(name, 0)]
+        if why:
+            failed.append("{} ({})".format(describe(kind, raw), why[0]) if why[0] else describe(kind, raw))
+        else:
+            read += 1
     return {"read": read, "failed": len(failed), "failed_records": failed}
+
+
+# Counters for records the sync looked at but did not put in the copy, and how the page says why.
+KEPT_OUT = {
+    "failed": "",
+    "duplicate_household": "held: the same number is on another live household",
+    "held_duplicate": "held until a duplicate household is resolved",
+    "sync_off": "the sync is switched off for this slum",
+    "out_of_scope": "its household is not in this slum",
+}
 
 
 def describe(kind, raw):
@@ -81,14 +94,14 @@ def run_step(key, slum, spots, api):
     if key == "households":
         return store("subject", listed_at(api, register.HOUSEHOLD_TYPE, since("subject", register.HOUSEHOLD_TYPE), spots), api)
     encounter_type = entries.PROFILES[key].encounter_type
-    path = paths.program_encounters(encounter_type, since("program_encounter", "", encounter_type))
+    path = paths.program_encounters(encounter_type, since("program_encounter", "", encounter_type)) + "&size=100"
     ours = household_ids(slum)
     return store("program_encounter", (raw for raw in listed(api, path) if raw.get("Subject ID") in ours), api)
 
 
 def listed_at(api, subject_type, start, spots):
     for spot in spots:
-        for record in listed(api, paths.subjects(subject_type, start, spot)):
+        for record in listed(api, paths.subjects(subject_type, start, spot, size=100)):
             record.setdefault("Subject type", subject_type)
             yield record
 

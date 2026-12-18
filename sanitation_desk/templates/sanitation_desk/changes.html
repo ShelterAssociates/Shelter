@@ -36,6 +36,7 @@
     <a class="ph-btn" href="?{{ query }}{% if query %}&amp;{% endif %}format=csv">Download CSV</a>
   </form>
 
+  {% for problem in date_problems %}<div class="sd-error">{{ problem }}</div>{% endfor %}
   <div class="ph-card"><div class="ac-table-wrap">
     <table class="ph-table sd-table">
       <thead><tr><th>When</th><th>Who</th><th>Slum</th><th>What</th><th>Reason</th><th>Result</th></tr></thead>

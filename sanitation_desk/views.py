@@ -29,6 +29,7 @@ from django.views.decorators.http import require_GET, require_POST
 from avni.client import AvniError, client
 from avni_console.services.locks import TRACKING as TRACKING_FORM_UUID
 from master.models import Slum
+from survey.models import Record
 from mastersheet.sheet_views import place, slum_index
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD_STATUSES, SET_STATUSES, SOURCES,
@@ -97,6 +98,10 @@ def answering_avni(view):
             return problem("AVNI did not answer as expected ({}). Nothing was changed. Try again.".format(exc.status_code), 502)
         except safe_write.Refused as exc:
             return problem(str(exc), 400, redo=exc.redo)
+        except Moved as exc:
+            return problem(str(exc), 409)
+        except AvniForm.DoesNotExist:
+            return problem("The web app does not have this form from AVNI yet. Run the AVNI form cache refresh, then try again.", 503)
         except (requests.exceptions.RequestException, OSError) as exc:
             logger.warning("Sanitation desk: AVNI not reached: %s", exc)
             return problem("AVNI could not be reached from the server (no connection or no answer). "
@@ -104,6 +109,13 @@ def answering_avni(view):
     guarded.__name__ = view.__name__
     guarded.__doc__ = view.__doc__
     return guarded
+
+
+def asked_day(asked, key):
+    try:
+        return parse_date(asked.get(key, "") or "")
+    except ValueError:      # a real-looking date that does not exist, such as 30-02
+        return None
 
 
 def stamp(moment):
@@ -216,9 +228,13 @@ def home(request):
 @require_GET
 def slum(request, slum_id):
     chosen = permitted_slum(request, slum_id)
+    try:
+        config = desk_config(request, chosen)
+    except AvniForm.DoesNotExist:       # a new server before its first form cache refresh
+        return render(request, "sanitation_desk/not_ready.html", {"title": chosen.name, "slum_index": slum_index(request.user)})
     return render(request, "sanitation_desk/slum.html", {
         "slum": chosen, "title": chosen.name, "place": place(chosen), "slum_index": slum_index(request.user),
-        "config": desk_config(request, chosen), "locations": slum_view.locations(chosen),
+        "config": config, "locations": slum_view.locations(chosen),
     })
 
 
@@ -241,11 +257,14 @@ def changes(request):
     if asked.get("record", "").strip():
         text = asked["record"].strip()
         rows = rows.filter(Q(records__label__icontains=text) | Q(records__record_uuid=text))
-    start, end = parse_date(asked.get("from", "") or ""), parse_date(asked.get("to", "") or "")
-    if start:
-        rows = rows.filter(created_on__date__gte=start)
+    start, end, problems = asked_day(asked, "from"), asked_day(asked, "to"), []
+    for key in ("from", "to"):
+        if asked.get(key) and (start if key == "from" else end) is None:
+            problems.append("“{}” is not a date. Use the date picker, or write it as YYYY-MM-DD.".format(asked[key]))
+    if start:       # the day a change was saved (or reviewed, for one never saved)
+        rows = rows.filter(Q(confirmed_on__date__gte=start) | Q(confirmed_on__isnull=True, created_on__date__gte=start))
     if end:
-        rows = rows.filter(created_on__date__lte=end)
+        rows = rows.filter(Q(confirmed_on__date__lte=end) | Q(confirmed_on__isnull=True, created_on__date__lte=end))
     rows = rows.distinct()
     if asked.get("format") == "csv":
         return changes_csv(rows)
@@ -254,10 +273,13 @@ def changes(request):
     query.pop("page", None)
     users = get_user_model().objects.filter(pk__in=visible_sets(request.user).values("user_id")).order_by("username")
     return render(request, "sanitation_desk/changes.html", {
-        "page": page, "rows": [set_row(change_set) for change_set in page.object_list], "asked": asked,
+        "date_problems": problems, "page": page, "rows": [set_row(change_set) for change_set in page.object_list], "asked": asked,
         "query": query.urlencode(), "users": users, "statuses": SET_STATUSES[1:], "sources": SOURCES,
         "slum_index": slum_index(request.user), "config": desk_config(request), "title": "Change log",
     })
+
+
+CSV_LIMIT = 5000
 
 
 def changes_csv(rows):
@@ -266,7 +288,8 @@ def changes_csv(rows):
     writer = csv.writer(response)
     writer.writerow(["Change", "When", "Who", "Slum", "Screen", "Reason category", "Reason", "Dry run", "Record",
                      "Record result", "Error", "Question", "Action", "Old value", "New value", "Automatic"])
-    for change_set in rows.prefetch_related("records__fields")[:5000]:
+    total = rows.count()
+    for change_set in rows.prefetch_related("records__fields")[:CSV_LIMIT]:
         head = [change_set.pk, stamp(change_set.confirmed_on or change_set.created_on),
                 change_set.user.username if change_set.user else "", change_set.slum.name if change_set.slum else "",
                 change_set.get_source_display(), change_set.get_reason_category_display(), change_set.reason,
@@ -278,6 +301,8 @@ def changes_csv(rows):
                     field.concept_name, field.get_action_display(), shown(field.old_value), shown(field.new_value),
                     "yes" if field.automatic else "no"]
                 writer.writerow([safe_cell(cell) for cell in head + [record.label, record.get_status_display(), record.error] + tail])
+    if total > CSV_LIMIT:
+        writer.writerow(["Only the newest {} of {} changes are in this file. Narrow the filters to get the rest.".format(CSV_LIMIT, total)])
     return response
 
 
@@ -359,7 +384,7 @@ def sync_info(chosen):
     nightly = copy_sync.last_nightly()
     return {
         "slum": "{} by {}".format(stamp(last.finished_on), last.user.username if last.user else "someone") if last else "",
-        "nightly": stamp(nightly.finished_on or nightly.started_on) if nightly else "",
+        "nightly": stamp(nightly.started_on) if nightly else "",       # what it read is up to when it started
     }
 
 
@@ -394,9 +419,15 @@ def sync(request, slum_id):
     if asked not in copy_sync.KEYS:
         return problem("Unknown sync step.", 400)
     at = copy_sync.KEYS.index(asked)
+    progress_key = "sd-sync-{}".format(chosen.id)
+    done_before = request.session.get(progress_key, []) if at else []
+    if done_before != copy_sync.KEYS[:at]:       # the steps run in order, from the first; a later one alone is refused
+        return problem("Start the sync from the beginning: press Sync now again.", 400)
     result = copy_sync.run_step(asked, chosen, spots, api())
+    request.session[progress_key] = copy_sync.KEYS[:at + 1]
     following = copy_sync.STEPS[at + 1] if at + 1 < len(copy_sync.STEPS) else None
     if following is None:
+        request.session.pop(progress_key, None)
         SlumSync.objects.create(slum=chosen, user=request.user)
     return JsonResponse(dict(result, done=asked, next=following[0] if following else "", next_label=following[1] if following else "",
                              position=at + 1, steps=len(copy_sync.STEPS)))
@@ -419,10 +450,21 @@ def latest(request, slum_id, kind, uuid):
     return JsonResponse({"read_at": stamp(timezone.now())})
 
 
+class Moved(Exception):
+    """A challan the copy lists in this slum belongs to another slum in AVNI now."""
+
+
 def one_challan(chosen, uuid, connection):
     fetched = live.challan(uuid, connection)
-    if fetched.get("Location ID") not in slum_view.locations(chosen) or fetched.get("Subject type") != register.SUBJECT_TYPE:
+    if fetched.get("Subject type") != register.SUBJECT_TYPE:
         raise PermissionDenied
+    if fetched.get("Location ID") not in slum_view.locations(chosen):
+        listed_here = Record.objects.filter(external_id=uuid, slum=chosen, kind="subject").exists()
+        if not listed_here:
+            raise PermissionDenied
+        copy_sync.store("subject", [fetched], connection)       # the copy follows AVNI: it leaves this slum's list
+        raise Moved("This challan now belongs to another slum in AVNI, so it was taken off this slum's list. "
+                    "Open it from that slum.")
     return fetched
 
 
@@ -440,15 +482,23 @@ def one_entry(chosen, kind, uuid, connection):
     return profile, fetched, household
 
 
-def name_unknown_households(row, connection, limit=15):
-    """Households the synced copy does not hold yet (registered since the last sync) get their number from AVNI."""
+def name_unknown_households(row, connection, chosen, limit=15):
+    """Households the synced copy does not hold (registered since the last sync, voided, or of another slum) are read
+    from AVNI. Only a live household of this slum counts as known; anything else says what it is."""
+    spots = slum_view.locations(chosen)
     for entry in [item for item in row["households"] if not item["known"]][:limit]:
         try:
-            number = live.number(live.household(entry["uuid"], connection))
+            record = live.household(entry["uuid"], connection)
         except AvniError:
+            entry["reason"] = "not found in AVNI"
             continue
-        if number:
-            entry["number"], entry["known"] = number, True
+        entry["number"] = live.number(record) or entry["number"]
+        if record.get("Voided"):
+            entry["reason"] = "voided in AVNI"
+        elif record.get("Location ID") not in spots:
+            entry["reason"] = "belongs to another slum"
+        else:
+            entry["known"] = True
 
 
 @login_required(login_url=LOGIN)
@@ -466,7 +516,7 @@ def challan_json(request, slum_id, uuid):
     others = [challan for challan in slum_view.copy_challans(chosen) if challan.get("ID") != uuid]
     listing = slum_view.challan_rows(chosen, challans=others + [fetched])
     row = next(item for item in listing["rows"] if item["uuid"] == uuid)
-    name_unknown_households(row, connection)
+    name_unknown_households(row, connection, chosen)
     holder = safe_write.busy(uuid)
     history = RecordChange.objects.filter(record_uuid=uuid).exclude(change_set__status="draft").select_related(
         "change_set__user").order_by("-id")[:10]
@@ -490,7 +540,7 @@ def candidates_json(request, slum_id, uuid):
     challans = [challan for challan in slum_view.copy_challans(chosen) if challan.get("ID") != uuid] + [fetched]
     materials = [item for item in request.GET.get("materials", "").split("|") if item] if "materials" in request.GET else None
     return JsonResponse(slum_view.candidates(chosen, fetched, challans, phase=request.GET.get("phase") or None,
-                                             materials=materials, day=request.GET.get("date") or None))
+                                             materials=materials, day=request.GET.get("date") if "date" in request.GET else None))
 
 
 @login_required(login_url=LOGIN)

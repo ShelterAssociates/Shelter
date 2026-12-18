@@ -40,29 +40,53 @@ def households(slum):
             "external_id", "household_number", "synced_on"):
         found[uuid] = {"uuid": uuid, "number": number or uuid, "tracking": None, "daily": None, "forms": {}, "synced_on": synced}
 
-    newest, counts = {}, defaultdict(int)       # newest done visit per (household, form)
-    entries = live_records.filter(kind="program_encounter", encounter_type__in=list(ENTRY_KINDS), cancel_datetime__isnull=True,
-                                  record_datetime__isnull=False)
+    # Entries are found by their household, not by the slum they were stored under: a household moved to this slum
+    # brings its entries along. Households whose every sanitation enrolment is voided have no entries to show.
+    enrolled = Record.objects.filter(kind="enrolment", subject_external_id__in=list(found), program=register.PROGRAM)
+    closed = set(enrolled.filter(is_voided=True).values_list("subject_external_id", flat=True)) - set(
+        enrolled.filter(is_voided=False).values_list("subject_external_id", flat=True))
+    all_entries = defaultdict(list)      # every done visit per (household, form), newest first
+    entries = Record.objects.filter(kind="program_encounter", subject_external_id__in=[uuid for uuid in found if uuid not in closed],
+                                    encounter_type__in=list(ENTRY_KINDS), is_voided=False, cancel_datetime__isnull=True,
+                                    record_datetime__isnull=False)
     for row in entries.values("id", "external_id", "subject_external_id", "encounter_type", "record_datetime",
-                              "last_modified_at", "synced_on"):
-        key = (row["subject_external_id"], ENTRY_KINDS[row["encounter_type"]])
-        counts[key] += 1
-        best = newest.get(key)
-        if best is None or row["record_datetime"] > best["record_datetime"]:
-            newest[key] = row
+                              "last_modified_at", "synced_on", "version"):
+        all_entries[(row["subject_external_id"], ENTRY_KINDS[row["encounter_type"]])].append(row)
+    newest, counts = {}, {}
+    for key, rows in all_entries.items():
+        # newest visit first; on one visit time the latest change, then the uuid, so the choice never depends on order
+        rows.sort(key=lambda row: (row["record_datetime"], row["last_modified_at"] or row["record_datetime"], row["external_id"]),
+                  reverse=True)
+        seen, kept = set(), []
+        for row in rows:      # one row per entry: an entry held in two data versions counts once
+            if row["external_id"] not in seen:
+                seen.add(row["external_id"])
+                kept.append(row)
+        all_entries[key], newest[key], counts[key] = kept, kept[0], len(kept)
     tracking_answers = copy_answers([row["id"] for (house, kind), row in newest.items() if kind == "tracking"], TRACKING_QUESTIONS)
-    daily_answers = copy_answers([row["id"] for (house, kind), row in newest.items() if kind == "daily"], DAILY_QUESTIONS)
+    daily_ids = [row["id"] for (house, kind), rows in all_entries.items() if kind == "daily" for row in rows]
+    daily_answers = copy_answers(daily_ids, DAILY_QUESTIONS)
     for (household, kind), row in newest.items():
         if household not in found:
             continue
         entry = found[household]
         entry["forms"][kind] = {"uuid": row["external_id"], "changed": row["last_modified_at"] or row["record_datetime"]}
+        entry.setdefault("counts", {})[kind] = counts[(household, kind)]
+        entry.setdefault("all_entries", {})[kind] = [{"uuid": other["external_id"], "day": days.iso(other["record_datetime"]),
+                                                      "day_shown": days.show(other["record_datetime"])}
+                                                     for other in all_entries[(household, kind)]]
         if kind == "tracking":
             entry["tracking"] = as_record(row, tracking_answers[row["id"]])
             entry["synced_on"] = row["synced_on"]
             entry["entries"] = counts[(household, kind)]
         elif kind == "daily":
-            entry["daily"] = as_record(row, daily_answers[row["id"]])
+            # The old form was often filled more than once, each time with some materials: the summary uses them all.
+            merged = {}
+            for other in reversed(all_entries[(household, kind)]):
+                for name, values in daily_answers[other["id"]].items():
+                    if values:
+                        merged[name] = values
+            entry["daily"] = as_record(row, merged)
     return found
 
 
@@ -133,7 +157,8 @@ def household_rows(slum, found=None, open_notes=None):
         rows.append({
             "uuid": uuid, "number": row["number"], "entry": tracking["ID"] if tracking else "",
             "forms": {kind: info["uuid"] for kind, info in row["forms"].items()},
-            "entries": row.get("entries", 0), "status": status, "given": given, "dates": dates,
+            "entries": row.get("entries", 0), "counts": row.get("counts", {}), "all_entries": row.get("all_entries", {}),
+            "status": status, "given": given, "dates": dates,
             "updated": stamp.isoformat() if stamp else "", "updated_shown": days.show(stamp) if stamp else "",
             "notes": open_notes.get(uuid, 0),
         })
@@ -175,7 +200,7 @@ def candidates(slum, challan, challans, phase=None, materials=None, day=None, fo
     phase = phase or observations.get(register.PHASE)
     if materials is None:
         materials = register.as_list(observations.get(register.items_concept(phase))) if register.items_concept(phase) else []
-    day = days.to_day(day) or days.to_day(observations.get(register.DATE))
+    day = days.to_day(observations.get(register.DATE)) if day is None else days.to_day(day)       # "" = cleared on screen
     found = households(slum) if found is None else found
     on_challan = set(register.as_list(observations.get(register.HOUSEHOLDS)))
     result = {"fits": [], "attention": [], "ready": phase in register.PHASES and day is not None}
@@ -207,17 +232,27 @@ def missing_challans(slum, challans, found=None):
     rows = []
     for uuid, row in found.items():
         tracking = row["tracking"]
-        if tracking is None or (tracking["observations"].get(register.STATUS) == register.CANCELLED):
-            continue
-        for phase in register.as_list(tracking["observations"].get(register.GIVEN)):
+        if tracking is not None:
+            if tracking["observations"].get(register.STATUS) == register.CANCELLED:
+                continue
+            given = register.as_list(tracking["observations"].get(register.GIVEN))
+            phase_days = {phase: days.to_day(tracking["observations"].get(register.PHASE_DATE[phase])) for phase in given
+                          if phase in register.PHASE_DATE}
+        else:       # only the old daily reporting entry: the same phases and dates the Households tab shows
+            status, given, shown = daily_summary(row["daily"])
+            if status == "Agreement cancelled":
+                continue
+            phase_days = {phase: days.strict_day(text) for phase, text in shown.items()}
+        for phase in given:
             if phase not in register.PHASES or (uuid, phase) in covered:
                 continue
-            day = days.to_day(tracking["observations"].get(register.PHASE_DATE[phase]))
+            day = phase_days.get(phase)
             if day is None:
                 continue
             rows.append({
                 "uuid": uuid, "number": row["number"], "phase": phase, "day": day.isoformat(), "day_shown": days.show(day),
-                "summary": summary(tracking, phase), "fits": fitting(challans, tracking, phase, day),
+                "summary": summary(tracking, phase) if tracking else "from daily reporting: {} {}".format(phase, days.show(day)),
+                "fits": fitting(challans, tracking, phase, day) if tracking else [],
             })
     rows.sort(key=lambda entry: (entry["day"], natural(entry["number"])), reverse=True)
     return rows
@@ -228,7 +263,7 @@ def fitting(challans, tracking, phase, day):
     fits = []
     for challan in challans:
         observations = challan.get("observations") or {}
-        if observations.get(register.PHASE) != phase:
+        if observations.get(register.PHASE) != phase or days.to_day(observations.get(register.DATE)) is None:
             continue
         concept = register.items_concept(phase)
         materials = register.as_list(observations.get(concept)) if concept else []
@@ -298,9 +333,11 @@ def copy_challans(slum):
     The list page reads these, so opening it asks AVNI nothing. A challan is read from AVNI itself when it is
     opened for editing, and again before anything is saved.
     """
-    rows = list(Record.objects.filter(
-        slum=slum, kind="subject", subject_type=register.SUBJECT_TYPE, is_voided=False, version=current_version(slum.id),
-    ).values("id", "external_id", "household_number", "last_modified_at", "synced_on"))
+    newest = {}       # a delivery belongs to the slum whatever its survey version: the newest stored version of each challan
+    for row in Record.objects.filter(slum=slum, kind="subject", subject_type=register.SUBJECT_TYPE).order_by("version").values(
+            "id", "external_id", "household_number", "last_modified_at", "synced_on", "is_voided"):
+        newest[row["external_id"]] = row
+    rows = [row for row in newest.values() if not row["is_voided"]]
     answers = copy_answers([row["id"] for row in rows], CHALLAN_QUESTIONS)
     records = []
     for row in rows:
@@ -334,10 +371,23 @@ def challan_row(challan, challans, found, exact, loose):
     phase = observations.get(register.PHASE) or ""
     concept = register.items_concept(phase)
     materials = register.as_list(observations.get(concept)) if concept else []
-    uuids = register.as_list(observations.get(register.HOUSEHOLDS))
+    listed = register.as_list(observations.get(register.HOUSEHOLDS))
+    uuids = [uuid for index, uuid in enumerate(listed) if uuid not in listed[:index]]
     number = live.number(challan)
     flags = []
-    if len(exact.get(number.lower(), [])) > 1:
+    if not number:
+        flags.append("No number")
+    if not phase:
+        flags.append("No phase")
+    if not uuids:
+        flags.append("No households")
+    if days.to_day(observations.get(register.DATE)) is None:
+        flags.append("No delivery date")
+    for uuid in sorted({uuid for uuid in listed if listed.count(uuid) > 1}):
+        flags.append("House {} is listed twice".format(found[uuid]["number"] if uuid in found else uuid))
+    if not number:
+        pass        # nothing to compare: "No number" says it
+    elif len(exact.get(number.lower(), [])) > 1:
         flags.append("Same number as another challan")
     else:
         alike = [live.number(other) for other in loose.get((normalize_household_number(number) or "").lower(), [])

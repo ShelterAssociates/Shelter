@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}{{ title }} | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" with current=title %}{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page">
+  {% include "sanitation_desk/partials/header.html" with title=title sub="" %}
+  <div class="ac-result ac-result--warn sd-banner">
+    The web app does not have the Material Delivery Register form from AVNI yet, so this page cannot be shown.
+    Run the AVNI form cache refresh once (AVNI sync console, or <code>python manage.py run_job avni_form_cache_refresh --trigger manual</code>),
+    then open this page again.
+  </div>
+</div>
+{% endblock %}

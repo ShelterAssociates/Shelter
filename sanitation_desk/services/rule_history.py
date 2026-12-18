@@ -75,25 +75,38 @@ def snapshot(now=None):
 
 
 def current(form_uuid):
-    """The rule in force at each place of a form: the row seen most recently."""
+    """The rule in force at each place of a form: the row seen most recently, for places the latest refresh still saw.
+
+    A rule removed in AVNI is not seen again, so it is not current any more.
+    """
+    rows = list(FormRuleSnapshot.objects.filter(form_uuid=form_uuid).order_by("last_seen", "first_seen"))
+    if not rows:
+        return []
+    latest = max(row.last_seen for row in rows)
     newest = {}
-    for row in FormRuleSnapshot.objects.filter(form_uuid=form_uuid).order_by("last_seen", "first_seen"):
+    for row in rows:
         newest[row.place] = row
-    return sorted(newest.values(), key=lambda row: row.place)
+    return sorted((row for row in newest.values() if row.last_seen == latest), key=lambda row: row.place)
 
 
 def history(form_uuid):
     """{place: [rows, oldest first]} for the places whose rule changed at least once."""
     places = {}
-    for row in FormRuleSnapshot.objects.filter(form_uuid=form_uuid).order_by("first_seen"):
-        places.setdefault(row.place, []).append(row)
+    for row in FormRuleSnapshot.objects.filter(form_uuid=form_uuid).order_by("last_seen", "first_seen"):
+        places.setdefault(row.place, []).append(row)        # oldest first by when it was last in force
     return {place: rows for place, rows in places.items() if len(rows) > 1}
 
 
 def notice(form_uuid, ported=None):
     """Text for the screen when a copied rule no longer matches AVNI; empty when all match or nothing is stored yet."""
     wanted = (PORTED if ported is None else ported).get(form_uuid) or {}
-    changed = [row for row in current(form_uuid) if row.place in wanted and row.sha256 != wanted[row.place]]
+    now = current(form_uuid)
+    changed = [row for row in now if row.place in wanted and row.sha256 != wanted[row.place]]
+    held = {row.place for row in now}
+    removed = [place for place in wanted if now and place not in held]
+    if removed:
+        return "A rule the desk copies was removed from the form in AVNI ({}). These checks may be out of date.".format(
+            ", ".join(sorted(removed)))
     if not changed:
         return ""
     since = max(row.first_seen for row in changed)

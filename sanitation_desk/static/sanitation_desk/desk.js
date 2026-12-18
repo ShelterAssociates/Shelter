@@ -222,8 +222,8 @@
   /* ---- the copy: when it was synced, and "Sync now" --------------------------------------------- */
   function showSync(info) {
     if (!info) return;
-    $(".sd-syncinfo").text(info.slum ? "This slum was synced from AVNI on " + info.slum + "." + (info.nightly ? " Last nightly sync: " + info.nightly + "." : "") :
-      info.nightly ? "Last nightly sync from AVNI: " + info.nightly + "." : "Not synced from AVNI yet.");
+    $(".sd-syncinfo").text(info.slum ? "This slum was synced from AVNI on " + info.slum + "." + (info.nightly ? " Last nightly sync started " + info.nightly + "." : "") :
+      info.nightly ? "Last nightly sync from AVNI started " + info.nightly + "." : "Not synced from AVNI yet.");
   }
   function syncSlum() {
     var failed = 0;

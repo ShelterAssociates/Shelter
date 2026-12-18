@@ -40,6 +40,8 @@ def household_reason(tracking, phase, materials, delivery_day):
         if missing:
             return Reason("W5", "{} not ticked in {} in its tracking entry".format(", ".join(missing), concept))
     phase_day = days.to_day(observations.get(register.PHASE_DATE[phase]))
+    if days.to_day(delivery_day) is None:
+        return Reason("W6", "this challan has no delivery date, so the {} date cannot be compared".format(phase))
     if phase_day is None:
         return Reason("W6", "{} date is missing in its tracking entry".format(phase))
     if abs((phase_day - days.to_day(delivery_day)).days) > register.WINDOW_DAYS:

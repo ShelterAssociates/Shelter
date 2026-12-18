@@ -22,14 +22,14 @@ class CopySyncTests(SlumCase):
         self.since = window.day_before(self.nightly)
 
     def test_challans_are_copied_for_the_whole_slum_though_the_subject_type_is_switched_off(self):
-        api = support.FakeApi({paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION):
+        api = support.FakeApi({paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION, size=100):
                                support.page([support.challan("ch-1"), support.challan("ch-2", number="0367")])})
         result = copy_sync.run_step("challans", self.slum, [support.LOCATION], api)
         self.assertEqual((result["read"], result["failed"]), (2, 0))
         self.assertEqual(sorted(row["number"] for row in slum_view.challan_rows(self.slum)["rows"]), ["0366", "0367"])
 
     def test_a_challan_voided_in_avni_leaves_the_list(self):
-        path = paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION)
+        path = paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION, size=100)
         copy_sync.run_step("challans", self.slum, [support.LOCATION], support.FakeApi({path: support.page([support.challan("ch-1")])}))
         gone = support.challan("ch-1", voided=True, modified="2026-12-17T10:00:00.000Z")
         copy_sync.run_step("challans", self.slum, [support.LOCATION], support.FakeApi({path: support.page([gone])}))
@@ -38,7 +38,7 @@ class CopySyncTests(SlumCase):
     def test_only_entries_of_this_slums_households_are_followed_up(self):
         ours = dict(support.tracking("trk-1"), **{"Subject ID": "hh-1"})
         theirs = dict(support.tracking("trk-9"), **{"Subject ID": "hh-of-another-slum"})
-        api = support.FakeApi({paths.program_encounters(register.TRACKING, self.since): support.page([ours, theirs])})
+        api = support.FakeApi({paths.program_encounters(register.TRACKING, self.since) + "&size=100": support.page([ours, theirs])})
         with mock.patch("sanitation_desk.services.copy_sync.connector.sync_record", return_value=True) as sync_record:
             result = copy_sync.run_step("tracking", self.slum, [support.LOCATION], api)
         self.assertEqual([call[0][1]["ID"] for call in sync_record.call_args_list], ["trk-1"])
@@ -69,7 +69,7 @@ class FailedRecordTests(SlumCase):
             result = copy_sync.store("program_encounter", [dict(support.tracking("trk-1"), **{"Subject ID": "hh-1"}),
                                                            dict(support.tracking("trk-2"), **{"Subject ID": "hh-2"})], support.FakeApi({}))
         self.assertEqual((result["read"], result["failed"], result["failed_records"]),
-                         (2, 1, ["Toilet Material & Construction Tracking entry of house 0579"]))
+                         (1, 1, ["Toilet Material & Construction Tracking entry of house 0579"]))
 
 
 class ChallanNumberIsNotAHouseTests(SlumCase):
@@ -77,7 +77,7 @@ class ChallanNumberIsNotAHouseTests(SlumCase):
 
     def test_a_challan_numbered_like_a_house_is_stored_without_taking_the_number(self):
         self.subject("hh-9", "578")
-        path = paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION)
+        path = paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION, size=100)
         result = copy_sync.run_step("challans", self.slum, [support.LOCATION],
                                     support.FakeApi({path: support.page([support.challan("ch-1", number="578")])}))
         self.assertEqual((result["read"], result["failed"]), (1, 0))

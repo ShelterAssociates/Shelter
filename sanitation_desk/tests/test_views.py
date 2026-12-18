@@ -466,3 +466,49 @@ class UndoAndVoidViewTests(ViewCase):
         self.assertNotIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
         self.login(self.reader)
         self.assertIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
+
+
+class DataEdgeViewTests(ViewCase):
+    def test_an_impossible_date_in_the_change_log_filter_is_said_not_crashed(self):       # finding 16
+        self.login(self.writer)
+        page = self.client.get(self.url("changes") + "?from=2026-02-30")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("is not a date", page.content.decode())
+
+    def test_the_slum_is_marked_synced_only_after_every_step_in_order(self):               # finding 12
+        from sanitation_desk.models import SlumSync
+        self.login(self.reader)
+        with mock.patch("sanitation_desk.views.copy_sync.run_step", return_value={"read": 0, "failed": 0, "failed_records": []}):
+            self.assertEqual(self.post("sync", {"step": "factsheet"}, self.slum.id).status_code, 400)
+        self.assertFalse(SlumSync.objects.exists())
+
+    def test_a_household_on_a_challan_that_is_voided_or_of_another_slum_is_not_shown_as_known(self):  # finding 4
+        self.api.routes[paths.subject("ch-1")]["observations"]["Households served"] = ["hh-1", "hh-gone"]
+        self.api.routes.update(support.household_routes("hh-gone", "0578"))
+        self.api.routes[paths.subject("hh-gone")]["Voided"] = True
+        self.login(self.reader)
+        data = self.client.get(self.url("challan_json", self.slum.id, "ch-1"), **AJAX).json()
+        gone = data["challan"]["households"][1]
+        self.assertEqual((gone["known"], gone["reason"]), (False, "voided in AVNI"))
+
+    def test_suggestions_with_the_date_cleared_wait_for_a_date(self):                     # finding 22
+        self.login(self.reader)
+        data = self.client.get(self.url("candidates_json", self.slum.id, "ch-1") + "?phase=Phase%201&date=", **AJAX).json()
+        self.assertFalse(data["ready"])
+
+    def test_a_missing_form_cache_says_what_to_do(self):                                   # finding 23
+        from avni.models import AvniForm
+        AvniForm.objects.filter(uuid=register.FORM_UUID).delete()
+        self.login(self.reader)
+        page = self.client.get(self.url("slum", self.slum.id))
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("form cache refresh", page.content.decode())
+
+    def test_a_challan_moved_to_another_slum_says_so_and_leaves_this_list(self):          # finding 21
+        Record.objects.create(provider="avni", kind="subject", external_id="ch-1", subject_external_id="ch-1",
+                              subject_type=register.SUBJECT_TYPE, slum=self.slum, city=self.city)
+        self.api.routes[paths.subject("ch-1")]["Location ID"] = "loc-elsewhere"
+        self.login(self.reader)
+        answer = self.post("latest", {}, self.slum.id, "challan", "ch-1")
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("another slum", answer.json()["error"])

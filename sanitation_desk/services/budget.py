@@ -10,6 +10,8 @@ import time
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from datetime import timedelta
+
 from django.db.models import F
 from django.utils import timezone
 
@@ -43,10 +45,17 @@ def row(minute):
 
 
 def spend(count=1, now=None):
-    """Take `count` calls from this minute's budget. False, and nothing taken, when they do not fit."""
+    """Take `count` calls from the budget of the last sixty seconds. False, and nothing taken, when they do not fit.
+
+    Counted per calendar minute, with the previous minute weighed by how much of it is still inside the last sixty
+    seconds, so two minutes back to back never let through twice the cap.
+    """
+    now = now or timezone.now()
     minute = this_minute(now)
     row(minute)
-    taken = CallMinute.objects.filter(minute=minute, count__lte=cap() - count).update(count=F("count") + count)
+    previous = CallMinute.objects.filter(minute=minute - timedelta(minutes=1)).values_list("count", flat=True).first() or 0
+    carried = int(previous * (60 - now.second - now.microsecond / 1e6) / 60 + 0.999)
+    taken = CallMinute.objects.filter(minute=minute, count__lte=cap() - count - carried).update(count=F("count") + count)
     return bool(taken)
 
 
