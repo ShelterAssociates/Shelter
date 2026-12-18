@@ -280,7 +280,7 @@ class SelectTests(SimpleTestCase):
     def test_order_and_window(self):
         rows = [{"house": n} for n in ("10", "2", "1A")]
         self.assertEqual([r["house"] for r in select.ordered(rows, {"order": "house"}, ["house"])], ["1A", "2", "10"])
-        self.assertEqual(select.window({"start": "5", "length": "5000"}), (5, 1000))
+        self.assertEqual(select.window({"start": "5", "length": "5000"}), (5, 5000))
 
 
 class AmountPrivacyTests(SheetCase):

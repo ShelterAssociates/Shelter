@@ -279,18 +279,90 @@ NEW_GROUPS = (
     ]),
 )
 
+MHM_COLUMNS = [
+    column("members", "Members", "number"),
+    column("members_women", "Women and girls", "number"),
+    column("members_girls", "Girls under 18", "number"),
+    column("mhm_enrolled", "In MHM programme", "number"),
+    column("mhm_exited", "Left the programme", "number"),
+    column("mhm_cup_given", "Cups given", "number"),
+    column("mhm_first_cup", "First cup given", "date"),
+    column("mhm_followups", "Follow-ups made", "number"),
+    column("mhm_last_followup", "Last follow-up", "date"),
+    column("mhm_last_answers", "Cup used (latest answer per member)"),
+    column("mhm_cup_status", "Cup follow-up", "status"),
+    column("mhm_take_back", "Cups to take back", "number"),
+    column("mhm_overdue", "Follow-ups overdue", "number"),
+    column("mhm_done", "Done - using", "number"),
+    column("mhm_impact", "Impact assessment"),
+]
+
+MOBILISATION_COLUMNS = [
+    column("activities", "Activities attended", "number"),
+    column("mob_last", "Last activity", "date"),
+    column("mob_attended", "Activities"),
+    column("mob_missing", "Not yet attended"),
+]
+
+# One screen a field team can work from: who lives there, where the toilet stands, MHM, mobilisation and what
+# needs a look. Every key also lives in its own section; the export of a view lists each column once.
+OVERVIEW_COLUMNS = [
+    column("group_og5bx85/Full_name_of_the_head_of_the_household", "Head of household"),
+    column("Type_of_structure_occupancy", "Occupancy"),
+    column("Date_of_survey", "RHS date", "date"),
+    column("members", "Members", "number"),
+    column("current place of defecation", "Place of defecation"),
+    column("agreement_date_str", "Agreement", "date"),
+    column("phase_one_material_date_str", "Phase 1", "date"),
+    column("phase_two_material_date_str", "Phase 2", "date"),
+    column("phase_three_material_date_str", "Phase 3 (door)", "date"),
+    column("completion_date_str", "Completed on", "date"),
+    column("status", "Toilet status"),
+    column("in_use", "In use"),
+    column("mon_status", "Monitoring", "status"),
+    column("mhm_enrolled", "In MHM programme", "number"),
+    column("mhm_cup_status", "Cup follow-up", "status"),
+    column("activities", "Mobilisation activities", "number"),
+    column("Funder", "Funder"),
+    column("check_titles", "Needs a look", "checks"),
+]
+
+EXTRA_GROUPS = (
+    ("overview", "Overview", OVERVIEW_COLUMNS),
+    ("mhm", "Menstrual hygiene (MHM)", MHM_COLUMNS),
+    ("mobilisation_summary", "Mobilisation summary", MOBILISATION_COLUMNS),
+)
+
+# The page's tabs: each is a preset of sections, priority first. The team can still switch any section on or off.
 TABS = (
-    ("households", "Households", ("rhs", "followup", "summary", "household_programmes")),
-    ("progress", "Toilet progress", ("construction", "progress", "deliveries")),
+    ("overview", "Overview", ("overview",)),
+    ("rhs", "RHS", ("rhs", "followup", "factsheet", "household_programmes", "visits")),
+    ("toilet", "Toilet", ("construction", "progress", "deliveries", "summary", "sbm", "invoices")),
+    ("mhm", "MHM", ("mhm",)),
+    ("mobilisation", "Mobilisation", ("mobilisation_summary", "mobilisation")),
     ("monitoring", "Monitoring", ("monitoring",)),
     ("everything", "All columns", None),
 )
+# Sections the "All columns" tab and the full exports leave out because their columns repeat other sections.
+REPEATS = ("overview",)
+
+
+def tab_groups(key, groups):
+    """Group keys of a tab; None (All columns) means every section that does not repeat another."""
+    for tab_key, _, keys in TABS:
+        if tab_key == key:
+            if keys is None:
+                return [g["key"] for g in groups if g["key"] not in REPEATS]
+            return list(keys)
+    return []
 
 
 def sheet_groups(activity_names, material_names, visit_types):
     """Column groups of the new sheet: the old grid's sections, then the new ones."""
     legacy = household_columns()
     groups = [{"key": "house", "title": "Household", "columns": [column("Household_number", "House")]}]
+    for key, title, cols in EXTRA_GROUPS[:1]:
+        groups.append({"key": key, "title": title, "columns": list(cols)})
     start = HIDDEN + 1
     for key, title, size in LEGACY_GROUPS:
         cols = [column(c["data"], c["title"]) for c in legacy[start:start + size]]
@@ -302,6 +374,8 @@ def sheet_groups(activity_names, material_names, visit_types):
                    "columns": [column("invoice_number" + name, name + " invoice") for name in material_names]})
     for key, title, cols in NEW_GROUPS:
         groups.append({"key": key, "title": title, "columns": cols})
+    for key, title, cols in EXTRA_GROUPS[1:]:
+        groups.append({"key": key, "title": title, "columns": list(cols)})
     groups.append({"key": "visits", "title": "Visits by form",
                    "columns": [column("visit:" + name, name) for name in visit_types]})
     return groups

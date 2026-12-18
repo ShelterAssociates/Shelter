@@ -8,7 +8,10 @@
   const allowed = config.allowed;
   const urls = config.urls;
   const PHASES = [["p1", "Phase 1"], ["p2", "Phase 2"], ["st", "Septic tank"], ["p3", "Phase 3 (door)"]];
-  const LENGTHS = [10, 25, 50, 100, 250];
+  /* Bigger pages than before: the old page showed the whole slum at once, so "All" is offered too. */
+  const LENGTHS = [[25, 100, 500, 1000, -1], [25, 100, 500, 1000, "All"]];
+  const DEFAULT_LENGTH = 100;
+  const STORE = "ms2-";
   const CELL_FLAGS = {
     agreement_date_str: ["a_missing", "a_amb"],
     phase_one_material_date_str: ["p1_missing", "p1_amb"],
@@ -30,8 +33,12 @@
   const state = {
     slum: null, meta: null, tab: null, view: null, scope: { from: "", to: "", houses: "" },
     grid: null, columns: [], sub: "accounts", side: null, selected: {}, house: null, houses: [], legend: [],
-    loading: null, pending: null,
+    loading: null, pending: null, forms: [], formGroups: [], shown: [],
   };
+  function pageLength() {
+    const saved = Number(window.localStorage.getItem(STORE + "page-length"));
+    return LENGTHS[0].indexOf(saved) !== -1 ? saved : DEFAULT_LENGTH;
+  }
 
   function esc(value) {
     return String(value === null || value === undefined ? "" : value)
@@ -80,6 +87,7 @@
     if (state.tab) p.set("tab", state.tab);
     if (state.view) p.set("view", state.view.key);
     ["from", "to", "houses"].forEach(function (k) { if (state.scope[k]) p.set(k, state.scope[k]); });
+    if (state.forms.length) p.set("forms", state.forms.join(","));
     window.history.replaceState(null, "", "?" + p.toString());
   }
 
@@ -159,9 +167,13 @@
     const key = $(this).attr("data-view");
     if (state.view && state.view.key === key) return setView(null);
     let target = state.tab;
+    const section = key.indexOf("check:") === 0 ? checkSection(key.slice(6)) : "";
     if (key === "fact:due" || key === "check:monitoring_due" || key.indexOf(":monitored") !== -1) target = "monitoring";
-    else if (/^(reached|waiting|check):/.test(key) && state.tab !== "everything") target = "progress";
-    else if (["checks", "accounts", "members"].indexOf(state.tab) !== -1) target = "households";
+    else if (key === "fact:mhm" || key === "fact:cup_back" || section === "mhm") target = "mhm";
+    else if (key === "fact:mobilised" || section === "mobilisation") target = "mobilisation";
+    else if (section === "rhs") target = "rhs";
+    else if (/^(reached|waiting|check):/.test(key) && state.tab !== "everything") target = "toilet";
+    else if (["checks", "accounts", "members"].indexOf(state.tab) !== -1) target = "overview";
     if (target !== state.tab) showTab(target);
     setView(key);
   });
@@ -201,12 +213,16 @@
   /* ---- tabs ---------------------------------------------------------------------------------- */
 
   function tabs() {
-    const list = config.tabs.slice(0, 3);
+    const list = config.tabs.filter(function (t) { return t.key !== "everything"; });
     if (allowed.accounts) list.push({ key: "accounts", title: "Accounts and challans" });
     if (allowed.members) list.push({ key: "members", title: "Members" });
     list.push({ key: "checks", title: "Data checks" });
-    list.push(config.tabs[3]);
+    list.push(config.tabs.filter(function (t) { return t.key === "everything"; })[0]);
     return list;
+  }
+  function checkSection(key) {
+    const found = (config.check_sections || []).filter(function (sec) { return sec.checks.indexOf(key) !== -1; })[0];
+    return found ? found.key : "";
   }
   function tab(key) {
     return tabs().filter(function (t) { return t.key === key; })[0] || tabs()[0];
@@ -229,17 +245,25 @@
     $("#ms-checks-view").prop("hidden", t.key !== "checks");
     $("#ms-accounts-view").prop("hidden", t.key !== "accounts");
     $("#ms-members-view").prop("hidden", t.key !== "members");
-    if (t.groups !== undefined) showGroups(groupsFor(t.key));
+    if (t.groups !== undefined) showGroups(groupsFor(t.key).concat(state.forms.map(function (k) { return "form:" + k; })));
     if (t.key === "checks") drawChecks();
     if (t.key === "accounts" || t.key === "members") loadSide(t.key);
     remember();
   }
   $(document).on("click", "#ms-tabs [data-tab]", function () { showTab($(this).attr("data-tab")); });
   function groupsFor(key) {
-    const saved = window.localStorage.getItem("ms-groups-" + key);
-    if (saved) return JSON.parse(saved);
+    const saved = window.localStorage.getItem(STORE + "groups-" + key);
+    if (saved) {
+      try { return JSON.parse(saved).filter(function (k) { return k.indexOf("form:") !== 0; }); } catch (e) { /* stale */ }
+    }
     const t = tab(key);
-    return t.groups ? t.groups : state.meta.groups.map(function (g) { return g.key; });
+    if (t.groups) return t.groups.slice();
+    return state.meta.groups.map(function (g) { return g.key; }).filter(function (k) {
+      return (config.repeats || []).indexOf(k) === -1;
+    });
+  }
+  function allGroups() {
+    return state.meta.groups.concat(state.formGroups);
   }
 
   /* ---- household grid (server-side) ----------------------------------------------------------- */
@@ -252,6 +276,9 @@
         return "<span class='ms-house" + (has(row, "no_rhs_flag") ? " ms-noreg" : "") + "'>" + esc(text) + "</span>";
       }
       if (col.kind === "status") return "<span class='ms-st ms-st-" + slug(text) + "'>" + esc(text) + "</span>";
+      if (col.kind === "checks") {
+        return text.split(", ").map(function (t) { return "<span class='ms-check'>" + esc(t) + "</span>"; }).join("");
+      }
       if (col.kind === "paid") return "<span class='" + (text === "Paid" ? "ms-yes" : "ms-no") + "'>" + esc(text) + "</span>";
       if (/_photo_url$/.test(col.data)) {
         return "<a class='ms-link' target='_blank' rel='noopener' href='" + esc(text) + "'>Open photo</a>";
@@ -310,7 +337,7 @@
       $titles.append($("<th>").text("Tick"));
       $foot.append($("<th class='ms-fix1'>"));
     }
-    state.meta.groups.forEach(function (g) {
+    allGroups().forEach(function (g) {
       if (!g.columns.length) return;
       $groups.append($("<th>").attr("colspan", g.columns.length).toggleClass("ms-fix2", g.key === "house").text(g.title));
       g.columns.forEach(function (col) {
@@ -334,7 +361,7 @@
       ajax: function (d, callback) {
         if (state.pending) state.pending.abort();
         const body = $.extend(compact(d, function (i) { return columns[i] && columns[i].key; }), scopeParams(),
-          { view: state.view ? state.view.key : "", legend: state.legend, keys: visibleKeys() });
+          { view: state.view ? state.view.key : "", legend: state.legend, keys: visibleKeys(), forms: state.forms });
         state.pending = postJSON(urls.rows, body).done(function (json) {
           if (json.houses) state.houses = json.houses;
           callback(json);
@@ -345,9 +372,10 @@
       columns: columns,
       autoWidth: false,
       scrollX: true,
-      pageLength: 10,
+      pageLength: pageLength(),
       lengthMenu: LENGTHS,
       searchDelay: 400,
+      deferLoading: 0,
       order: [[firstData, "asc"]],
       dom: "rt<'ms-bar'ilp>",
       language: {
@@ -363,37 +391,86 @@
     state.grid.on("draw", function () {
       $("#ms-shown").text(fmt(state.grid.page.info().recordsDisplay) + " households");
     });
-    drawColumnPanel();
+    state.grid.on("length", function (e, settings, length) {
+      window.localStorage.setItem(STORE + "page-length", String(length));
+    });
+    $("#ms-find").val("");
   }
 
   function showGroups(keys) {
     if (!state.grid) return;
     const on = new Set(keys.concat(["house"]));
+    state.shown = Array.from(on);
     const show = [];
     const hide = [];
     state.columns.forEach(function (col, i) { (on.has(col.group) ? show : hide).push(i); });
     state.grid.columns(hide).visible(false, false);
     state.grid.columns(show).visible(true, false);
     state.grid.columns.adjust().draw(false);
-    $("#ms-columns input").each(function () { this.checked = on.has(this.value); });
+    drawChips();
   }
-  function drawColumnPanel() {
-    const $panel = $("#ms-columns").empty();
-    state.meta.groups.forEach(function (g) {
+  /* Section chips: every section is one click away, as the old page's section buttons were. */
+  function drawChips() {
+    const on = new Set(state.shown);
+    const $chips = $("#ms-chips").empty();
+    allGroups().forEach(function (g) {
       if (g.key === "house" || !g.columns.length) return;
-      $panel.append($("<label>").append($("<input type='checkbox'>").val(g.key), document.createTextNode(g.title)));
+      const $chip = $("<button type='button' class='ms-chip'>").attr("data-group", g.key)
+        .attr("aria-pressed", String(on.has(g.key))).toggleClass("is-on", on.has(g.key)).toggleClass("is-form", !!g.form)
+        .append($("<span>").text(g.title));
+      if (g.form) {
+        $chip.append($("<span class='ms-chip-x' role='button' aria-label='Remove this form'>").attr("data-drop", g.key).text("×"));
+      }
+      $chips.append($chip);
     });
+    const $pick = $("#ms-form-pick").empty().append($("<option value=''>").text(
+      state.forms.length >= (config.max_forms || 6) ? "Remove a form to add another" : "+ Add an AVNI form"));
+    (state.meta.forms || []).forEach(function (f) {
+      if (state.forms.indexOf(f.key) !== -1) return;
+      $pick.append($("<option>").val(f.key).text(f.name + " (" + fmt(f.houses) + " houses)"));
+    });
+    $pick.prop("disabled", state.forms.length >= (config.max_forms || 6) || !(state.meta.forms || []).length);
   }
-  $("#ms-columns-toggle").on("click", function () {
-    const open = !$("#ms-columns").hasClass("is-open");
-    $("#ms-columns").toggleClass("is-open", open);
-    $(this).attr("aria-expanded", open);
+  $("#ms-chips").on("click", "[data-drop]", function (e) {
+    e.stopPropagation();
+    dropForm($(this).attr("data-drop").slice(5));
   });
-  $("#ms-columns").on("change", "input", function () {
-    const keys = $("#ms-columns input:checked").map(function () { return this.value; }).get();
-    window.localStorage.setItem("ms-groups-" + state.tab, JSON.stringify(keys));
+  $("#ms-chips").on("click", "[data-group]", function () {
+    const key = $(this).attr("data-group");
+    const on = state.shown.filter(function (k) { return k !== "house"; });
+    const keys = on.indexOf(key) === -1 ? on.concat([key]) : on.filter(function (k) { return k !== key; });
+    window.localStorage.setItem(STORE + "groups-" + state.tab, JSON.stringify(keys.filter(function (k) {
+      return k.indexOf("form:") !== 0;
+    })));
     showGroups(keys);
   });
+  $("#ms-form-pick").on("change", function () {
+    const key = this.value;
+    if (key) addForm(key);
+  });
+  function addForm(key, quiet) {
+    if (state.forms.indexOf(key) !== -1) return $.Deferred().resolve().promise();
+    $("#ms-form-pick").prop("disabled", true);
+    return $.getJSON(urls.form, { slum: state.slum.id, key: key }).done(function (json) {
+      state.forms.push(key);
+      state.formGroups.push(json.group);
+      if (!quiet) rebuild();
+    }).fail(function () {
+      window.alert("This form could not be added. Reload the page and try again.");
+    }).always(function () { drawChips(); });
+  }
+  function dropForm(key) {
+    state.forms = state.forms.filter(function (k) { return k !== key; });
+    state.formGroups = state.formGroups.filter(function (g) { return g.key !== "form:" + key; });
+    rebuild();
+  }
+  /* The grid's columns change when a form is added or dropped: build it again and keep the tab's sections. */
+  function rebuild() {
+    const keep = state.shown.filter(function (k) { return k !== "house" && k.indexOf("form:") !== 0; });
+    buildGrid();
+    showGroups(keep.concat(state.forms.map(function (k) { return "form:" + k; })));
+    remember();
+  }
   let findTimer = null;
   $("#ms-find").on("input", function () {
     const value = this.value;
@@ -428,12 +505,30 @@
 
   function drawChecks() {
     const $list = $("#ms-checks").empty();
-    state.meta.summary.checks.forEach(function (c) {
-      $list.append($("<button type='button' class='ms-checkcard'>").attr("data-view", "check:" + c.key)
-        .toggleClass("is-zero", !c.count)
-        .append($("<b>").text(fmt(c.count)), $("<div>").append($("<strong>").text(c.title), $("<span>").text(c.help))));
+    const byKey = {};
+    state.meta.summary.checks.forEach(function (c) { byKey[c.key] = c; });
+    (config.check_sections || []).forEach(function (sec) {
+      const cards = sec.checks.map(function (k) { return byKey[k]; }).filter(Boolean);
+      if (!cards.length) return;
+      const total = cards.reduce(function (n, c) { return n + c.count; }, 0);
+      const $cards = $("<div class='ms-check-cards'>");
+      cards.forEach(function (c) {
+        const $wrap = $("<div class='ms-checkwrap'>").append(
+          $("<button type='button' class='ms-checkcard'>").attr("data-view", "check:" + c.key).toggleClass("is-zero", !c.count)
+            .append($("<b>").text(fmt(c.count)), $("<div>").append($("<strong>").text(c.title), $("<span>").text(c.help))));
+        if (c.count && allowed.export) {
+          $wrap.append($("<button type='button' class='ms-link ms-check-dl'>").attr("data-export-check", c.key)
+            .text("Download these households"));
+        }
+        $cards.append($wrap);
+      });
+      $list.append($("<section class='ms-check-section'>").append(
+        $("<h3>").text(sec.title).append($("<span>").text(fmt(total) + " to look at")), $cards));
     });
   }
+  $(document).on("click", "[data-export-check]", function () {
+    exportGrid("households", [], "", "check:" + $(this).attr("data-export-check"));
+  });
 
   /* ---- drawer ------------------------------------------------------------------------------- */
 
@@ -512,6 +607,14 @@
       $phases.append($p);
     });
     $b.append($phases);
+    const mhmPairs = [["Members in the MHM programme", row.mhm_enrolled], ["Cups given", row.mhm_cup_given],
+      ["First cup given", day(row.mhm_first_cup)], ["Follow-ups made", row.mhm_followups],
+      ["Last follow-up", day(row.mhm_last_followup)], ["Cup used (latest answer per member)", row.mhm_last_answers],
+      ["Cup follow-up", row.mhm_cup_status], ["Impact assessment", row.mhm_impact]];
+    if (mhmPairs.some(function (p) { return p[1]; })) $b.append($("<h4>").text("Menstrual hygiene (MHM)"), kv(mhmPairs));
+    const mobPairs = [["Activities attended", row.activities], ["Last activity", day(row.mob_last)],
+      ["Activities", row.mob_attended], ["Not yet attended", row.mob_missing]];
+    if (row.activities) $b.append($("<h4>").text("Mobilisation"), kv(mobPairs));
     if ((row.checks || []).length) {
       const titles = {};
       state.meta.summary.checks.forEach(function (c) { titles[c.key] = c.title; });
@@ -558,6 +661,7 @@
     }
     $b.append($("<h4>").text("All mastersheet columns"));
     state.meta.groups.forEach(function (g) {
+      if ((config.repeats || []).indexOf(g.key) !== -1) return;
       const pairs = g.columns.map(function (c) { return [c.title, row[c.data]]; }).filter(function (p) {
         return p[1] !== null && p[1] !== undefined && String(p[1]).trim() !== "";
       });
@@ -605,8 +709,8 @@
       dropTable(selector);
       $(selector).DataTable({
         serverSide: true, processing: true, autoWidth: false, scrollX: true,
-        pageLength: 10, lengthMenu: LENGTHS, searchDelay: 400, order: [[0, "asc"]],
-        dom: "<'ms-bar'f>rt<'ms-bar'ilp>",
+        lengthMenu: LENGTHS, searchDelay: 400, order: [[0, "asc"]],
+        dom: "<'ms-bar'f>rt<'ms-bar'ilp>", pageLength: pageLength(),
         columns: first.columns.map(function (col) {
           return { data: col.data, title: esc(col.title), defaultContent: "", render: render(col),
             className: col.data === "Household_number" || col.data === "house" ? "ms-fix1" : "" };
@@ -643,23 +747,25 @@
 
   /* ---- exports and actions ----------------------------------------------------------------- */
 
-  function exportGrid(grid, keys, search) {
+  function exportGrid(grid, keys, search, view) {
     const form = document.getElementById("ms-export-form");
+    const households = grid === "households";
     form.slum.value = state.slum.id;
     form.grid.value = grid;
     form.keys.value = (keys || []).join("\n");
-    form.view.value = grid === "households" && state.view ? state.view.key : "";
+    form.view.value = view || (households && state.view ? state.view.key : "");
     form.from.value = state.scope.from;
     form.to.value = state.scope.to;
     form.houses.value = state.scope.houses;
     form.search.value = search || "";
-    form.legend.value = grid === "households" ? state.legend.join(",") : "";
+    form.legend.value = households && !view ? state.legend.join(",") : "";
+    form.forms.value = state.forms.join("\n");
     form.submit();
   }
   function visibleKeys() {
-    if (!state.grid) return state.columns.map(function (col) { return col.key; }).filter(Boolean);
-    return state.columns.map(function (col, i) { return state.grid.column(i).visible() && col.key ? col.key : null; })
-      .filter(Boolean);
+    const keys = !state.grid ? state.columns.map(function (col) { return col.key; })
+      : state.columns.map(function (col, i) { return state.grid.column(i).visible() && col.key ? col.key : null; });
+    return keys.filter(function (k, i) { return k && keys.indexOf(k) === i; });
   }
   function sideSearch(selector) {
     return $.fn.dataTable.isDataTable(selector) ? $(selector).DataTable().search() : "";
@@ -681,11 +787,26 @@
   $actions.on("click", "[data-popup]", function () {
     window.open($(this).attr("data-popup"), "_blank", "width=850,height=750");
   });
+  const $download = $("#ms-download");
+  $("#ms-download-toggle").on("click", function (e) {
+    e.stopPropagation();
+    const open = !$download.hasClass("is-open");
+    $download.toggleClass("is-open", open);
+    $(this).attr("aria-expanded", open);
+  });
+  $(document).on("click", function () {
+    $download.removeClass("is-open");
+    $("#ms-download-toggle").attr("aria-expanded", "false");
+  });
+  $(document).on("click", "[data-export]", function () {
+    const kind = $(this).attr("data-export");
+    if (!state.slum) return;
+    if (kind === "households") exportGrid("households", visibleKeys(), state.grid ? state.grid.search() : "");
+    else exportGrid(kind, [], "");
+  });
   $actions.on("click", "[data-action]", function () {
     const action = $(this).attr("data-action");
     if (action === "refresh") load(state.slum, true);
-    if (action === "export-view") exportGrid("households", visibleKeys(), state.grid.search());
-    if (action === "export-all") exportGrid("households", [], "");
     if (action === "upload") openDialog("#ms-upload");
     if (action === "sync") sync();
     if (action === "sponsor") sponsor();
@@ -812,6 +933,7 @@
     closeHouse();
     busy(true, slum);
     if (firstLoad) {
+      state.formGroups = [];
       $("#ms-start").prop("hidden", true);
       $("#ms-sheet").prop("hidden", true);
       $("#ms-skeleton").prop("hidden", false);
@@ -843,8 +965,14 @@
       $("#ms-sheet").prop("hidden", false);
       $("#ms-journey-title").text("Toilet journey in " + meta.slum.name);
       if (firstLoad) {
-        buildGrid();
-        showTab(state.tab || "households");
+        const wanted = state.forms.filter(function (k) {
+          return (meta.forms || []).some(function (f) { return f.key === k; });
+        });
+        state.forms = [];
+        $.when.apply($, wanted.map(function (k) { return addForm(k, true); })).always(function () {
+          buildGrid();
+          showTab(state.tab || "overview");
+        });
       } else {
         state.grid.ajax.reload(null, false);
         if (state.tab === "accounts" || state.tab === "members") loadSide(state.tab);
@@ -868,6 +996,8 @@
       $("#ms-slum-results").css("display", "none");
       state.view = null;
       state.scope = { from: "", to: "", houses: "" };
+      state.forms = [];
+      state.formGroups = [];
       $("#ms-from, #ms-to, #ms-houses").val("");
       drawFilterChip();
       load(row, false);
@@ -884,6 +1014,7 @@
       $("#ms-to").val(state.scope.to);
       $("#ms-houses").val(state.scope.houses);
       if (asked.get("view")) state.view = { key: asked.get("view"), label: asked.get("view") };
+      state.forms = (asked.get("forms") || "").split(",").filter(Boolean);
       load(row, false);
     }
   }

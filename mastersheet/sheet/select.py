@@ -46,6 +46,9 @@ WAITING = {"monitored": monitoring_due}
 FACTS = (
     ("households", "households registered", False, lambda row: not has(row, "no_rhs_flag")),
     ("due", "with monitoring due", True, monitoring_due),
+    ("mhm", "with a member in the MHM programme", False, lambda row: has(row, "mhm_enrolled")),
+    ("cup_back", "with a cup to take back", True, lambda row: has(row, "mhm_take_back")),
+    ("mobilised", "attended a mobilisation activity", False, lambda row: has(row, "activities")),
     ("invoiced", "invoiced", False, lambda row: any(has(row, p + "_invoices") for p in PHASES)),
     ("unpaid", "with an unpaid invoice", True, lambda row: any(row.get(p + "_paid") == "Unpaid" for p in PHASES)),
     ("checks", "with a data check to look at", True, lambda row: bool(row.get("checks"))),
@@ -199,14 +202,20 @@ def ordered(rows, params, keys):
     return rows
 
 
+MAX_PAGE = 10000
+
+
 def window(params):
-    """(start, length) of the page asked for; at most 1,000 rows a page."""
+    """(start, length) of the page asked for. A length of -1 ("All") asks for every row, up to MAX_PAGE: a slum's
+    whole sheet on one screen, as the old Progress tracking page showed it."""
     try:
         start = max(int(params.get("start") or 0), 0)
-        length = int(params.get("length") or 10)
+        length = int(params.get("length") or 100)
     except (TypeError, ValueError):
-        start, length = 0, 10
-    return start, min(length if length > 0 else 10, 1000)
+        start, length = 0, 100
+    if length < 0:
+        return start, MAX_PAGE
+    return start, min(length if length > 0 else 100, MAX_PAGE)
 
 
 def signature(*parts):

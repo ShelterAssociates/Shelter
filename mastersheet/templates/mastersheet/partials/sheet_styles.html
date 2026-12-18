@@ -126,11 +126,21 @@
   .ms-subtabs { display: flex; gap: 16px; }
   .ms-subtabs .ms-tab { padding: 4px 0; }
 
-  /* columns panel */
-  .ms-columns { display: none; flex-wrap: wrap; gap: 6px 18px; padding: 10px 12px; margin-bottom: 10px;
-    background: var(--ms-soft); border-radius: 6px; }
-  .ms-columns.is-open { display: flex; }
-  .ms-columns label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; color: var(--ms-ink); }
+  /* sections: always on screen, like the old page's section buttons */
+  .ms-sections { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 10px; }
+  .ms-sections-label { color: var(--ms-muted); font-size: 12px; }
+  .ms-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ms-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 14px;
+    border: 1px solid var(--ms-line-strong); background: var(--ms-card); color: var(--ms-text); cursor: pointer; }
+  .ms-chip:hover { border-color: var(--ms-accent); }
+  .ms-chip.is-on { background: var(--ms-accent-soft); border-color: var(--ms-accent); color: var(--ms-accent-dark); font-weight: 600; }
+  .ms-chip.is-form { border-style: dashed; }
+  .ms-chip .ms-chip-x { border: 0; background: none; padding: 0; color: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+  .ms-form-pick select { height: 28px; border: 1px dashed var(--ms-line-strong); border-radius: 14px; padding: 0 8px;
+    background: var(--ms-card); color: var(--ms-accent-dark); }
+  .ms-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ms-menu-note { margin: 0; padding: 8px 14px; color: var(--ms-text); font-size: 12px; max-width: 280px; }
+  #ms-download .ms-menu-list { min-width: 300px; }
 
   /* table */
   .ms-page table.dataTable { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
@@ -164,6 +174,12 @@
   .ms-st-due { color: var(--ms-due); }
   .ms-st-cancel::before { background: var(--ms-bad); }
   .ms-st-not-due, .ms-st-not-asked, .ms-st-not-required { color: var(--ms-muted); }
+  .ms-st-take-cup-back::before { background: var(--ms-bad); }
+  .ms-st-take-cup-back { color: var(--ms-bad); font-weight: 600; }
+  .ms-st-follow-up-overdue::before { background: var(--ms-due); }
+  .ms-st-follow-up-overdue { color: var(--ms-due); }
+  .ms-st-follow-up-needed::before { background: var(--ms-mark); }
+  .ms-st-done-using::before { background: var(--ms-done); }
   /* the old grid's highlight colours, kept so field teams read them the same way */
   .ms-hl-missing { background: #a9d2fc !important; }
   .ms-hl-order { background: #f4a8a0 !important; }
@@ -186,7 +202,13 @@
     color: var(--ms-due); font-size: 11.5px; }
 
   /* data checks */
-  .ms-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .ms-checks { display: grid; gap: 14px; }
+  .ms-check-section h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ms-ink); }
+  .ms-check-section h3 span { color: var(--ms-muted); font-weight: 400; margin-left: 6px; }
+  .ms-check-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .ms-checkwrap { display: flex; flex-direction: column; border: 1px solid var(--ms-line); border-radius: 8px; background: var(--ms-card); }
+  .ms-checkwrap .ms-checkcard { border: 0; flex: 1; }
+  .ms-checkwrap .ms-check-dl { align-self: flex-start; margin: 0 12px 10px 68px; font-size: 12px; }
   .ms-checkcard { display: flex; gap: 12px; align-items: flex-start; padding: 12px; text-align: left; cursor: pointer;
     border: 1px solid var(--ms-line); border-radius: 8px; background: var(--ms-card); color: inherit; }
   .ms-checkcard:hover { border-color: var(--ms-accent); }

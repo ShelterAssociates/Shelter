@@ -13,6 +13,7 @@ urlpatterns = [
     url(r"^sheet/accounts/$", sheet_views.sheet_accounts, name="sheet_accounts"),
     url(r"^sheet/members/$", sheet_views.sheet_members, name="sheet_members"),
     url(r"^sheet/export/$", sheet_views.sheet_export, name="sheet_export"),
+    url(r"^sheet/form/$", sheet_views.sheet_form, name="sheet_form"),
     url(
         r"^report_table_cm_activity_count/$",
         report_table_cm_activity_count,
