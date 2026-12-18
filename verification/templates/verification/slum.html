@@ -22,6 +22,7 @@
     <a href="?show=not_ready"{% if show == "not_ready" %} class="is-active"{% endif %}>Not ready for a donor</a>
     <a href="?show=gaps"{% if show == "gaps" %} class="is-active"{% endif %}>Something missing</a>
     <a href="?show=rejected"{% if show == "rejected" %} class="is-active"{% endif %}>Sent back</a>
+    <a href="?show=monitoring"{% if show == "monitoring" %} class="is-active"{% endif %}>Monitoring not done</a>
   </nav>
   <div class="ph-card"><div class="ac-table-wrap">
     <table class="vf-table">
@@ -43,7 +44,7 @@
               {% for gap in row.gaps %}<br><span class="vf-word vf-word--look">{{ gap.label }}</span>{% endfor %}</td>
         </tr>
       {% empty %}
-        <tr><td colspan="9" class="vf-muted">No household of this slum matches.</td></tr>
+        <tr><td colspan="11" class="vf-muted">No household of this slum matches.</td></tr>
       {% endfor %}
       </tbody>
     </table>

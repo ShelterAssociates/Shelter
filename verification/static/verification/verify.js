@@ -240,7 +240,7 @@
         ["Factsheet filled on", day(info.day) || "no date"],
         ["Toilet completed", info.completed ? day(info.completed) : "not marked as completed"]);
     }
-    rows.push(["Slum", item.slum], ["Uploaded by", (item.uploaded_by || "not recorded") + (item.uploaded_on ? ", " + item.uploaded_on : "")]);
+    rows.push(["Slum", item.slum], ["Filled by", (item.uploaded_by || "not recorded") + (item.uploaded_on ? ", " + item.uploaded_on : "")]);
     return rows;
   }
 
@@ -255,7 +255,7 @@
     return '<ul class="vf-history">' + history.map(function (event) {
       var lines = "";
       if (event.category) { lines += "<p>" + esc(event.category) + "</p>"; }
-      if (event.wrong.length) { lines += "<p>Not right: " + esc(event.wrong.join("; ")) + "</p>"; }
+      if (event.wrong.length) { lines += "<p>Wrong: " + esc(event.wrong.join("; ")) + "</p>"; }
       if (event.comment) { lines += "<p>" + esc(event.comment) + "</p>"; }
       event.changes.forEach(function (change) {
         lines += '<p class="vf-change">' + esc(change.field) + ": <s>" + esc(change.before) + "</s> &rarr; " + esc(change.after) + "</p>";
@@ -498,7 +498,7 @@
   function targetHtml(step) {
     var choices = mine(step);
     if (choices.length < 2) { return ""; }
-    return '<label class="vf-label" for="vf-target">Which one?</label><select class="vf-select" id="vf-target">' + choices.map(function (item) {
+    return '<label class="vf-label" for="vf-target">' + (viewer.mode === "reject" ? "Send back" : "Exception for") + '</label><select class="vf-select" id="vf-target">' + choices.map(function (item) {
       return '<option value="' + item.id + '"' + (item === target() ? " selected" : "") + ">" + esc(item.label) + "</option>";
     }).join("") + "</select>";
   }
@@ -512,9 +512,13 @@
         '<button type="button" class="ph-btn ph-btn--primary" data-do="' + what + '">' + text + "</button></div>";
     };
     if (mode === "reject") {
-      html = targetHtml(step) + '<span class="vf-label">Switch on what is not right. The field team is told.</span>' + item.points.map(function (point) {
+      html = '<p class="vf-filler">Filled by <b>' + esc(item.uploaded_by || "not recorded") + "</b>" + (item.uploaded_on ? " on " + esc(item.uploaded_on) : "") +
+        ". The city team is told in Monday's email.</p>" + targetHtml(step) +
+        '<span class="vf-label">What is wrong? Switch on each problem</span><div class="vf-reasons">' + item.points.map(function (point) {
         return '<label class="vf-switch"><input type="checkbox" data-point="' + esc(point.code) + '"><i></i>' + esc(point.text) + "</label>";
-      }).join("") + box("Tell the team what to correct (needed)") + buttons("reject", 'Send back<span class="vf-key">Ctrl+Enter</span>');
+      }).join("") + '</div><label class="vf-label" for="vf-comment">Anything else? Type it here</label>' +
+        box(item.points.length ? "Optional when a problem is switched on" : "What should they correct?") +
+        buttons("reject", 'Send back<span class="vf-key">Ctrl+Enter</span>');
     } else if (mode === "exception") {
       html = targetHtml(step) + '<label class="vf-label" for="vf-category">Why is this an exception?</label><select class="vf-select" id="vf-category"><option value="">Choose</option>' +
         CATEGORIES.map(function (pair) { return '<option value="' + esc(pair[0]) + '">' + esc(pair[1]) + "</option>"; }).join("") + "</select>" +
@@ -530,7 +534,7 @@
       } else if (!can.length) {
         html += '<p class="vf-note">This cannot be verified as it is. Reject it, or use the three dots for an exception.</p>';
       } else if (remarks(step).length) {
-        html += '<label class="vf-switch"><input type="checkbox" id="vf-seen"' + (step.seen ? " checked" : "") + "><i></i>I have looked at the remarks</label>";
+        html += '<label class="vf-switch vf-switch--plain"><input type="checkbox" id="vf-seen"' + (step.seen ? " checked" : "") + "><i></i>I have read the remarks above</label>";
       }
       html += message + '<div class="vf-actions">';
       if (own.length) {
@@ -625,7 +629,7 @@
       if (viewer.slides[viewer.index + 1] && viewer.slides[viewer.index + 1].step === viewer.slides[viewer.index].step) { go(1); }
       return;
     }
-    if (remarks(step).length && !step.seen) { say("Switch on \"I have looked at the remarks\" first (L)."); return; }
+    if (remarks(step).length && !step.seen) { say("Switch on \"I have read the remarks above\" first (L)."); return; }
     verifyItems(items);
   }
 
@@ -656,15 +660,16 @@
     if (what === "note") {
       if (!comment) { say("Write the note first."); return; }
       request = api("POST", path("note", item.id), { text: comment });
+    } else if (what === "reject") {
+      decision.points = Array.prototype.map.call(byId("vf-panel-foot").querySelectorAll("[data-point]:checked"), function (box) { return box.getAttribute("data-point"); });
+      if (!decision.points.length && comment.length < 10) { say("Switch on a problem, or type it for the field team (ten characters or more)."); return; }
+      request = api("POST", path("decide", item.id), decision);
     } else if (comment.length < 10) {
       say("Write it in ten characters or more.");
       byId("vf-comment").focus();
       return;
     } else if (what === "reopen") {
       request = api("POST", path("reopen", item.id), { reason: comment });
-    } else if (what === "reject") {
-      decision.points = Array.prototype.map.call(byId("vf-panel-foot").querySelectorAll("[data-point]:checked"), function (box) { return box.getAttribute("data-point"); });
-      request = api("POST", path("decide", item.id), decision);
     } else if (what === "exception") {
       decision.category = byId("vf-category").value;
       if (!decision.category) { say("Choose why this is an exception."); return; }

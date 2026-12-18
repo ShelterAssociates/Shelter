@@ -53,7 +53,7 @@
       {% for event in rows %}
         <tr><td>{{ event.when }}</td><td>{{ event.kind_name }}{% if event.level %}<br><span class="vf-muted">{{ event.level }}</span>{% endif %}</td>
             <td><button type="button" class="vf-link" data-vf-review="{{ event.item }}">{{ event.label }}</button></td><td>{{ event.slum }}</td><td>{{ event.who }}</td>
-            <td>{% if event.category %}{{ event.category }}. {% endif %}{% if event.wrong %}Not right: {{ event.wrong|join:"; " }}. {% endif %}{{ event.comment }}
+            <td>{% if event.category %}{{ event.category }}. {% endif %}{% if event.wrong %}Wrong: {{ event.wrong|join:"; " }}. {% endif %}{{ event.comment }}
                 {% for change in event.changes %}<br><span class="vf-change">{{ change.field }}: <s>{{ change.before }}</s> &rarr; {{ change.after }}</span>{% endfor %}</td></tr>
       {% empty %}<tr><td colspan="6" class="vf-muted">Nothing here.</td></tr>
       {% endfor %}

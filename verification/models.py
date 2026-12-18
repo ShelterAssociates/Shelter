@@ -150,7 +150,7 @@ class Responsible(models.Model):
 
 
 class CheckPoint(models.Model):
-    """One point a checker confirms for a kind of item."""
+    """One thing that can be wrong with a kind of item. A rejection names the ones found; a verification clears them all."""
 
     kind = models.CharField(max_length=20, choices=KINDS)
     code = models.CharField(max_length=12, unique=True)

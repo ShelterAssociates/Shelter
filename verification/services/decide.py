@@ -133,15 +133,16 @@ def verify_with_exception(user, item_id, fingerprint, step_order, category, reas
 
 @transaction.atomic
 def reject(user, item_id, fingerprint, step_order, points=(), comment=""):
-    """Send it back to the field team: the points that are wrong and what to do about them."""
+    """Send it back to the field team with the reasons ticked; a note is needed only when none fits."""
     now = timezone.now()
     item = locked(item_id)
     step = due(user, item, fingerprint, step_order)
     comment = clean(comment)
-    if len(comment) < MIN_REASON:
-        raise Refused("Write what is wrong, for the field team ({} characters or more)".format(MIN_REASON))
     known = {point.code for point in points_of(item.kind)}
-    wrong = [code for code in points if code in known] or [OTHER]
+    wrong = [code for code in points if code in known]
+    if not wrong and len(comment) < MIN_REASON:
+        raise Refused("Switch on a problem, or type it for the field team ({} characters or more)".format(MIN_REASON))
+    wrong = wrong or [OTHER]
     item.status, item.rejected_on = REJECTED, now
     item.reminded_on, item.reminder_count, item.escalated = None, 0, False
     item.save()

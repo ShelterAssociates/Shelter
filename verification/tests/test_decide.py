@@ -118,12 +118,16 @@ class VerifyTests(DecideCase):
 class RejectTests(DecideCase):
     def test_a_rejection_names_the_points_and_needs_a_comment(self):
         challan = self.item(CHALLAN)
-        self.refused(400, "reject", challan, points=["CH2"], comment="short")
+        self.refused(400, "reject", challan, comment="short")
         event = self.do("reject", challan, points=["CH2", "CH3", "NOPE"], comment="Number and date do not match the paper")
         self.assertEqual(event.points, {"CH2": False, "CH3": False})
         challan = self.item(CHALLAN)
         self.assertEqual(challan.status, REJECTED)
         self.assertIsNotNone(challan.rejected_on)
+
+    def test_a_ticked_reason_needs_no_note(self):
+        event = self.do("reject", self.item(CHALLAN), points=["CH2"])
+        self.assertEqual((event.points, event.comment), ({"CH2": False}, ""))
 
     def test_a_rejection_with_no_point_is_filed_under_other(self):
         event = self.do("reject", self.item(CHALLAN), comment="Something else is wrong here")

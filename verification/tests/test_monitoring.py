@@ -9,6 +9,7 @@ from django.test import override_settings
 from verification.models import (
     AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, REJECTED, VERIFIED, Gap, MonitoringLink,
 )
+from verification import views
 from verification.services import decide, monitoring, readiness
 from verification.tests.support import DAY, NOW, Case, monitoring_visit
 
@@ -177,6 +178,20 @@ class ScreenTests(MonitoringCase):
         response = self.client.post(reverse("verification:unlink_json", args=[link.pk]), json.dumps({"reason": "Linked by mistake"}),
                                     content_type="application/json")
         self.assertEqual(response.status_code, 200)
+
+    def test_the_slum_register_shows_monitoring_for_each_phase(self):
+        monitoring_visit(self, phases=("1st phase",))
+        self.refresh()
+        self.client.force_login(self.data)
+        url = reverse("verification:slum", args=[self.slum.id])
+        html = self.client.get(url).content.decode("utf-8")
+        for name in ("Phase 1 monitoring", "Phase 2 monitoring", "Door monitoring"):
+            self.assertIn(name, html)
+        row = views.register_rows(self.slum)[0]
+        states = {cell["key"]: cell["state"] for cell in row["cells"] if cell and cell["key"].startswith("m_")}
+        self.assertEqual((states["m_p1"], states["m_p2"]), ("waiting", "missing"))
+        self.assertIn("42", self.client.get(url, {"show": "monitoring"}).content.decode("utf-8"))
+        self.assertIn("Phase 2 monitoring", self.client.get(url, {"format": "csv"}).content.decode("utf-8"))
 
     def test_the_monitoring_tab_lists_visits(self):
         monitoring_visit(self)

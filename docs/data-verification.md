@@ -16,8 +16,12 @@ exception. Nothing in the history is ever edited or deleted.
 | Family factsheet | household | Family photo shows the family, toilet photo shows this completed toilet, name right |
 | Monitoring visit | toilet visit of the Monitoring Form (project OHOT) on or after the start day | The photo shows this household's toilet, the phases ticked fit what was given, the answers on use and repair look right |
 
-The points are editable in **Admin → Data verification → Check points** (English and Marathi; the
-Marathi text goes into the field team's email).
+When a paper is sent back, the checker switches on what is wrong from a fixed list. Every paper with a
+photo starts with *Blank photo* and *Invalid photo*, then the problems specific to it (*Number on the
+challan differs from the number entered*, *Not signed or thumb-marked by the family*, …). A note for the
+team is optional when a problem is switched on and needed (ten characters or more) when none fits. The reasons
+are editable in **Admin → Data verification → Check points** (English and Marathi; the Marathi text goes
+into the field team's email). `seed_verification --reword` puts the wording and order back to the defaults.
 
 What is in scope: every challan dated on or after the city's start day (1 December 2026 for every city at
 first; **Admin → City settings**), every household on such a challan, and every household whose agreement
@@ -120,9 +124,9 @@ above them (it flashes when the household changes). Steps:
 2. Each household: the agreement's front and back. **Verify**. Then its monitoring visits waiting for you.
 
 Every photo of a step must have been shown large before it can be verified. Anything the system found
-is listed; switch on *I have looked at the remarks* to verify anyway. **Verify all** (A) passes everything
+is listed; tick *I have read the remarks above* to verify anyway. **Verify all** (A) passes everything
 of the challan in one go once all its photos have been seen; papers with remarks are left for you. **Reject**
-(R) asks which points are not right and a comment for the team. The three dots hold *Verify with
+(R) shows who filled the paper and opens *What is wrong?*: switch on the problems, type anything else, **Send back**. The three dots hold *Verify with
 exception*, *Add a note*, *Reopen* and the household file. Keys: ← → photos, V verify, A all,
 R reject, L remarks seen, N note, + − 0 T zoom and turn, Esc close.
 
@@ -131,8 +135,9 @@ users); each tile shows a loader, and a tile that fails offers *Try again*. Noth
 
 **Household file** (`/verification/household/<slum>/<house>/`): what the household still needs before a
 donor, every paper with its photos, what is missing, donor allocations and the full history.
-**Slum page** (`/verification/slum/<id>/`): one row per household: agreement, each phase, factsheet,
-ready or not; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
+**Slum page** (`/verification/slum/<id>/`): one row per household: agreement, each phase's challan, factsheet,
+monitoring of Phase 1, Phase 2 and the door (one column each), ready or not; filters for not ready,
+something missing, sent back and *Monitoring not done*; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
 everything (CSV). **Overview**: per city, what waits at each level, overdue, sent back, missing,
 households ready or not, exceptions, and the full **report** (Excel: households, papers, history,
 missing, donor allocations).

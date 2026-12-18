@@ -1,4 +1,7 @@
-"""Levels, points to confirm and the start day of every city. Safe to run again: existing rows are left as they are."""
+"""Levels, the reasons a checker can send an item back, and the start day of every city.
+
+Safe to run again: existing rows are left as they are, unless --reword is given.
+"""
 
 import datetime
 
@@ -20,32 +23,40 @@ STEPS = (
 )
 # Accounts verify a challan only once every house on it has a monitoring visit for that phase.
 NEEDS_MONITORING = ((CHALLAN, 2),)
+BLANK = ("Blank photo", "फोटो रिकामा आहे, काहीच दिसत नाही")
 POINTS = (
-    (CHALLAN, "CH1", "Photo is clear and complete", "फोटो स्पष्ट आणि पूर्ण आहे"),
-    (CHALLAN, "CH2", "Number on the challan is the number entered", "चलनावरील क्रमांक आणि भरलेला क्रमांक एकच आहे"),
-    (CHALLAN, "CH3", "Date on the challan is the delivery date entered", "चलनावरील तारीख आणि भरलेली डिलिव्हरी तारीख एकच आहे"),
-    (CHALLAN, "CH4", "Vendor name or stamp is visible", "विक्रेत्याचे नाव किंवा शिक्का दिसतो"),
-    (CHALLAN, "CH5", "Materials on the challan fit the phase entered", "चलनावरील साहित्य भरलेल्या फेजशी जुळते"),
-    (CHALLAN, "CH6", "The entry holds one challan only", "एका नोंदीत एकच चलन आहे"),
-    (CHALLAN_HOUSE, "HS1", "House number or head of household is written on the challan",
-     "चलनावर घर क्रमांक किंवा कुटुंबप्रमुखाचे नाव लिहिले आहे"),
-    (CHALLAN_HOUSE, "HS2", "Quantity for this house is readable", "या घरासाठी दिलेले प्रमाण वाचता येते"),
-    (AGREEMENT, "AG1", "Both sides are clear", "करारपत्राच्या दोन्ही बाजू स्पष्ट आहेत"),
-    (AGREEMENT, "AG2", "Name on the agreement is the head of household", "करारपत्रावरील नाव कुटुंबप्रमुखाचे आहे"),
-    (AGREEMENT, "AG3", "House and slum on the agreement match", "करारपत्रावरील घर क्रमांक आणि वस्ती जुळते"),
-    (AGREEMENT, "AG4", "Signed or thumb-marked by the family", "कुटुंबाची सही किंवा अंगठा आहे"),
-    (AGREEMENT, "AG5", "Date on the agreement is the date entered", "करारपत्रावरील तारीख आणि भरलेली तारीख एकच आहे"),
-    (FACTSHEET, "FS1", "Family photo shows the family", "कुटुंबाच्या फोटोमध्ये कुटुंब दिसते"),
-    (FACTSHEET, "FS2", "Toilet photo shows a completed toilet of this house",
-     "शौचालयाच्या फोटोमध्ये या घराचे पूर्ण झालेले शौचालय दिसते"),
-    (FACTSHEET, "FS3", "Name on the factsheet is right", "फॅक्टशीटवरील नाव बरोबर आहे"),
-    (MONITORING, "MO1", "Photo shows this household's toilet", "फोटोमध्ये याच घराचे शौचालय दिसते"),
-    (MONITORING, "MO2", "The phases ticked fit what was given", "टिक केलेले फेज दिलेल्या साहित्याशी जुळतात"),
-    (MONITORING, "MO3", "Answers about use and repair look right", "वापर व दुरुस्तीबद्दलची उत्तरे योग्य वाटतात"),
+    (CHALLAN, "CH7") + BLANK,
+    (CHALLAN, "CH8", "Invalid photo: not a challan", "चुकीचा फोटो: हा चलनाचा फोटो नाही"),
+    (CHALLAN, "CH1", "Photo is blurred, dark or cut off", "फोटो अस्पष्ट, अंधुक किंवा अर्धवट आहे"),
+    (CHALLAN, "CH2", "Number on the challan differs from the number entered", "चलनावरील क्रमांक भरलेल्या क्रमांकापेक्षा वेगळा आहे"),
+    (CHALLAN, "CH3", "Date on the challan differs from the delivery date entered",
+     "चलनावरील तारीख भरलेल्या डिलिव्हरी तारखेपेक्षा वेगळी आहे"),
+    (CHALLAN, "CH4", "No vendor name or stamp", "विक्रेत्याचे नाव किंवा शिक्का नाही"),
+    (CHALLAN, "CH5", "Materials do not fit the phase entered", "चलनावरील साहित्य भरलेल्या फेजशी जुळत नाही"),
+    (CHALLAN, "CH6", "More than one challan in one entry", "एका नोंदीत एकापेक्षा जास्त चलने आहेत"),
+    (CHALLAN_HOUSE, "HS1", "House number or name is not on the challan", "चलनावर घर क्रमांक किंवा कुटुंबप्रमुखाचे नाव नाही"),
+    (CHALLAN_HOUSE, "HS2", "Quantity for this house cannot be read", "या घरासाठी दिलेले प्रमाण वाचता येत नाही"),
+    (AGREEMENT, "AG6") + BLANK,
+    (AGREEMENT, "AG7", "Invalid photo: not this household's agreement", "चुकीचा फोटो: हे या घराचे करारपत्र नाही"),
+    (AGREEMENT, "AG1", "A side is blurred, cut off or missing", "करारपत्राची एक बाजू अस्पष्ट, अर्धवट किंवा नाही"),
+    (AGREEMENT, "AG2", "Name is not the head of household", "करारपत्रावरील नाव कुटुंबप्रमुखाचे नाही"),
+    (AGREEMENT, "AG3", "House or slum does not match", "करारपत्रावरील घर क्रमांक किंवा वस्ती जुळत नाही"),
+    (AGREEMENT, "AG4", "Not signed or thumb-marked by the family", "कुटुंबाची सही किंवा अंगठा नाही"),
+    (AGREEMENT, "AG5", "Date differs from the date entered", "करारपत्रावरील तारीख भरलेल्या तारखेपेक्षा वेगळी आहे"),
+    (FACTSHEET, "FS4") + BLANK,
+    (FACTSHEET, "FS5", "Invalid photo: not this household", "चुकीचा फोटो: हा या घराचा फोटो नाही"),
+    (FACTSHEET, "FS1", "Family photo does not show the family", "कुटुंबाच्या फोटोमध्ये कुटुंब दिसत नाही"),
+    (FACTSHEET, "FS2", "Toilet photo does not show this house's completed toilet",
+     "शौचालयाच्या फोटोमध्ये या घराचे पूर्ण झालेले शौचालय दिसत नाही"),
+    (FACTSHEET, "FS3", "Name on the factsheet is wrong", "फॅक्टशीटवरील नाव चुकीचे आहे"),
+    (MONITORING, "MO4") + BLANK,
+    (MONITORING, "MO1", "Invalid photo: not this household's toilet", "चुकीचा फोटो: हे या घराचे शौचालय नाही"),
+    (MONITORING, "MO2", "Phases ticked do not fit what was given", "टिक केलेले फेज दिलेल्या साहित्याशी जुळत नाहीत"),
+    (MONITORING, "MO3", "Answers about use or repair look wrong", "वापर व दुरुस्तीबद्दलची उत्तरे चुकीची वाटतात"),
 )
 
 
-def seed():
+def seed(reword=False):
     made = {"levels": 0, "points": 0, "cities": 0}
     groups = {name: Group.objects.get_or_create(name=name)[0] for name in (DATA, ACCOUNT)}
     for kind, order, name, group in STEPS:
@@ -53,8 +64,11 @@ def seed():
             "name": name, "group": groups[group], "needs_monitoring": (kind, order) in NEEDS_MONITORING})
         made["levels"] += created
     for position, (kind, code, text, text_mr) in enumerate(POINTS, start=1):
-        _, created = CheckPoint.objects.get_or_create(
-            code=code, defaults={"kind": kind, "text": text, "text_mr": text_mr, "order": position})
+        values = {"kind": kind, "text": text, "text_mr": text_mr, "order": position}
+        if reword:
+            _, created = CheckPoint.objects.update_or_create(code=code, defaults=values)
+        else:
+            _, created = CheckPoint.objects.get_or_create(code=code, defaults=values)
         made["points"] += created
     for city in City.objects.all():
         _, created = CitySetting.objects.get_or_create(city=city, defaults={"verify_from": START})
@@ -65,6 +79,9 @@ def seed():
 class Command(BaseCommand):
     help = __doc__
 
+    def add_arguments(self, parser):
+        parser.add_argument("--reword", action="store_true", help="Set every reason's wording and order back to the defaults")
+
     def handle(self, *args, **options):
-        made = seed()
+        made = seed(reword=options["reword"])
         self.stdout.write("{levels} levels, {points} points, {cities} cities added".format(**made))

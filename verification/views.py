@@ -393,13 +393,13 @@ def unlink_json(request, pk):
 # -- slum register ------------------------------------------------------------
 
 def register_rows(slum):
-    """One row per household in scope: agreement, each phase, factsheet, ready or not."""
+    """One row per household in scope: agreement, each phase's challan, factsheet, each phase's monitoring, ready or not."""
     rows = []
     for entry in readiness.households(slum.id).values():
         cells = {line["key"]: line for line in entry["lines"] if line["key"] != "gap"}
         rows.append({
             "uuid": entry["uuid"], "number": entry["number"], "ready": entry["ready"], "exception": entry["exception"],
-            "cells": [cells.get(key) for key in ("agreement", "p1", "p2", "p3", "st", "factsheet")] + [worst_monitoring(entry)],
+            "cells": [cells.get(key) for key in ("agreement", "p1", "p2", "p3", "st", "factsheet") + MONITOR_KEYS],
             "gaps": [line for line in entry["lines"] if line["key"] == "gap"],
         })
     return sorted(rows, key=lambda row: (len(row["number"]), row["number"]))
@@ -419,29 +419,24 @@ def slum_register(request, slum_id):
         rows = [row for row in rows if row["gaps"] or any(cell and cell["state"] == "missing" for cell in row["cells"])]
     elif show == "rejected":
         rows = [row for row in rows if any(cell and cell["state"] == REJECTED for cell in row["cells"])]
+    elif show == "monitoring":
+        rows = [row for row in rows if any(cell and cell["key"] in MONITOR_KEYS and cell["state"] not in ("ok", "exception")
+                                           for cell in row["cells"])]
     if request.GET.get("format") == "csv":
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="verification-slum-{}.csv"'.format(slum.id)
         writer = csv.writer(response)
-        writer.writerow(["House", "Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet", "Monitoring", "Ready for donor"])
+        writer.writerow(["House", "Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet"] + list(MONITOR_NAMES) + ["Ready for donor"])
         for row in rows:
             writer.writerow([cell(value) for value in [row["number"]] + [present_state(entry) for entry in row["cells"]] + ["Yes" if row["ready"] else "No"]])
         return response
     context = page_context(request, "register", [(slum.name, "")])
-    context.update(slum=slum, rows=rows, show=show, phases=("Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet", "Monitoring"))
+    context.update(slum=slum, rows=rows, show=show, phases=("Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet") + MONITOR_NAMES)
     return render(request, "verification/slum.html", context)
 
 
-MONITOR_ORDER = ("missing", "rejected", "sent_again", "changed", "waiting", "exception", "ok")
-
-
-def worst_monitoring(entry):
-    """The household's monitoring in one cell: the phase that needs attention first."""
-    watched = [line for line in entry["lines"] if line["key"].startswith("m_")]
-    if not watched:
-        return None
-    worst = min(watched, key=lambda line: MONITOR_ORDER.index(line["state"]) if line["state"] in MONITOR_ORDER else 0)
-    return dict(worst, detail="{}: {}".format(worst["label"].replace(" monitoring", ""), worst["detail"]) if worst["detail"] else worst["label"])
+MONITOR_KEYS = ("m_p1", "m_p2", "m_p3")
+MONITOR_NAMES = ("Phase 1 monitoring", "Phase 2 monitoring", "Door monitoring")
 
 
 def present_state(cell):

@@ -153,7 +153,7 @@ class BundleTests(ViewCase):
         self.assertEqual(data["item"]["level"], {"name": "Data team", "position": 1, "of": 2})
         self.assertTrue(data["item"]["can"]["decide"])
         self.assertEqual(data["item"]["history"][0]["kind"], "arrived")
-        self.assertEqual(len(data["item"]["points"]), 6)
+        self.assertEqual(len(data["item"]["points"]), 8)
         house = data["houses"][0]
         self.assertEqual((house["number"], house["head"], house["ready"]), ("42", "Sunita Pawar", False))
         self.assertEqual(house["line"]["kind"], CHALLAN_HOUSE)
@@ -173,7 +173,7 @@ class BundleTests(ViewCase):
         response = self.decide(self.item(CHALLAN), "reject", points=["CH1"], comment="The photo is too dark to read")
         item = json.loads(response.content.decode("utf-8"))["item"]
         self.assertEqual((item["status"], item["can"]["decide"]), (REJECTED, False))
-        self.assertEqual(item["history"][0]["wrong"], ["Photo is clear and complete"])
+        self.assertEqual(item["history"][0]["wrong"], ["Photo is blurred, dark or cut off"])
 
     def test_a_stale_page_gets_409_with_the_item_as_it_stands(self):
         item = self.item(AGREEMENT)

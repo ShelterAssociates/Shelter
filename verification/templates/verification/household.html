@@ -143,7 +143,7 @@
       {% for event in history %}
       <li><b>{{ event.kind_name }}</b> · {{ event.label }} <small>· {{ event.who }}{% if event.level %}, {{ event.level }}{% endif %} · {{ event.when }}</small>
         {% if event.category %}<p>{{ event.category }}</p>{% endif %}
-        {% if event.wrong %}<p>Not right: {{ event.wrong|join:"; " }}</p>{% endif %}
+        {% if event.wrong %}<p>Wrong: {{ event.wrong|join:"; " }}</p>{% endif %}
         {% if event.comment %}<p>{{ event.comment }}</p>{% endif %}
         {% for change in event.changes %}<p class="vf-change">{{ change.field }}: <s>{{ change.before }}</s> &rarr; {{ change.after }}</p>{% endfor %}
       </li>

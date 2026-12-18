@@ -6,12 +6,12 @@
 {% if rejected %}
 <h3>परत पाठवलेले / Sent back: {{ rejected_total }}</h3>
 <table class="data">
-  <tr><th>What</th><th>Slum</th><th>What is not right</th><th>Sent back</th></tr>
+  <tr><th>What</th><th>Slum</th><th>What is wrong</th><th>Sent back</th></tr>
   {% for row in rejected %}
   <tr>
     <td><strong>{{ row.what }}</strong>{% if row.phase %}<br><span class="muted">{{ row.phase }}</span>{% endif %}{% if row.new %}<br><span class="muted">new</span>{% endif %}</td>
     <td>{{ row.slum }}</td>
-    <td>{% if row.wrong_mr %}हे बरोबर नाही: {{ row.wrong_mr|join:"; " }}<br>Not right: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}</td>
+    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}</td>
     <td>{{ row.on }}{% if row.times %}<br><span class="muted">reminded {{ row.times }} time{{ row.times|pluralize }}</span>{% endif %}</td>
   </tr>
   {% endfor %}
