@@ -15,6 +15,7 @@ JOBS = {
     "daily_reporting_sync": "avni.jobs.manual_sync:daily_reporting_sync",
     "encounter_sync": "avni.jobs.manual_sync:encounter_sync",
     "household_encounter_sync": "avni.jobs.manual_sync:household_encounter_sync",
+    "material_delivery_sync": "avni.jobs.manual_sync:material_delivery_sync",
     "member_sync": "avni.jobs.manual_sync:member_sync",
     "subject_sync": "avni.jobs.manual_sync:subject_sync",
     "file_import": "avni.jobs.manual_sync:file_import",
@@ -28,6 +29,8 @@ JOBS = {
     "design_batch": "design_studio.services.batch:run",
     "area_summary": "component.area_summary:run",
     "morning_digest": "notification.services.morning_digest:run",
+    "verification_daily": "verification.services.jobs:daily",
+    "verification_weekly": "verification.services.jobs:weekly",
 }
 
 

@@ -231,6 +231,8 @@ def record_fields(normalized, context):
         "is_voided": bool(normalized.is_voided),
         "created_at": parse_moment(normalized.created_at),
         "last_modified_at": last_modified,
+        "created_by": (normalized.created_by or "")[:150] or None,
+        "last_modified_by": (normalized.last_modified_by or "")[:150] or None,
         "synced_on": timezone.now(),
     }
 

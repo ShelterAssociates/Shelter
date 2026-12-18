@@ -1,0 +1,41 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" id="vf-bench" data-page="workbench">
+  <div class="vf-bench">
+    <section class="vf-col" aria-label="Waiting list">
+      <div class="vf-tabs" role="tablist">
+        <button type="button" class="vf-tab is-active" data-tab="challan" role="tab">Challans<span class="vf-count" data-count="challan"></span></button>
+        <button type="button" class="vf-tab" data-tab="agreement" role="tab">Agreements<span class="vf-count" data-count="agreement"></span></button>
+        <button type="button" class="vf-tab" data-tab="monitoring" role="tab">Monitoring<span class="vf-count" data-count="monitoring"></span></button>
+        <button type="button" class="vf-tab" data-tab="factsheet" role="tab">Factsheets<span class="vf-count" data-count="factsheet"></span></button>
+      </div>
+      <div class="vf-filters">
+        <input type="search" class="ph-input vf-wide" id="vf-q" placeholder="Search number, house or slum ( / )" aria-label="Search the list">
+        <select class="ph-select" id="vf-city" aria-label="City">
+          <option value="">Every city</option>
+          {% for city in cities %}<option value="{{ city.id }}">{{ city.name }}</option>{% endfor %}
+        </select>
+        <select class="ph-select" id="vf-status" aria-label="Show">
+          <option value="todo">Waiting for me</option>
+          <option value="unchecked">Not checked yet</option>
+          <option value="next_level">Checked, waiting for the next level</option>
+          <option value="open">Waiting for anyone</option>
+          <option value="overdue">Overdue</option>
+          <option value="rejected">Sent back</option>
+          <option value="exception">With exception</option>
+          <option value="verified">Verified</option>
+          <option value="all">Everything</option>
+        </select>
+      </div>
+      <div class="vf-list" id="vf-list" role="listbox" aria-label="Items" tabindex="0"></div>
+      <div class="vf-pager" id="vf-pager"></div>
+    </section>
+    <section class="vf-sheet" id="vf-sheet" aria-label="Paper"><p class="vf-empty">Loading</p></section>
+  </div>
+</div>
+{% include "verification/partials/viewer.html" %}
+{% endblock %}

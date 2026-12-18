@@ -5,8 +5,12 @@ from django.contrib.auth.admin import UserAdmin
 from django.http import HttpResponseRedirect
 from django.contrib import messages
 from django.urls import reverse
-from .forms import ProjectDocumentForm, ProjectImageForm, SponsorForm, SponsorProjectDetailsSubFieldsForm
+from .forms import (
+    ProjectDocumentForm, ProjectImageForm, SponsorForm, SponsorProjectDetailsForm, SponsorProjectDetailsSubFieldsForm,
+    SponsorProjectDetailsSubFieldsFormSet,
+)
 from utils.validators import AmountRangeAdminMixin, PlainTextAdminMixin
+from verification.services import readiness
 
 FUND_RANGE = (0, 99999999.99)
 
@@ -32,12 +36,14 @@ admin.site.register(Sponsor, SponsorAdmin)
 class SponsorProjectDetailsSubFieldsInline(admin.TabularInline):
     model = SponsorProjectDetailsSubFields
     form = SponsorProjectDetailsSubFieldsForm
+    formset = SponsorProjectDetailsSubFieldsFormSet
     min_num = 1
     extra = 0
 
 
 class SponsorProjectDetailsAdmin(admin.ModelAdmin):
     list_display = ("sponsor", "slum", "sponsor_project", "household_code")
+    form = SponsorProjectDetailsForm
     # readonly_fields = ['household_code']
     raw_id_fields = ["slum", "sponsor_project"]
     search_fields = [
@@ -62,6 +68,21 @@ class SponsorProjectDetailsAdmin(admin.ModelAdmin):
 
     def sponsor_project(self, obj):
         return obj.sponsor_project.name
+
+    def save_related(self, request, form, formsets, change):
+        """Record what each added household's allocation rested on, and say which were not fully verified."""
+        super().save_related(request, form, formsets, change)
+        checked = dict(getattr(form, "checked", {}))
+        for formset in formsets:
+            checked.update(getattr(formset, "checked", {}))
+        if not checked:
+            return
+        obj = form.instance
+        rule = readiness.rule_for(obj.slum)
+        readiness.clear(obj.slum, checked, obj.sponsor_project_id, request.user, rule)
+        if rule == "warn":
+            for number, missing in sorted(readiness.not_ready(checked).items()):
+                messages.warning(request, "House {} is not fully verified: {}".format(number, "; ".join(missing)))
 
     """Method for checking data impurities when a user save sponsor project details entry using admin."""
 

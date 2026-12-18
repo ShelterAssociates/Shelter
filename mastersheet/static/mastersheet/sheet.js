@@ -488,6 +488,10 @@
       $links.append($("<a class='ms-link' target='_blank' rel='noopener'>")
         .attr("href", h.avni + "#/app/subject?uuid=" + encodeURIComponent(row.rhs_uuid)).text("Open in AVNI"));
     }
+    if (row.verification) {
+      $links.append($("<a class='ms-link' target='_blank' rel='noopener'>")
+        .attr("href", "/verification/household/" + state.slum.id + "/" + encodeURIComponent(row.Household_number) + "/").text("Data verification"));
+    }
     if (row.family_photo_url) $links.append($("<a class='ms-link' target='_blank' rel='noopener'>").attr("href", row.family_photo_url).text("Family photo"));
     if (row.toilet_photo_url) $links.append($("<a class='ms-link' target='_blank' rel='noopener'>").attr("href", row.toilet_photo_url).text("Toilet photo"));
     $b.append($links);
@@ -764,13 +768,19 @@
     $.ajax({ type: "post", url: urls.sponsor, data: JSON.stringify(body), contentType: "json", dataType: "json" })
       .done(function (response) {
         $result.append($("<p>").text("Sponsor assigned."));
+        Object.keys(response.not_ready || {}).forEach(function (house) {
+          $result.append($("<p class='is-bad'>").text("House " + house + " is not fully verified: " + response.not_ready[house].join("; ")));
+        });
         if (response.response) {
           $result.append($("<a class='ms-link' target='_blank' rel='noopener'>").attr("href", response.response).text("Open the sponsor project"));
         }
         state.selected = {};
         load(state.slum, true);
       })
-      .fail(function (resp) { $result.append($("<p class='is-bad'>").text(resp.responseText || "The sponsor could not be assigned.")); });
+      .fail(function (resp) {
+        const message = (resp.responseJSON && resp.responseJSON.error) || resp.responseText || "The sponsor could not be assigned.";
+        message.split("\n").forEach(function (line) { $result.append($("<p class='is-bad'>").text(line)); });
+      });
   });
 
   /* ---- loading a slum ------------------------------------------------------------------------ */

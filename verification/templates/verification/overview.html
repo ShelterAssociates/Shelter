@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="overview">
+  {% for row in rows %}
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <div class="vf-head"><h2>{{ row.city }}</h2>{% if row.city_id %}<a class="ph-btn ph-btn--sm" href="{% url 'verification:city_report' row.city_id %}">Download the full report (Excel)</a>{% endif %}</div>
+    <div class="vf-figures">
+      <div class="vf-figure"><b>{{ row.waiting_total }}</b><span>waiting to be checked{% if row.overdue %}, {{ row.overdue }} overdue{% endif %}</span></div>
+      <div class="vf-figure"><b>{{ row.rejected }}</b><span>sent back, waiting for the team{% if row.rejected %} ({{ row.rejected_days }} days on average){% endif %}</span></div>
+      <div class="vf-figure"><b>{{ row.gaps_total }}</b><span>things missing</span></div>
+      <div class="vf-figure"><b>{{ row.ready }}</b><span>households ready for a donor</span></div>
+      <div class="vf-figure"><b>{{ row.not_ready }}</b><span>households not ready</span></div>
+      <div class="vf-figure"><b>{{ row.exceptions }}</b><span>passed with an exception</span></div>
+      {% if row.changed %}<div class="vf-figure"><b>{{ row.changed }}</b><span>changed after going to a donor</span></div>{% endif %}
+    </div>
+    <p class="vf-muted">Last 7 days: {{ row.arrived }} arrived, {{ row.verified }} verified, {{ row.sent_back }} sent back.
+      {% if row.days is not None %}On average {{ row.days }} day{{ row.days|pluralize }} from arrival to verified.{% endif %}</p>
+    {% if row.waiting %}<p class="vf-muted">Waiting by level: {% for name, count in row.waiting %}{{ name }} {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+    {% if row.gaps %}<p class="vf-muted">Missing: {% for name, count in row.gaps %}{{ name }} {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+  </div></div>
+  {% empty %}
+  <div class="ph-card"><div class="ph-card-body vf-muted">Nothing is being checked yet.</div></div>
+  {% endfor %}
+
+  {% if sent_back.people %}
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <h2>Sent back most</h2>
+    <p class="vf-muted">Challans and agreements sent back, by who filled them and by slum, so a person or a team that needs help with its photos shows up. A challan counts once however many of its households were sent back.</p>
+    <div class="ac-table-wrap"><table class="vf-table">
+  <thead><tr><th>Filled by</th><th>Challans filled</th><th>Challans sent back</th><th>Agreements filled</th><th>Agreements sent back</th><th>Sent back this week</th><th>Share sent back</th></tr></thead>
+  {% for row in sent_back.people %}<tr><td>{{ row.name }}</td><td>{{ row.challans }}</td><td>{{ row.challans_back }}</td><td>{{ row.agreements }}</td><td>{{ row.agreements_back }}</td><td>{{ row.week }}</td><td>{{ row.share }}%</td></tr>{% endfor %}
+</table></div>
+    <div class="ac-table-wrap"><table class="vf-table">
+  <thead><tr><th>Slum</th><th>Challans filled</th><th>Challans sent back</th><th>Agreements filled</th><th>Agreements sent back</th><th>Sent back this week</th><th>Share sent back</th></tr></thead>
+  {% for row in sent_back.slums %}<tr><td>{{ row.name }}</td><td>{{ row.challans }}</td><td>{{ row.challans_back }}</td><td>{{ row.agreements }}</td><td>{{ row.agreements_back }}</td><td>{{ row.week }}</td><td>{{ row.share }}%</td></tr>{% endfor %}
+</table></div>
+    {% if sent_back.reasons %}<p><strong>Reasons given most:</strong> {% for text, count in sent_back.reasons %}{{ text }} ({{ count }}){% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+  </div></div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -22,7 +22,7 @@ NIGHTLY_LISTINGS = (
     paths.subjects("Detailed Socio Economic Survey", SINCE),
     paths.program_encounters("Daily Reporting", SINCE), paths.program_encounters("Family factsheet", SINCE),
     paths.program_encounters("Toilet Material & Construction Tracking", SINCE),
-    paths.subjects("New_Mobilization_Form", SINCE),
+    paths.subjects("New_Mobilization_Form", SINCE), paths.subjects("Material Delivery Register", SINCE),
 )
 NIGHTLY_STEPS = [name for name, _, _, _ in daily_sync.STEPS]
 
@@ -69,7 +69,7 @@ class DailySyncTests(JobTestCase):
         self.assertEqual(NIGHTLY_STEPS, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
             "duplicates", "daily_reporting", "toilet_tracking", "family_factsheets", "material_challans", "mobilization", "household_encounters", "members",
-            "duplicate_alerts", "member_summary", "dashboard_figures",
+            "duplicate_alerts", "member_summary", "dashboard_figures", "verification",
         ])
         self.assertEqual(dict(names)["households:Household"], "failed")
         self.assertEqual(dict(names)["daily_reporting"], "success")
@@ -231,6 +231,14 @@ class ManualSyncTests(JobTestCase):
         SyncSwitch.objects.all().delete()
         with self.assertRaises(ValueError):
             manual_sync.household_encounter_sync(recorder, {})
+
+    def test_material_delivery_sync_stores_the_challan_without_a_household_number(self):
+        challan = subject_record(uuid="challan-1", number="351", subject_type="Material Delivery Register")
+        self.api.routes[paths.subjects("Material Delivery Register", SINCE)] = page([challan])
+        run = self.run_job("material_delivery_sync", {"from_date": "2026-01-01"})
+        self.assertEqual([s.name for s in run.steps.all()], ["material_challans"])
+        self.assertEqual(run.status, "success")
+        self.assertEqual(Record.objects.get(external_id="challan-1").household_number, "")
 
     def test_member_sync_needs_its_switch_on(self):
         with self.assertRaises(ValueError):

@@ -67,6 +67,11 @@ class FactsAndStatusTests(TestCase):
         self.assertEqual(facts.record_datetime, "2018-03-20")
         self.assertEqual(facts.last_modified, "2026-09-01T06:47:34.548Z")
 
+    def test_a_challan_number_is_not_a_household_number(self):
+        raw = subject_record(uuid="challan-1", number="351", subject_type="Material Delivery Register")
+        self.assertEqual(self.provider.facts("subject", raw).household_number, "")
+        self.assertEqual(self.provider.normalize("subject", raw).household_number, "")
+
     def test_encounter_facts_carry_no_identity(self):
         facts = self.provider.facts("encounter", encounter_record())
         self.assertEqual(facts.subject_external_id, "sub-1")
@@ -110,6 +115,18 @@ class NormalizeTests(TestCase):
         self.assertEqual(record.form_name, "Household form")
         self.assertEqual(record.record_datetime, "2018-03-20")
         self.assertEqual(record.created_at, "2021-08-17T04:37:33.023Z")
+
+    def test_who_filled_the_record_comes_from_the_audit(self):
+        raw = subject_record()
+        raw["audit"].update({"Created by": "asha@shelter", "Last modified by": "ravi@shelter"})
+        record = self.provider.normalize("subject", raw)
+        self.assertEqual((record.created_by, record.last_modified_by), ("asha@shelter", "ravi@shelter"))
+        self.assertEqual(self.provider.normalize("subject", subject_record()).created_by, "")
+
+    def test_a_challan_keeps_its_number_as_an_answer(self):
+        raw = subject_record(uuid="challan-1", number="351", subject_type="Material Delivery Register")
+        answers = by_name(self.provider.normalize("subject", raw).observations)
+        self.assertEqual(answers[("First name", 0)].value, "351")
 
     def test_an_encounter_takes_identity_from_its_subject(self):
         raw = encounter_record(encounter_type="Water")

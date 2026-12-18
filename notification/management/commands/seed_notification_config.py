@@ -114,9 +114,11 @@ JOBS = [
             "households:Detailed Socio Economic Survey",
             "daily_reporting",
             "family_factsheets",
+            "material_challans",
             "mobilization",
             "household_encounters",
             "members",
+            "verification",
         ],
     },
     # Manual jobs: no expected times, so they are listed in the digest but never "missed".
@@ -127,6 +129,7 @@ JOBS = [
     {"key": "daily_reporting_sync", "display_name": "Daily reporting sync (manual)", "expected_times": "", "max_runtime_minutes": 180},
     {"key": "encounter_sync", "display_name": "Direct encounter sync (manual)", "expected_times": "", "max_runtime_minutes": 360},
     {"key": "household_encounter_sync", "display_name": "All household encounters sync (manual)", "expected_times": "", "max_runtime_minutes": 600},
+    {"key": "material_delivery_sync", "display_name": "Material delivery challans sync (manual)", "expected_times": "", "max_runtime_minutes": 60},
     {"key": "member_sync", "display_name": "Family member sync (manual)", "expected_times": "", "max_runtime_minutes": 180},
     {"key": "subject_sync", "display_name": "Subject sync from the explorer (manual)", "expected_times": "", "max_runtime_minutes": 240},
     {"key": "file_import", "display_name": "JSON file import (manual)", "expected_times": "", "max_runtime_minutes": 120},
@@ -165,6 +168,11 @@ JOBS = [
         "max_runtime_minutes": 30,
         "steps": ["morning_digest"],
     },
+    # Data verification emails. Nobody gets one until its email purpose is switched on in admin.
+    {"key": "verification_daily", "display_name": "Data verification: waiting to check (daily)", "expected_times": "09:00",
+     "max_runtime_minutes": 30, "steps": ["new_to_check"]},
+    {"key": "verification_weekly", "display_name": "Data verification: overview and team reminders (weekly)", "expected_times": "",
+     "max_runtime_minutes": 30, "steps": ["team_reminders", "checker_status"]},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,
@@ -204,7 +212,7 @@ class Command(BaseCommand):
                 "created" if created else "kept", contact.email
             ))
 
-        for spec in PURPOSES + duplicate_purposes():
+        for spec in PURPOSES + duplicate_purposes() + verification_purposes():
             purpose, created = EmailPurpose.objects.get_or_create(
                 key=spec["key"],
                 defaults={
@@ -258,3 +266,37 @@ def duplicate_purposes():
         "to": DUPLICATE_TEAMS.get(city, []),
         "cc": DUPLICATE_CC,
     } for city in DUPLICATE_CITIES]
+
+
+def verification_purposes():
+    """Data verification emails: the daily and the weekly overview created switched on, the city team ones off."""
+    from verification.services.mail import DAILY, STATUS, team_purpose
+
+    checkers = [{
+        "key": DAILY,
+        "display_name": "Data verification: waiting to check",
+        "description": "Daily, 9 AM (run by deploy/MORNING_DIGEST.sh), only to the people named as responsible on each "
+                       "level in Admin -> Verification -> Levels: what waits for them, what came in since, and the "
+                       "city's challans checked and not checked. A level with nobody named goes to these contacts.",
+        "to": ["data"],
+        "cc": ["dhana", "developer"],
+        "is_active": True,
+    }, {
+        "key": STATUS,
+        "display_name": "Data verification: weekly overview",
+        "description": "Mondays, 9 AM (run by deploy/MORNING_DIGEST.sh): challans and agreements of the week in every "
+                       "city: came in, checked, verified, with exception, sent back, waiting; exceptions and households "
+                       "held back from donors.",
+        "to": ["developer", "dhana", "data"],
+        "cc": [],
+        "is_active": True,
+    }]
+    teams = [{
+        "key": team_purpose(city),
+        "display_name": "Data verification: upload again - {}".format(city),
+        "description": "Weekly list for the {} team: papers sent back, and material given with no challan.".format(city),
+        "to": DUPLICATE_TEAMS.get(city, []),
+        "cc": ["dhana", "developer", "data"],
+        "is_active": False,
+    } for city in DUPLICATE_CITIES]
+    return checkers + teams

@@ -1,0 +1,25 @@
+{% extends "verification/email/base.html" %}
+{% block title %}{{ city }}: {{ waiting }} waiting for you{% endblock %}
+{% block body %}
+<p>Hello, {{ waiting }} {{ waiting|pluralize:"paper is,papers are" }} waiting for you in {{ city }}{% if late %}, {{ late }} of them overdue{% endif %}.
+<a href="{{ mine }}"><strong>Open your list</strong></a> to check them: each opens the photos with the Verify and Reject buttons.</p>
+<h3>Challans in {{ city }}</h3>
+<table class="data">
+  {% for row in summary %}<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.count }}</td></tr>{% endfor %}
+</table>
+{% for section in sections %}
+<h3>New since the last email, {{ section.title }}: {{ section.count }}</h3>
+<table class="data">
+  <tr><th>What</th><th>Slum</th><th>Details</th><th>Uploaded by</th></tr>
+  {% for line in section.lines %}
+  <tr>
+    <td><a href="{{ line.url }}">{{ line.what }}</a>{% if line.why != "new" %}<br><span class="muted">{{ line.why }}</span>{% endif %}</td>
+    <td>{{ line.slum }}{% if line.phase %}<br><span class="muted">{{ line.phase }}</span>{% endif %}</td>
+    <td>{{ line.detail }}</td>
+    <td>{{ line.by|default:"not recorded" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% if section.more %}<p class="muted">and {{ section.more }} more in <a href="{{ mine }}">your list</a>.</p>{% endif %}
+{% endfor %}
+{% endblock %}

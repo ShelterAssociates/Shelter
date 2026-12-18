@@ -1,0 +1,250 @@
+"""Who gets which email, what it says, and that nothing goes out until it is switched on."""
+
+import datetime
+
+from django.contrib.auth.models import User
+from django.core import mail as django_mail
+from django.core.management import call_command
+from django.test import override_settings
+
+from notification.models import EmailPurpose, EmailRecipient, EmailContact
+from notification.services import reporting
+from verification.models import AGREEMENT, CHALLAN, Gap, Item, Responsible, Step
+from verification.services import decide, jobs, mail
+from verification.management.commands.seed_verification import seed
+from verification.tests.support import DAY, Case
+
+
+@override_settings(DEBUG=False, BASE_APP_URL="https://app.test", VERIFICATION_ESCALATE_AFTER=2)
+class MailCase(Case):
+    def setUp(self):
+        super().setUp()
+        call_command("seed_notification_config", stdout=open("/dev/null", "w"))
+        self.household()
+        self.toilet(p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 9))
+        self.challan()
+        from django.utils import timezone
+        self.refresh(timezone.now())
+
+    def on(self, *keys):
+        EmailPurpose.objects.filter(key__in=keys).update(is_active=True)
+
+    def run_job(self, job, **params):
+        django_mail.outbox = []
+        recorder = reporting.start("verification_" + job, trigger="cron")
+        getattr(jobs, job)(recorder, params)
+        self.run = recorder.finish()
+        return django_mail.outbox
+
+    def html(self, message):
+        return message.alternatives[0][0]
+
+    def reject_challan(self):
+        item = self.item(CHALLAN)
+        decide.reject(self.data, item.pk, item.fingerprint, 1, points=["CH1"], comment="The photo is too dark to read")
+
+
+class SwitchTests(MailCase):
+    def test_daily_and_overview_are_seeded_on_and_off_means_nothing_is_sent(self):
+        active = EmailPurpose.objects.filter(key__startswith="verification", is_active=True).values_list("key", flat=True)
+        self.assertEqual(sorted(active), ["verification_daily", "verification_status"])
+        EmailPurpose.objects.filter(key__in=("verification_daily", "verification_status")).update(is_active=False)
+        self.reject_challan()
+        self.assertEqual(self.run_job("daily"), [])
+        self.assertEqual(self.run_job("weekly"), [])
+        self.assertEqual(self.run.status, "success")
+        self.assertEqual(self.item(CHALLAN).reminder_count, 0)
+
+    def test_test_to_works_while_switched_off_and_stamps_nothing(self):
+        self.reject_challan()
+        sent = self.run_job("weekly", test_to="me@shelter-associates.org")
+        self.assertTrue(sent)
+        for message in sent:
+            self.assertEqual((message.to, message.cc), (["me@shelter-associates.org"], []))
+            self.assertTrue(message.subject.startswith("[TEST]"))
+        self.assertEqual(self.item(CHALLAN).reminder_count, 0)
+
+
+class DailyTests(MailCase):
+    def test_a_level_with_nobody_named_goes_to_the_data_team_with_the_others_in_cc(self):
+        self.on("verification_daily")
+        message, = self.run_job("daily")
+        self.assertEqual(message.to, ["data@shelter-associates.org"])
+        self.assertEqual(sorted(message.cc), ["developer@shelter-associates.org", "dhana@shelter-associates.org"])
+        html = self.html(message)
+        self.assertIn("Challan 351", html)
+        self.assertIn("Agreement, house 42", html)
+        self.assertIn("asha@shelter", html)
+        self.assertIn("https://app.test/verification/?tab=challan", html)
+
+    def test_the_named_person_alone_gets_it(self):
+        self.on("verification_daily")
+        meera = self.user("meera", "Data", "Thane")
+        for step in Step.objects.filter(group__name="Data"):
+            Responsible.objects.create(step=step, user=meera)
+        message, = self.run_job("daily")
+        self.assertIn("Thane", message.subject)
+        self.assertEqual((message.to, message.cc), ([meera.email], []))
+
+    def test_accounts_hear_about_a_challan_only_when_it_reaches_them(self):
+        self.on("verification_daily")
+        anil = self.user("anil", "Account", "Thane")
+        Responsible.objects.create(step=Step.objects.get(kind=CHALLAN, order=2), user=anil)
+        self.assertNotIn([anil.email], [message.to for message in self.run_job("daily")])
+        item = self.item(CHALLAN)
+        decide.verify(self.data, item.pk, item.fingerprint, 1)
+        message = next(message for message in self.run_job("daily") if message.to == [anil.email])
+        self.assertIn("passed by the level before", self.html(message))
+
+    def test_several_responsible_people_of_a_level_share_one_email(self):
+        self.on("verification_daily")
+        for name in ("meera", "ravi"):
+            person = self.user(name, "Data", "Thane")
+            Responsible.objects.create(step=Step.objects.get(kind=AGREEMENT), user=person)
+        message = next(message for message in self.run_job("daily") if "meera@shelter-associates.org" in message.to)
+        self.assertEqual(sorted(message.to), ["meera@shelter-associates.org", "ravi@shelter-associates.org"])
+        self.assertEqual(message.cc, [])
+
+    def test_nobody_to_mail_fails_the_city_and_sends_nothing(self):
+        self.on("verification_daily")
+        EmailRecipient.objects.filter(purpose__key="verification_daily", kind="to").delete()
+        self.assertEqual(self.run_job("daily"), [])
+        self.assertIn(self.run.status, ("partial", "failed"))
+
+    def test_what_still_waits_is_mailed_again_the_next_day_without_the_new_list(self):
+        self.on("verification_daily")
+        self.run_job("daily")
+        message, = self.run_job("daily")
+        self.assertEqual(message.subject, "Data verification, Thane: 3 waiting for you")
+        self.assertNotIn("New since the last email", self.html(message))
+
+    def test_the_email_links_to_your_list_and_to_challans_checked_and_not_checked(self):
+        self.on("verification_daily")
+        item = self.item(CHALLAN)
+        decide.verify(self.data, item.pk, item.fingerprint, 1)
+        html = self.html(self.run_job("daily")[0])
+        self.assertIn("Open your list", html)
+        self.assertIn("status=todo", html)
+        self.assertIn("Checked by the data team, waiting for Accounts</a></td><td>1</td>", html)
+        self.assertIn("status=next_level", html)
+        self.assertIn("Not checked yet</a></td><td>0</td>", html)
+
+    def test_nothing_waiting_sends_nothing(self):
+        self.on("verification_daily")
+        Item.objects.update(status="verified")
+        self.assertEqual(self.run_job("daily"), [])
+
+
+class WeeklyTests(MailCase):
+    def team_mails(self):
+        return [message for message in self.run_job("weekly") if "arvind@shelter-associates.org" in message.to]
+
+    def test_the_team_gets_what_was_sent_back_and_the_missing_challans(self):
+        self.on("verification-team-thane")
+        self.reject_challan()
+        message, = self.team_mails()
+        self.assertEqual(message.to, ["arvind@shelter-associates.org"])
+        html = self.html(message)
+        self.assertIn("The photo is too dark to read", html)
+        self.assertIn("Photo is blurred, dark or cut off", html)
+        self.assertIn("फोटो अस्पष्ट, अंधुक किंवा अर्धवट आहे", html)
+        self.assertIn("Material given, no challan", html)
+        self.assertIn("09-12-2026", html)
+        self.assertNotIn("Sunita", html, "house numbers only, no names")
+
+    def test_reminders_are_counted_and_then_escalated(self):
+        self.on("verification-team-thane")
+        self.reject_challan()
+        self.run_job("weekly")
+        self.assertEqual((self.item(CHALLAN).reminder_count, self.item(CHALLAN).escalated), (1, False))
+        self.run_job("weekly")
+        self.assertEqual((self.item(CHALLAN).reminder_count, self.item(CHALLAN).escalated), (2, True))
+        self.assertEqual(Gap.objects.get(kind="no_challan").reminder_count, 2)
+        self.assertEqual(self.item(CHALLAN).events.filter(kind="reminded").count(), 2)
+
+    def test_a_long_list_comes_with_a_sheet(self):
+        self.on("verification-team-thane")
+        for number in range(100, 120):
+            self.household("hh-{}".format(number), str(number))
+            self.toilet("hh-{}".format(number), p1=DAY(2026, 12, 6))
+        self.refresh()
+        message, = self.team_mails()
+        self.assertEqual(message.attachments[0][0], "verification-upload-again.xlsx")
+
+    def test_a_team_with_no_contact_fails_that_city_only(self):
+        self.on("verification-team-thane", "verification_status")
+        EmailRecipient.objects.filter(purpose__key="verification-team-thane", kind="to").delete()
+        sent = self.run_job("weekly")
+        self.assertEqual([message.to for message in sent], [["data@shelter-associates.org", "developer@shelter-associates.org",
+                                                              "dhana@shelter-associates.org"]])
+        self.assertIn(self.run.status, ("partial", "failed"))
+
+    def test_the_status_lists_exceptions_and_households_held_back(self):
+        self.on("verification_status")
+        item = self.item(AGREEMENT)
+        decide.verify_with_exception(self.data, item.pk, item.fingerprint, 1, "paper_lost", "The agreement was lost in the flood")
+        message, = self.run_job("weekly")
+        self.assertEqual((sorted(message.to), message.cc), (["data@shelter-associates.org", "developer@shelter-associates.org",
+                                                             "dhana@shelter-associates.org"], []))
+        self.assertEqual(message.subject, "Data verification: weekly overview, 2 waiting")
+        html = self.html(message)
+        self.assertIn("The agreement was lost in the flood", html)
+        self.assertIn("Not ready for a donor: 1 household", html)
+        self.assertIn("Material given, no challan", html)
+
+
+class PeopleTests(MailCase):
+    def name_the_team(self):
+        for name in ("Pratik", "Anita"):
+            User.objects.create_user(name, email="data@shelter-associates.org", is_superuser=True)
+        User.objects.create_user("Sunita", email="sunita@shelter-associates.org")
+        return seed()
+
+    def test_the_seed_names_the_data_team_and_accounts_once(self):
+        made = self.name_the_team()
+        self.assertEqual(made["missing"], "nobody")
+        accounts = Step.objects.get(kind=CHALLAN, order=2)
+        self.assertEqual([row.user.username for row in accounts.responsible.all()], ["Sunita"])
+        for step in Step.objects.filter(group__name="Data"):
+            self.assertEqual(sorted(row.user.username for row in step.responsible.all()), ["Anita", "Pratik"])
+        self.assertTrue(User.objects.get(username="Pratik").groups.filter(name="Data").exists())
+        self.assertTrue(User.objects.get(username="Sunita").groups.filter(name="Account").exists())
+        Responsible.objects.filter(user__username="Anita").delete()
+        self.assertEqual(seed()["people"], 0)
+
+    def test_the_data_team_and_accounts_each_get_their_own_email(self):
+        self.on("verification_daily")
+        self.name_the_team()
+        message, = self.run_job("daily")
+        self.assertEqual(message.to, ["data@shelter-associates.org"])
+        item = self.item(CHALLAN)
+        decide.verify(self.data, item.pk, item.fingerprint, 1)
+        sent = {tuple(message.to): message for message in self.run_job("daily")}
+        accounts = sent[("sunita@shelter-associates.org",)]
+        self.assertIn("Challan 351", self.html(accounts))
+        self.assertNotIn("Agreement, house 42", self.html(accounts))
+        self.assertEqual(accounts.cc, [])
+
+    def test_the_team_email_goes_to_the_duplicates_city_team_with_the_usual_cc(self):
+        emails = lambda key, kind: sorted(EmailRecipient.objects.filter(purpose__key=key, kind=kind)
+                                          .values_list("contact__email", flat=True))
+        self.assertEqual(emails(mail.team_purpose("Thane"), "to"), emails("duplicates-thane", "to"))
+        self.assertEqual(emails(mail.team_purpose("Thane"), "cc"), ["data@shelter-associates.org",
+                         "developer@shelter-associates.org", "dhana@shelter-associates.org"])
+
+
+class OverviewTests(MailCase):
+    def test_the_overview_counts_the_week_and_who_gets_sent_back_most(self):
+        self.on("verification_status")
+        Item.objects.filter(kind=CHALLAN).update(uploaded_by="ravi.k")
+        Item.objects.filter(kind=AGREEMENT).update(uploaded_by="asha.p")
+        self.reject_challan()
+        agreement = self.item(AGREEMENT)
+        decide.verify(self.data, agreement.pk, agreement.fingerprint, 1)
+        html = self.html(self.run_job("weekly")[0])
+        self.assertIn("<td><strong>Challans</strong></td><td>1</td><td>0</td><td>0</td><td>0</td><td>1</td>", html)
+        self.assertIn("<td><strong>Agreements</strong></td><td>1</td><td>1</td><td>1</td>", html)
+        self.assertIn("Sent back most, by who filled it", html)
+        self.assertIn("<td>ravi.k</td><td>1</td><td>1</td><td>0</td><td>0</td><td>1</td><td>100%</td>", html)
+        self.assertNotIn("<td>asha.p</td>", html)
+        self.assertIn("Photo is blurred, dark or cut off (1)", html)

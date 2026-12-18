@@ -1,0 +1,5 @@
+<nav class="vf-tools-nav" aria-label="Data verification">
+  <a href="{% url 'verification:workbench' %}"{% if active == "workbench" %} class="is-active" aria-current="page"{% endif %}>Check</a>
+  <a href="{% url 'verification:tasks' %}"{% if active == "tasks" %} class="is-active" aria-current="page"{% endif %}>Tasks and history</a>
+  <a href="{% url 'verification:overview' %}"{% if active == "overview" %} class="is-active" aria-current="page"{% endif %}>Overview</a>
+</nav>

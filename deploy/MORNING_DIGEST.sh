@@ -1,5 +1,7 @@
 #!/bin/bash
-# 9 AM summary email (job morning_digest): yesterday's KML changes and console / shell runs.
+# 9 AM emails: data verification (job verification_daily; on Mondays also verification_weekly), then the summary
+# email (job morning_digest):
+# yesterday's KML changes and console / shell runs.
 # Readers: Admin -> Email purposes kml_change, avni_console_activity, avni_bulk_update. Install as:
 #
 #0 9 * * * bash /srv/Shelter/deploy/MORNING_DIGEST.sh
@@ -33,6 +35,12 @@ fi
 exec >>"$LOG_FILE" 2>&1
 
 trap 'echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - FAILED at line $LINENO running: $BASH_COMMAND"' ERR
+
+echo "========== $(date "+%Y-%m-%d %H:%M:%S") : data verification email starting =========="
+"$VENV_DIR/bin/python" manage.py run_job verification_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_daily failed; the morning digest still runs"
+if [ "$(date +%u)" = "1" ]; then
+	"$VENV_DIR/bin/python" manage.py run_job verification_weekly --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_weekly failed; the morning digest still runs"
+fi
 
 echo "========== $(date "+%Y-%m-%d %H:%M:%S") : morning digest starting =========="
 "$VENV_DIR/bin/python" manage.py run_job morning_digest --trigger cron

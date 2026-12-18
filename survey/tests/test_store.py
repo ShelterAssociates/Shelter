@@ -46,6 +46,15 @@ class RecordWriteTests(StoreTestCase):
         self.assertEqual(row.version, 1)
         self.assertEqual(self.context.counts["created"], 1)
 
+    def test_who_filled_and_who_changed_the_record_are_kept(self):
+        store.upsert(normalized(created_by="asha@shelter", last_modified_by="ravi@shelter"), self.context)
+        row = Record.objects.get()
+        self.assertEqual((row.created_by, row.last_modified_by), ("asha@shelter", "ravi@shelter"))
+
+    def test_a_record_with_no_names_stores_none(self):
+        store.upsert(normalized(), self.context)
+        self.assertIsNone(Record.objects.get().created_by)
+
     def test_a_second_pass_updates_the_same_row(self):
         store.upsert(normalized(), self.context)
         self.assertEqual(store.upsert(normalized(household_number="43"), self.context), "updated")
@@ -115,6 +124,13 @@ class DuplicateHouseholdTests(StoreTestCase):
         self.assertEqual(outcome, "duplicate")
         self.assertEqual(self.context.counts["duplicate_household"], 1)
         self.assertEqual(Record.objects.count(), 1)
+
+    def test_a_record_without_a_number_never_collides_with_a_household(self):
+        store.upsert(normalized(external_id="sub-1"), self.context)
+        challan = normalized(external_id="challan-1", subject_type="Material Delivery Register", household_number="")
+        self.assertEqual(store.upsert(challan, self.context), "created")
+        self.assertEqual(Record.objects.count(), 2)
+        self.assertIsNone(Record.objects.get(external_id="challan-1").household)
 
     def test_the_holder_of_the_number_is_found(self):
         store.upsert(normalized(external_id="sub-1"), self.context)

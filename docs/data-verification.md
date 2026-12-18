@@ -1,0 +1,250 @@
+# Data verification
+
+Internal tool at `/verification/` (menu: Tools → Data verification). The data team checks every
+challan, every household on it, each household's agreement and its family factsheet before the
+household can be allocated to a donor. Each decision is kept with the name of the person, the time, the
+photos and answers that were on screen, and the reason when something was sent back or passed as an
+exception. Nothing in the history is ever edited or deleted.
+
+## What is checked
+
+| Paper | One per | What the checker confirms |
+|---|---|---|
+| Challan | Material Delivery Register entry | Photo clear, number / date / phase / materials match the paper, vendor visible, one challan per entry |
+| Household on a challan | challan and household | The house number or head of household is written on the challan, the quantity is readable |
+| Agreement | household | Both sides clear, head of household's name, house and slum, signed or thumb-marked, date |
+| Family factsheet | household | Family photo shows the family, toilet photo shows this completed toilet, name right |
+| Monitoring visit | toilet visit of the Monitoring Form (project OHOT) on or after the start day | The photo shows this household's toilet, the phases ticked fit what was given, the answers on use and repair look right |
+
+When a paper is sent back, the checker switches on what is wrong from a fixed list. Every paper with a
+photo starts with *Blank photo* and *Invalid photo*, then the problems specific to it (*Number on the
+challan differs from the number entered*, *Not signed or thumb-marked by the family*, …). A note for the
+team is optional when a problem is switched on and needed (ten characters or more) when none fits. The reasons
+are editable in **Admin → Data verification → Check points** (English and Marathi; the Marathi text goes
+into the field team's email). `seed_verification --reword` puts the wording and order back to the defaults.
+
+What is in scope: every challan dated on or after the city's start day (1 December 2026 for every city at
+first; **Admin → City settings**), every household on such a challan, and every household whose agreement
+is on or after that day.
+
+### What the system checks by itself
+
+Before anyone looks, each paper is checked and the result is shown on it. A check marked *stops* means
+the paper cannot be verified as it is: it is sent back, or passed as an exception.
+
+| Code | Paper | Check |
+|---|---|---|
+| S1 (stops) | Challan | No photo |
+| S2 | Challan | The number has no digits in it (a name), or holds two numbers ("008,003") |
+| S3 | Challan | No delivery date, or a date in the future |
+| S4 / S5 | Challan | Another challan of the slum has the same number / the same photo |
+| S6, S7 (stop) | Challan | No phase / no household |
+| S10 (stops) | Household on a challan | Household not in the synced copy, voided, or of another slum |
+| S11 | Household on a challan | No agreement, or the agreement is cancelled |
+| S12 | Household on a challan | The toilet form does not mark this phase as given |
+| S13 | Household on a challan | The challan's date and the toilet form's date differ by more than `VERIFICATION_DATE_TOLERANCE_DAYS` (2) |
+| S14 | Household on a challan | The household is on another challan for the same phase |
+| S15 | Household on a challan | The toilet form says material was shifted to another house |
+| S20 (stops when none) | Agreement | No photo; only one side photographed |
+| S21–S24 | Agreement | No date or a future date; photo used for another household; no head of household; cancelled |
+| S30 (stops) | Factsheet | Family photo or toilet photo missing |
+| S40 (stops) | Monitoring visit | No photo |
+| S41 | Monitoring visit | No phase ticked (link it to the phases it covered) |
+| S42, S43 | Monitoring visit | Dated in the future; ticks a phase but is dated before that phase was given |
+| S44, S45 | Monitoring visit | Repair required (with the issue); toilet not in use |
+| S31–S34 | Factsheet | Toilet not completed; photo reused; house number inside differs; head of family differs from the registration |
+
+One challan often covers households of several slums, and each slum's register has its own entry for it. When
+the same number on the same day, or the same photo, is entered in another slum of the city, the challan shows
+**Also entered in** with those slums. This is information, not a remark: nothing needs ticking and nothing is held
+up. The same number twice in **one** slum is still a remark (S4).
+
+### Things that are missing
+
+A **gap** is something that should exist and does not. Gaps open by themselves, close by themselves
+when the data is corrected, go to the city team every week and hold the household back from donors.
+
+| Gap | Meaning |
+|---|---|
+| Material given, no challan | The toilet form (or Daily Reporting) gives a date for Phase 1, Phase 2, door or septic tank on or after the start day, and no challan lists the house for that phase |
+| Challan, not marked as given | A challan lists the house for a phase the toilet form does not mark as given |
+| Dates differ | See S13 |
+| No photo | A challan, agreement or factsheet without a photo |
+| No factsheet | Toilet completed more than `VERIFICATION_FACTSHEET_DAYS` (15) days ago and no family factsheet |
+| Material given, not monitored | Phase 1, Phase 2 or the door given on or after the start day and no monitoring visit covers it (in the team's weekly email after `VERIFICATION_MONITORING_DAYS`, 7) |
+
+A gap that cannot be corrected (the vendor never gave a challan) can be **accepted as an exception**,
+with a reason, from the household file, the slum page or Tasks → Missing.
+
+## Levels
+
+Each kind of paper passes through its own levels, in order (**Admin → Data verification → Levels**):
+
+| Paper | Seeded levels |
+|---|---|
+| Challan | 1 Data team (group `Data`), 2 Accounts (group `Account`) |
+| Household on a challan, agreement, factsheet, monitoring visit | 1 Data team |
+
+A level names the group that may decide at it, the days before it is overdue, and whether *Verify with
+exception* is offered. A city can have levels of its own; it then uses only those. One person never
+passes two levels of the same paper. Removing a level in admin lets papers already past it finish;
+adding one applies to what is still waiting.
+
+**Responsible people** (on each level in admin) get that level's emails; a level with nobody named goes
+to the email purpose's To contacts. `seed_verification` names the first ones on a level that has nobody
+yet, and puts them in the level's group: Pratik and Anita (data@) on every Data team level, Sunita
+(sunita@) on Accounts. Superusers may check at every level, but never two levels of the same paper.
+
+## Monitoring
+
+Every phase of material given (Phase 1, Phase 2, the door) needs a toilet monitoring visit. The septic tank is
+not asked on the Monitoring Form, so it needs none. A visit **covers** a phase when it ticks it ("1st / 2nd / 3rd
+phase") and is dated on or after the day the phase was given; one visit can cover several phases.
+
+- **Before Accounts:** a level with *needs monitoring* (seeded on Accounts' challan level) does not let a challan
+  through while a house on it has no visit for that phase, or no exception. The message names the houses.
+- **Before a donor:** each monitored phase must have a covering visit that is itself verified.
+- **Linking a visit** (household file → *Monitoring by phase* → *Link a monitoring visit*, first level of
+  monitoring checks): when one visit saw two phases but ticked one, a phase was not ticked, or the visit was
+  entered under another house. Pick the visit, tick the phases, write why. It counts at once and is kept with
+  the name, time and reason; *Remove this link* takes it back, with a reason, and both stay in the history.
+- **No visit at all** (seen by phone, visit not entered): *Accept without a visit* on the household file,
+  with a category and a reason. It counts as an exception and is listed in the weekly status email.
+- Cup (MHM) visits are not counted yet.
+
+## Using it
+
+**Check** (`/verification/`): the list of what waits for you on the left (Challans, Agreements,
+Monitoring, Factsheets; filter by city and state), the selected paper on the right: the challan photo and a card per
+household with its agreement photos. **Check this challan** (Enter) opens the review.
+
+**The review** shows the photos large, two side by side, with the house number and head of household
+above them (it flashes when the household changes). Steps:
+
+1. The challan and the houses written on it: one **Verify** passes the challan and every house on it.
+   A house that is not on the paper: **Not on it** next to it.
+2. Each household: the agreement's front and back. **Verify**. Then its monitoring visits waiting for you.
+
+Every photo of a step must have been shown large before it can be verified. Anything the system found
+is listed; tick *I have read the remarks above* to verify anyway. **Verify all** (A) passes everything
+of the challan in one go once all its photos have been seen; papers with remarks are left for you. **Reject**
+(R) shows who filled the paper and opens *What is wrong?*: switch on the problems, type anything else, **Send back**. The three dots hold *Verify with
+exception*, *Add a note*, *Reopen* and the household file. Keys: ← → photos, V verify, A all,
+R reject, L remarks seen, N note, + − 0 T zoom and turn, Esc close.
+
+Photos are signed by AVNI a few at a time (`VERIFICATION_PHOTO_CALLS_PER_MINUTE`, 60 across all
+users); each tile shows a loader, and a tile that fails offers *Try again*. Nothing waits for a photo.
+
+**Household file** (`/verification/household/<slum>/<house>/`): what the household still needs before a
+donor, every paper with its photos, what is missing, donor allocations and the full history.
+**Slum page** (`/verification/slum/<id>/`): one row per household: agreement, each phase's challan, factsheet,
+monitoring of Phase 1, Phase 2 and the door (one column each), ready or not; filters for not ready,
+something missing, sent back and *Monitoring not done*; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
+everything (CSV). **Overview**: per city, what waits at each level, overdue, sent back, missing,
+households ready or not, exceptions, **sent back most** (by who filled it and by slum, with the reasons given
+most; a challan counts once), and the full **report** (Excel: households, papers, history,
+missing, donor allocations).
+
+## When something changes in AVNI
+
+The nightly sync brings AVNI's records in; the last step of the nightly job (`verification`) compares
+each paper with what was checked:
+
+| Was | Now | Becomes |
+|---|---|---|
+| Waiting, nobody decided | changed | Updated quietly |
+| Sent back | changed (a new photo) | **Sent again**, first level, with before → after |
+| Verified or part-way | changed | **Changed**, first level, with before → after |
+| Any | voided, taken off the challan, out of scope | **Withdrawn** |
+| Withdrawn | back, unchanged | Its earlier decisions stand |
+| Withdrawn | back, changed | Checked again from the first level |
+
+Who uploaded a record is AVNI's *Created by*; the field team corrects a paper by opening the same entry
+in the AVNI app.
+
+## With the Sanitation desk
+
+The desk corrects wrong data in AVNI; verification checks papers before a donor. They work on the same records:
+
+- A correction saved in the desk changes what was checked, so that paper comes back to the first level the next
+  night ("Changed in AVNI", with before and after). If the desk's **Undo** later puts the data back exactly as it
+  was verified, and nobody decided anything in between, the earlier decisions stand again.
+- The desk's challan list has a **Photo and check** column, and each challan open in the desk's editor shows the
+  same block: the challan's photos, its verification state and **Check**, which opens this review window. A
+  decision made there is the same decision, with the same levels, rules and history. People without verification
+  access do not see the column. Photos load as their rows come into view, and only the first 40 on their own;
+  later rows' tiles say *Show photos*, and one click loads that row and the next 29, so a long list never asks
+  AVNI for every photo at once.
+- The three dots of a paper offer **Correct in the Sanitation desk** (for people who may open the desk); the
+  household file shows the desk's **notes** on that household.
+- Photos are signed within the same server-wide AVNI limit the desk and the syncs use (`AVNI_CALLS_PER_MINUTE_ALL`),
+  and within verification's own `VERIFICATION_PHOTO_CALLS_PER_MINUTE`.
+- Challans come into the synced copy through the desk's nightly step `material_challans`.
+
+## Donors
+
+A household in scope is ready for a donor when its agreement is verified, every phase the toilet form
+marks as given has a challan verified at every level with this house verified on it (or a missing challan
+accepted as an exception), its factsheet is verified, and nothing of it is sent back, changed or missing.
+The mastersheet's column *Data verification* shows it per household.
+
+**Admin → City settings → donor rule**: *off* (allocation as before), *warn* (allowed; the missing
+points are shown), *block* (refused with the list). It applies to the mastersheet's *Assign sponsor*
+(superusers only, cities they cover) and to the sponsor project pages in admin. Every allocation through
+these records what it rested on (**Clearance**); a household whose papers change afterwards is listed as
+*changed after going to a donor*.
+
+## Emails
+
+All three go at 9 AM from `deploy/MORNING_DIGEST.sh` (the summary email's cron line; no cron line of their
+own): the daily one every day, the weekly ones on Mondays. Each can be switched off in **Admin → Email purposes**.
+
+| Email | Job | Goes to |
+|---|---|---|
+| **Waiting to check**, daily, on: per city one email for each level's people (Accounts get only the challans the data team passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for Accounts / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the responsible people of the level (Anita and Pratik at data@ for the Data team, Sunita for Accounts), no CC. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
+| **Weekly overview**, on: every city's challans and agreements of the week (came in, checked by the data team, verified, with exception, sent back, waiting, with the field team, verified so far), what waits at each level, **sent back most** by who filled it and by slum with the reasons given most, exceptions, households held back, changed after going to a donor | `verification_weekly`, Mondays | Purpose `verification_status`: developer, dhana, data |
+| **Upload again**, weekly, one per city, **off**: sent back with the reasons, missing challans and other gaps (Marathi and English, sheet attached when long) | `verification_weekly`, Mondays | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer and data in CC |
+
+An email with nobody to go to is not sent and fails that city on the run (shown in the 9 AM job status).
+A paper sent back and reminded `VERIFICATION_ESCALATE_AFTER` (3) times without a correction is
+**escalated** in the status email. `python manage.py run_job verification_daily --trigger manual --params
+'{"test_to": "someone@shelter-associates.org"}'` sends everything to that address only, marked [TEST], and
+records nothing.
+
+## Challans in the sync
+
+The Material Delivery Register is synced every night (step `material_challans` of `avni_daily_sync`, from the Sanitation desk)
+and on demand (console card *Material delivery challans*, job `material_delivery_sync`). A challan's
+number is no longer stored as a household number, so a challan numbered like a house no longer collides
+with that household.
+
+## Deploying
+
+1. Deploy, then on the server: `makemigrations survey verification && migrate`.
+2. `python manage.py seed_verification` (levels, check points, every city from 1 Dec 2026) and
+   `python manage.py seed_notification_config` (jobs, steps, email purposes, all mails off).
+3. Turn on the Material Delivery Register sync switch if it is off; run *Material delivery challans* from
+   the console with from date 2026-12-01.
+4. `python manage.py verification_backfill --since 2026-12-01 --apply` (who uploaded records synced
+   before this was kept; reads AVNI one request at a time).
+5. `python manage.py verification_refresh`.
+6. Admin: people into the `Data` and `Account` groups (with their city groups); responsible people on
+   each level. Check, then set the donor rule to *warn* per city, later *block*.
+7. The daily email and the weekly overview are on and go at 9 AM with the summary email. Switch the city teams' *Upload again* emails on when the teams should get them.
+
+## Settings (`shelter/settings.py`)
+
+| Setting | Default |
+|---|---|
+| `VERIFICATION_PHOTO_CALLS_PER_MINUTE` | 60 |
+| `VERIFICATION_DATE_TOLERANCE_DAYS` | 2 |
+| `VERIFICATION_FACTSHEET_DAYS` | 15 |
+| `VERIFICATION_ESCALATE_AFTER` | 3 |
+| `VERIFICATION_MONITORING_DAYS` | 7 |
+
+## Limits
+
+- Everything is read from last night's sync, not live from AVNI; each page says when that was.
+- Photos stay in AVNI; a photo AVNI no longer has cannot be shown.
+- Daily Reporting challan photos inside a household's own visit, from before the start day, are not checked.
+- Internal only: names and photos are shown to signed-in staff of the city only; Aadhaar and SBM photos are never shown.

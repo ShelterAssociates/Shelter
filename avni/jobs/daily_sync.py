@@ -61,6 +61,13 @@ def refresh_dashboard_figures(from_date=None):
     return home_insights.warm()
 
 
+def refresh_verification(from_date=None):
+    """Collect what is new to check and send changed papers back to the checkers (data verification)."""
+    from verification.services import refresh
+
+    return refresh.nightly()
+
+
 # (step name, function, kwargs, switch spec or None)
 STEPS = (
     ("households:Household", households.sync_households, {"subject_type": "Household"},
@@ -84,6 +91,7 @@ STEPS = (
     ("duplicate_alerts", duplicate_records.alert_step, {}, None),
     ("member_summary", member_summary.refresh, {}, None),
     ("dashboard_figures", refresh_dashboard_figures, {}, None),
+    ("verification", refresh_verification, {}, None),
 )
 
 

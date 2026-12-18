@@ -1,0 +1,90 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="tasks">
+  <nav class="vf-nav" aria-label="Lists">
+    <a href="?tab=mine"{% if tab == "mine" %} class="is-active"{% endif %}>Waiting for me</a>
+    <a href="?tab=sent_back"{% if tab == "sent_back" %} class="is-active"{% endif %}>Sent back to the team</a>
+    <a href="?tab=done"{% if tab == "done" %} class="is-active"{% endif %}>Done by me</a>
+    <a href="?tab=exceptions"{% if tab == "exceptions" %} class="is-active"{% endif %}>With exception</a>
+    <a href="?tab=gaps"{% if tab == "gaps" %} class="is-active"{% endif %}>Missing</a>
+    <a href="?tab=all"{% if tab == "all" %} class="is-active"{% endif %}>Everything</a>
+  </nav>
+
+  {% if tab == "all" %}
+  <form class="vf-toolbar" method="get">
+    <input type="hidden" name="tab" value="all">
+    <select class="ph-select" name="kind" aria-label="Kind"><option value="">Every kind</option>{% for value, label in kinds %}<option value="{{ value }}"{% if request.GET.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="ph-select" name="what" aria-label="What happened"><option value="">Everything that happened</option>{% for value, label in whats %}<option value="{{ value }}"{% if request.GET.what == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="ph-select" name="city" aria-label="City"><option value="">Every city</option>{% for city in cities %}<option value="{{ city.id }}"{% if request.GET.city == city.id|stringformat:"s" %} selected{% endif %}>{{ city.name }}</option>{% endfor %}</select>
+    <input class="ph-input" type="search" name="who" value="{{ request.GET.who }}" placeholder="Person" aria-label="Person">
+    <button type="submit" class="ph-btn ph-btn--sm ph-btn--primary">Show</button>
+    <button type="submit" class="ph-btn ph-btn--sm" name="format" value="csv">Download (CSV)</button>
+  </form>
+  {% elif tab == "gaps" %}
+  <div class="vf-toolbar">
+    <a class="ph-btn ph-btn--sm" href="?tab=gaps{% if not closed %}&amp;closed=1{% endif %}">{% if closed %}Show open ones{% else %}Show closed ones{% endif %}</a>
+  </div>
+  {% endif %}
+
+  <div class="ph-card"><div class="ac-table-wrap">
+    {% if tab == "gaps" %}
+    <table class="vf-table">
+      <thead><tr><th>What</th><th>Slum</th><th>House</th><th>Phase</th><th>Since</th><th>{% if closed %}Closed{% else %}Days{% endif %}</th><th></th></tr></thead>
+      <tbody>
+      {% for gap in rows %}
+        <tr><td>{{ gap.kind_name }}</td><td><a class="vf-link" href="{% url 'verification:slum' gap.slum_id %}">{{ gap.slum }}</a></td>
+            <td>{% if gap.house %}<a class="vf-link" href="{% url 'verification:household' gap.slum_id gap.house %}">{{ gap.house }}</a>{% endif %}</td>
+            <td>{{ gap.phase_name }}</td><td>{{ gap.since }}</td>
+            <td>{% if closed %}{% if gap.closed_as == "excepted" %}Exception: {{ gap.category }}. {{ gap.reason }} ({{ gap.by }}, {{ gap.closed }}){% else %}Corrected {{ gap.closed }}{% endif %}{% else %}{{ gap.days }}{% endif %}</td>
+            <td>{% if not closed and can_decide %}<button type="button" class="ph-btn ph-btn--sm" data-vf-gap="{{ gap.id }}" data-vf-gap-title="House {{ gap.house }}, {{ gap.kind_name }}">Accept as an exception</button>{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="7" class="vf-muted">Nothing here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% elif tab == "done" or tab == "all" %}
+    <table class="vf-table">
+      <thead><tr><th>When</th><th>What</th><th>Item</th><th>Slum</th><th>Who</th><th>Comment</th></tr></thead>
+      <tbody>
+      {% for event in rows %}
+        <tr><td>{{ event.when }}</td><td>{{ event.kind_name }}{% if event.level %}<br><span class="vf-muted">{{ event.level }}</span>{% endif %}</td>
+            <td><button type="button" class="vf-link" data-vf-review="{{ event.item }}">{{ event.label }}</button></td><td>{{ event.slum }}</td><td>{{ event.who }}</td>
+            <td>{% if event.category %}{{ event.category }}. {% endif %}{% if event.wrong %}Wrong: {{ event.wrong|join:"; " }}. {% endif %}{{ event.comment }}
+                {% for change in event.changes %}<br><span class="vf-change">{{ change.field }}: <s>{{ change.before }}</s> &rarr; {{ change.after }}</span>{% endfor %}</td></tr>
+      {% empty %}<tr><td colspan="6" class="vf-muted">Nothing here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <table class="vf-table">
+      <thead><tr><th>Item</th><th>Photos</th><th>Slum</th><th>Uploaded by</th><th>State</th><th>Level</th><th>{% if tab == "sent_back" %}Sent back on{% else %}Waiting{% endif %}</th><th></th></tr></thead>
+      <tbody>
+      {% for item in rows %}
+        <tr><td><strong>{{ item.label }}</strong>{% if item.phase_name %}<br><span class="vf-muted">{{ item.phase_name }}</span>{% endif %}</td>
+            <td>{% include "verification/partials/tiles.html" %}</td>
+            <td><a class="vf-link" href="{% url 'verification:slum' item.slum_id %}">{{ item.slum }}</a></td>
+            <td>{{ item.uploaded_by|default:"Not recorded" }}</td>
+            <td><span class="vf-state vf-state--{{ item.status }}"><i></i>{{ item.status_name }}</span>{% if item.exception %}<br><span class="vf-state vf-state--exception"><i></i>Exception</span>{% endif %}</td>
+            <td>{% if item.level %}{{ item.level.name }}{% endif %}</td>
+            <td>{% if tab == "sent_back" %}{{ item.rejected_on }}{% else %}{{ item.waiting_days }} day{{ item.waiting_days|pluralize }}{% if item.overdue %} <span class="vf-word vf-word--late">overdue</span>{% endif %}{% endif %}</td>
+            <td><button type="button" class="ph-btn ph-btn--sm{% if item.can.decide %} ph-btn--primary{% endif %}" data-vf-review="{{ item.id }}">{% if item.can.decide %}Check{% else %}Open{% endif %}</button></td></tr>
+      {% empty %}<tr><td colspan="8" class="vf-muted">Nothing here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div></div>
+  {% if pager and pager.paginator.num_pages > 1 %}
+  <div class="vf-pager">
+    <span>Page {{ pager.number }} of {{ pager.paginator.num_pages }}</span>
+    <span>{% if pager.has_previous %}<a class="vf-link" href="?tab={{ tab }}&amp;page={{ pager.previous_page_number }}">Newer</a>{% endif %}
+          {% if pager.has_next %} <a class="vf-link" href="?tab={{ tab }}&amp;page={{ pager.next_page_number }}">Older</a>{% endif %}</span>
+  </div>
+  {% endif %}
+</div>
+{% include "verification/partials/viewer.html" %}
+{% endblock %}

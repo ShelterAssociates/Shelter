@@ -3,7 +3,7 @@
 {% block title %}{{ slum.name }} | Sanitation desk{% endblock %}
 {% block bodyclass %}ph-body{% endblock %}
 {% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" with current=slum.name %}{% endblock %}
-{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}<link rel="stylesheet" href="{% fresh_static "verification/verify.css" %}">{% endblock %}
 {% block extrahead %}
 <script src="{% static "js/slum_search.js" %}"></script>
 <script src="{% fresh_static "sanitation_desk/match.js" %}" defer></script>
@@ -47,7 +47,7 @@
     <div class="ph-card"><div class="ac-table-wrap">
       <table class="ph-table sd-table" id="sd-challans">
         <thead><tr><th class="sd-tick"><input type="checkbox" id="sd-tick-all" aria-label="Tick every challan shown"></th>
-          <th>No.</th><th>Delivered</th><th>Phase</th><th>Materials</th><th>Houses</th><th>Flags</th><th>Last changed in AVNI</th></tr></thead>
+          <th>No.</th><th class="vf-record-head">Photo and check</th><th>Delivered</th><th>Phase</th><th>Materials</th><th>Houses</th><th>Flags</th><th>Last changed in AVNI</th></tr></thead>
         <tbody id="sd-challan-rows"><tr class="sd-skel-row" aria-hidden="true"><td><span class="sd-skel" style="width:60%"></span></td><td><span class="sd-skel" style="width:62%"></span></td><td><span class="sd-skel" style="width:88%"></span></td><td><span class="sd-skel" style="width:46%"></span></td><td><span class="sd-skel" style="width:74%"></span></td><td><span class="sd-skel" style="width:54%"></span></td><td><span class="sd-skel" style="width:80%"></span></td><td><span class="sd-skel" style="width:38%"></span></td></tr><tr class="sd-skel-row" aria-hidden="true"><td><span class="sd-skel" style="width:60%"></span></td><td><span class="sd-skel" style="width:62%"></span></td><td><span class="sd-skel" style="width:88%"></span></td><td><span class="sd-skel" style="width:46%"></span></td><td><span class="sd-skel" style="width:74%"></span></td><td><span class="sd-skel" style="width:54%"></span></td><td><span class="sd-skel" style="width:80%"></span></td><td><span class="sd-skel" style="width:38%"></span></td></tr><tr class="sd-skel-row" aria-hidden="true"><td><span class="sd-skel" style="width:60%"></span></td><td><span class="sd-skel" style="width:62%"></span></td><td><span class="sd-skel" style="width:88%"></span></td><td><span class="sd-skel" style="width:46%"></span></td><td><span class="sd-skel" style="width:74%"></span></td><td><span class="sd-skel" style="width:54%"></span></td><td><span class="sd-skel" style="width:80%"></span></td><td><span class="sd-skel" style="width:38%"></span></td></tr><tr class="sd-skel-row" aria-hidden="true"><td><span class="sd-skel" style="width:60%"></span></td><td><span class="sd-skel" style="width:62%"></span></td><td><span class="sd-skel" style="width:88%"></span></td><td><span class="sd-skel" style="width:46%"></span></td><td><span class="sd-skel" style="width:74%"></span></td><td><span class="sd-skel" style="width:54%"></span></td><td><span class="sd-skel" style="width:80%"></span></td><td><span class="sd-skel" style="width:38%"></span></td></tr><tr class="sd-skel-row" aria-hidden="true"><td><span class="sd-skel" style="width:60%"></span></td><td><span class="sd-skel" style="width:62%"></span></td><td><span class="sd-skel" style="width:88%"></span></td><td><span class="sd-skel" style="width:46%"></span></td><td><span class="sd-skel" style="width:74%"></span></td><td><span class="sd-skel" style="width:54%"></span></td><td><span class="sd-skel" style="width:80%"></span></td><td><span class="sd-skel" style="width:38%"></span></td></tr><tr class="sd-skel-row" aria-hidden="true"><td><span class="sd-skel" style="width:60%"></span></td><td><span class="sd-skel" style="width:62%"></span></td><td><span class="sd-skel" style="width:88%"></span></td><td><span class="sd-skel" style="width:46%"></span></td><td><span class="sd-skel" style="width:74%"></span></td><td><span class="sd-skel" style="width:54%"></span></td><td><span class="sd-skel" style="width:80%"></span></td><td><span class="sd-skel" style="width:38%"></span></td></tr></tbody>
       </table>
     </div></div>
@@ -154,4 +154,6 @@
     </div>
   </div>
 </div>
+{# Data verification: the review window the "Photo and check" column opens. #}
+{% include "verification/partials/viewer.html" %}
 {% endblock %}

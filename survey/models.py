@@ -262,6 +262,8 @@ class Record(models.Model):
     is_voided = models.BooleanField(default=False)
     created_at = models.DateTimeField(null=True, blank=True)
     last_modified_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.CharField(max_length=150, null=True, blank=True, help_text="Provider user who filled the record")
+    last_modified_by = models.CharField(max_length=150, null=True, blank=True)
     synced_on = models.DateTimeField(default=timezone.now)
 
     class Meta:

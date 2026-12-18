@@ -59,6 +59,7 @@
           {% endif %}
           {% if perms.mastersheet.can_view_mastersheet %}
             <a class="side-item" href="{% url 'photos:photo_index' %}" title="Household photos"><svg class="side-icon" aria-hidden="true"><use href="#icon-image"></use></svg><span class="side-text">Household photos</span><span class="new-badge">New</span></a>
+            <a class="side-item" href="{% url 'verification:workbench' %}" title="Data verification"><svg class="side-icon" aria-hidden="true"><use href="#icon-check"></use></svg><span class="side-text">Data verification</span><span class="new-badge">New</span></a>
             {% if user|can_use_avni_console %}
               <a class="side-item" href="{% url 'avni_console:index' %}" title="AVNI sync console"><svg class="side-icon" aria-hidden="true"><use href="#icon-refresh"></use></svg><span class="side-text">AVNI sync console</span><span class="new-badge">New</span></a>
             {% endif %}

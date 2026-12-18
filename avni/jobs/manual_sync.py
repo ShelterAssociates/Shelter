@@ -150,6 +150,15 @@ def sync_one_kind(row, from_date, context, locations=None):
                                from_date, context, locations)
 
 
+def material_delivery_sync(recorder, params=None):
+    """Material Delivery Register challans from a date (the nightly step material_challans, on demand)."""
+    from avni.jobs.daily_sync import sync_material_challans
+
+    from_date = setting(params, "from_date")
+    set_since_window(recorder, from_date)
+    run_step(recorder, "material_challans", sync_material_challans, resume=resuming.from_params(params), from_date=from_date)
+
+
 def member_sync(recorder, params=None):
     """Family Member subjects, enrolments and program encounters."""
     ensure_enabled(MEMBER_SUBJECT_TYPE, MEMBER_SUBJECT_TYPE, "subject")

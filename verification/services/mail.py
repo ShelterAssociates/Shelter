@@ -1,0 +1,388 @@
+"""The three data verification emails: new to check (daily), upload again and status (weekly)."""
+
+import io
+from collections import OrderedDict, defaultdict
+from datetime import timedelta
+
+from django.conf import settings
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.text import slugify
+from openpyxl import Workbook
+
+from helpers.services.send_email import send_email
+from mastersheet.sheet.challans import PHASE_NAMES
+from notification.models import EmailPurpose
+from notification.services import contacts, reporting
+from verification.models import (
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, GAP_KINDS, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, VERIFIED, WITHDRAWN,
+    CheckPoint,
+    Clearance, Event, Gap, Item,
+)
+from verification.services import figures, readiness, scope, steps
+from verification.services.present import person, shown_day, shown_moment
+
+DAILY, STATUS = "verification_daily", "verification_status"
+SHOWN = 15
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+GAP_WORDS = {
+    "no_challan": ("Material given, no challan", "साहित्य दिले आहे, पण चलन अपलोड केलेले नाही"),
+    "challan_no_delivery": ("Challan uploaded, but the toilet form does not mark the phase as given",
+                            "चलन आहे, पण टॉयलेट फॉर्ममध्ये फेज दिल्याची नोंद नाही"),
+    "date_mismatch": ("Date on the challan and on the toilet form differ", "चलन आणि टॉयलेट फॉर्ममधील तारीख वेगळी आहे"),
+    "no_photo": ("Photo missing", "फोटो नाही"),
+    "no_factsheet": ("Toilet completed, no family factsheet", "शौचालय पूर्ण झाले आहे, पण फॅमिली फॅक्टशीट नाही"),
+    "no_monitoring": ("Material given, no monitoring visit yet", "साहित्य दिले आहे, पण मॉनिटरिंग भेट झालेली नाही"),
+}
+
+
+def team_purpose(city_name):
+    return "verification-team-{}".format(slugify(city_name))
+
+
+def is_on(purpose_key):
+    return EmailPurpose.objects.filter(key=purpose_key, is_active=True).exists()
+
+
+def link(name, *args, **query):
+    url = settings.BASE_APP_URL.rstrip("/") + reverse("verification:" + name, args=args)
+    return url + ("?" + "&".join("{}={}".format(key, value) for key, value in query.items()) if query else "")
+
+
+def without(addresses, taken):
+    return [address for address in OrderedDict.fromkeys(addresses) if address and address not in taken]
+
+
+def deliver(to, cc, subject, template, context, test_to=None, attachments=None, bcc=()):
+    """Send one email, or with `test_to` the same email to that address only, saying who it was for."""
+    if not to and not test_to:
+        raise LookupError("Nobody to send \"{}\" to: name a responsible person on the level, or a To contact on the "
+                          "email purpose".format(subject))
+    if test_to:
+        context = dict(context, test_note="TEST. It would go to {}{}".format(
+            ", ".join(to) or "nobody yet", ", CC " + ", ".join(cc) if cc else ""))
+        to, cc, bcc, subject = [test_to], [], [], "[TEST] " + subject
+    context = dict(context, home=link("workbench"))
+    send_email(to, subject, template_name=template, context=context, cc=list(cc), bcc=list(bcc),
+               plain_message="{}\n\n{}".format(subject, context["home"]), attachments=attachments)
+
+
+def city_names():
+    return {city_id: str(setting.city) for city_id, setting in scope.settings_by_city().items()}
+
+
+def addresses_of(step, city_id):
+    return [user.email for user in steps.responsible(step, city_id) if user.email]
+
+
+def to_and_cc(purpose_key, people):
+    """(to, cc): the responsible people in To and the purpose's contacts in CC; nobody named -> the purpose's To.
+    Empty To means nobody can be mailed (reported on the run)."""
+    to, cc, _ = contacts.recipients_for(purpose_key)
+    if people:
+        return people, without(to + cc, people)
+    return without(to, []), without(cc, to)
+
+
+def city_steps(city_id, cache):
+    return [step for kind, _ in KINDS for step in steps.chain(kind, city_id, cache)]
+
+
+# -- daily: new to check ------------------------------------------------------
+
+def due_items(duties, cache):
+    """{(step, city id): [items waiting there]} for one reader."""
+    found = OrderedDict()
+    for step, city_id in duties:
+        rows = Item.objects.filter(kind=step.kind, city_id=city_id, status__in=OPEN_STATUSES).select_related(
+            "slum").order_by("slum__name", "label")
+        waiting = [item for item in rows if steps.due_step(item, cache) == step]
+        if waiting:
+            found[(step, city_id)] = waiting
+    return found
+
+
+def why(item, step):
+    if item.status == "sent_again":
+        return "sent again after it was rejected"
+    if item.status == "changed":
+        return "changed in AVNI after it was checked"
+    return "passed by the level before" if item.step_order > 1 else "new"
+
+
+def daily_lines(items, step):
+    """One line per item; the households of one challan share a line."""
+    lines, houses = [], OrderedDict()
+    for item in items:
+        if item.kind == CHALLAN_HOUSE:
+            houses.setdefault(item.record_uuid, []).append(item)
+            continue
+        lines.append({
+            "what": item.label, "slum": item.slum.name, "phase": PHASE_NAMES.get(item.phase, ""), "why": why(item, step),
+            "detail": "{} households".format(item.info.get("households")) if item.kind == CHALLAN
+            else "{} photos".format(len(item.facts.get("photos", []))),
+            "by": item.uploaded_by, "url": link("workbench", tab=item.kind, item=item.pk, status="all", open=1),
+        })
+    for uuid, group in houses.items():
+        first = group[0]
+        challan = Item.objects.filter(kind=CHALLAN, record_uuid=uuid).first()
+        lines.append({
+            "what": "Households on challan {}".format(first.info.get("challan") or "(no number)"),
+            "slum": first.slum.name, "phase": PHASE_NAMES.get(first.phase, ""), "why": why(first, step),
+            "detail": "House " + ", ".join(item.household_number or "?" for item in group), "by": first.uploaded_by,
+            "url": link("workbench", tab=CHALLAN, item=challan.pk, status="all", open=1) if challan else link("workbench"),
+        })
+    return lines
+
+
+def challan_summary(city_id, cache):
+    """The city's challans by where they stand, each with a link to that list on the check screen."""
+    counts = OrderedDict((key, 0) for key in ("unchecked", "next_level", "rejected", "verified"))
+    for item in Item.objects.filter(kind=CHALLAN, city_id=city_id).exclude(status=WITHDRAWN):
+        chain = steps.chain(CHALLAN, city_id, cache)
+        if item.status == VERIFIED:
+            counts["verified"] += 1
+        elif item.status == REJECTED:
+            counts["rejected"] += 1
+        elif item.is_open:
+            counts["unchecked" if not chain or item.step_order <= chain[0].order else "next_level"] += 1
+    names = {"unchecked": "Not checked yet", "next_level": "Checked by the data team, waiting for Accounts",
+             "rejected": "Sent back to the field team", "verified": "Verified"}
+    return [{"name": names[key], "count": count, "url": link("workbench", tab=CHALLAN, status=key, city=city_id)}
+            for key, count in counts.items()]
+
+
+def daily_mails(since, test_to=None):
+    """[(to, cc, context)]: per city, one email for each group of responsible people with something waiting at their
+    levels, to them only. Accounts hear only about challans the data team has passed, not about the data team's own
+    list. A level with nobody named goes to the purpose's To and CC."""
+    if not is_on(DAILY) and not test_to:
+        return []
+    cache, now, mails = steps.chains(), timezone.now(), []
+    for city_id, city_name in sorted(city_names().items(), key=lambda pair: pair[1]):
+        audiences = OrderedDict()
+        for (step, _), items in due_items([(step, city_id) for step in city_steps(city_id, cache)], cache).items():
+            audience = audiences.setdefault(tuple(without(addresses_of(step, city_id), [])),
+                                            {"sections": [], "waiting": 0, "late": 0})
+            audience["waiting"] += len(items)
+            audience["late"] += sum(1 for item in items if (now - item.due_since).days > step.due_days)
+            fresh = [item for item in items if item.due_since >= since]
+            if fresh:
+                lines = daily_lines(fresh, step)
+                audience["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
+                                             "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
+        summary = challan_summary(city_id, cache) if audiences else []
+        for people, audience in audiences.items():
+            to, cc = (list(people), []) if people else to_and_cc(DAILY, [])
+            mails.append((to, cc, dict(audience, city=city_name, summary=summary,
+                                       mine=link("workbench", tab=CHALLAN, status="todo", city=city_id),
+                                       new=sum(section["count"] for section in audience["sections"]))))
+    return mails
+
+
+def send_daily(to, cc, context, test_to=None):
+    subject = "Data verification, {}: {} waiting for you{}".format(
+        context["city"], context["waiting"], ", {} new".format(context["new"]) if context["new"] else "")
+    deliver(to, cc, subject, "verification/email/daily.html", context, test_to)
+
+
+# -- weekly: the city team ----------------------------------------------------
+
+def rejected_rows(city_id):
+    points = {point.code: (point.text, point.text_mr) for point in CheckPoint.objects.all()}
+    rows = []
+    for item in Item.objects.filter(city_id=city_id, status=REJECTED).select_related("slum").order_by("slum__name", "label"):
+        event = item.events.filter(kind="rejected").last()
+        wrong = [points[code] for code in (event.points if event else {}) if code in points]
+        rows.append({
+            "item": item, "what": item.label, "slum": item.slum.name, "house": item.household_number,
+            "phase": PHASE_NAMES.get(item.phase, ""), "wrong": [text for text, _ in wrong],
+            "wrong_mr": [text_mr or text for text, text_mr in wrong], "comment": event.comment if event else "",
+            "on": shown_moment(item.rejected_on)[:10], "times": item.reminder_count, "new": item.reminded_on is None,
+        })
+    return rows
+
+
+def gap_groups(city_id):
+    """[{en, mr, rows}] of the open gaps, the missing challans first."""
+    groups = OrderedDict((kind, []) for kind, _ in GAP_KINDS)
+    now = timezone.now()
+    grace = timezone.localdate() - timedelta(days=settings.VERIFICATION_MONITORING_DAYS)
+    for gap in Gap.objects.filter(city_id=city_id, closed_on__isnull=True).select_related("slum").order_by(
+            "slum__name", "household_number", "phase"):
+        if gap.kind == "no_monitoring" and (gap.detail.get("given") or "9999") > grace.isoformat():
+            continue  # a visit is not expected the day the material is given
+        day = gap.detail.get("given") or gap.detail.get("challan_day") or gap.detail.get("completed")
+        groups[gap.kind].append({
+            "gap": gap, "slum": gap.slum.name, "house": gap.household_number, "phase": PHASE_NAMES.get(gap.phase, ""),
+            "challan": gap.detail.get("challan") or "", "label": gap.detail.get("label") or "", "on": shown_day(day),
+            "days": (now - gap.first_seen).days, "new": gap.reminded_on is None,
+        })
+    return [{"kind": kind, "en": GAP_WORDS[kind][0], "mr": GAP_WORDS[kind][1], "rows": rows}
+            for kind, rows in groups.items() if rows]
+
+
+def safe(values):
+    """Text that starts like a formula is kept as text."""
+    return ["'" + value if isinstance(value, str) and value[:1] in ("=", "+", "-", "@") else value for value in values]
+
+
+def workbook(rejected, gaps):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Upload again"
+    sheet.append(["What", "Slum", "House", "Phase", "What is not right", "Comment", "Sent back on", "Reminders so far"])
+    for row in rejected:
+        sheet.append(safe([row["what"], row["slum"], row["house"], row["phase"], "; ".join(row["wrong"]), row["comment"], row["on"], row["times"]]))
+    sheet = book.create_sheet("Missing")
+    sheet.append(["What", "Slum", "House", "Phase", "Challan or paper", "Date", "Days open"])
+    for group in gaps:
+        for row in group["rows"]:
+            sheet.append(safe([group["en"], row["slum"], row["house"], row["phase"], row["challan"] or row["label"], row["on"], row["days"]]))
+    for sheet in book:
+        sheet.freeze_panes = "A2"
+        for column, width in zip("ABCDEFGH", (38, 34, 10, 16, 44, 44, 14, 16)):
+            sheet.column_dimensions[column].width = width
+    content = io.BytesIO()
+    book.save(content)
+    return "verification-upload-again.xlsx", content.getvalue(), XLSX
+
+
+def send_team(city_id, city_name, test_to=None):
+    """One city's reminder. Returns the number of things listed, 0 when nothing was sent."""
+    purpose = team_purpose(city_name)
+    if not EmailPurpose.objects.filter(key=purpose).exists():
+        reporting.note_slum("cities_without_team_email", city_name)
+        if not test_to:
+            return 0
+    if not is_on(purpose) and not test_to:
+        return 0
+    rejected, gaps = rejected_rows(city_id), gap_groups(city_id)
+    total = len(rejected) + sum(len(group["rows"]) for group in gaps)
+    if not total:
+        return 0
+    to, cc, bcc = contacts.recipients_for(purpose)
+    if not to and not test_to:
+        raise LookupError("No To contact on the email purpose {}".format(purpose))
+    cache = steps.chains()
+    checkers = [address for step in city_steps(city_id, cache) for address in addresses_of(step, city_id)]
+    long = len(rejected) > SHOWN or any(len(group["rows"]) > SHOWN for group in gaps)
+    context = {
+        "city": city_name, "rejected": rejected[:SHOWN], "rejected_total": len(rejected), "long": long,
+        "gaps": [dict(group, total=len(group["rows"]), rows=group["rows"][:SHOWN]) for group in gaps],
+    }
+    deliver(to, without(cc + checkers, to), "{}: {} papers to upload or correct in AVNI".format(city_name, total),
+            "verification/email/team_weekly.html", context, test_to, [workbook(rejected, gaps)] if long else None, bcc)
+    if not test_to:
+        stamp(rejected, gaps)
+    return total
+
+
+def stamp(rejected, gaps, now=None):
+    """Count the reminder; an item reminded often enough without a correction is escalated."""
+    now = now or timezone.now()
+    for row in rejected:
+        item = row["item"]
+        item.reminded_on, item.reminder_count = now, item.reminder_count + 1
+        item.escalated = item.reminder_count >= settings.VERIFICATION_ESCALATE_AFTER
+        item.save(update_fields=["reminded_on", "reminder_count", "escalated"])
+        Event.objects.create(item=item, kind="reminded", created_on=now, fingerprint=item.fingerprint,
+                             step_order=item.step_order, comment="Reminder {} to the team".format(item.reminder_count))
+    for group in gaps:
+        for row in group["rows"]:
+            gap = row["gap"]
+            gap.reminded_on, gap.reminder_count = now, gap.reminder_count + 1
+            gap.save(update_fields=["reminded_on", "reminder_count"])
+
+
+# -- weekly: the checkers and management --------------------------------------
+
+def held_back(city_id):
+    """Completed-looking households that cannot go to a donor yet: [{slum, house, missing}]."""
+    rows = []
+    slums = Item.objects.filter(city_id=city_id).values_list("slum_id", "slum__name").distinct()
+    for slum_id, slum_name in sorted(set(slums), key=lambda pair: pair[1]):
+        for entry in readiness.households(slum_id).values():
+            if not entry["ready"]:
+                rows.append({"slum": slum_name, "house": entry["number"], "missing": "; ".join(readiness.missing_of(entry))})
+    return rows
+
+
+def city_status(city_id, since):
+    week = Event.objects.filter(item__city_id=city_id, created_on__gte=since)
+    exceptions = [{
+        "what": event.item.label, "slum": event.item.slum.name, "by": person(event.user),
+        "category": EXCEPTION_NAMES.get(event.category, ""), "reason": event.comment,
+    } for event in week.filter(kind="verified_exception").select_related("item__slum", "user")]
+    exceptions += [{
+        "what": "House {}, {} {}".format(gap.household_number, GAP_WORDS[gap.kind][0].lower(), PHASE_NAMES.get(gap.phase, "")).strip(),
+        "slum": gap.slum.name, "by": person(gap.excepted_by), "category": EXCEPTION_NAMES.get(gap.exception_category, ""),
+        "reason": gap.exception_reason,
+    } for gap in Gap.objects.filter(city_id=city_id, closed_as="excepted", closed_on__gte=since).select_related("slum", "excepted_by")]
+    items = {item.pk: item for item in Item.objects.filter(city_id=city_id)}
+    cleared = Clearance.objects.filter(ready=True, slum__electoral_ward__administrative_ward__city_id=city_id)
+    held = held_back(city_id)
+    return {
+        "verified": week.filter(kind__in=("verified", "verified_exception")).count(),
+        "rejected": week.filter(kind="rejected").count(), "exceptions": exceptions,
+        "escalated": [{"what": item.label, "slum": item.slum.name, "times": item.reminder_count}
+                      for item in Item.objects.filter(city_id=city_id, escalated=True, status=REJECTED).select_related("slum")],
+        "waiting_team": Item.objects.filter(city_id=city_id, status=REJECTED).count(),
+        "gaps": Gap.objects.filter(city_id=city_id, closed_on__isnull=True).count(),
+        "held": held[:SHOWN], "held_total": len(held),
+        "changed": sorted("House {}".format(number) for _, number in figures.changed_after_allocation(cleared, items)),
+    }
+
+
+OVERVIEW_KINDS = (CHALLAN, AGREEMENT)
+
+
+def week_by_kind(city_id, since, cache):
+    """Per kind: what arrived, was checked at the first level, fully verified, sent back this week, and what waits now."""
+    rows = []
+    for kind in OVERVIEW_KINDS:
+        items = Item.objects.filter(city_id=city_id, kind=kind).exclude(status=WITHDRAWN)
+        events = Event.objects.filter(item__in=items, created_on__gte=since)
+        chain = steps.chain(kind, city_id, cache)
+        first = chain[0].order if chain else 1
+        done = items.filter(status=VERIFIED, decided_on__gte=since)
+        rows.append({
+            "what": KIND_NAMES[kind] + "s", "arrived": events.filter(kind="arrived").count(),
+            "checked": events.filter(kind__in=("verified", "verified_exception"), step_order=first).count(),
+            "verified": done.count(), "exception": done.filter(exception=True).count(),
+            "rejected": events.filter(kind="rejected").count(),
+            "waiting": items.filter(status__in=OPEN_STATUSES).count(), "with_team": items.filter(status=REJECTED).count(),
+            "total": items.count(), "all_verified": items.filter(status=VERIFIED).count(),
+        })
+    return rows
+
+
+def status_mails(test_to=None):
+    """[(to, cc, context)]: one weekly overview of every city, to the purpose's contacts."""
+    if not is_on(STATUS) and not test_to:
+        return []
+    cache, now = steps.chains(), timezone.now()
+    since = now - timedelta(days=7)
+    cities = []
+    for city_id, city_name in sorted(city_names().items(), key=lambda pair: pair[1]):
+        levels = []
+        for (step, _), items in due_items([(step, city_id) for step in city_steps(city_id, cache)], cache).items():
+            days = [(now - item.due_since).days for item in items]
+            levels.append({"what": KIND_NAMES[step.kind], "level": step.name, "waiting": len(items),
+                           "late": sum(1 for day in days if day > step.due_days), "oldest": max(days)})
+        kinds = week_by_kind(city_id, since, cache)
+        row = city_status(city_id, since)
+        row["sent_back"] = figures.sent_back(Item.objects.filter(city_id=city_id).select_related("slum"), since)
+        if levels or any(kind["total"] for kind in kinds):
+            cities.append((city_name, dict(row, levels=levels, kinds=kinds)))
+    if not cities:
+        return []
+    to, cc = to_and_cc(STATUS, [])
+    return [(to, cc, {"cities": cities, "since": shown_day(since.date().isoformat()), "until": shown_day(now.date().isoformat()),
+                      "waiting": sum(level["waiting"] for _, row in cities for level in row["levels"]),
+                      "link": link("overview")})]
+
+
+def send_status(to, cc, context, test_to=None):
+    deliver(to, cc, "Data verification: weekly overview, {} waiting".format(context["waiting"]),
+            "verification/email/status_weekly.html", context, test_to)

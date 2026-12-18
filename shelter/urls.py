@@ -124,6 +124,8 @@ urlpatterns = (
         url(r"^avni-console/", include("avni_console.urls")),
         # Internal-only: corrections to challans and toilet tracking entries in AVNI, with a change log
         url(r"^sanitation-desk/", include("sanitation_desk.urls")),
+        # Internal-only: challans, agreements, factsheets and monitoring checked before a donor
+        url(r"^verification/", include("verification.urls")),
         url(r"^design-studio/", include("design_studio.urls")),
         # Old Plates address (links in emails already sent): same page under /design-studio/.
         url(r"^plates/(?P<rest>.*)$", RedirectView.as_view(url="/design-studio/%(rest)s", permanent=True, query_string=True)),

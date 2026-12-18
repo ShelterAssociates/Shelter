@@ -230,7 +230,9 @@
         unnamed ? unnamed + " not in the web app's copy yet" : ""].filter(Boolean).join(" + ");
       return '<tr class="sd-click' + (S.ticked[row.uuid] ? " is-ticked" : "") + '" data-uuid="' + esc(row.uuid) + '">' +
         '<td class="sd-tick"><input type="checkbox" class="sd-tick-one" aria-label="Tick challan ' + esc(row.number) + '"' + (S.ticked[row.uuid] ? " checked" : "") + "></td>" +
-        "<td><strong>" + esc(row.number || "(no number)") + "</strong></td><td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +
+        "<td><strong>" + esc(row.number || "(no number)") + "</strong></td>" +
+        '<td><span class="vf-record" data-vf-record="' + esc(row.uuid) + '"></span></td>' +
+        "<td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +
         "<td>" + (row.materials.length ? esc(row.materials.join(", ")) : '<span class="sd-muted">—</span>') + "</td>" +
         "<td><strong>" + row.households.length + '</strong> <span class="sd-muted">' + houses + "</span></td>" +
         "<td>" + row.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") +
@@ -238,7 +240,7 @@
           ((row.attention || []).length > 3 ? '<div class="sd-why">and ' + (row.attention.length - 3) + " more, shown when you open the challan</div>" : "") + "</td>" +
         "<td class=\"sd-nowrap\">" + esc(row.modified_shown) + '<div class="sd-muted">' + esc(row.modified_by) + "</div></td></tr>";
     }).join("");
-    $("#sd-challan-rows").html(html || '<tr><td colspan="8" class="sd-muted">' +
+    $("#sd-challan-rows").html(html || '<tr><td colspan="9" class="sd-muted">' +
       (S.rows.length ? (window.SDMatch.searchKeys(S.filters.q).length ? "No challan or house numbered " + esc(window.SDMatch.searchKeys(S.filters.q).join(", ")) + " in this slum" +
         (S.filters.phase || S.filters.flag || S.filters.from || S.filters.to ? " with these filters" : "") + "." : "No challan matches these filters.") :
         !S.hasLocation ? "This slum has no AVNI location linked in the web app, so its challans cannot be listed or synced." :
@@ -309,6 +311,7 @@
   }
   $("#sd-challan-rows").on("click", "tr.sd-click", function (event) {
     var uuid = $(this).data("uuid");
+    if ($(event.target).closest(".vf-record").length) return;      // photos and Check belong to data verification
     if ($(event.target).is("input")) {
       if (event.target.checked) S.ticked[uuid] = 1; else delete S.ticked[uuid];
       renderChallans();
@@ -492,6 +495,7 @@
       '<div class="sd-card-head"><h3>Challan ' + esc(d.number || "(no number)") + '</h3><span class="sd-muted">' + esc(d.phase || "no phase") +
       (d.day_shown ? " · delivered " + esc(d.day_shown) : " · no delivery date") +
       " · last changed in AVNI " + esc(d.modified_shown) + " " + esc(d.modified_by) + " · " + plural(d.photos, "photo", "photos") + " (view only)</span>" + latestButton("sd-card-latest", card.uuid, card.readAt, card.reading) + "</div>" +
+      '<div class="vf-record vf-record--big" data-vf-record="' + esc(card.uuid) + '"></div>' +
       (card.busy ? '<div class="sd-error">' + esc(card.busy) + " is saving this challan right now.</div>" : "") +
       (card.restored ? '<div class="ac-result ac-result--warn">' + esc(card.restored) + "</div>" : "") +
       d.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") +

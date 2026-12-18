@@ -1,0 +1,44 @@
+{% extends "verification/email/base.html" %}
+{% block title %}Weekly overview, {{ since }} to {{ until }}{% endblock %}
+{% block body %}
+<p>Challans and agreements in the last 7 days, city by city. <a href="{{ link }}">Open the overview</a> for the full picture.</p>
+{% for city, row in cities %}
+<h3>{{ city }}</h3>
+<table class="data">
+  <tr><th></th><th>Came in</th><th>Checked by the data team</th><th>Verified</th><th>of them with exception</th><th>Sent back</th><th>Waiting now</th><th>With the field team</th><th>Verified so far</th></tr>
+  {% for kind in row.kinds %}<tr><td><strong>{{ kind.what }}</strong></td><td>{{ kind.arrived }}</td><td>{{ kind.checked }}</td><td>{{ kind.verified }}</td><td>{{ kind.exception }}</td><td>{{ kind.rejected }}</td><td>{{ kind.waiting }}</td><td>{{ kind.with_team }}</td><td>{{ kind.all_verified }} of {{ kind.total }}</td></tr>{% endfor %}
+</table>
+{% if row.levels %}
+<p><strong>Waiting to be checked</strong></p>
+<table class="data">
+  <tr><th>What</th><th>Level</th><th>Waiting</th><th>Overdue</th><th>Oldest</th></tr>
+  {% for level in row.levels %}<tr><td>{{ level.what }}</td><td>{{ level.level }}</td><td>{{ level.waiting }}</td><td>{{ level.late }}</td><td>{{ level.oldest }} day{{ level.oldest|pluralize }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if row.sent_back.people %}
+<p><strong>Sent back most, by who filled it</strong></p>
+<table class="data">
+  <tbody><tr><th>Filled by</th><th>Challans filled</th><th>Challans sent back</th><th>Agreements filled</th><th>Agreements sent back</th><th>Sent back this week</th><th>Share sent back</th></tr></tbody>
+  {% for row in row.sent_back.people %}<tr><td>{{ row.name }}</td><td>{{ row.challans }}</td><td>{{ row.challans_back }}</td><td>{{ row.agreements }}</td><td>{{ row.agreements_back }}</td><td>{{ row.week }}</td><td>{{ row.share }}%</td></tr>{% endfor %}
+</table>
+<p><strong>Sent back most, by slum</strong></p>
+<table class="data">
+  <tbody><tr><th>Slum</th><th>Challans filled</th><th>Challans sent back</th><th>Agreements filled</th><th>Agreements sent back</th><th>Sent back this week</th><th>Share sent back</th></tr></tbody>
+  {% for row in row.sent_back.slums %}<tr><td>{{ row.name }}</td><td>{{ row.challans }}</td><td>{{ row.challans_back }}</td><td>{{ row.agreements }}</td><td>{{ row.agreements_back }}</td><td>{{ row.week }}</td><td>{{ row.share }}%</td></tr>{% endfor %}
+</table>
+{% if row.sent_back.reasons %}<p><strong>Reasons given most:</strong> {% for text, count in row.sent_back.reasons %}{{ text }} ({{ count }}){% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+{% endif %}
+{% if row.escalated %}<p><strong>Reminded often and still not corrected:</strong><br>{% for item in row.escalated %}{{ item.what }}, {{ item.slum }} ({{ item.times }} reminders){% if not forloop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
+{% if row.exceptions %}
+<p><strong>Passed with an exception this week</strong></p>
+<table class="data"><tr><th>What</th><th>Slum</th><th>By</th><th>Why</th></tr>
+{% for item in row.exceptions %}<tr><td>{{ item.what }}</td><td>{{ item.slum }}</td><td>{{ item.by }}</td><td>{{ item.category }}<br><span class="muted">{{ item.reason }}</span></td></tr>{% endfor %}</table>
+{% endif %}
+{% if row.changed %}<p><strong>Changed after going to a donor:</strong> {{ row.changed|join:", " }}</p>{% endif %}
+{% if row.held %}
+<p><strong>Not ready for a donor: {{ row.held_total }} household{{ row.held_total|pluralize }}</strong></p>
+<table class="data"><tr><th>Slum</th><th>House</th><th>What is missing</th></tr>
+{% for item in row.held %}<tr><td>{{ item.slum }}</td><td>{{ item.house }}</td><td>{{ item.missing }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% endfor %}
+{% endblock %}

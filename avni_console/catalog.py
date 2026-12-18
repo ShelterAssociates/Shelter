@@ -35,6 +35,9 @@ JOBS = [
         "Economic Survey subjects: merged into rhs_data as today and mirrored into the survey tables. "
         "Nothing ticked = everything enabled.",
         ["from_date", "locations", "household_subject_types", "household_encounter_types"], False, False),
+    Job("material_delivery_sync", "Material delivery challans",
+        "Material Delivery Register challans, read by the new mastersheet and by data verification. "
+        "Run Daily reporting first when its households are new.", ["from_date"], False, False),
     Job("member_sync", "Family members",
         "Family Member subjects, their program enrolments and program encounters.", ["from_date"], False, False,
         (MEMBER_SUBJECT_TYPE, "subject", "", "")),

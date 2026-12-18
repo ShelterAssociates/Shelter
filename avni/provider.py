@@ -420,6 +420,8 @@ class AvniProvider(contracts.Provider):
             is_voided=bool(raw.get("Voided")),
             created_at=(raw.get("audit") or {}).get("Created at"),
             last_modified_at=(raw.get("audit") or {}).get("Last modified at"),
+            created_by=(raw.get("audit") or {}).get("Created by") or "",
+            last_modified_by=(raw.get("audit") or {}).get("Last modified by") or "",
             observations=walk_observations(raw.get("observations"), form),
         )
 
