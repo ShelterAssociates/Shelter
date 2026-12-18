@@ -10,7 +10,7 @@ from avni.jobs import daily_sync
 from notification.models import JobRun
 from sanitation_desk.services import challan_io, copy_sync, register, slum_view
 from sanitation_desk.tests import support
-from sanitation_desk.tests.test_slum_view import SlumCase
+from sanitation_desk.tests.test_slum_view import WHEN, SlumCase
 from survey.models import Record
 
 
@@ -97,3 +97,23 @@ class ChallanNumberIsNotAHouseTests(SlumCase):
         released = registers.forget_challan_numbers()
         challan.refresh_from_db(); group.refresh_from_db()
         self.assertEqual((challan.household_number, group.status, released), ("", SyncDuplicate.RESOLVED, ["hh-7"]))
+
+
+class NightlyWindowTests(SlumCase):
+    def test_entry_steps_start_from_the_newest_entry_held_not_2018(self):
+        """The nightly steps ask without a programme; the entries are stored under theirs (Sanitation program)."""
+        from survey import window
+        start = window.window_start("", None, "program_encounter", "", register.TRACKING)
+        self.assertEqual(start, window.day_before(WHEN))
+
+    def test_the_challan_step_reads_what_changed_since_its_own_last_success(self):
+        from datetime import timedelta
+        from django.utils import timezone as dj_timezone
+        from avni.jobs import daily_sync
+        from notification.models import JobRun, JobStep
+        self.assertEqual(daily_sync.challan_window(), window.FIRST_SYNC_START)        # never run: everything
+        run = JobRun.objects.create(job_key="avni_daily_sync", status="partial", started_on=dj_timezone.now() - timedelta(days=3))
+        JobStep.objects.create(run=run, name="material_challans", status="success")
+        later = JobRun.objects.create(job_key="avni_daily_sync", status="success", started_on=dj_timezone.now() - timedelta(days=1))
+        JobStep.objects.create(run=later, name="material_challans", status="failed")
+        self.assertEqual(daily_sync.challan_window(), window.day_before(run.started_on))
