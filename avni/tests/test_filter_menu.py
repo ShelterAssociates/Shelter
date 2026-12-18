@@ -159,6 +159,35 @@ class SyncMenuTests(MenuSetup):
         AvniMapFilter.objects.create(question=self.function)
         self.assertFalse(AvniFilterMenuItem.objects.exists())
 
+    def test_a_line_added_meanwhile_by_another_save_is_not_an_error(self):
+        from unittest import mock
+
+        from django.db import IntegrityError
+
+        real_create = AvniFilterMenuItem.objects.create
+
+        def raced(**fields):
+            # Another request committed this line first, so this insert collides on (preset, key).
+            if fields["key"] == "duplicates":
+                raise IntegrityError("duplicate key value violates unique constraint")
+            return real_create(**fields)
+
+        with mock.patch.object(AvniFilterMenuItem.objects, "create", side_effect=raced):
+            added = filter_menu.sync_menu(self.preset)
+        keys = set(AvniFilterMenuItem.objects.filter(preset=self.preset).values_list("key", flat=True))
+        self.assertEqual(keys, set(self.keys()) - {"duplicates"})
+        self.assertEqual(added, len(keys))
+
+    def test_a_save_still_works_when_the_menu_table_is_missing(self):
+        from unittest import mock
+
+        from django.db import ProgrammingError
+
+        with mock.patch.object(filter_menu, "sync_existing_menus", side_effect=ProgrammingError("no such table")):
+            AvniMapFilter.objects.create(question=self.function)
+        self.assertTrue(AvniMapFilter.objects.filter(concept_uuid="c-function").exists())
+        self.assertEqual(AvniMapFilter.objects.count(), 1)  # the transaction is still usable
+
     def test_rows_whose_filter_is_gone_are_named(self):
         filter_menu.sync_menu(self.preset)
         AvniFilterMenuItem.objects.create(preset=self.preset, key="rule:999", description="Custom: Old", order=5)
@@ -213,7 +242,26 @@ class CopyPresetTests(MenuSetup):
         self.assertEqual(AvniFilterMenuItem.objects.filter(preset=self.preset).count(), len(keys))
 
 
+class ArrangeMenuTests(MenuSetup):
+    def test_a_line_the_layout_does_not_name_keeps_its_heading(self):
+        filter_menu.sync_menu(self.preset)
+        custom = AvniRuleFilter.objects.create(preset=self.preset, label="Stuck toilets")
+        line = AvniFilterMenuItem.objects.get(preset=self.preset, key="rule:{}".format(custom.id))
+        line.heading = "Toilets"
+        line.save()
+        filter_menu.arrange_menu(self.preset, [("Checks", ["duplicates"])])
+        line.refresh_from_db()
+        self.assertEqual(line.heading, "Toilets")
+        self.assertEqual(AvniFilterMenuItem.objects.get(preset=self.preset, key="duplicates").order, 10)
+
+
 class SyncMenuCommandTests(MenuSetup):
+    def test_a_version_without_a_name_is_refused(self):
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            call_command("sync_filter_menu", "--preset-version", "2", stdout=StringIO())
+
     def test_the_command_fills_the_menu_of_the_preset_it_is_given(self):
         out = StringIO()
         call_command("sync_filter_menu", "--name", "Shelter default", stdout=out)

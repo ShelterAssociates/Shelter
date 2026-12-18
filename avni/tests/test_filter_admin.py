@@ -66,12 +66,37 @@ class FilterAdminTests(RuleSetup):
         self.assertContains(response, "Sent to phones")
         self.assertContains(response, "NOT sent: It has no legend rows yet.")
 
+    def test_the_list_says_when_the_preset_itself_reaches_no_phone(self):
+        self.add(("Stuck", 'form "Toilet (old form)" is filled'))
+        self.preset.is_active = False
+        self.preset.save()
+        response = self.client.get(reverse("admin:avni_avnirulefilter_changelist"))
+        self.assertContains(response, "its preset is switched off")
+        self.preset.is_active = True
+        self.preset.save()
+        self.preset.scopes.all().delete()
+        response = self.client.get(reverse("admin:avni_avnirulefilter_changelist"))
+        self.assertContains(response, "its preset is not given to any city or slum")
+
     def test_the_menu_list_is_edited_in_place(self):
         filter_menu.sync_menu(self.preset)
         response = self.client.get(reverse("admin:avni_avnifiltermenuitem_changelist"))
         self.assertContains(response, "Form: Toilet (old form)")
         self.assertContains(response, 'name="form-0-order"')
         self.assertContains(response, 'name="form-0-heading"')
+
+    def test_the_menu_admin_keeps_no_state_between_requests(self):
+        from django.contrib import admin as django_admin
+
+        filter_menu.sync_menu(self.preset)
+        menu_admin = django_admin.site._registry[AvniFilterMenuItem]
+        line = AvniFilterMenuItem.objects.get(preset=self.preset, key="duplicates")
+        # Called without a list request first, as a second thread could find it.
+        self.assertTrue(menu_admin.exists(line))
+        self.client.get(reverse("admin:avni_avnifiltermenuitem_changelist"))
+        self.assertFalse(hasattr(menu_admin, "_current_keys"))
+        from avni.admin import CURRENT_KEYS
+        self.assertIsNone(getattr(CURRENT_KEYS, "by_preset", None))
 
     def test_menu_lines_are_not_added_by_hand(self):
         self.assertEqual(self.client.get(reverse("admin:avni_avnifiltermenuitem_add")).status_code, 403)

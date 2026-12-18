@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 FOLLOW_UP_STATES = ("Follow-up overdue", "Follow-up due", "Follow-up needed", "Waiting for next cycle")
 
 QUOTED = re.compile(r'"([^"]*)"')
-CURLY_QUOTES = dict.fromkeys(map(ord, u"\u201c\u201d\u201e\u201f\u2033"), u'"')
+CURLY_QUOTES = dict.fromkeys(map(ord, u"\u201c\u201d\u201e\u201f"), u'"')
 NUMBER = r"(-?\d+(?:\.\d+)?)"
 DAYS = r"(\d+)"
 DATE = r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})"
@@ -67,6 +67,10 @@ MEMBERSHIP = (
     ("in", re.compile(r"^is (@)$")),
 )
 
+# Answers that can be compared with "is": a coded answer by its name, or text as typed. Any other
+# kind (a photo, a location, a linked subject) can only be asked whether it was answered.
+COMPARABLE = ("Coded", "Text", "Notes", "Id", "PhoneNumber")
+
 HELP = (
     'Write one condition per line, for example: "Question" is "Answer"  |  form "Form name" is filled  |  '
     'stage of "Form name" has reached "Stage"  |  follow-up "Name" is "State"  |  "Date question" is more than 30 days ago'
@@ -90,10 +94,15 @@ def same(left, right):
 
 
 def canonical(wanted, known, what, owner):
-    """Each wanted name as the known list spells it, or a RuleError that lists what is known."""
+    """Each wanted name as the known list spells it, or a RuleError that lists what is known.
+
+    Capitals and spacing do not count: AVNI writes "Completed ?" in one place and "Completed?" in another.
+    """
     found = []
     for name in wanted:
         match = next((one for one in known if same(one, name)), None)
+        if match is None:
+            match = next((one for one in known if squeezed(one) == squeezed(name)), None)
         if match is None:
             raise RuleError('"{}" is not {} of "{}". It has: {}.'.format(name, what, owner, quoted(known)))
         found.append(match)
@@ -102,7 +111,8 @@ def canonical(wanted, known, what, owner):
 
 def parse_date(text):
     parts = [int(part) for part in re.split(r"[-/]", text)]
-    year, month, day = parts if parts[0] > 31 else reversed(parts)
+    # A four-digit first part is the year (2026-04-01); otherwise the day comes first (01-04-2026).
+    year, month, day = parts if len(re.split(r"[-/]", text)[0]) == 4 else reversed(parts)
     try:
         return datetime.date(year, month, day).isoformat()
     except ValueError:
@@ -117,8 +127,14 @@ def date_comparison(words):
     """(op, value) for 'before 2026-04-01', 'in the last 30 days', ... or None."""
     for op, pattern in DATE_COMPARISONS:
         match = pattern.match(words)
-        if match:
-            return op, (parse_date(match.group(1)) if op in ("before", "after") else int(match.group(1)))
+        if not match:
+            continue
+        if op in ("before", "after"):
+            return op, parse_date(match.group(1))
+        days = int(match.group(1))
+        if days < 1:
+            raise RuleError("Give a number of days of at least 1.")
+        return op, days
     return None
 
 
@@ -219,6 +235,7 @@ class Context(object):
     def _check_readable(self, name, rows):
         """The phone reads a house's own registration and the visits of the preset's household forms, nothing else."""
         member_types = {item.mapping.subject_type for item in self.items if item.rollup == "member"}
+        household_types = {item.mapping.subject_type for item in self.items if item.rollup != "member"}
         household_forms = {item.mapping.form_id for item in self.items if item.rollup != "member"}
         member_forms = {item.mapping.form_id for item in self.items if item.rollup == "member"}
         asked_of_members = False
@@ -227,10 +244,12 @@ class Context(object):
             if form.id in household_forms:
                 return
             if form.form_type == "IndividualProfile":
+                # A registration is read on the map of its own subject type, which the preset must serve.
                 subject_types = set(form.mappings.filter(is_active=True).values_list("subject_type", flat=True))
-                if not subject_types or subject_types - member_types:
+                if subject_types & household_types:
                     return
-                asked_of_members = True
+                if subject_types and subject_types <= member_types:
+                    asked_of_members = True
             elif form.id in member_forms:
                 asked_of_members = True
         if asked_of_members:
@@ -315,6 +334,9 @@ def question_condition(context, name, words, values):
         if data_type in ("Date", "DateTime"):
             raise RuleError('"{}" is a date: write is before 2026-04-01, is after 2026-04-01, '
                             'is in the last 30 days or is more than 30 days ago.'.format(name))
+        if data_type not in COMPARABLE:
+            raise RuleError('"{}" is a {} question; it can only be checked with is answered or is not answered.'.format(
+                name, data_type))
         answers = member[1]
         if data_type == "Coded":
             answers = canonical(answers, question["answers"], "an answer", name)
@@ -327,6 +349,10 @@ def compile_line(line, context):
     if line.count('"') % 2:
         raise RuleError('A quote is left open. Names and answers go inside "double quotes".')
     values = QUOTED.findall(line)
+    if "@" in QUOTED.sub("", line):
+        raise RuleError('"@" can only be used inside quotes.')
+    if any(not value.strip() for value in values):
+        raise RuleError('Empty quotes "" name nothing. Put the name or answer between them.')
     skeleton = re.sub(r"\s+", " ", QUOTED.sub("@", line)).strip().lower()
     for kind, pattern in SUBJECTS:
         subject = pattern.match(skeleton)
