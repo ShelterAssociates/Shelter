@@ -12,7 +12,8 @@ from mastersheet.sheet.legacy import normalize_household_number
 TICKED = ("p1", "p2", "p3")
 PHASES = ("p1", "p2", "st", "p3")
 SCOPE_KEYS = ("from", "to", "houses")
-VIEW_KEYS = SCOPE_KEYS + ("view", "legend", "search", "order", "dir", "filters")
+VIEW_KEYS = SCOPE_KEYS + ("view", "legend", "search", "order", "dir", "filters", "monitor", "given_from", "given_to")
+MONITOR_WANTED = ("open", "done")
 
 
 def has(row, key):
@@ -122,14 +123,58 @@ def scope(rows, params):
     return rows
 
 
+def text_day(value):
+    """A day the page sent (2026-10-31), or "" for anything else."""
+    return value[:10] if isinstance(value, str) else ""
+
+
+def given_in(row, phase, start, end):
+    """The phase's material was given, inside the chosen days when there are any."""
+    day = str(row.get(phase + "_delivered") or "")[:10]
+    return bool(day) and (not start or day >= start) and (not end or day <= end)
+
+
+def monitored_as(row, phase, wanted, start="", end=""):
+    """`open`: given and no toilet monitoring visit has covered it yet; `done`: given and covered."""
+    if not given_in(row, phase, start, end):
+        return False
+    status = row.get(phase + "_monitoring")
+    return status == "Done" if wanted == "done" else status in ("Due", "Not required")
+
+
+def monitor_choices(params):
+    """[(phase, wanted)] ticked in the monitoring filter, from a list or 'p1:open,p2:done'."""
+    asked = params.get("monitor") or []
+    asked = asked.split(",") if isinstance(asked, str) else asked if isinstance(asked, (list, tuple)) else []
+    found = []
+    for entry in asked:
+        phase, _, wanted = str(entry).partition(":")
+        if phase in TICKED and wanted in MONITOR_WANTED:
+            found.append((phase, wanted))
+    return found
+
+
+def monitor_counts(rows, params):
+    """{phase: {open, done}} of the scoped rows, for the material given inside the chosen days."""
+    start, end = text_day(params.get("given_from")), text_day(params.get("given_to"))
+    return {phase: {wanted: sum(1 for row in rows if monitored_as(row, phase, wanted, start, end)) for wanted in MONITOR_WANTED}
+            for phase in TICKED}
+
+
 def narrowed(rows, params):
-    """Scoped rows narrowed to the chosen view and to any ticked colour legend entry."""
+    """Scoped rows narrowed to the chosen view, to any ticked colour legend entry and to the monitoring filter
+    (a household matches when any ticked phase and state does)."""
     rows = scope(rows, params)
     test = view_test(params.get("view"))
     if test:
         rows = [row for row in rows if test(row)]
+    choices = monitor_choices(params)
+    if choices:
+        start, end = text_day(params.get("given_from")), text_day(params.get("given_to"))
+        rows = [row for row in rows if any(monitored_as(row, phase, wanted, start, end) for phase, wanted in choices)]
     legend = params.get("legend") or []
-    legend = set(legend.split(",") if isinstance(legend, str) else legend) - {""}
+    legend = legend.split(",") if isinstance(legend, str) else legend if isinstance(legend, (list, tuple)) else []
+    legend = {str(key) for key in legend} - {""}
     if legend:
         rows = [row for row in rows if legend & set(row.get("checks") or [])]
     return rows

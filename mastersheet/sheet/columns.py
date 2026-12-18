@@ -324,6 +324,7 @@ OVERVIEW_COLUMNS = [
     column("mhm_cup_status", "Cup follow-up", "status"),
     column("activities", "Mobilisation activities", "number"),
     column("Funder", "Funder"),
+    column("verification", "Data verification"),
     column("check_titles", "Needs a look", "checks"),
 ]
 

@@ -55,6 +55,16 @@ def catalog(slum_id):
     return found
 
 
+def question_key(question):
+    """A column's key from its question, so an answer stays under its heading when newer visits change the order."""
+    return hashlib.sha1(question.encode("utf-8")).hexdigest()[:10]
+
+
+def for_household(form):
+    """Filled on the household itself; a form filled on a family member names members (MHM and the like)."""
+    return form["subject_type"] in visits.HOUSEHOLD_TYPES
+
+
 def is_media(value):
     return isinstance(value, str) and value.startswith("http")
 
@@ -103,7 +113,7 @@ def section(slum_id, form):
                 "kind": "date"}]
     if member_form:
         columns.append({"data": prefix + "people", "title": "Members with this form", "kind": "number"})
-    columns += [{"data": prefix + str(i), "title": question, "kind": ""} for i, question in enumerate(questions)]
+    columns += [{"data": prefix + question_key(question), "title": question, "kind": ""} for question in questions]
 
     values = {}
     for house, items in by_house.items():
@@ -115,10 +125,10 @@ def section(slum_id, form):
             cells[prefix + "last"] = when.isoformat()
         if member_form:
             cells[prefix + "people"] = len({item["subject_external_id"] for item in items})
-        for i, question in enumerate(questions):
+        for question in questions:
             text = shown(found.get(question, []))
             if text:
-                cells[prefix + str(i)] = text
+                cells[prefix + question_key(question)] = text
         values[house] = cells
     return {"group": {"key": "form:" + form["key"], "title": form["name"], "columns": columns, "form": True},
             "values": values}

@@ -9,6 +9,7 @@ from collections import defaultdict
 
 from django.core.cache import caches
 from django.db.models import Max
+from django.utils import timezone
 
 from graphs.models import MemberData, MemberProgramData
 from mastersheet.models import (
@@ -199,6 +200,8 @@ def activity_details(slum_id):
     def note(number, name, when):
         if not number:
             return
+        if isinstance(when, datetime.datetime):     # the attendance table keeps a moment, the other table a day
+            when = (timezone.localtime(when) if timezone.is_aware(when) else when).date()
         entry = attended[normalize_household_number(number)]
         entry["kinds"].add(name)
         if when and (entry["last"] is None or when > entry["last"]):

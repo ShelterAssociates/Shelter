@@ -172,8 +172,19 @@ def form_keys(params):
     return found[:forms.MAX_FORMS]
 
 
-def form_catalog(data, slum_id):
-    return remember("forms:" + data["key"], lambda: forms.catalog(slum_id))
+def form_catalog(data, slum_id, user=None):
+    """The slum's AVNI forms; for a user without the members permission, only the forms filled on households."""
+    found = remember("forms:" + data["key"], lambda: forms.catalog(slum_id))
+    if user is not None and not user.has_perm(MEMBERS):
+        found = [item for item in found if forms.for_household(item)]
+    return found
+
+
+def permitted_forms(user, data, slum_id, params):
+    """`params` with only the AVNI forms this user may see, before anything reads them."""
+    allowed = {item["key"] for item in form_catalog(data, slum_id, user)}
+    params["forms"] = [key for key in form_keys(params) if key in allowed]
+    return params
 
 
 def form_sections(data, params):
@@ -200,7 +211,7 @@ def base_rows(data, params):
                 extra.update(item["values"].get(row["Household_number"], {}))
             rows.append(dict(row, **extra) if extra else row)
         return rows
-    return remember("merged:" + data["key"] + select.signature(form_keys(params)), merge)
+    return remember("merged:" + data["key"] + select.signature(sorted(form_keys(params))), merge)
 
 
 def scoped(data, params):
@@ -245,7 +256,7 @@ def sheet_data(request):
         "built": data["built"],
         "avni": settings.AVNI_URL,
         "forms": [{key: item[key] for key in ("key", "name", "visits", "houses")}
-                  for item in form_catalog(data, slum.id)],
+                  for item in form_catalog(data, slum.id, request.user)],
     })
 
 
@@ -255,7 +266,7 @@ def sheet_form(request):
     """The columns of one AVNI form section, so the page can add it to the grid."""
     slum = permitted_slum(request)
     data = build.sheet(slum.id)
-    found = form_sections(data, {"forms": [request.GET.get("key", "")]})
+    found = form_sections(data, permitted_forms(request.user, data, slum.id, {"forms": [request.GET.get("key", "")]}))
     if not found:
         return JsonResponse({"error": "This slum has no visits on that form."}, status=404)
     item = found[0]
@@ -270,17 +281,27 @@ def sheet_rows(request):
     params = posted(request)
     slum = permitted_slum(request, params)
     data = build.sheet(slum.id)
+    permitted_forms(request.user, data, slum.id, params)
     rows = view_rows(data, params)
     start, length = select.window(params)
     every = set(grid_keys(data, params))
     keys = [key for key in params.get("keys") or [] if key in every] + list(FLAG_KEYS)
     return as_json({
-        "draw": int(params.get("draw") or 0),
+        "draw": whole(params.get("draw")),
         "recordsTotal": len(scoped(data, params)),
         "recordsFiltered": len(rows),
         "data": [{key: row[key] for key in keys if key in row} for row in rows[start:start + length]],
         "houses": [row["Household_number"] for row in rows] if start == 0 else None,
+        "monitor": select.monitor_counts(scoped(data, params), params),
     })
+
+
+def whole(value):
+    """DataTables' draw counter, 0 when it is not a number."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def paged(request, cols, rows, name):
@@ -292,7 +313,7 @@ def paged(request, cols, rows, name):
     found = remember("side-view:" + shape, lambda: select.ordered(every, params, keys))
     start, length = select.window(params)
     return {
-        "draw": int(params.get("draw") or 0),
+        "draw": whole(params.get("draw")),
         "recordsTotal": len(every),
         "recordsFiltered": len(found),
         "data": found[start:start + length],
@@ -587,7 +608,7 @@ def cached_members(slum_id):
 
 def add_sheet(book, title, cols, rows):
     sheet = book.create_sheet(safe_title(title))
-    sheet.append([col["title"] for col in cols])
+    sheet.append([cell(col["title"]) for col in cols])     # headings may be AVNI question names
     for row in rows:
         sheet.append([cell(row.get(col["data"])) for col in cols])
 
@@ -778,6 +799,7 @@ def sheet_export(request):
     data = build.sheet(slum.id)
     params = {key: asked.get(key, "") for key in select.VIEW_KEYS}
     params["forms"] = asked.get("forms", "")
+    permitted_forms(request.user, data, slum.id, params)
     if grid == "workbook":
         return download(full_workbook(request, slum, data, params), slum, "all-sections")
     if grid == "flagged":

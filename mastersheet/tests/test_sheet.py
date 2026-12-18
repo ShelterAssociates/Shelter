@@ -266,6 +266,16 @@ class ServerSideTests(SheetCase):
         self.assertNotIn("p1_monitoring", body["data"][0])
         self.assertIn("checks", body["data"][0], "highlights still get their flags")
 
+    def test_monitoring_filter_by_phase_and_day_given(self):
+        self.assertEqual(self.rows(monitor=["p2:open"])["houses"], ["42"], "phase 2 given, no visit for it")
+        self.assertEqual(self.rows(monitor=["p1:open"])["houses"], [], "phase 1 has its visit")
+        self.assertEqual(self.rows(monitor="p1:done,p3:open")["houses"], ["42"])
+        self.assertEqual(self.rows(monitor=["p1:done"], given_from="2026-01-06")["houses"], [], "phase 1 was given before that day")
+        self.assertEqual(self.rows(monitor=["p1:x", "p9:open"])["recordsFiltered"], 26, "unknown choices are ignored")
+        counts = self.rows()["monitor"]
+        self.assertEqual((counts["p1"], counts["p2"], counts["p3"]),
+                         ({"open": 0, "done": 1}, {"open": 1, "done": 0}, {"open": 0, "done": 0}))
+
     def test_rows_need_a_post(self):
         self.assertEqual(self.client.get("/mastersheet/sheet/rows/", {"slum": self.slum.id}, **AJAX).status_code, 405)
 

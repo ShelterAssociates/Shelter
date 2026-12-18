@@ -61,6 +61,9 @@ class LayoutTests(SimpleTestCase):
     def test_priority_tabs_come_first(self):
         self.assertEqual([key for key, _, _ in columns.TABS][:5], ["overview", "rhs", "toilet", "mhm", "mobilisation"])
 
+    def test_overview_shows_the_data_verification_column(self):
+        self.assertIn("verification", [col["data"] for col in columns.OVERVIEW_COLUMNS])
+
     def test_all_rows_on_one_screen(self):
         self.assertEqual(select.window({"length": "-1"}), (0, select.MAX_PAGE))
         self.assertEqual(select.window({}), (0, 100))
@@ -165,6 +168,22 @@ class DownloadTests(SheetCase):
         self.client.force_login(self.boss)
         rows = list(self.book(self.export(grid="all")).active.iter_rows(values_only=True))
         self.assertEqual(len(rows), 2)
+
+    def test_every_download_sits_in_the_one_menu_at_the_top(self):
+        self.client.force_login(self.boss)
+        html = self.client.get("/mastersheet/sheet/").content.decode("utf-8")
+        menu = html[html.index('id="ms-download"'):html.index('id="ms-actions"')]
+        for kind in ("view", "flagged", "all", "workbook", "accounts", "challans", "members", "gis"):
+            self.assertIn('data-export="{}"'.format(kind), menu)
+        self.assertEqual(html.count("data-export="), 8, "no download anywhere else on the page")
+        self.assertNotIn('data-action="gis"', html)
+        self.assertNotIn("ms-account-export", html)
+
+    def test_the_view_download_keeps_the_monitoring_filter(self):
+        self.client.force_login(self.boss)
+        rows = lambda **extra: list(self.book(self.export(grid="households", **extra)).active.iter_rows(values_only=True))
+        self.assertEqual(len(rows(monitor="p2:open")), 2, "house 42: phase 2 given, not monitored")
+        self.assertEqual(len(rows(monitor="p1:open")), 1, "only the header")
 
     def test_typed_formulas_are_written_as_text(self):
         from mastersheet.sheet_views import cell

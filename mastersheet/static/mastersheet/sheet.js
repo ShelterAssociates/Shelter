@@ -10,6 +10,7 @@
   const PHASES = [["p1", "Phase 1"], ["p2", "Phase 2"], ["st", "Septic tank"], ["p3", "Phase 3 (door)"]];
   /* Bigger pages than before: the old page showed the whole slum at once, so "All" is offered too. */
   const LENGTHS = [[25, 100, 500, 1000, -1], [25, 100, 500, 1000, "All"]];
+  const SIDE_LENGTHS = [25, 100, 500, 1000];   // no "All": a slum can have more members than one page holds
   const DEFAULT_LENGTH = 100;
   const STORE = "ms2-";
   const CELL_FLAGS = {
@@ -29,15 +30,18 @@
   ];
   const SWATCH = { date_order: "order", missing_date: "missing", written_off: "off" };
   const SHIFTED_COLUMNS = ["p1_material_shifted_to", "p2_material_shifted_to", "p3_material_shifted_to", "st_material_shifted_to"];
+  const MONITORED = [["p1", "Phase 1"], ["p2", "Phase 2"], ["p3", "Phase 3 (door)"]];
+  const GRID_TABS = config.tabs.map(function (t) { return t.key; });
 
   const state = {
     slum: null, meta: null, tab: null, view: null, scope: { from: "", to: "", houses: "" },
     grid: null, columns: [], sub: "accounts", side: null, selected: {}, house: null, houses: [], legend: [],
     loading: null, pending: null, forms: [], formGroups: [], shown: [],
+    monitor: [], given: { from: null, to: "" }, counts: null,
   };
   function pageLength() {
     const saved = Number(window.localStorage.getItem(STORE + "page-length"));
-    return LENGTHS[0].indexOf(saved) !== -1 ? saved : DEFAULT_LENGTH;
+    return saved > 0 && LENGTHS[0].indexOf(saved) !== -1 ? saved : DEFAULT_LENGTH;   // an old "All" is not reused
   }
 
   function esc(value) {
@@ -88,6 +92,9 @@
     if (state.view) p.set("view", state.view.key);
     ["from", "to", "houses"].forEach(function (k) { if (state.scope[k]) p.set(k, state.scope[k]); });
     if (state.forms.length) p.set("forms", state.forms.join(","));
+    if (state.monitor.length) p.set("monitor", state.monitor.join(","));
+    if (state.given.from !== null) p.set("given_from", state.given.from);   // empty on purpose stays empty
+    if (state.given.to) p.set("given_to", state.given.to);
     window.history.replaceState(null, "", "?" + p.toString());
   }
 
@@ -137,6 +144,10 @@
         document.createTextNode("of delivered phases monitored (" + fmt(summary.phases_monitored) + " of " +
           fmt(summary.phases_delivered) + ")")));
     }
+    const count = function (key) { return (summary.stages.filter(function (s) { return s.key === key; })[0] || {}).count || 0; };
+    const due = (summary.facts.filter(function (f) { return f.key === "due"; })[0] || {}).count || 0;
+    $("#ms-journey-brief").text(fmt(count("agreement")) + " agreements · " + fmt(count("completed")) + " completed · " +
+      fmt(count("monitored")) + " monitored · " + fmt(due) + " with monitoring due");
     const scoped = state.scope.from || state.scope.to || state.scope.houses;
     const compulsory = "Monitoring is compulsory for material delivered from " + day(state.meta.monitoring_from) + ".";
     $("#ms-journey-note").text(scoped
@@ -203,12 +214,16 @@
   $("#ms-since-monitoring").on("click", function () {
     applyScope({ from: state.meta.monitoring_from, to: state.scope.to, houses: state.scope.houses });
   });
+  /* The journey folds to one line under its arrow; the choice is kept for the next visit. */
   function journeyHidden(hidden) {
-    $("#ms-journey").prop("hidden", hidden);
-    $("#ms-journey-toggle").text(hidden ? "Show journey" : "Hide journey").attr("aria-expanded", String(!hidden));
+    $("#ms-journey").toggleClass("is-folded", hidden);
+    $("#ms-journey-body, #ms-journey-note").prop("hidden", hidden);
+    $("#ms-journey-brief").prop("hidden", !hidden);
+    $("#ms-journey-word").text(hidden ? "Show" : "Hide");
+    $("#ms-journey-toggle").attr("aria-expanded", String(!hidden));
     window.localStorage.setItem("ms-journey-hidden", hidden ? "1" : "");
   }
-  $("#ms-journey-toggle").on("click", function () { journeyHidden(!$("#ms-journey").prop("hidden")); });
+  $("#ms-journey-toggle").on("click", function () { journeyHidden(!$("#ms-journey").hasClass("is-folded")); });
 
   /* ---- tabs ---------------------------------------------------------------------------------- */
 
@@ -237,20 +252,52 @@
       $tabs.append($t);
     });
   }
+  /* A skeleton over the grid while a tab switches or a page loads; shown only when it takes a moment. */
+  let coverTimer = null;
+  function cover(on) {
+    clearTimeout(coverTimer);
+    if (on) coverTimer = setTimeout(function () { $("#ms-grid-cover").prop("hidden", false); }, 120);
+    else $("#ms-grid-cover").prop("hidden", true);
+  }
+  /* Changing the grid's columns (a tab, a section, a form) holds the browser for a moment: show the skeleton
+     first, then do the work; the rows request that follows hides it. */
+  function covered(work) {
+    clearTimeout(coverTimer);
+    $("#ms-grid-cover").prop("hidden", false);
+    setTimeout(function () {
+      work();
+      if (!state.pending) cover(false);
+    }, 30);
+  }
+
   function showTab(key) {
     const t = tab(key);
+    const before = state.tab;
     state.tab = t.key;
+    const filtered = state.monitor.length && (before === "monitoring") !== (t.key === "monitoring");
+    $("#ms-monitor").prop("hidden", t.key !== "monitoring");
     $("#ms-tabs .ms-tab").each(function () { $(this).toggleClass("is-on", $(this).attr("data-tab") === t.key); });
     $("#ms-grid-view").prop("hidden", ["checks", "accounts", "members"].indexOf(t.key) !== -1);
     $("#ms-checks-view").prop("hidden", t.key !== "checks");
     $("#ms-accounts-view").prop("hidden", t.key !== "accounts");
     $("#ms-members-view").prop("hidden", t.key !== "members");
-    if (t.groups !== undefined) showGroups(groupsFor(t.key).concat(state.forms.map(function (k) { return "form:" + k; })));
+    if (t.groups !== undefined) showGroups(groupsFor(t.key).concat(state.forms.map(function (k) { return "form:" + k; })), filtered);
+    if (filtered && state.grid) state.grid.ajax.reload();
+    if (!state.pending) cover(false);
     if (t.key === "checks") drawChecks();
     if (t.key === "accounts" || t.key === "members") loadSide(t.key);
     remember();
   }
-  $(document).on("click", "#ms-tabs [data-tab]", function () { showTab($(this).attr("data-tab")); });
+  $(document).on("click", "#ms-tabs [data-tab]", function () {
+    const key = $(this).attr("data-tab");
+    if (key === state.tab) return;
+    $("#ms-tabs .ms-tab").each(function () { $(this).toggleClass("is-on", $(this).attr("data-tab") === key); });
+    if (GRID_TABS.indexOf(key) !== -1 && GRID_TABS.indexOf(state.tab) !== -1) {
+      covered(function () { showTab(key); });
+    } else {
+      showTab(key);
+    }
+  });
   function groupsFor(key) {
     const saved = window.localStorage.getItem(STORE + "groups-" + key);
     if (saved) {
@@ -316,6 +363,47 @@
     if (state.grid) state.grid.ajax.reload();
   });
 
+  /* ---- monitoring filter (Monitoring tab): per phase, material given in the chosen days, visit done or not ---- */
+
+  function monitorParams() {
+    if (state.tab !== "monitoring") return { monitor: [], given_from: "", given_to: "" };
+    return { monitor: state.monitor, given_from: state.given.from || "", given_to: state.given.to || "" };
+  }
+  function drawMonitor() {
+    const counts = state.counts || {};
+    const $phases = $("#ms-monitor-phases").empty();
+    MONITORED.forEach(function (pair) {
+      const found = counts[pair[0]] || {};
+      const $group = $("<span class='ms-monitor-phase'>").append($("<b>").text(pair[1]));
+      [["open", "monitoring not done"], ["done", "monitored"]].forEach(function (choice) {
+        const value = pair[0] + ":" + choice[0];
+        $group.append($("<label>").toggleClass("is-due", choice[0] === "open").append(
+          $("<input type='checkbox'>").val(value).prop("checked", state.monitor.indexOf(value) !== -1),
+          document.createTextNode(choice[1]), $("<span class='ms-count'>").text("(" + fmt(found[choice[0]] || 0) + ")")));
+      });
+      $phases.append($group);
+    });
+    $("#ms-given-from").val(state.given.from || "");
+    $("#ms-given-to").val(state.given.to || "");
+    $("#ms-monitor-clear").prop("hidden", !state.monitor.length);
+  }
+  function monitorChanged() {
+    state.monitor = $("#ms-monitor-phases input:checked").map(function () { return this.value; }).get();
+    $("#ms-monitor-clear").prop("hidden", !state.monitor.length);
+    remember();
+    if (state.grid) state.grid.ajax.reload();
+  }
+  $("#ms-monitor-phases").on("change", "input", monitorChanged);
+  $("#ms-given-from, #ms-given-to").on("change", function () {
+    state.given = { from: $("#ms-given-from").val(), to: $("#ms-given-to").val() };
+    remember();
+    if (state.grid) state.grid.ajax.reload();
+  });
+  $("#ms-monitor-clear").on("click", function () {
+    $("#ms-monitor-phases input").prop("checked", false);
+    monitorChanged();
+  });
+
   function buildGrid() {
     if (state.grid) {
       state.grid.destroy();
@@ -359,15 +447,24 @@
       serverSide: true,
       processing: true,
       ajax: function (d, callback) {
-        if (state.pending) state.pending.abort();
-        const body = $.extend(compact(d, function (i) { return columns[i] && columns[i].key; }), scopeParams(),
-          { view: state.view ? state.view.key : "", legend: state.legend, keys: visibleKeys(), forms: state.forms });
-        state.pending = postJSON(urls.rows, body).done(function (json) {
+        const previous = state.pending;
+        state.pending = null;
+        if (previous) previous.abort();
+        state.query = compact(d, function (i) { return columns[i] && columns[i].key; });
+        const body = $.extend({}, state.query, scopeParams(),
+          { view: state.view ? state.view.key : "", legend: state.legend, keys: visibleKeys(), forms: state.forms }, monitorParams());
+        cover(true);
+        const asking = postJSON(urls.rows, body);
+        state.pending = asking;
+        asking.done(function (json) {
           if (json.houses) state.houses = json.houses;
+          if (json.monitor) { state.counts = json.monitor; drawMonitor(); }
           callback(json);
         }).fail(function (xhr, status) {
           if (status !== "abort") callback({ draw: d.draw, recordsTotal: 0, recordsFiltered: 0, data: [] });
-        }).always(function () { state.pending = null; });
+        }).always(function () {
+          if (state.pending === asking) { state.pending = null; cover(false); }
+        });
       },
       columns: columns,
       autoWidth: false,
@@ -380,7 +477,7 @@
       dom: "rt<'ms-bar'ilp>",
       language: {
         info: "_START_ to _END_ of _TOTAL_ households", infoFiltered: "(of _MAX_)", infoEmpty: "No households",
-        lengthMenu: "Show _MENU_ at a time", processing: "Loading…",
+        lengthMenu: "Show _MENU_ at a time", processing: "",
         emptyTable: "No household matches.", zeroRecords: "No household matches.",
       },
       rowCallback: function (tr, row) {
@@ -392,12 +489,12 @@
       $("#ms-shown").text(fmt(state.grid.page.info().recordsDisplay) + " households");
     });
     state.grid.on("length", function (e, settings, length) {
-      window.localStorage.setItem(STORE + "page-length", String(length));
+      if (length > 0) window.localStorage.setItem(STORE + "page-length", String(length));   // "All" is for this visit only
     });
     $("#ms-find").val("");
   }
 
-  function showGroups(keys) {
+  function showGroups(keys, quiet) {
     if (!state.grid) return;
     const on = new Set(keys.concat(["house"]));
     state.shown = Array.from(on);
@@ -406,7 +503,8 @@
     state.columns.forEach(function (col, i) { (on.has(col.group) ? show : hide).push(i); });
     state.grid.columns(hide).visible(false, false);
     state.grid.columns(show).visible(true, false);
-    state.grid.columns.adjust().draw(false);
+    if (quiet) state.grid.columns.adjust();
+    else state.grid.columns.adjust().draw(false);
     drawChips();
   }
   /* Section chips: every section is one click away, as the old page's section buttons were. */
@@ -442,7 +540,8 @@
     window.localStorage.setItem(STORE + "groups-" + state.tab, JSON.stringify(keys.filter(function (k) {
       return k.indexOf("form:") !== 0;
     })));
-    showGroups(keys);
+    $(this).toggleClass("is-on").attr("aria-pressed", String(on.indexOf(key) === -1));
+    covered(function () { showGroups(keys); });
   });
   $("#ms-form-pick").on("change", function () {
     const key = this.value;
@@ -451,18 +550,22 @@
   function addForm(key, quiet) {
     if (state.forms.indexOf(key) !== -1) return $.Deferred().resolve().promise();
     $("#ms-form-pick").prop("disabled", true);
-    return $.getJSON(urls.form, { slum: state.slum.id, key: key }).done(function (json) {
+    if (!quiet) { clearTimeout(coverTimer); $("#ms-grid-cover").prop("hidden", false); }
+    const slum = state.slum.id;
+    return $.getJSON(urls.form, { slum: slum, key: key }).done(function (json) {
+      if (!state.slum || state.slum.id !== slum || state.forms.indexOf(key) !== -1) return;
       state.forms.push(key);
       state.formGroups.push(json.group);
-      if (!quiet) rebuild();
+      if (!quiet) covered(rebuild);
     }).fail(function () {
+      cover(false);
       window.alert("This form could not be added. Reload the page and try again.");
     }).always(function () { drawChips(); });
   }
   function dropForm(key) {
     state.forms = state.forms.filter(function (k) { return k !== key; });
     state.formGroups = state.formGroups.filter(function (g) { return g.key !== "form:" + key; });
-    rebuild();
+    covered(rebuild);
   }
   /* The grid's columns change when a form is added or dropped: build it again and keep the tab's sections. */
   function rebuild() {
@@ -516,19 +619,12 @@
         const $wrap = $("<div class='ms-checkwrap'>").append(
           $("<button type='button' class='ms-checkcard'>").attr("data-view", "check:" + c.key).toggleClass("is-zero", !c.count)
             .append($("<b>").text(fmt(c.count)), $("<div>").append($("<strong>").text(c.title), $("<span>").text(c.help))));
-        if (c.count && allowed.export) {
-          $wrap.append($("<button type='button' class='ms-link ms-check-dl'>").attr("data-export-check", c.key)
-            .text("Download these households"));
-        }
         $cards.append($wrap);
       });
       $list.append($("<section class='ms-check-section'>").append(
         $("<h3>").text(sec.title).append($("<span>").text(fmt(total) + " to look at")), $cards));
     });
   }
-  $(document).on("click", "[data-export-check]", function () {
-    exportGrid("households", [], "", "check:" + $(this).attr("data-export-check"));
-  });
 
   /* ---- drawer ------------------------------------------------------------------------------- */
 
@@ -702,14 +798,15 @@
     sideRuns[selector] = run;
     dropTable(selector);
     const params = $.extend(scopeParams(), extra);
-    $(selector).append($("<caption class='ms-loading'>").text("Loading…"));
+    $(selector).append($("<caption class='ms-side-skeleton' aria-busy='true'>").append(
+      [1, 2, 3, 4, 5, 6].map(function () { return $("<span class='ms-bone ms-bone-row'>"); })));
     postJSON(url, $.extend({ draw: 0, start: 0, length: 1 }, params)).done(function (first) {
       if (sideRuns[selector] !== run) return;
       const keys = first.columns.map(function (col) { return col.data; });
       dropTable(selector);
       $(selector).DataTable({
         serverSide: true, processing: true, autoWidth: false, scrollX: true,
-        lengthMenu: LENGTHS, searchDelay: 400, order: [[0, "asc"]],
+        lengthMenu: SIDE_LENGTHS, searchDelay: 400, order: [[0, "asc"]],
         dom: "<'ms-bar'f>rt<'ms-bar'ilp>", pageLength: pageLength(),
         columns: first.columns.map(function (col) {
           return { data: col.data, title: esc(col.title), defaultContent: "", render: render(col),
@@ -760,6 +857,16 @@
     form.search.value = search || "";
     form.legend.value = households && !view ? state.legend.join(",") : "";
     form.forms.value = state.forms.join("\n");
+    // "This view" also keeps the column filters and the sort of the grid as shown.
+    const shown = households && !view ? state.query : null;
+    form.filters.value = shown ? JSON.stringify(shown.filters || {}) : "";
+    form.order.value = shown ? shown.order || "" : "";
+    form.dir.value = shown ? shown.dir || "" : "";
+    // The monitoring filter belongs to "this view" only; full and per-check downloads leave nobody out.
+    const monitor = households && !view ? monitorParams() : { monitor: [], given_from: "", given_to: "" };
+    form.monitor.value = monitor.monitor.join(",");
+    form.given_from.value = monitor.given_from;
+    form.given_to.value = monitor.given_to;
     form.submit();
   }
   function visibleKeys() {
@@ -770,13 +877,21 @@
   function sideSearch(selector) {
     return $.fn.dataTable.isDataTable(selector) ? $(selector).DataTable().search() : "";
   }
-  $("#ms-account-export").on("click", function () { exportGrid(state.sub, [], sideSearch("#ms-accounts")); });
-  $("#ms-members-export").on("click", function () { exportGrid("members", [], sideSearch("#ms-members")); });
+
+  /* "This view": whatever the open tab shows, with its search and filters. */
+  function exportView() {
+    if (state.tab === "accounts") return exportGrid(state.sub, [], sideSearch("#ms-accounts"));
+    if (state.tab === "members") return exportGrid("members", [], sideSearch("#ms-members"));
+    if (state.tab === "checks") return exportGrid("flagged", [], "");
+    exportGrid("households", visibleKeys(), state.grid ? state.grid.search() : "");
+  }
 
   const $actions = $("#ms-actions");
   $("#ms-actions-toggle").on("click", function (e) {
     e.stopPropagation();
     const open = !$actions.hasClass("is-open");
+    $("#ms-download").removeClass("is-open");
+    $("#ms-download-toggle").attr("aria-expanded", "false");
     $actions.toggleClass("is-open", open);
     $(this).attr("aria-expanded", open);
   });
@@ -791,6 +906,8 @@
   $("#ms-download-toggle").on("click", function (e) {
     e.stopPropagation();
     const open = !$download.hasClass("is-open");
+    $actions.removeClass("is-open");
+    $("#ms-actions-toggle").attr("aria-expanded", "false");
     $download.toggleClass("is-open", open);
     $(this).attr("aria-expanded", open);
   });
@@ -801,8 +918,11 @@
   $(document).on("click", "[data-export]", function () {
     const kind = $(this).attr("data-export");
     if (!state.slum) return;
-    if (kind === "households") exportGrid("households", visibleKeys(), state.grid ? state.grid.search() : "");
-    else exportGrid(kind, [], "");
+    if (kind === "view") return exportView();
+    if (kind === "gis") return gisDownload();
+    if (kind === "accounts" || kind === "challans") return exportGrid(kind, [], state.tab === "accounts" && state.sub === kind ? sideSearch("#ms-accounts") : "");
+    if (kind === "members") return exportGrid("members", [], state.tab === "members" ? sideSearch("#ms-members") : "");
+    exportGrid(kind, [], "");
   });
   $actions.on("click", "[data-action]", function () {
     const action = $(this).attr("data-action");
@@ -810,11 +930,11 @@
     if (action === "upload") openDialog("#ms-upload");
     if (action === "sync") sync();
     if (action === "sponsor") sponsor();
-    if (action === "gis") {
-      $("#ms-gis-slum").val(state.slum.id);
-      document.getElementById("ms-gis-form").submit();
-    }
   });
+  function gisDownload() {
+    $("#ms-gis-slum").val(state.slum.id);
+    document.getElementById("ms-gis-form").submit();
+  }
 
   function openDialog(id) {
     $(id).addClass("is-open").find(".ms-result").empty();
@@ -930,6 +1050,7 @@
     const firstLoad = !state.grid || !previous || String(previous.id) !== String(slum.id);
     state.slum = slum;
     state.side = null;
+    if (state.pending) { const old = state.pending; state.pending = null; old.abort(); }
     closeHouse();
     busy(true, slum);
     if (firstLoad) {
@@ -960,16 +1081,20 @@
       $("#ms-place").empty().append($("<b>").text(meta.slum.name), document.createTextNode(
         " in " + [meta.slum.ew, meta.slum.aw, meta.slum.city].filter(Boolean).join(", ")));
       $("#ms-updated").text("Built " + meta.built);
-      $("#ms-actions").prop("hidden", false);
+      $("#ms-actions, #ms-download").prop("hidden", false);
       $("#ms-start").prop("hidden", true);
       $("#ms-sheet").prop("hidden", false);
       $("#ms-journey-title").text("Toilet journey in " + meta.slum.name);
+      if (state.given.from === null) state.given.from = meta.monitoring_from || "";
+      drawMonitor();
       if (firstLoad) {
         const wanted = state.forms.filter(function (k) {
           return (meta.forms || []).some(function (f) { return f.key === k; });
         });
         state.forms = [];
         $.when.apply($, wanted.map(function (k) { return addForm(k, true); })).always(function () {
+          state.forms.sort(function (a, b) { return wanted.indexOf(a) - wanted.indexOf(b); });
+          state.formGroups.sort(function (a, b) { return wanted.indexOf(a.key.slice(5)) - wanted.indexOf(b.key.slice(5)); });
           buildGrid();
           showTab(state.tab || "overview");
         });
@@ -998,6 +1123,11 @@
       state.scope = { from: "", to: "", houses: "" };
       state.forms = [];
       state.formGroups = [];
+      state.monitor = [];
+      state.legend = [];
+      state.counts = null;
+      state.selected = {};
+      state.given = { from: null, to: "" };
       $("#ms-from, #ms-to, #ms-houses").val("");
       drawFilterChip();
       load(row, false);
@@ -1015,6 +1145,8 @@
       $("#ms-houses").val(state.scope.houses);
       if (asked.get("view")) state.view = { key: asked.get("view"), label: asked.get("view") };
       state.forms = (asked.get("forms") || "").split(",").filter(Boolean);
+      state.monitor = (asked.get("monitor") || "").split(",").filter(Boolean);
+      if (asked.get("given_from") !== null) state.given = { from: asked.get("given_from"), to: asked.get("given_to") || "" };
       load(row, false);
     }
   }
