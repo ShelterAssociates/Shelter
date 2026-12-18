@@ -4,10 +4,16 @@ The server only authors the definitions. Whether a form is filled for a house is
 phone against its own AVNI data, so the figures are as current as the worker's last sync.
 """
 
+import logging
+
+from django.db import transaction
 from django.db.models import Q
 
+from avni import filter_menu, filter_rules
 from avni.models import FILTER_KIND, AvniFilterPresetScope, AvniFollowUpRule, city_id_of
 from helpers.financial_year import current_financial_year, financial_year_label, financial_year_range
+
+logger = logging.getLogger(__name__)
 
 FY_BACK = 8
 COMPLETENESS_LABEL = "Required forms"
@@ -166,4 +172,21 @@ def payload(slum):
     }
     if any(form["required"] for form in forms):
         block["completeness"] = {"label": COMPLETENESS_LABEL, "default_window": "overall"}
+    # Both are read by app builds that know them and ignored by older ones. Neither may cost the
+    # phones their map: if they cannot be read (say the tables are not migrated yet), they are left out.
+    rules = extra(filter_rules.rule_filters_of, preset)
+    if rules is not None:
+        block["rule_filters"] = rules
+    menu = extra(filter_menu.menu_of, preset)
+    if menu is not None:
+        block["menu"] = menu
     return block
+
+
+def extra(read, preset):
+    try:
+        with transaction.atomic():  # a savepoint, so a failed query leaves the request usable
+            return read(preset)
+    except Exception:
+        logger.exception("Map filters: %s left out of the payload for %s", getattr(read, "__name__", read), preset)
+        return None

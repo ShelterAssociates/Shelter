@@ -49,6 +49,8 @@ class JobTestCase(TestCase):
         for path in NIGHTLY_LISTINGS:
             if path not in skip:
                 self.api.routes[path] = page([])
+        for since in (SINCE, window.FIRST_SYNC_START):
+            self.api.routes[paths.subjects("Material Delivery Register", since)] = page([])
 
     def run_job(self, key, params=None, definition=None):
         recorder = reporting.start(key, trigger="manual", definition=definition)
@@ -66,7 +68,7 @@ class DailySyncTests(JobTestCase):
         self.assertEqual([name for name, _ in names], NIGHTLY_STEPS)
         self.assertEqual(NIGHTLY_STEPS, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
-            "duplicates", "daily_reporting", "toilet_tracking", "material_deliveries", "family_factsheets", "mobilization", "household_encounters", "members",
+            "duplicates", "daily_reporting", "toilet_tracking", "family_factsheets", "material_challans", "mobilization", "household_encounters", "members",
             "duplicate_alerts", "member_summary", "dashboard_figures", "verification",
         ])
         self.assertEqual(dict(names)["households:Household"], "failed")
@@ -230,15 +232,11 @@ class ManualSyncTests(JobTestCase):
         with self.assertRaises(ValueError):
             manual_sync.household_encounter_sync(recorder, {})
 
-    def test_material_delivery_sync_needs_its_switch_on_and_stores_the_challan(self):
-        self.switch("Material Delivery Register", enabled=False)
-        with self.assertRaises(ValueError):
-            manual_sync.material_delivery_sync(reporting.start("material_delivery_sync"), {})
-        SyncSwitch.objects.filter(subject_type="Material Delivery Register").update(is_enabled=True)
+    def test_material_delivery_sync_stores_the_challan_without_a_household_number(self):
         challan = subject_record(uuid="challan-1", number="351", subject_type="Material Delivery Register")
         self.api.routes[paths.subjects("Material Delivery Register", SINCE)] = page([challan])
         run = self.run_job("material_delivery_sync", {"from_date": "2026-01-01"})
-        self.assertEqual([s.name for s in run.steps.all()], ["material_deliveries"])
+        self.assertEqual([s.name for s in run.steps.all()], ["material_challans"])
         self.assertEqual(run.status, "success")
         self.assertEqual(Record.objects.get(external_id="challan-1").household_number, "")
 

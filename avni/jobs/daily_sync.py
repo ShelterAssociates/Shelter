@@ -11,11 +11,12 @@ from avni import window
 from avni.jobs import duplicates as duplicate_records
 from avni.jobs import resume as resuming
 from avni.jobs.steps import run_step
-from avni.sync import deliveries, households, mobilization, program_encounters, structures
+from avni.sync import households, mobilization, program_encounters, structures
 from graphs.jobs import member_summary
 from survey import connector, switches
 
 MEMBER_SUBJECT_TYPE = "Family Member"
+DELIVERY_REGISTER = "Material Delivery Register"
 MEMBER_KINDS = ("subject", "enrolment", "program_encounter")
 
 
@@ -25,6 +26,31 @@ def sync_members(from_date=None):
 
 def sync_household_encounters(from_date=None):
     return connector.sync_kinds(connector.HOUSEHOLD_SUBJECT_TYPES, from_date=from_date)
+
+
+def sync_material_challans(from_date=None):
+    """The challans of the Material Delivery Register changed since this step last succeeded, for the Sanitation
+    desk and the mastersheet (all of them on the first run). It runs whatever the subject type's sync switch says,
+    because the desk's challan list is read from our copy.
+    """
+    from avni.sync import registers
+
+    for subject_id in registers.forget_challan_numbers():       # households a false duplicate group had held back
+        connector.sync_subject(subject_id)
+    return connector.sync_kind("subject", DELIVERY_REGISTER, from_date=from_date or challan_window())
+
+
+def challan_window():
+    """What changed since a day before this step last succeeded; everything on its first run.
+
+    Counted from the step's own success, not from the newest challan held, so a slum synced by hand from the
+    desk never moves the window past another slum's changes.
+    """
+    from notification.models import JobStep
+
+    step = (JobStep.objects.filter(run__job_key="avni_daily_sync", name="material_challans", status="success")
+            .select_related("run").order_by("-run__started_on").first())
+    return window.day_before(step.run.started_on) if step else window.FIRST_SYNC_START
 
 
 def refresh_dashboard_figures(from_date=None):
@@ -55,10 +81,9 @@ STEPS = (
      ("Household", "program_encounter", "", program_encounters.DAILY_REPORTING)),
     ("toilet_tracking", program_encounters.sync_tracking, {},
      ("Household", "program_encounter", "", program_encounters.TRACKING)),
-    ("material_deliveries", deliveries.sync_deliveries, {},
-     (deliveries.SUBJECT_TYPE, "subject", "", "")),
     ("family_factsheets", program_encounters.sync_family_factsheets, {},
      ("Household", "program_encounter", "", program_encounters.FAMILY_FACTSHEET)),
+    ("material_challans", sync_material_challans, {}, None),
     ("mobilization", mobilization.sync_mobilization, {},
      (mobilization.SUBJECT_TYPE, "subject", "", "")),
     ("household_encounters", sync_household_encounters, {}, None),

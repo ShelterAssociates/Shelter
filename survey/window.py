@@ -54,7 +54,11 @@ def latest_record(kind, subject_type="", program="", encounter_type=""):
     """last_modified_at of the newest survey record of this exact kind, or None."""
     from survey.models import Record
 
-    rows = Record.objects.filter(kind=kind, program=program or "", encounter_type=encounter_type or "")
+    # A step that names no programme (the nightly daily reporting, factsheet and tracking steps) holds records stored
+    # under their programme; matching program="" found none, so those steps read everything since 2018 each night.
+    rows = Record.objects.filter(kind=kind, encounter_type=encounter_type or "")
+    if program:
+        rows = rows.filter(program=program)
     if subject_type:
         rows = rows.filter(subject_type=subject_type)
     return rows.exclude(last_modified_at__isnull=True).order_by("-last_modified_at").values_list(

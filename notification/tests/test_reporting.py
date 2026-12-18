@@ -477,7 +477,7 @@ class SeedTests(TestCase):
         steps = list(JobStepConfig.objects.filter(job=nightly).order_by("order").values_list("step_name", flat=True))
         self.assertEqual(steps, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
-            "daily_reporting", "material_deliveries", "family_factsheets", "mobilization", "household_encounters",
+            "daily_reporting", "family_factsheets", "material_challans", "mobilization", "household_encounters",
             "members", "verification",
         ])
         self.assertEqual(nightly.max_runtime_minutes, 480)

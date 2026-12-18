@@ -9,7 +9,7 @@ from avni import window
 from avni.jobs import resume as resuming
 from avni.jobs.steps import run_step
 from avni.locations import mapped_slum_ids
-from avni.sync import deliveries, encounters, file_imports, households, members, mobilization, program_encounters, rim, structures
+from avni.sync import encounters, file_imports, households, members, mobilization, program_encounters, rim, structures
 from notification.services import reporting
 from survey import connector, switches
 
@@ -151,12 +151,12 @@ def sync_one_kind(row, from_date, context, locations=None):
 
 
 def material_delivery_sync(recorder, params=None):
-    """Challans of the Material Delivery Register."""
-    ensure_enabled(deliveries.SUBJECT_TYPE, deliveries.SUBJECT_TYPE, "subject")
+    """Material Delivery Register challans from a date (the nightly step material_challans, on demand)."""
+    from avni.jobs.daily_sync import sync_material_challans
+
     from_date = setting(params, "from_date")
     set_since_window(recorder, from_date)
-    run_step(recorder, "material_deliveries", deliveries.sync_deliveries, resume=resuming.from_params(params),
-             from_date=from_date)
+    run_step(recorder, "material_challans", sync_material_challans, resume=resuming.from_params(params), from_date=from_date)
 
 
 def member_sync(recorder, params=None):

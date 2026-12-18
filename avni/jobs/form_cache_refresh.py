@@ -4,7 +4,8 @@ After the forms are cached, the survey concept dictionary claims a key for
 every question and answer and the sync switches are brought in line with the
 catalog. Run this before the first backfill so the clean keys win. The last
 step aliases slums newly present in both AVNI and master.Slum (exact name +
-city only) so a slum is map-enabled the night after it is created in both.
+city only) so a slum is map-enabled the night after it is created in both. Then
+the rules of every cached form are stored by date (sanitation_desk.FormRuleSnapshot).
 """
 
 from avni import metadata
@@ -17,6 +18,15 @@ from survey import concepts, connector, switches
 def sync_slum_locations():
     counts = locations.run(apply=True, out=locations.logger.info)
     reporting.note(**counts)
+    return counts
+
+
+def keep_form_rules():
+    """Store the rules of every cached form by date, so a rule change in AVNI can be traced."""
+    from sanitation_desk.services import rule_history
+
+    counts = rule_history.snapshot()
+    reporting.note(new_rules=counts["new"], unchanged_rules=counts["seen"])
     return counts
 
 
@@ -50,3 +60,4 @@ def run(recorder, params=None):
             with reporting.record():
                 pass
     run_step(recorder, "slum_locations", sync_slum_locations)
+    run_step(recorder, "form_rule_history", keep_form_rules)

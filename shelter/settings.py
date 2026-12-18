@@ -158,6 +158,24 @@ AVNI_BULK_WORKERS = 1
 AVNI_DASHBOARD_QUEUE_HOUR = 1
 # Where uploaded bulk-update files are kept (under MEDIA_ROOT); never auto-cleaned.
 AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
+# Sanitation desk (sanitation_desk app): corrections to challans and tracking entries in AVNI.
+# The one switch for saving to AVNI. False: every save is a dry run (checked and logged, nothing sent to AVNI).
+# True: saves reach AVNI. Set it in local_settings.py on the server and restart. Development machines talk to
+# production AVNI, so keep it False there. Who may save at all: administrators and the "Sanitation desk editors"
+# group (sanitation_desk.permissions).
+SANITATION_DESK_WRITES_ENABLED = False
+# Up to this many records are saved in one batch; the page sends larger saves batch by batch.
+SANITATION_DESK_INLINE_RECORDS = 15
+SANITATION_DESK_MAX_RECORDS = 100
+# AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
+SANITATION_DESK_CALLS_PER_MINUTE = 90
+# AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a
+# minute from us: the nightly sync and the queue runner (bulk updates) can run together, and the desk on top.
+AVNI_CALLS_PER_MINUTE = 75
+# AVNI calls all processes on this server together may make in any sixty seconds (avni.client.SharedLimit), counted
+# in one file. Kept under AVNI's 250 with room for calls made from elsewhere.
+AVNI_CALLS_PER_MINUTE_ALL = 240
+AVNI_CALLS_FILE = ""       # empty: a file in the system's temporary folder
 # Timeout for every AVNI HTTP call, seconds.
 AVNI_REQUEST_TIMEOUT = 60
 # Shared key the Shelter build of the Avni mobile app sends (X-Avni-Gis-Key)
@@ -276,6 +294,7 @@ INSTALLED_APPS = (
     "notification.apps.NotificationConfig",
     "avni.apps.AvniConfig",
     "avni_console.apps.AvniConsoleConfig",
+    "sanitation_desk.apps.SanitationDeskConfig",
     "survey.apps.SurveyConfig",
     "verification.apps.VerificationConfig",
     "photos",

@@ -1,0 +1,24 @@
+{% comment %}Title and the desk's own links. `title`, `sub` come from the page; `hero` means the page places the slum search itself.{% endcomment %}
+<div class="sd-head">
+  <div class="sd-head-text">
+    <h1 class="sd-title">{{ title }}</h1>
+    {% if sub %}<p class="sd-sub">{{ sub }}</p>{% endif %}
+  </div>
+  <div class="sd-head-tools">
+    {% if not hero %}
+    <div class="ac-slum-search sd-search">
+      <input type="search" class="ph-input" id="sd-slum-input" placeholder="Go to another slum" autocomplete="off" aria-label="Go to another slum">
+      <div class="ac-slum-search-results" id="sd-slum-results" role="listbox"></div>
+    </div>
+    {% endif %}
+    <nav class="sd-links" aria-label="Sanitation desk">
+      <a href="{% url 'sanitation_desk:changes' %}">Change log</a>
+      <a href="{% url 'sanitation_desk:rules' %}">Form rules</a>
+    </nav>
+  </div>
+</div>
+{% if not config.writes_enabled %}
+<p class="sd-dry" role="status"><strong>Dry run on this server.</strong> You can try everything: changes are checked and logged, but not sent to AVNI.</p>
+{% endif %}
+{{ slum_index|json_script:"sd-slum-index" }}
+{{ config|json_script:"sd-config" }}

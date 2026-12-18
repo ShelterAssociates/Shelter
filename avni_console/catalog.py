@@ -4,7 +4,6 @@ import json
 from collections import namedtuple
 
 from avni.jobs.manual_sync import HOUSEHOLD_SUBJECT_TYPES, MEMBER_SUBJECT_TYPE
-from avni.sync.deliveries import SUBJECT_TYPE as DELIVERY_REGISTER
 from avni.sync.encounters import DIRECT_ENCOUNTER_TYPES  # noqa: F401 (re-exported for views)
 from avni.sync.mobilization import SUBJECT_TYPE as MOBILIZATION_SUBJECT_TYPE
 from avni.sync.program_encounters import DAILY_REPORTING, FAMILY_FACTSHEET
@@ -38,8 +37,7 @@ JOBS = [
         ["from_date", "locations", "household_subject_types", "household_encounter_types"], False, False),
     Job("material_delivery_sync", "Material delivery challans",
         "Material Delivery Register challans, read by the new mastersheet and by data verification. "
-        "Run Daily reporting first when its households are new.", ["from_date"], False, False,
-        (DELIVERY_REGISTER, "subject", "", "")),
+        "Run Daily reporting first when its households are new.", ["from_date"], False, False),
     Job("member_sync", "Family members",
         "Family Member subjects, their program enrolments and program encounters.", ["from_date"], False, False,
         (MEMBER_SUBJECT_TYPE, "subject", "", "")),

@@ -113,8 +113,8 @@ JOBS = [
             "households:Structure",
             "households:Detailed Socio Economic Survey",
             "daily_reporting",
-            "material_deliveries",
             "family_factsheets",
+            "material_challans",
             "mobilization",
             "household_encounters",
             "members",
@@ -138,7 +138,7 @@ JOBS = [
         "display_name": "AVNI form cache refresh",
         "expected_times": "01:30",
         "max_runtime_minutes": 60,
-        "steps": ["form_cache_refresh", "survey_catalog", "slum_locations"],
+        "steps": ["form_cache_refresh", "survey_catalog", "slum_locations", "form_rule_history"],
     },
     {
         "key": "dashboard_update",

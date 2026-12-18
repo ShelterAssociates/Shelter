@@ -1,0 +1,66 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}Change {{ change.pk }} | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% url 'sanitation_desk:changes' as log_url %}{% include "sanitation_desk/partials/crumbs.html" with current=title parent_label="Change log" parent_url=log_url %}{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page" id="sd-change">
+  {% include "sanitation_desk/partials/header.html" with title=title sub=row.slum %}
+
+  <div class="ph-card">
+    <div class="ph-card-body ph-card-body--tight sd-facts">
+      <div><span class="sd-muted">Who</span><strong>{{ row.who }}</strong></div>
+      <div><span class="sd-muted">When</span><strong>{{ row.when }}</strong></div>
+      <div><span class="sd-muted">Screen</span><strong>{{ row.source }}</strong></div>
+      <div><span class="sd-muted">Result</span><span class="sd-status sd-status--{{ row.status }}">{{ row.status_label }}</span></div>
+      <div class="sd-wide"><span class="sd-muted">Reason</span><strong>{{ row.category }}</strong>: {{ change.reason }}</div>
+      {% if change.summary %}<div class="sd-wide"><span class="sd-muted">Summary</span>{{ change.summary }}</div>{% endif %}
+    </div>
+  </div>
+  {% if change.dry_run %}<p class="sd-dry"><strong>Dry run.</strong> Nothing in this change was sent to AVNI.</p>{% endif %}
+  {% if change.rule_notice %}<div class="ac-result ac-result--warn sd-banner">{{ change.rule_notice }}</div>{% endif %}
+
+  {% for item in records %}
+  <div class="ph-card sd-gap">
+    <div class="ph-card-head sd-row-head">
+      <h2 class="ph-card-title">{{ item.row.label }}</h2>
+      <span class="sd-status sd-status--{{ item.row.status }}" data-record-status="{{ item.row.pk }}">{{ item.row.get_status_display }}</span>
+      {% if item.unknown and can_save %}<button type="button" class="ph-btn ph-btn--sm sd-recheck" data-url="{% url 'sanitation_desk:recheck' item.row.pk %}">Outcome unknown: check against AVNI</button>{% endif %}
+      {% if item.row.status == "verified" and can_save and change.slum_id %}<a class="ph-btn ph-btn--sm" href="{% url 'sanitation_desk:slum' change.slum_id %}?undo={{ item.row.pk }}">Undo this change</a>{% endif %}
+    </div>
+    <div class="ph-card-body ph-card-body--tight">
+      {% if item.row.error %}<div class="ac-result ac-result--bad" data-record-error="{{ item.row.pk }}">{{ item.row.error }}</div>{% endif %}
+      <table class="ph-table sd-table">
+        <thead><tr><th>Question</th><th>Change</th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+          {% for field in item.fields %}
+          <tr class="sd-field--{{ field.kind }}">
+            <td>{{ field.concept }}{% if field.automatic %} <span class="ph-badge ac-badge-info">automatic</span>{% endif %}</td>
+            <td>{{ field.action }}</td><td>{{ field.old|default:"—" }}</td><td>{{ field.new|default:"—" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="sd-muted">No field was changed.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if item.row.warnings %}
+      <p class="ac-note"><strong>Warnings acknowledged before saving:</strong></p>
+      <ul class="sd-warnings">{% for warning in item.row.warnings %}<li>{{ warning.text }}{% if warning.blocks_phone %} <em>(the field team cannot save this challan in the app until corrected)</em>{% endif %}</li>{% endfor %}</ul>
+      {% endif %}
+      <p class="ac-note ac-code">AVNI record {{ item.row.record_uuid }} · last changed in AVNI before: {{ item.row.avni_modified_before|default:"—" }} · after: {{ item.row.avni_modified_after|default:"—" }}</p>
+    </div>
+  </div>
+  {% endfor %}
+
+  {% if notes %}
+  <div class="ph-card sd-gap"><div class="ph-card-head"><h2 class="ph-card-title">Notes left with this change</h2></div>
+    <div class="ph-card-body ph-card-body--tight"><ul class="sd-list">{% for note in notes %}<li>House {{ note.household_number }}: {{ note.text }}</li>{% endfor %}</ul></div></div>
+  {% endif %}
+</div>
+{% endblock %}

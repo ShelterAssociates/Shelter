@@ -74,9 +74,6 @@ CORE_DATA_TYPES = {
 LEGACY_HOUSEHOLD_TYPES = ("Household", "Structure", "Detailed Socio Economic Survey")
 MOBILIZATION_ENCOUNTER = "Daily Mobilization Activity"
 MEMBER_SUBJECT_TYPE = "Family Member"
-DELIVERY_REGISTER = "Material Delivery Register"
-# "First name" of these is not a household number (a member's name, a challan number).
-NOT_NUMBERED = (MEMBER_SUBJECT_TYPE, DELIVERY_REGISTER)
 MHM_PROGRAM = "Menstrual hygiene"
 # Household forms whose arrival on a duplicate household is mailed to the city team at once.
 WORK_ENCOUNTERS = {"Sanitation": "Sanitation form", "Sanitation INP": "Sanitation form"}
@@ -184,6 +181,12 @@ def sync_context(api=None):
     if hasattr(source, "refresh_forms_if_stale"):
         source.refresh_forms_if_stale()
     return SyncContext(source)
+
+
+# Subject types whose "First name" is not a house number: a member's is her name, a challan's is the challan number.
+# They never hold a household's number in the copy, so they cannot collide with the household that has it.
+REGISTER_SUBJECT_TYPE = "Material Delivery Register"
+NOT_A_HOUSEHOLD = (MEMBER_SUBJECT_TYPE, REGISTER_SUBJECT_TYPE)
 
 
 class AvniProvider(contracts.Provider):
@@ -360,7 +363,7 @@ class AvniProvider(contracts.Provider):
             slum_name=(location.get("Slum") or "") if is_subject else "",
             household_number=(
                 identity.household_number_from(observations.get("First name"))
-                if is_subject and subject_type not in NOT_NUMBERED else ""
+                if is_subject and subject_type not in NOT_A_HOUSEHOLD else ""
             ),
             enrolment_external_id=raw.get("Enrolment ID") or "",
         )
@@ -406,7 +409,7 @@ class AvniProvider(contracts.Provider):
             city_name=location.get("City") or "",
             location_id=identity_source.get("Location ID") or "",
             household_number=(
-                "" if subject_type in NOT_NUMBERED
+                "" if subject_type in NOT_A_HOUSEHOLD
                 else identity.household_number_from(subject_observations.get("First name"))
             ),
             record_datetime=first_of(raw, DATE_KEYS.get(kind, ())),
@@ -539,6 +542,8 @@ class AvniProvider(contracts.Provider):
 
     def legacy_void(self, kind, raw, context):
         """A record voided in AVNI leaves the legacy tables; a household takes its members along."""
+        from avni.sync import voided_entries
+
         try:
             if kind == "subject" and raw.get("Subject type") in LEGACY_HOUSEHOLD_TYPES:
                 return households.remove_voided_household(raw, context)
@@ -547,7 +552,10 @@ class AvniProvider(contracts.Provider):
             if kind == "enrolment":
                 return members.remove_voided_enrolment(raw["ID"])
             if kind == "program_encounter":
-                return members.remove_voided_encounter(raw["ID"])
+                removed = members.remove_voided_encounter(raw["ID"])
+                if raw.get("Encounter type") in voided_entries.ENTRY_TYPES:
+                    voided_entries.undo(raw["ID"])       # what this one entry gave the mastersheet goes too
+                return removed
         except Exception as exc:
             logger.error("Voided %s %s not removed: %s", kind, raw.get("ID"), exc)
         return 0

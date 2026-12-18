@@ -60,7 +60,7 @@
                       <span class="status" style="color:{{ item.colour }};">{{ item.status }}</span>{% if item.counts %}, {{ item.counts }}{% endif %}
                       {% if item.error %}<span class="error">{{ item.error }}</span>{% endif %}
                       {% if item.emailed_at_once %}<span class="reason">Failure email sent at the time.</span>{% endif %}
-                      <span class="reason"><a href="{{ item.url }}">Open run</a></span>
+                      <span class="reason"><a href="{{ item.url }}">{{ item.link_text|default:"Open run" }}</a></span>
                     </td>
                   </tr>
                 {% endfor %}
@@ -81,7 +81,7 @@
                       {% if item.error %}<span class="error">{{ item.error }}</span>{% endif %}
                       {% if item.changes_total %}<span class="reason">{{ item.changes_total }} change line{{ item.changes_total|pluralize }}{% if item.attachment %}, attached as {{ item.attachment.0 }}{% elif item.too_large %}, too large to attach: open the run{% endif %}</span>{% endif %}
                       {% if item.emailed_at_once %}<span class="reason">Failure email sent at the time.</span>{% endif %}
-                      <span class="reason"><a href="{{ item.url }}">Open run</a></span>
+                      <span class="reason"><a href="{{ item.url }}">{{ item.link_text|default:"Open run" }}</a></span>
                     </td>
                   </tr>
                 {% endfor %}

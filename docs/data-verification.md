@@ -185,7 +185,7 @@ records nothing.
 
 ## Challans in the sync
 
-The Material Delivery Register is synced every night (step `material_deliveries` of `avni_daily_sync`)
+The Material Delivery Register is synced every night (step `material_challans` of `avni_daily_sync`, from the Sanitation desk)
 and on demand (console card *Material delivery challans*, job `material_delivery_sync`). A challan's
 number is no longer stored as a household number, so a challan numbered like a house no longer collides
 with that household.

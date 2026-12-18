@@ -225,3 +225,109 @@ class BulkUpdateLockTests(TestCase):
         self.assertEqual(body["observations"]["Date of agreement (locked)"], "2026-11-05")
         self.assertEqual(body["observations"]["Saved dates (locked)"], '{"cement":"2026-11-07"}')
         self.assertIn("Date of agreement (locked)", [line.field for line in result.lines])
+
+
+# -- Phase 1 / Phase 2: the lock also keeps a version list (`_v`) and the day each was entered (`_on`) --------
+
+P1_DATE = "Phase 1 delivery date (latest)"
+P1_LOCK = "Saved dates (locked) - Phase 1"
+P1_HISTORY = "Phase 1 delivery history"
+BRICKS_QTY, CEMENT_QTY = "Number of bricks given", "Number of cement bags given"
+
+
+def versioned_form():
+    form = AvniForm.objects.create(uuid=locks.TRACKING, name="Tracking", form_type="ProgramEncounter")
+    specs = [
+        ("q1", P1_DATE, "53075a94-153f-4bc4-b467-d75379549cdb", "Date", ""),
+        ("q2", "Phase 1 items given", "c-items", "Coded", ""),
+        ("q3", "Phase 1 material quantities", "c-group", "QuestionGroup", ""),
+        ("q4", BRICKS_QTY, "c-bricks", "Numeric", "q3"),
+        ("q5", CEMENT_QTY, "c-cement", "Numeric", "q3"),
+        ("q6", P1_LOCK, locks.PHASE1_LOCK, "Text", ""),
+        ("q7", P1_HISTORY, "c-history", "Text", ""),
+        ("q8", DOOR[0], DOOR[1], "Date", ""),
+        ("q9", DOOR_LOCK[0], DOOR_LOCK[1], "Text", ""),
+    ]
+    for uuid, name, concept_uuid, data_type, parent in specs:
+        AvniFormQuestion.objects.create(form=form, uuid=uuid, question_name=name, concept_name=name, concept_uuid=concept_uuid,
+                                        data_type=data_type, parent_uuid=parent, is_multi_select=name == "Phase 1 items given",
+                                        answers=["Bricks", "Cement", "Sanala"] if data_type == "Coded" else None)
+    return form
+
+
+def version(day, items, bricks, cement, on):
+    return {"d": day, "items": items, "qty": {BRICKS_QTY: bricks, CEMENT_QTY: cement}, "on": on}
+
+
+def phase_one(versions, day="2026-12-15T18:30:00.000Z", items=("Bricks", "Cement"), bricks=180, cement=4, lock=True):
+    observations = {P1_DATE: day, "Phase 1 items given": list(items),
+                    "Phase 1 material quantities": {"c-bricks": bricks, "c-cement": cement}}
+    if lock:
+        last = versions[-1]
+        observations[P1_LOCK] = json.dumps({"p1": last["d"], "_on": {"p1": last["on"]}, "_v": {"p1": versions}},
+                                           separators=(",", ":"))
+    return observations
+
+
+class VersionLockTests(TestCase):
+    def setUp(self):
+        self.form = versioned_form()
+        self.one = [version("2026-12-16", ["Bricks", "Cement"], 180, 4, "2026-12-16")]
+
+    def test_a_corrected_date_replaces_the_latest_version_and_keeps_the_day_it_was_entered(self):
+        merged = sync(self.form, phase_one(self.one), {P1_DATE: "2026-12-14"})
+        self.assertEqual(merged[P1_LOCK], '{"p1":"2026-12-14","_on":{"p1":"2026-12-16"},"_v":{"p1":[{"d":"2026-12-14",'
+                         '"items":["Bricks","Cement"],"qty":{"Number of bricks given":180,"Number of cement bags given":4},'
+                         '"on":"2026-12-16"}]}}')
+        self.assertEqual(merged[P1_HISTORY], "Version 1 (entered on 16-12-2026): delivery date 14-12-2026; "
+                         "items: Bricks, Cement; bricks 180, cement bags 4")
+
+    def test_a_corrected_quantity_or_item_alone_also_moves_the_version(self):
+        merged = sync(self.form, phase_one(self.one), {BRICKS_QTY: 130})
+        self.assertEqual(json.loads(merged[P1_LOCK])["_v"]["p1"], [version("2026-12-16", ["Bricks", "Cement"], 130, 4, "2026-12-16")])
+        merged = sync(self.form, phase_one(self.one), {"Phase 1 items given": ["Sanala", "Bricks", "Cement"]})
+        self.assertEqual(json.loads(merged[P1_LOCK])["_v"]["p1"][0]["items"], ["Bricks", "Cement", "Sanala"])
+
+    def test_only_the_latest_of_several_versions_is_replaced(self):
+        two = [version("2026-12-01", ["Bricks"], 100, 0, "earlier"), version("2026-12-16", ["Bricks", "Cement"], 180, 4, "2026-12-16")]
+        merged = sync(self.form, phase_one(two), {P1_DATE: "2026-12-15"})
+        versions = json.loads(merged[P1_LOCK])["_v"]["p1"]
+        self.assertEqual(versions, [two[0], version("2026-12-15", ["Bricks", "Cement"], 180, 4, "2026-12-16")])
+        self.assertEqual(merged[P1_HISTORY].split("\n")[0], "Version 1 (saved before versions were kept): delivery date "
+                         "01-12-2026; items: Bricks; bricks 100, cement bags 0")
+
+    def test_a_lock_from_before_versions_were_kept_gets_only_its_key(self):
+        observations = phase_one(self.one, lock=False)
+        observations[P1_LOCK] = '{"p1":"2026-12-16"}'
+        merged = sync(self.form, observations, {P1_DATE: "2026-12-14"})
+        self.assertEqual(merged[P1_LOCK], '{"p1":"2026-12-14"}')
+        self.assertNotIn(P1_HISTORY, merged)
+
+    def test_a_missing_lock_stays_missing(self):
+        merged = sync(self.form, phase_one(self.one, lock=False), {P1_DATE: "2026-12-14"})
+        self.assertNotIn(P1_LOCK, merged)
+
+    def test_a_removed_quantity_leaves_the_version(self):
+        merged = sync(self.form, phase_one(self.one), {CEMENT_QTY: values.CLEAR})
+        self.assertEqual(json.loads(merged[P1_LOCK])["_v"]["p1"][0]["qty"], {BRICKS_QTY: 180})
+
+    def test_a_page_lock_that_records_entry_days_marks_a_corrected_date_as_saved_earlier(self):
+        observations = {DOOR[0]: "2026-12-10", DOOR_LOCK[0]: '{"door":"2026-12-10","_on":{"door":"2026-12-10"}}'}
+        merged = sync(self.form, observations, {DOOR[0]: "2026-12-08"})
+        self.assertEqual(merged[DOOR_LOCK[0]], '{"door":"2026-12-08","_on":{"door":"earlier"}}')
+
+    def test_a_page_lock_without_entry_days_keeps_its_shape(self):
+        observations = {DOOR[0]: "2026-12-10", DOOR_LOCK[0]: '{"door":"2026-12-10"}'}
+        self.assertEqual(sync(self.form, observations, {DOOR[0]: "2026-12-08"})[DOOR_LOCK[0]], '{"door":"2026-12-08"}')
+
+
+class PhaseRemovedTests(TestCase):
+    def test_a_phase_with_nothing_left_has_no_delivery_versions_and_no_history(self):
+        form = versioned_form()
+        one = [version("2026-12-16", ["Bricks", "Cement"], 180, 4, "2026-12-16")]
+        observations = phase_one(one)
+        observations[P1_HISTORY] = "Version 1 (entered on 16-12-2026): delivery date 16-12-2026; items: Bricks, Cement"
+        merged = sync(form, observations, {P1_DATE: values.CLEAR, "Phase 1 items given": values.CLEAR,
+                                           BRICKS_QTY: values.CLEAR, CEMENT_QTY: values.CLEAR})
+        self.assertEqual(merged[P1_LOCK], '{"_v":{"p1":[]}}')
+        self.assertIs(merged[P1_HISTORY], values.CLEAR)

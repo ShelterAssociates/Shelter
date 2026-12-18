@@ -1,0 +1,192 @@
+# Sanitation desk
+
+Internal tool at `/sanitation-desk/` for correcting **Material Delivery Register** challans in AVNI:
+households, phase, materials, challan number and delivery date. Every change asks for a reason and is kept
+in a change log that cannot be edited. Design: `docs/superpowers/specs/2026-12-17-sanitation-desk-design.md`.
+
+## Who can use it
+
+| Action | Who |
+|---|---|
+| Open the desk, read lists, the change log, notes | Superusers and members of `AVNI_SYNC_GROUPS` or `AVNI_WRITE_GROUPS`, for the slums of their cities |
+| Save a change to AVNI | Superusers and members of `AVNI_WRITE_GROUPS`, for the slums of their cities |
+
+## Using it
+
+1. Find the slum with the search box. The **Challans** tab lists them newest first from the web app's own copy
+   of AVNI; a challan is read from AVNI itself when it is opened, and again before anything is saved.
+2. Click a challan to edit it, or tick several and press **Edit ticked**.
+3. Change the number, date, phase or materials; remove a household with **remove**; add households by
+   ticking them in the lists or by pasting house numbers.
+4. **Review changes** reads everything from AVNI again and shows before → after for each challan.
+   Each check the AVNI form would make appears as a warning to tick. Nothing is blocked by a form rule;
+   only faults that would corrupt data are refused (an unknown or voided household, a household of another
+   slum, removing a mandatory answer).
+5. Choose why the change is needed, write the reason (10 characters or more), and save.
+6. The result says, per challan: saved and checked, changed by someone else (nothing written), failed, or
+   written but not matching the read-back. Only "saved and checked" means AVNI holds the new values.
+
+Unsaved edits, on a challan or on a household's entry (one or in the grid), are kept in the browser tab
+until saved or discarded, tied to the version of the record they were typed on: if the record was changed in
+AVNI since, they are dropped and the page says so. Back and reload return to the same slum, tab, filters, open
+challan and open household entry. The grid has no address of its own; Back keeps it open while it holds
+corrections. While a review is open the edits under it are locked, so what is reviewed is what is saved.
+
+House and challan numbers are compared whole everywhere (search, pasting, notes, the change log): spaces and
+leading zeros do not count and letters are compared in capitals, so 42 is 0042 and never 142 or 420; a short
+letter typed apart belongs to the number before it (12 A is 12A). Every date is shown DD-MM-YYYY.
+
+## What is guaranteed
+
+- A challan is fetched from AVNI just before the write. If it changed since the review, nothing is written.
+- After the write the challan is read back and every answer is compared with what was meant.
+- The log row is written before the first call to AVNI, so a crash leaves a trace ("outcome unknown",
+  with a button to check it against AVNI).
+- One preview can be saved once. A second click writes nothing.
+- A change to the delivery date also moves `Delivery date (locked)`, so the phone app accepts the challan.
+
+A phone that holds an **unsynced** edit of the same challan will overwrite a desk change when it syncs.
+The desk warns when a challan was changed in AVNI in the last 24 hours.
+
+## Settings (`shelter/settings.py`, override in `local_settings.py`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SANITATION_DESK_WRITES_ENABLED` | `False` | Off: every save is a dry run (planned, checked, logged, nothing sent). Development machines talk to production AVNI, so only the production server sets this to `True`. |
+| `SANITATION_DESK_INLINE_RECORDS` | `15` | Most records saved in one go (each costs about 5 AVNI calls) |
+| `SANITATION_DESK_MAX_RECORDS` | `200` | Ceiling for queued batches (used from phase 3) |
+| `SANITATION_DESK_CALLS_PER_MINUTE` | `100` | AVNI calls the desk may make per minute, counted across all web workers |
+
+## Deploying
+
+The deploy script (`deploy/deploy.sh`) runs with migrations set to `NONE`, so after the code is live:
+
+1. `cd /srv/Shelter && source ENV3/bin/activate`
+2. `python manage.py makemigrations sanitation_desk && python manage.py migrate sanitation_desk`
+   (the desk's tables, `SlumSync`, and the new statuses). Do it right away: the 9 AM email reads them.
+3. `python manage.py seed_notification_config` (the `form_rule_history` step of the form cache refresh).
+4. `python manage.py run_job avni_form_cache_refresh --trigger manual` (the register form and the first rule
+   snapshot; the slum pages say to do this if it was missed).
+5. The challan lists fill at the next nightly sync (its new step `material_challans` also repairs challans
+   stored with a house number before), or at once for one slum with **Sync now**.
+6. AVNI calls: every process shares one count in a small file (`AVNI_CALLS_FILE`, default in the system's
+   temporary folder), at most `AVNI_CALLS_PER_MINUTE_ALL` (240) in any 60 seconds. The web server and the cron
+   jobs must be able to write that file; if one cannot, it logs a warning and counts per process only.
+7. `python manage.py seed_sanitation_desk` creates the group "Sanitation desk editors". In Django admin
+   (Authentication and Authorization > Groups) add the people who may save to AVNI from the desk.
+8. Try a change: it is a dry run. When ready, set `SANITATION_DESK_WRITES_ENABLED = True` in `local_settings.py`
+   and restart (`sudo service shelter restart`). To stop all saving, set it back to `False` and restart.
+
+## The copy and "Sync now"
+
+Opening a slum asks AVNI nothing. The copy is refreshed every night by `avni_daily_sync` (the step
+`material_challans` brings every challan), and by hand:
+
+- **Sync now from AVNI** (above both lists) brings this slum up to date in five steps: challans, households,
+  tracking, daily reporting, factsheets. It reads what changed since the last nightly sync. Who synced and when
+  is shown beside the button.
+- **Get latest from AVNI** in an open challan, entry or grid reads those records again and updates the copy.
+
+## Form rules
+
+**Form rules** (`/sanitation-desk/rules/`) shows the rules of every AVNI form as stored after each nightly
+form refresh, and keeps the older text of any rule that changed, with dates. The desk's own checks are
+Python copies of the register form's rules (`sanitation_desk/services/register_rules.py`). When one of the
+copied rules changes in AVNI the desk shows a notice until `rule_history.PORTED` and the Python copy are
+brought back in step.
+
+## Tracking entries (Households tab)
+
+The **Households** tab lists every household of the slum with its newest Toilet Material & Construction
+Tracking entry, most recently changed first, from the web app's synced copy. Under each phase date it
+says which challan lists the house for that phase, or "not on any challan".
+
+- **One household:** click a row. The entry is read from AVNI and shown page by page as in the app. Change
+  any answer, or tick **remove value** on an optional one, then **Review changes**.
+- **Many households:** tick them and press **Edit ticked in the grid**. Add the questions to correct; each
+  becomes a column. An empty cell changes nothing. "Fill every row" sets a whole column, and a block copied
+  from Excel can be pasted in. Up to `SANITATION_DESK_INLINE_RECORDS` entries (15) are saved together.
+
+What is different from a challan:
+
+- A tracking entry is written whole (AVNI has no partial update for program encounters), then read back and
+  compared answer by answer, including the answers that were not touched.
+- The form's lock fields are kept in step automatically: the agreement date lock, each page's saved-dates
+  lock, and for Phase 1 and 2 the delivery version list and the history text. A correction replaces the
+  latest delivery version; it never adds a delivery. The real AVNI lock rules were run against the text the
+  web app writes and return the same text.
+- Mandatory means mandatory **while the app shows the question**. Whether it is shown is read from the form's
+  own rules as stored from AVNI (`services/visibility.py`), so it follows the form without re-copying. An answer
+  whose question the app hides can be removed, in the same save that hides it: for example, set the status
+  back to "Under construction" and tick "remove" on the cancellation date. When the rule cannot be read with
+  certainty the question counts as shown and stays protected. The editor tags questions "hidden in the app
+  now", and setting one warns that the field team will not see it. Photos, lock fields and the history are
+  not editable.
+- Taking a phase off entirely (untick it, remove its date, items and quantities) also empties that phase's
+  delivery versions and history in the lock; the real AVNI rule returns the same text.
+- The form's field-team locks (today or the previous working day, saved on an earlier day) are not applied:
+  correcting those is what the desk is for. Checks on the data itself are warnings to tick: future dates,
+  dates out of order, 60 and 45 day windows, quantity ranges and standards, a delivery without a vendor.
+  Quantities fixed per city are not checked.
+- After a save the household is queued for a sync (`subject_sync`), so the mastersheet catches up in minutes.
+
+Each household has a **notes** thread in its panel and on the Notes tab.
+
+## Daily reporting and the family factsheet
+
+A household's panel has a tab for each record it has: **Toilet tracking**, **Daily reporting** (the older
+Household Level Daily Reporting form) and **Family factsheet**. All three are corrected, reviewed, saved and
+logged the same way, and the grid works for each ("Grid for" beside the grid button chooses the form).
+
+**Daily reporting** keeps one date per material, each with its own quantity, challan number and bill number.
+"Fill a phase in one go" at the top of the editor does this in one step: choose the phase, tick the materials,
+give the date once (and a challan or bill number if they are the same), and press **Fill these in**. Every
+ticked material gets that date and the phase is marked as given. In the grid the same box adds those columns
+and fills every row. Nothing is saved until the review.
+
+Checks made on a daily reporting correction, as warnings: a date in the future or before the agreement, a
+material dated while its phase is not marked as given, an empty quantity or challan number that the app will
+ask for, completion before the start. The form's other rules are not copied. Its saved-dates lock is kept in
+step; the real AVNI lock rule returns the same text.
+
+**Family factsheet:** the answers the form copies from the Household form and the member list (house number,
+head of family, type of house, ownership, member counts) are read-only here too; correct those at their
+source. The other answers can be corrected. The form's three-month lock is for the field team and does not
+apply on the desk. No checks of the factsheet form are copied.
+
+## Undo, void, large batches, the summary email
+
+- **Undo:** a change that was saved and checked has an "Undo this change" button on its page in the change
+  log. It opens a review of the opposite change, built from what AVNI held before and after, and is saved and
+  logged as a new change with its own reason. It is refused if the record has moved on in a way that cannot
+  be reviewed.
+- **Void a challan:** at the bottom of the challan editor, for a challan entered twice or by mistake. It goes
+  alone, through the same review with a warning to tick and a reason, and can be undone from the change log.
+  The desk never voids anything by itself.
+- **Large batches:** the grid takes up to `SANITATION_DESK_MAX_RECORDS` households (100). They are reviewed
+  and saved in batches of `SANITATION_DESK_INLINE_RECORDS` (15), one after the other, shown as one review with
+  one reason. Each batch is its own entry in the change log; if one fails, the ones before it stay saved and
+  the page says how many.
+- **9 AM summary email:** changes saved from the desk are listed with the other AVNI updates, with the
+  reason and a link to the change. Dry runs are left out.
+- **From the new mastersheet:** a household's drawer has "Correct in the Sanitation desk", for those who can
+  open the desk.
+- Previews that were never confirmed are dropped after a day.
+
+## Who may save, and the switch
+
+- **Who:** administrators (superusers) and members of the group "Sanitation desk editors". Anyone else who can
+  open the desk (the AVNI sync console's groups) reads, reviews and leaves notes, but cannot save; the AVNI write
+  group of the console alone is not enough. The group is created by `manage.py seed_sanitation_desk`; members are
+  added in Django admin.
+- **The switch:** `SANITATION_DESK_WRITES_ENABLED` in `local_settings.py`, one for everyone. False (the default):
+  every save is a dry run, checked and logged but not sent, and every page says so. True: saves reach AVNI.
+  Restart the web app after changing it.
+
+After switching on, correct one challan and one tracking entry first, read both in the change log, and open them
+in the app as a field user who is not in `MasterUpdate(sanitation)`: the entry must open and save without an error.
+
+## Not yet built
+
+Creating a challan or a tracking entry, photos, and a background queue for saves (batches run from the open
+page, so the page must stay open until they finish). See section 14 of the design.
