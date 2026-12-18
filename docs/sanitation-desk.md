@@ -59,12 +59,23 @@ The desk warns when a challan was changed in AVNI in the last 24 hours.
 
 ## Deploying
 
-1. Deploy the branch as usual, then on the server: `makemigrations sanitation_desk && migrate`.
-2. `seed_notification_config` (adds the `form_rule_history` step to the nightly form cache refresh).
-3. Run the form cache refresh once (`run_job avni_form_cache_refresh --trigger manual`), so the register
-   form's material questions and the first rule snapshot exist.
-4. Try a change with writes off and read the change log entry. Then set
-   `SANITATION_DESK_WRITES_ENABLED = True` in `local_settings.py` and restart.
+The deploy script (`deploy/deploy.sh`) runs with migrations set to `NONE`, so after the code is live:
+
+1. `cd /srv/Shelter && source ENV3/bin/activate`
+2. `python manage.py makemigrations sanitation_desk && python manage.py migrate sanitation_desk`
+   (the desk's tables, `SlumSync`, and the new statuses). Do it right away: the 9 AM email reads them.
+3. `python manage.py seed_notification_config` (the `form_rule_history` step of the form cache refresh).
+4. `python manage.py run_job avni_form_cache_refresh --trigger manual` (the register form and the first rule
+   snapshot; the slum pages say to do this if it was missed).
+5. The challan lists fill at the next nightly sync (its new step `material_challans` also repairs challans
+   stored with a house number before), or at once for one slum with **Sync now**.
+6. AVNI calls: every process shares one count in a small file (`AVNI_CALLS_FILE`, default in the system's
+   temporary folder), at most `AVNI_CALLS_PER_MINUTE_ALL` (240) in any 60 seconds. The web server and the cron
+   jobs must be able to write that file; if one cannot, it logs a warning and counts per process only.
+7. Try a change: it is a dry run. Then put your username in `SANITATION_DESK_TRIAL_USERS = ["..."]` in
+   `local_settings.py`, restart (`sudo service shelter restart`), correct one challan and one tracking entry,
+   check the change log and the phone app. When both are right, set `SANITATION_DESK_WRITES_ENABLED = True`.
+   To stop all saving: `False`, empty the trial list, restart.
 
 ## The copy and "Sync now"
 

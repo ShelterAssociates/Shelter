@@ -15,6 +15,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import connection
+from django.db.models import Q
 from django.utils import timezone
 
 from avni.client import client
@@ -512,6 +513,10 @@ def recheck(record, api=None):
     if change_set.status == "running" and (in_flight or record.started_on is None and change_set.confirmed_on
                                            and timezone.now() - change_set.confirmed_on < timedelta(minutes=BUSY_MINUTES)):
         raise Refused("This save is still under way. Try again in a few minutes.")
+    if change_set.status == "running":
+        recent = timezone.now() - timedelta(minutes=BUSY_MINUTES)
+        if change_set.records.filter(Q(started_on__gte=recent) | Q(finished_on__gte=recent)).exists():
+            raise Refused("This save is still working through its records. Try again in a few minutes.")
     if record.status not in ("pending", "written", "unverified"):
         return record.status
     notes = [part for part in (change_set.summary or "").split("; ") if part and not part[0].isdigit()]

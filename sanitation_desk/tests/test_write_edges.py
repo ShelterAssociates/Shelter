@@ -191,3 +191,29 @@ class MirrorTests(TrackingWriteTestCase):
         row.refresh_from_db()
         self.assertIsNone(row.phase_two_material_date)
         self.assertIsNotNone(row.phase_one_material_date)
+
+
+class RecheckWhileRunningTests(SafeWriteTestCase):
+    def test_a_save_still_working_through_its_records_cannot_be_rechecked(self):          # finding 22
+        preview = self.preview({"number": "0400"})
+        change_set = ChangeSet.objects.get(token=preview["token"])
+        ChangeSet.objects.filter(pk=change_set.pk).update(token_spent=True, status="running", confirmed_on=timezone.now() - timedelta(hours=1))
+        first = change_set.records.get()
+        other = RecordChange.objects.create(change_set=change_set, kind="subject", record_uuid="ch-2", form_uuid="f",
+                                            started_on=timezone.now() - timedelta(minutes=1))
+        with self.assertRaises(safe_write.Refused):
+            safe_write.recheck(RecordChange.objects.select_related("change_set").get(pk=first.pk), api=self.api)
+
+
+class LatestEntryTieTests(PlanTestCase):
+    def test_two_entries_of_one_visit_time_are_chosen_as_the_copy_chooses(self):             # data finding 24
+        from sanitation_desk.services import live
+        a = dict(support.tracking("trk-a"), **{"Encounter date time": "2026-12-01T06:00:00.000Z"})
+        b = dict(support.tracking("trk-b"), **{"Encounter date time": "2026-12-01T06:00:00.000Z"})
+        a["audit"] = {"Last modified at": "2026-12-02T00:00:00.000Z"}
+        b["audit"] = {"Last modified at": "2026-12-01T00:00:00.000Z"}
+        household = support.household("hh-1", "0578", enrolments=("enr-1",))
+        for order in (("trk-a", "trk-b"), ("trk-b", "trk-a")):
+            api = support.FakeApi({paths.program_enrolment("enr-1"): support.enrolment(encounters=order),
+                                   paths.program_encounter("trk-a"): a, paths.program_encounter("trk-b"): b})
+            self.assertEqual(live.latest_tracking(household, api)["ID"], "trk-a")

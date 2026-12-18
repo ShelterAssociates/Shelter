@@ -45,9 +45,14 @@ def latest_tracking(household_record, api):
                 continue
             if encounter.get("Encounter type") != register.TRACKING:
                 continue
-            if best is None or encounter["Encounter date time"] > best["Encounter date time"]:
+            if best is None or order_of(encounter) > order_of(best):
                 best = encounter
     return best
+
+
+def order_of(encounter):
+    """Newest visit first; on one visit time the latest change, then the uuid, as the copy orders them (slum_view)."""
+    return (encounter.get("Encounter date time") or "", modified(encounter), encounter.get("ID") or "")
 
 
 def modified(record):
