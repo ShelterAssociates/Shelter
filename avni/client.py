@@ -6,6 +6,10 @@ off together, and helpers for AVNI's page-numbered list endpoints.
 """
 
 import base64
+import collections
+import fcntl
+import os
+import tempfile
 import json
 import logging
 import subprocess
@@ -73,10 +77,74 @@ class CognitoTokenSource(object):
         return lines[-1]
 
 
-class Throttle(object):
-    """Pause every caller for a while after each batch of requests."""
+class SharedLimit(object):
+    """One count of AVNI calls for every process on this server: web workers, the nightly sync, the queue runner.
 
-    def __init__(self, batch_size, pause_seconds, sleep):
+    AVNI must never get more than 250 calls a minute from us. The times of the recent calls are kept in one small
+    file, locked while it is read and written, so no 60 seconds ever hold more than `per_minute` calls whichever
+    process makes them. A process that would pass it waits for the oldest call to leave the window.
+    """
+
+    def __init__(self, path, per_minute, clock=time.time, sleep=time.sleep):
+        self.path, self.per_minute, self.clock, self.sleep = path, per_minute, clock, sleep
+
+    def before_request(self):
+        while True:
+            wait = self.take()
+            if wait <= 0:
+                return
+            self.sleep(min(wait, 60))
+
+    def take(self):
+        """Record a call now and return 0, or return the seconds to wait before one fits."""
+        try:
+            handle = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
+        except OSError as exc:
+            # Never stop AVNI work over the counter itself: the per-process cap (Throttle) still holds.
+            logger.warning("Shared AVNI call count %s cannot be opened (%s); counting per process only.", self.path, exc)
+            return 0
+        try:
+            try:
+                os.fchmod(handle, 0o666)       # the web server and the cron jobs may run as different users
+            except OSError:
+                pass
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            raw = b""
+            while True:
+                chunk = os.read(handle, 65536)
+                if not chunk:
+                    break
+                raw += chunk
+            now = self.clock()
+            recent = [moment for moment in (float(line) for line in raw.split() if line) if now - moment < 60]
+            if len(recent) >= self.per_minute:
+                return recent[-self.per_minute] + 60 - now
+            recent.append(now)
+            os.lseek(handle, 0, os.SEEK_SET)
+            os.ftruncate(handle, 0)
+            os.write(handle, "\n".join("{:.3f}".format(moment) for moment in recent[-self.per_minute:]).encode())
+            return 0
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            os.close(handle)
+
+
+def shared_limit():
+    return SharedLimit(getattr(settings, "AVNI_CALLS_FILE", "") or os.path.join(tempfile.gettempdir(), "shelter-avni-calls"),
+                       int(getattr(settings, "AVNI_CALLS_PER_MINUTE_ALL", 240)))
+
+
+class Throttle(object):
+    """Pause every caller after each batch of requests, and never pass the per-minute cap.
+
+    AVNI must not get more than 250 calls a minute from us. Each process has its own throttle, so the cap per
+    process (settings.AVNI_CALLS_PER_MINUTE) leaves room for the ones that run side by side.
+    """
+
+    def __init__(self, batch_size, pause_seconds, sleep, per_minute=0, clock=time.monotonic):
+        self.clock = clock
+        self.recent = collections.deque(maxlen=per_minute or 1)
+        self.per_minute = per_minute
         self.batch_size = batch_size
         self.pause_seconds = pause_seconds
         self.sleep = sleep
@@ -90,6 +158,17 @@ class Throttle(object):
         if due:
             logger.info("%s AVNI requests made, pausing %ss", self.count, self.pause_seconds)
             self.sleep(self.pause_seconds)
+        wait = self.take_slot() if self.per_minute else 0
+        if wait > 0:
+            self.sleep(wait)
+
+    def take_slot(self):
+        """Reserve the next free moment in which sixty seconds hold no more than the cap. Seconds to wait for it."""
+        with self.lock:
+            now = self.clock()
+            slot = max(now, self.recent[0] + 60) if len(self.recent) == self.per_minute else now
+            self.recent.append(slot)
+        return slot - now
 
 
 class AvniClient(object):
@@ -101,7 +180,9 @@ class AvniClient(object):
         )
         self.transport = transport or requests.request
         self.timeout = timeout or getattr(settings, "AVNI_REQUEST_TIMEOUT", 60)
-        self.throttle = Throttle(batch_size, batch_pause_seconds, sleep)
+        self.throttle = Throttle(batch_size, batch_pause_seconds, sleep,
+                                 per_minute=int(getattr(settings, "AVNI_CALLS_PER_MINUTE", 75)))
+        self.limit = shared_limit()
         self.cached_token = None
         self.token_expires_at = 0
         self.token_lock = threading.Lock()
@@ -122,6 +203,7 @@ class AvniClient(object):
         return bool(self.cached_token) and time.time() < self.token_expires_at - TOKEN_REFRESH_MARGIN_SECONDS
 
     def refresh_token_locked(self):
+        self.limit.before_request()        # logging in is a call to AVNI too
         self.cached_token = self.token_source.fetch()
         self.token_expires_at = jwt_expiry(self.cached_token) or (
             time.time() + TOKEN_FALLBACK_LIFETIME_SECONDS
@@ -139,6 +221,7 @@ class AvniClient(object):
 
     def send(self, method, url, body, timeout, token):
         self.throttle.before_request()
+        self.limit.before_request()
         headers = {"auth-token": token, "accept": "application/json"}
         data = None
         if body is not None:

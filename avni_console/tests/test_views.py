@@ -59,6 +59,13 @@ class AccessTests(ConsoleTestCase):
         self.assertEqual(self.client.get(reverse("avni_console:runs")).status_code, 200)
         self.assertEqual(self.client.get(reverse("avni_console:bulk_new")).status_code, 403)
 
+    def test_the_console_links_to_the_sanitation_desk_for_everyone_who_can_open_it(self):
+        for user in (self.sync_user, self.writer):
+            self.client.force_login(user)
+            html = self.client.get(reverse("avni_console:index")).content.decode()
+            self.assertIn('href="{}"'.format(reverse("sanitation_desk:home")), html)
+            self.assertIn("Sanitation desk", html)
+
     def test_writer_sees_bulk(self):
         self.client.force_login(self.writer)
         self.assertEqual(self.client.get(reverse("avni_console:bulk_new")).status_code, 200)

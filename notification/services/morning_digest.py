@@ -72,7 +72,58 @@ def period_start(current_run, until):
 
 
 def build_sections(since, until):
-    return {"kml": kml_items(since, until), **run_items(since, until)}
+    sections = {"kml": kml_items(since, until), **run_items(since, until)}
+    sections["writes"] = sections["writes"] + desk_items(since, until)
+    return sections
+
+
+DESK_STATUS = {"done": "success", "partly_failed": "partial", "unchecked": "partial", "failed": "failed"}
+DESK_STALE_MINUTES = 10
+
+
+def desk_items(since, until):
+    """Changes saved from the Sanitation desk, shaped like the console's AVNI updates. Dry runs left out."""
+    from django.conf import settings
+    from django.urls import reverse
+
+    from sanitation_desk.models import ChangeSet
+
+    base = (getattr(settings, "BASE_APP_URL", "") or "").rstrip("/")
+    from datetime import timedelta
+
+    from django.db.models import Q
+
+    # finished in the window, or stopped part way (still "running" long after it was confirmed): outcome unknown
+    stalled = Q(status="running", finished_on__isnull=True, confirmed_on__lt=until - timedelta(minutes=DESK_STALE_MINUTES),
+                confirmed_on__gte=since - timedelta(days=1))
+    rows = (
+        ChangeSet.objects.filter(Q(status__in=list(DESK_STATUS), finished_on__gte=since, finished_on__lt=until) | stalled,
+                                 dry_run=False)
+        .select_related("user", "slum").order_by("confirmed_on")
+    )
+    items = []
+    for row in rows:
+        status = DESK_STATUS.get(row.status, "partial")
+        who = (row.user.get_full_name() or row.user.username) if row.user else "unknown"
+        items.append({
+            "request": None,
+            "title": "Sanitation desk: {}{}".format(row.get_source_display(), ", " + row.slum.name if row.slum else ""),
+            "who": who,
+            "params_text": "{}: {}".format(row.get_reason_category_display(), row.reason),
+            "status": status,
+            "colour": job_email.STATUS_COLOURS.get(status, "#6b7280"),
+            "finished": job_email._when(row.finished_on or row.confirmed_on),
+            "counts": "{} record{}: {}".format(row.record_count, "" if row.record_count == 1 else "s",
+                                               row.summary if row.status != "running" else
+                                               "the save stopped part way; outcome unknown. Open it and check against AVNI."),
+            "error": "",
+            "emailed_at_once": False,
+            "url": base + reverse("sanitation_desk:change_detail", args=[row.pk]),
+            "link_text": "Open change",
+            "attachment": None,
+            "changes_total": 0,
+        })
+    return items
 
 
 def kml_items(since, until):

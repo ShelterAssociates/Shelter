@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required, permission_required
@@ -309,6 +310,16 @@ def admin_links(row):
     return links
 
 
+def desk_links(user, slum, house):
+    """A link to this household on the Sanitation desk, for those who can open the desk."""
+    from sanitation_desk.permissions import can_open
+
+    if not can_open(user):
+        return []
+    return [["Correct in the Sanitation desk",
+             "{}?tab=households&hq={}".format(reverse("sanitation_desk:slum", args=[slum.id]), quote(str(house)))]]
+
+
 @require_GET
 @apply_permissions_ajax(VIEW)
 def sheet_household(request):
@@ -336,7 +347,7 @@ def sheet_household(request):
         "deliveries": [item for item in data["deliveries"] if house in item["houses"]],
         "invoices": lines,
         "members": household_members(slum.id, house) if request.user.has_perm(MEMBERS) else None,
-        "admin": admin_links(row),
+        "admin": admin_links(row) + desk_links(request.user, slum, house),
         "avni": settings.AVNI_URL,
     })
 

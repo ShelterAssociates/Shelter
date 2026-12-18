@@ -18,6 +18,7 @@
       <a class="ph-btn" href="{% url 'avni_console:subjects' %}">Subject explorer</a>
       {% if can_write %}<a class="ph-btn" href="{% url 'avni_console:encounter_move' %}">Move Volunteer encounters</a>{% endif %}
       {% if can_write %}<a class="ph-btn ph-btn--primary" href="{% url 'avni_console:bulk_new' %}">Bulk update into AVNI</a>{% endif %}
+      <a class="ph-btn ph-btn--primary" href="{% url 'sanitation_desk:home' %}">Sanitation desk</a>
     </div>
   </div>
 
