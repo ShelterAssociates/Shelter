@@ -276,6 +276,10 @@ class Command(BaseCommand):
         parser.add_argument("--with-answer-filters", action="store_true", dest="answer_filters",
                             help="Also switch on the chosen questions (Map filters). These are not tied to a "
                                  "preset, so every phone gets them at its next sync.")
+        parser.add_argument("--menu-only", action="store_true",
+                            help="Only create or top up the filter menu of the preset: the team's order on a first "
+                                 "fill, otherwise just lines for new filters. Touches nothing else, so it is safe "
+                                 "after every deploy (deploy/post_deploy.sh runs it).")
         parser.add_argument("--arrange-menu", action="store_true",
                             help="Put an existing filter menu back in the seeded order and headings. Names and "
                                  "hidden lines are kept. A menu filled for the first time is always arranged.")
@@ -283,6 +287,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         self.dry_run = options["dry_run"]
+        if options["menu_only"]:
+            self.run_menu_only(options)
+            return
         if not active_mappings().exists():
             raise CommandError(
                 "The AVNI form cache is empty. Refresh it first (manage.py run_job avni_form_cache_refresh).")
@@ -316,15 +323,8 @@ class Command(BaseCommand):
                      "every phone at its next sync; re-run with --with-answer-filters when ready.", warn=True)
         self.seed_follow_up_rules(items)
         self.seed_scopes(preset, options)
-        # One menu line per filter. The order and headings are only set on a first fill or when
-        # asked: after that they belong to the admin (Filter menu lines).
-        arrange = options["arrange_menu"] or not preset.menu_items.exists()
-        menu_added = filter_menu.sync_menu(preset)
-        if arrange:
-            filter_menu.arrange_menu(preset, self.menu_layout(items))
-            self.say("filter menu arranged under {} headings".format(len(MENU_LAYOUT)))
         return [
-            "filter menu: {} line(s) added, {} in all".format(menu_added, preset.menu_items.count()),
+            self.seed_menu(preset, items, options["arrange_menu"]),
             "{} form(s) added, {} already present".format(added, len(items) - added),
             "{} stage(s) added, {} pair(s) linked, {} answer filter(s) added".format(stages, pairs, map_filters),
             "preset now holds {} forms ({} offered as filters, {} required) and {} stages".format(
@@ -335,6 +335,33 @@ class Command(BaseCommand):
         ]
 
     # -- filter menu ---------------------------------------------------------
+
+    def seed_menu(self, preset, items, arrange_asked):
+        """One menu line per filter. The order and headings are only set on a first fill or when
+        asked: after that they belong to the admin (Filter menu lines)."""
+        arrange = arrange_asked or not preset.menu_items.exists()
+        added = filter_menu.sync_menu(preset)
+        if arrange:
+            filter_menu.arrange_menu(preset, self.menu_layout(items))
+            self.say("filter menu arranged under {} headings".format(len(MENU_LAYOUT)))
+        return "filter menu: {} line(s) added, {} in all".format(added, preset.menu_items.count())
+
+    def run_menu_only(self, options):
+        preset = AvniFilterPreset.objects.filter(name=options["name"], version=PRESET_VERSION).first()
+        if preset is None:
+            self.stdout.write("{} v{} does not exist yet; nothing to do.".format(options["name"], PRESET_VERSION))
+            return
+        # The preset's own forms, keyed as FORMS names them, so MENU_LAYOUT can find them.
+        items = {(item.mapping.subject_type, item.mapping.program, item.mapping.encounter_type): item
+                 for item in preset.items.select_related("mapping", "mapping__form")}
+        try:
+            with transaction.atomic():
+                line = self.seed_menu(preset, items, options["arrange_menu"])
+                if self.dry_run:
+                    raise _Rollback()
+        except _Rollback:
+            line = "DRY RUN - " + line
+        self.stdout.write(line)
 
     def menu_layout(self, items):
         """MENU_LAYOUT as [(heading, [menu keys])]; what this preset does not have is left out."""

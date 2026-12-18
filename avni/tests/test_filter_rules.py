@@ -129,6 +129,13 @@ class AnswerConditionTests(RuleSetup):
         self.assertIn("Water Encounter form", message)
         self.assertIn("preset", message)
 
+    def test_a_registration_question_of_a_subject_type_the_preset_has_no_household_form_for_is_refused(self):
+        dses = make_form("DSES registration", form_type="IndividualProfile", uuid="f-dses")
+        from avni.tests.test_map_filters import make_mapping as mapping
+        mapping(dses, subject_type="Detailed Socio Economic Survey")
+        make_question(dses, "Plot area", "c-plot")
+        self.assertIn("preset does not carry", self.error('"Plot area" is "Yes"'))
+
     def test_a_question_asked_of_members_is_refused(self):
         self.assertIn("member", self.error('"Did you use cup in the previous menstruation?" is "Yes"'))
 
@@ -157,6 +164,15 @@ class AnswerConditionTests(RuleSetup):
         message = self.error('"Do you have toilet at home" is "Yes"')
         self.assertIn("Did you mean", message)
         self.assertIn("Do you have a toilet at home?", message)
+
+    def test_an_answer_is_matched_whatever_its_spacing(self):
+        make_question(self.sanitation.mapping.form, "Toilet kind", "c-kind", answers=["Individual home + shop"])
+        self.assertEqual(self.one('"Toilet kind" is "individual home+shop"')["answers"], ["Individual home + shop"])
+
+    def test_a_question_whose_answer_cannot_be_compared_is_offered_answered_only(self):
+        make_question(self.sanitation.mapping.form, "Photo of toilet", "c-photo", data_type="Image")
+        self.assertEqual(self.one('"Photo of toilet" is answered')["op"], "answered")
+        self.assertIn("is answered", self.error('"Photo of toilet" is "x.jpg"'))
 
     def test_text_is_compared_as_written(self):
         condition = self.one('"Name of the owner" is "Asha"')
@@ -189,11 +205,18 @@ class NumberAndDateConditionTests(RuleSetup):
         older = self.one('"Date of agreement" is more than 30 days ago')
         self.assertEqual((older["op"], older["value"]), ("older_days", 30))
 
+    def test_zero_days_is_refused(self):
+        self.assertIn("at least 1", self.error('"Date of agreement" is in the last 0 days'))
+        self.assertIn("at least 1", self.error('form "Sanitation" filled more than 0 days ago'))
+
     def test_a_date_question_can_be_checked_for_an_answer(self):
         self.assertEqual(self.one('"Date of agreement" is not answered')["op"], "unanswered")
 
     def test_a_date_comparison_on_a_coded_question_is_refused(self):
         self.assertIn("not a date", self.error('"Do you have a toilet at home?" is before 2026-04-01'))
+
+    def test_a_four_digit_year_is_read_as_the_year(self):
+        self.assertEqual(self.one('"Date of agreement" is before 0031-01-01')["value"], "0031-01-01")
 
     def test_a_date_that_does_not_exist_is_refused(self):
         self.assertIn("date", self.error('"Date of agreement" is before 2026-02-31'))
@@ -272,6 +295,18 @@ class RuleTextTests(RuleSetup):
         message = self.error('form "Sanitation" is filled\n"Do you have a toilet at home?" maybe "No"')
         self.assertIn("Line 2", message)
 
+    def test_an_at_sign_outside_quotes_is_refused_not_a_crash(self):
+        self.assertIn("Line 1", self.error('form @ is filled'))
+        self.assertIn("Line 1", self.error('"Do you have a toilet at home?" is @'))
+
+    def test_empty_quotes_are_refused(self):
+        self.assertIn("Empty quotes", self.error('form "" is filled'))
+        self.assertIn("Empty quotes", self.error('"Do you have a toilet at home?" is ""'))
+
+    def test_a_double_prime_in_an_answer_is_not_a_quote(self):
+        make_question(self.sanitation.mapping.form, "Pipe size", "c-pipe", answers=[u"4\u2033"])
+        self.assertEqual(self.one(u'"Pipe size" is "4\u2033"')["answers"], [u"4\u2033"])
+
     def test_a_quote_left_open_is_refused(self):
         self.assertIn("Line 1", self.error('"Do you have a toilet at home? is "No"'))
 
@@ -332,6 +367,18 @@ class RuleFilterPayloadTests(RuleSetup):
             rule_filter=broken, label="Stale", when='stage of "Toilet (old form)" is "Agreement done"')
         AvniStageFilter.objects.filter(label="Agreement done").update(label="Agreement signed")
         self.assertEqual([entry["label"] for entry in self.sent()], ["Good"])
+
+    def test_the_payload_still_goes_out_when_the_custom_filters_cannot_be_read_at_all(self):
+        from unittest import mock
+
+        from django.db import ProgrammingError
+
+        with mock.patch.object(filter_rules, "rule_filters_of", side_effect=ProgrammingError("no such table")), \
+                mock.patch.object(map_filters.filter_menu, "menu_of", side_effect=ProgrammingError("no such table")):
+            block = map_filters.payload(self.slum)
+        self.assertEqual(len(block["forms"]), 3)
+        self.assertNotIn("rule_filters", block)
+        self.assertNotIn("menu", block)
 
     def test_problems_are_reported_for_the_admin(self):
         broken = self.rule_filter(label="Broken")

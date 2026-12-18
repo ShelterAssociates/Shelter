@@ -32,8 +32,12 @@ Edit the columns in the list and press **Save** at the bottom.
   under the headings the team chose (`MENU_LAYOUT` in the command). For any other preset use the
   action **Fill the filter menu** on **Map filter presets**, or
   `python manage.py sync_filter_menu --name "<preset>"`, which use the app's own order.
+- On a deploy, pick the seed **map-filter-menu** in the deploy menu (it is marked NEW the first
+  time). It runs `seed_map_filters --menu-only`, which creates the menu in the team's order if there
+  is none and otherwise only adds lines for new filters; it changes nothing else.
 - Running `seed_map_filters` again never changes the order you set. To go back to the team's order
-  and headings, run `python manage.py seed_map_filters --arrange-menu`; your names and hidden lines stay.
+  and headings, run `python manage.py seed_map_filters --arrange-menu`; your names and hidden lines
+  stay, and a line the team's order does not name (a custom filter, say) keeps its heading and goes last.
 - Once a menu exists, a new filter (a question added under Map filters, a new custom filter, a new
   form on the preset) gets its line automatically, at the end.
 - A filter with no line still shows, after the listed ones. To hide a filter, untick **Show**;
@@ -95,6 +99,13 @@ A mistake is shown on the row when you save, and nothing is saved until it reads
 custom filters has a **State** column: *Sent to phones*, or *NOT sent* with the reason (for example
 a stage that was renamed afterwards). A filter that does not read is left out whole.
 
+### Houses that do not have the form
+
+`is not`, `is not answered`, `is not filled` and `has not reached` are also true for a house that
+never had the form or the question at all. `stage of "Toilet (old form)" has not reached "Toilet
+complete"` on its own colours every house outside the toilet programme too. Add
+`form "Toilet (old form)" is filled` on the same row to keep it to houses in the programme.
+
 ### Limits
 
 - Household answers only. A question asked of each member (the cup questions) cannot be used
@@ -103,6 +114,8 @@ a stage that was renamed afterwards). A filter that does not read is left out wh
   reads the visits of the preset's forms. Add the form with *offer as a filter* off if it should
   not appear in the list itself.
 - Questions inside a question group cannot be read yet.
+- A photo, location, linked subject or similar question can only be checked with `is answered` or
+  `is not answered`.
 - A house's answer is the one the map already uses: the registration answer first, otherwise the
   newest visit that answered it.
 - A custom filter that nothing in the slum matches is left out of the list, like every other filter.

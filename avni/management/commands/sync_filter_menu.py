@@ -21,6 +21,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         presets = AvniFilterPreset.objects.order_by("name", "-version")
+        if options.get("preset_version") and not options.get("name"):
+            raise CommandError("--preset-version needs --name.")
         if options.get("name"):
             presets = presets.filter(name=options["name"])
             if options.get("preset_version"):

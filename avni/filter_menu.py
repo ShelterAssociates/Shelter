@@ -22,7 +22,7 @@ A filter the menu does not list still shows, after the listed ones, so a newly a
 never lost. A preset with no menu lines sends no menu, and the app keeps its own order.
 """
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 
 from avni.models import (
@@ -86,8 +86,12 @@ def sync_menu(preset):
         row = existing.get(key)
         if row is None:
             last += STEP
-            AvniFilterMenuItem.objects.create(preset=preset, key=key, description=description[:300], order=last)
-            added += 1
+            try:
+                with transaction.atomic():  # a savepoint: two saves at once may both add this line
+                    AvniFilterMenuItem.objects.create(preset=preset, key=key, description=description[:300], order=last)
+                added += 1
+            except IntegrityError:
+                pass  # the other one added it
         elif row.description != description[:300]:
             row.description = description[:300]
             row.save(update_fields=["description"])
@@ -98,12 +102,13 @@ def sync_menu(preset):
 def arrange_menu(preset, layout):
     """Put the menu in the order of layout, [(heading, [keys])]. Names and hidden lines are kept.
 
-    A line the layout does not name follows, in the order it had, without a heading.
+    A line the layout does not name follows, in the order it had, keeping its heading.
     """
     rows = {row.key: row for row in AvniFilterMenuItem.objects.filter(preset=preset).order_by("order", "id")}
     placed = [(key, heading) for heading, keys in layout for key in keys if key in rows]
     named = {key for key, _ in placed}
-    placed += [(key, "") for key, _ in sorted(rows.items(), key=lambda pair: (pair[1].order, pair[1].id)) if key not in named]
+    placed += [(key, row.heading) for key, row in sorted(rows.items(), key=lambda pair: (pair[1].order, pair[1].id))
+               if key not in named]
     for index, (key, heading) in enumerate(placed, start=1):
         row = rows[key]
         row.order, row.heading = index * STEP, heading

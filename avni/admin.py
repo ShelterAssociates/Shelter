@@ -1,3 +1,5 @@
+import threading
+
 from django import forms
 from django.contrib import admin
 from django.forms.models import BaseInlineFormSet
@@ -281,7 +283,17 @@ class AvniRuleFilterAdmin(admin.ModelAdmin):
         if not rule_filter.is_active:
             return "Switched off"
         problems = filter_rules.problems_of(rule_filter)
-        return "Sent to phones" if not problems else "NOT sent: " + " | ".join(problems)
+        if problems:
+            return "NOT sent: " + " | ".join(problems)
+        preset = rule_filter.preset
+        if not preset.is_active:
+            return "Ready, but its preset is switched off"
+        if not preset.scopes.exists():
+            return "Ready, but its preset is not given to any city or slum"
+        return "Sent to phones"
+
+
+CURRENT_KEYS = threading.local()
 
 
 @admin.register(AvniFilterMenuItem)
@@ -306,13 +318,24 @@ class AvniFilterMenuItemAdmin(admin.ModelAdmin):
         return False
 
     def get_queryset(self, request):
-        self._current_keys = {}
         return super(AvniFilterMenuItemAdmin, self).get_queryset(request).select_related("preset")
 
+    def changelist_view(self, request, extra_context=None):
+        # The admin object is shared by every request and thread, so what one list page works out
+        # is kept per thread and dropped when the page is done.
+        CURRENT_KEYS.by_preset = {}
+        try:
+            return super(AvniFilterMenuItemAdmin, self).changelist_view(request, extra_context)
+        finally:
+            CURRENT_KEYS.by_preset = None
+
     def exists(self, line):
-        if line.preset_id not in self._current_keys:
-            self._current_keys[line.preset_id] = {key for key, _ in filter_menu.candidates(line.preset)}
-        return line.key in self._current_keys[line.preset_id]
+        cache = getattr(CURRENT_KEYS, "by_preset", None)
+        if cache is None:
+            return line.key in {key for key, _ in filter_menu.candidates(line.preset)}
+        if line.preset_id not in cache:
+            cache[line.preset_id] = {key for key, _ in filter_menu.candidates(line.preset)}
+        return line.key in cache[line.preset_id]
 
     exists.boolean = True
     exists.short_description = "filter exists"
