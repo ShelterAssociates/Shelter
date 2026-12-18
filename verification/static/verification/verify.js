@@ -182,10 +182,26 @@
   }, { rootMargin: "200px" }) : null;
 
   function watchThumbs(root) {
-    Array.prototype.forEach.call(root.querySelectorAll(".vf-photo[data-raw]:not(.is-loaded)"), function (node) {
+    Array.prototype.forEach.call(root.querySelectorAll(".vf-photo[data-raw]:not(.is-loaded):not(.is-held)"), function (node) {
       if (watcher) { watcher.observe(node); } else { loadThumb(node); }
     });
   }
+
+  // A held tile loads its row's photos and those of the next rows.
+  document.addEventListener("click", function (event) {
+    var tile = event.target.closest(".vf-photo.is-held");
+    if (!tile) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    var rows = Array.prototype.slice.call(document.querySelectorAll(".vf-record")), start = rows.indexOf(tile.closest(".vf-record"));
+    rows.slice(Math.max(start, 0), Math.max(start, 0) + MORE_ROWS).forEach(function (row) {
+      Array.prototype.forEach.call(row.querySelectorAll(".vf-photo.is-held"), function (held) {
+        held.classList.remove("is-held");
+        held.querySelector(".vf-photo-note").textContent = "Loading photo";
+      });
+    });
+    watchThumbs(document);
+  }, true);
 
   // A tile that failed is retried by clicking it, wherever it is on the page.
   document.addEventListener("click", function (event) {
@@ -896,12 +912,15 @@
   // and a Check button that opens the review window above. Elements added later (the desk redraws its lists) are
   // filled too; people without verification access see nothing.
 
-  var records = { known: {}, asking: false, timer: null, off: false };
+  // A long list loads the first FIRST_PHOTOS photos as they come into view; the later rows' tiles say "Show photos",
+  // and one click loads that row's and the next MORE_ROWS - 1 rows' photos, so AVNI is never asked for all at once.
+  var records = { known: {}, asking: false, timer: null, off: false }, FIRST_PHOTOS = 40, MORE_ROWS = 30;
 
-  function recordHtml(paper) {
+  function recordHtml(paper, held) {
     if (!paper) { return '<span class="vf-record-none">Not checked here (before the start day)</span>'; }
     var waiting = paper.can.decide, words = paper.status === "waiting" && paper.level ? "Waiting for " + paper.level.name : STATE_NAMES[paper.status] || paper.status_name;
-    var tiles = paper.photos.slice(0, 2).map(function (photo) { return thumb(paper, photo, 0, "vf-photo--tile"); }).join("");
+    var tiles = paper.photos.slice(0, 2).map(function (photo) { return thumb(paper, photo, 0, "vf-photo--tile" + (held ? " is-held" : "")); }).join("");
+    if (held) { tiles = tiles.replace(/>Loading photo</g, ">Show photos<"); }
     return (tiles ? '<span class="vf-record-tiles" data-vf-review="' + paper.id + '" title="Open the photos">' + tiles + "</span>" : '<span class="vf-record-none">No photo</span>') +
       state(paper.exception && paper.status === "verified" ? "exception" : paper.status, words) +
       '<button type="button" class="ph-btn ph-btn--sm' + (waiting ? " ph-btn--primary" : "") + '" data-vf-review="' + paper.id + '">' + (waiting ? "Check" : "Open") + "</button>";
@@ -915,11 +934,14 @@
     var wanted = nodes.map(function (node) { return node.getAttribute("data-vf-record"); })
       .filter(function (uuid, index, all) { return uuid && all.indexOf(uuid) === index && !(uuid in records.known); });
     var draw = function () {
+      var left = FIRST_PHOTOS - document.querySelectorAll(".vf-record .vf-photo:not(.is-held)").length;
       nodes.forEach(function (node) {
-        var uuid = node.getAttribute("data-vf-record");
+        var uuid = node.getAttribute("data-vf-record"), paper = records.known[uuid];
         if (!(uuid in records.known)) { return; }
+        var count = paper ? Math.min(paper.photos.length, 2) : 0, held = count > 0 && left < count && !node.classList.contains("vf-record--big");
+        if (!held) { left -= count; }
         node.setAttribute("data-vf-filled", "1");
-        node.innerHTML = recordHtml(records.known[uuid]);
+        node.innerHTML = recordHtml(paper, held);
       });
       watchThumbs(document);
     };

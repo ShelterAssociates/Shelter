@@ -142,6 +142,12 @@ class QueueTests(ViewCase):
         self.assertEqual(len(self.get_json("queue_json", q="351", status="all")[1]["rows"]), 1)
         self.assertEqual(self.get_json("queue_json", status="verified")[1]["rows"], [])
 
+    def test_the_data_team_sees_what_it_checked_waiting_for_accounts(self):
+        rows = lambda status: [row["label"] for row in self.get_json("queue_json", status=status)[1]["rows"]]
+        self.assertEqual((rows("unchecked"), rows("next_level")), (["Challan 351"], []))
+        self.decide(self.item(CHALLAN))
+        self.assertEqual((rows("unchecked"), rows("next_level")), ([], ["Challan 351"]))
+
     def test_the_agreement_tab(self):
         _, data = self.get_json("queue_json", tab="agreement")
         self.assertEqual((data["rows"][0]["label"], data["rows"][0]["house"]), ("Agreement, house 42", "42"))

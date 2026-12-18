@@ -6,7 +6,9 @@ from collections import Counter, defaultdict
 from django.utils import timezone
 
 from master.models import City
-from verification.models import GAP_NAMES, OPEN_STATUSES, REJECTED, VERIFIED, WITHDRAWN, Clearance, Event, Gap, Item
+from verification.models import (
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, GAP_NAMES, OPEN_STATUSES, REJECTED, VERIFIED, WITHDRAWN, Clearance, Event, Gap, Item,
+)
 from verification.permissions import in_cities
 from verification.services import readiness, steps
 
@@ -86,7 +88,53 @@ def overview(user):
          for name, (total, back) in uploaders.items()),
         key=lambda row: (-row["sent_back"], row["name"]),
     )
-    return {"rows": rows, "uploaders": people[:20]}
+    return {"rows": rows, "uploaders": people[:20], "sent_back": sent_back(items, week, shown=20)}
+
+
+def sent_back(items, since, shown=10):
+    """Challans and agreements sent back, by who filled them and by slum, and the reasons given most.
+
+    A challan counts once however many of its household lines were sent back. Share = papers sent back / papers filled."""
+    from verification.services.present import point_texts
+
+    items = [item for item in items if item.kind in (CHALLAN, CHALLAN_HOUSE, AGREEMENT) and item.status != WITHDRAWN]
+    challans = {item.record_uuid: item for item in items if item.kind == CHALLAN}
+    by_id = {item.pk: item for item in items}
+
+    def paper(item):
+        if item.kind == AGREEMENT:
+            return AGREEMENT, item.pk, item
+        return CHALLAN, item.record_uuid, challans.get(item.record_uuid, item)
+
+    blank = lambda: {CHALLAN: set(), AGREEMENT: set(), "back_" + CHALLAN: set(), "back_" + AGREEMENT: set(), "week": set()}
+    people, slums, reasons = defaultdict(blank), defaultdict(blank), Counter()
+    for item in items:
+        if item.kind in (CHALLAN, AGREEMENT):
+            kind, key, head = paper(item)
+            for group, name in ((people, head.uploaded_by or "Not recorded"), (slums, head.slum.name)):
+                group[name][kind].add(key)
+    texts = point_texts()
+    for item_id, created_on, points in Event.objects.filter(item_id__in=list(by_id), kind="rejected").values_list(
+            "item_id", "created_on", "points"):
+        kind, key, head = paper(by_id[item_id])
+        for group, name in ((people, head.uploaded_by or "Not recorded"), (slums, head.slum.name)):
+            group[name]["back_" + kind].add(key)
+            if created_on >= since:
+                group[name]["week"].add((kind, key))
+        reasons.update(texts.get(code, code) for code, right in (points or {}).items() if right is False)
+
+    def rows(group):
+        found = []
+        for name, row in group.items():
+            filled = len(row[CHALLAN]) + len(row[AGREEMENT])
+            back = len(row["back_" + CHALLAN]) + len(row["back_" + AGREEMENT])
+            if back:
+                found.append({"name": name, "challans": len(row[CHALLAN]), "challans_back": len(row["back_" + CHALLAN]),
+                              "agreements": len(row[AGREEMENT]), "agreements_back": len(row["back_" + AGREEMENT]),
+                              "week": len(row["week"]), "back": back, "share": round(100.0 * back / filled) if filled else 100})
+        return sorted(found, key=lambda row: (-row["back"], -row["share"], row["name"]))[:shown]
+
+    return {"people": rows(people), "slums": rows(slums), "reasons": reasons.most_common(5)}
 
 
 def in_cities_clearances(user):

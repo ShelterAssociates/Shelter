@@ -169,9 +169,9 @@ JOBS = [
         "steps": ["morning_digest"],
     },
     # Data verification emails. Nobody gets one until its email purpose is switched on in admin.
-    {"key": "verification_daily", "display_name": "Data verification: new to check (daily)", "expected_times": "",
+    {"key": "verification_daily", "display_name": "Data verification: waiting to check (daily)", "expected_times": "09:00",
      "max_runtime_minutes": 30, "steps": ["new_to_check"]},
-    {"key": "verification_weekly", "display_name": "Data verification: reminders and status (weekly)", "expected_times": "",
+    {"key": "verification_weekly", "display_name": "Data verification: overview and team reminders (weekly)", "expected_times": "",
      "max_runtime_minutes": 30, "steps": ["team_reminders", "checker_status"]},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
@@ -269,21 +269,28 @@ def duplicate_purposes():
 
 
 def verification_purposes():
-    """Data verification emails, all created switched off."""
+    """Data verification emails: the daily and the weekly overview created switched on, the city team ones off."""
     from verification.services.mail import DAILY, STATUS, team_purpose
 
     checkers = [{
-        "key": key,
-        "display_name": name,
-        "description": text + " Goes to the people named as responsible in Admin -> Verification -> Levels, with these "
-                              "contacts in CC; a level with nobody named goes to the To contacts.",
+        "key": DAILY,
+        "display_name": "Data verification: waiting to check",
+        "description": "Daily, 9 AM (run by deploy/MORNING_DIGEST.sh), only to the people named as responsible on each "
+                       "level in Admin -> Verification -> Levels: what waits for them, what came in since, and the "
+                       "city's challans checked and not checked. A level with nobody named goes to these contacts.",
         "to": ["data"],
         "cc": ["dhana", "developer"],
-        "is_active": False,
-    } for key, name, text in (
-        (DAILY, "Data verification: new to check", "Daily list of new challans, agreements and factsheets to check."),
-        (STATUS, "Data verification: weekly status", "Weekly backlog, exceptions and households held back from donors."),
-    )]
+        "is_active": True,
+    }, {
+        "key": STATUS,
+        "display_name": "Data verification: weekly overview",
+        "description": "Mondays, 9 AM (run by deploy/MORNING_DIGEST.sh): challans and agreements of the week in every "
+                       "city: came in, checked, verified, with exception, sent back, waiting; exceptions and households "
+                       "held back from donors.",
+        "to": ["developer", "dhana", "data"],
+        "cc": [],
+        "is_active": True,
+    }]
     teams = [{
         "key": team_purpose(city),
         "display_name": "Data verification: upload again - {}".format(city),

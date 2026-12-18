@@ -51,9 +51,19 @@ def parts_of_challans(items):
     return parts
 
 
-def matches(status, parts, todo):
+def first_order(item, cache):
+    chain = steps.chain(item.kind, item.city_id, cache)
+    return chain[0].order if chain else item.step_order
+
+
+def matches(status, parts, todo, cache=None):
+    head = parts[0]
     if status == "todo":
         return todo > 0
+    if status == "unchecked":
+        return head.is_open and head.step_order <= first_order(head, cache)
+    if status == "next_level":
+        return head.is_open and head.step_order > first_order(head, cache)
     if status == "open":
         return any(part.is_open for part in parts)
     if status == "rejected":
@@ -113,7 +123,7 @@ def build(user, tab, filters):
             row = row_of(head, parts, todo, cache)
             if status == "overdue" and not row["overdue"]:
                 continue
-            if status != "overdue" and not matches(status, parts, todo):
+            if status != "overdue" and not matches(status, parts, todo, cache):
                 continue
             if search and search not in "{} {} {}".format(row["label"], row["slum"], row["house"]).lower():
                 continue

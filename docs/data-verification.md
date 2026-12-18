@@ -141,7 +141,8 @@ donor, every paper with its photos, what is missing, donor allocations and the f
 monitoring of Phase 1, Phase 2 and the door (one column each), ready or not; filters for not ready,
 something missing, sent back and *Monitoring not done*; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
 everything (CSV). **Overview**: per city, what waits at each level, overdue, sent back, missing,
-households ready or not, exceptions, and the full **report** (Excel: households, papers, history,
+households ready or not, exceptions, **sent back most** (by who filled it and by slum, with the reasons given
+most; a challan counts once), and the full **report** (Excel: households, papers, history,
 missing, donor allocations).
 
 ## When something changes in AVNI
@@ -171,7 +172,9 @@ The desk corrects wrong data in AVNI; verification checks papers before a donor.
 - The desk's challan list has a **Photo and check** column, and each challan open in the desk's editor shows the
   same block: the challan's photos, its verification state and **Check**, which opens this review window. A
   decision made there is the same decision, with the same levels, rules and history. People without verification
-  access do not see the column.
+  access do not see the column. Photos load as their rows come into view, and only the first 40 on their own;
+  later rows' tiles say *Show photos*, and one click loads that row and the next 29, so a long list never asks
+  AVNI for every photo at once.
 - The three dots of a paper offer **Correct in the Sanitation desk** (for people who may open the desk); the
   household file shows the desk's **notes** on that household.
 - Photos are signed within the same server-wide AVNI limit the desk and the syncs use (`AVNI_CALLS_PER_MINUTE_ALL`),
@@ -193,13 +196,14 @@ these records what it rested on (**Clearance**); a household whose papers change
 
 ## Emails
 
-All created switched off (**Admin → Email purposes**); nobody gets one until its purpose is switched on.
+All three go at 9 AM from `deploy/MORNING_DIGEST.sh` (the summary email's cron line; no cron line of their
+own): the daily one every day, the weekly ones on Mondays. Each can be switched off in **Admin → Email purposes**.
 
-| Email | Job, cron | Goes to |
+| Email | Job | Goes to |
 |---|---|---|
-| New to check, daily, per city one email for each level's people (Accounts get only the challans the data team passed), only when something arrived | `verification_daily`, `0 9 * * *` (`deploy/VERIFICATION_DAILY.sh`) | The responsible people of the levels with something new in To; the purpose `verification_daily` contacts in CC (in To when nobody is named) |
-| Upload again, weekly, one per city: sent back with the reasons, missing challans and other gaps (Marathi and English, sheet attached when long) | `verification_weekly`, `0 9 * * 1` (`deploy/VERIFICATION_WEEKLY.sh`) | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer and data in CC; the city's responsible checkers in CC |
-| Weekly status, one per city: waiting per level, overdue, escalated, exceptions of the week, households held back, changed after going to a donor | same job | The city's responsible people; purpose `verification_status` in CC |
+| **Waiting to check**, daily, on: per city one email for each level's people (Accounts get only the challans the data team passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for Accounts / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the responsible people of the level (Anita and Pratik at data@ for the Data team, Sunita for Accounts), no CC. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
+| **Weekly overview**, on: every city's challans and agreements of the week (came in, checked by the data team, verified, with exception, sent back, waiting, with the field team, verified so far), what waits at each level, **sent back most** by who filled it and by slum with the reasons given most, exceptions, households held back, changed after going to a donor | `verification_weekly`, Mondays | Purpose `verification_status`: developer, dhana, data |
+| **Upload again**, weekly, one per city, **off**: sent back with the reasons, missing challans and other gaps (Marathi and English, sheet attached when long) | `verification_weekly`, Mondays | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer and data in CC |
 
 An email with nobody to go to is not sent and fails that city on the run (shown in the 9 AM job status).
 A paper sent back and reminded `VERIFICATION_ESCALATE_AFTER` (3) times without a correction is
@@ -226,7 +230,7 @@ with that household.
 5. `python manage.py verification_refresh`.
 6. Admin: people into the `Data` and `Account` groups (with their city groups); responsible people on
    each level. Check, then set the donor rule to *warn* per city, later *block*.
-7. Switch the email purposes on, then add the two cron lines.
+7. The daily email and the weekly overview are on and go at 9 AM with the summary email. Switch the city teams' *Upload again* emails on when the teams should get them.
 
 ## Settings (`shelter/settings.py`)
 

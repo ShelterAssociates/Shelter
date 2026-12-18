@@ -118,6 +118,9 @@ body.ph-body .vf-go { padding: 12px 22px; font-size: 15px; flex: none; }
 .vf-photo.is-loading { background: linear-gradient(90deg, #e3e4e5 0%, #eef0f1 50%, #e3e4e5 100%); background-size: 200% 100%; animation: vf-shimmer 1.2s linear infinite; }
 .vf-photo.is-failed { cursor: pointer; background: var(--vf-red-soft); }
 .vf-photo.is-failed .vf-photo-note { color: var(--vf-red); }
+.vf-photo.is-held { cursor: pointer; }
+.vf-photo.is-held .vf-photo-note { color: var(--vf-blue); font-weight: 600; }
+.vf-photo.is-held:hover { background: var(--vf-grey-soft); }
 .vf-tiles { display: flex; gap: 6px; flex-wrap: wrap; }
 .vf-photo--tile { width: 76px; height: 58px; flex: none; }
 .vf-photo--tile span { font-size: 9.5px; padding: 1px 4px; }

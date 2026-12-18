@@ -27,14 +27,19 @@
   <div class="ph-card"><div class="ph-card-body vf-muted">Nothing is being checked yet.</div></div>
   {% endfor %}
 
-  {% if uploaders %}
+  {% if sent_back.people %}
   <div class="ph-card vf-section"><div class="ph-card-body">
-    <h2>Who uploaded what</h2>
-    <p class="vf-muted">Items sent back per uploader, so a team that needs help with its photos shows up.</p>
-    <table class="vf-table">
-      <thead><tr><th>Uploaded by</th><th>Items</th><th>Sent back</th><th>Share</th></tr></thead>
-      <tbody>{% for person in uploaders %}<tr><td>{{ person.name }}</td><td>{{ person.items }}</td><td>{{ person.sent_back }}</td><td>{{ person.share }}%</td></tr>{% endfor %}</tbody>
-    </table>
+    <h2>Sent back most</h2>
+    <p class="vf-muted">Challans and agreements sent back, by who filled them and by slum, so a person or a team that needs help with its photos shows up. A challan counts once however many of its households were sent back.</p>
+    <div class="ac-table-wrap"><table class="vf-table">
+  <thead><tr><th>Filled by</th><th>Challans filled</th><th>Challans sent back</th><th>Agreements filled</th><th>Agreements sent back</th><th>Sent back this week</th><th>Share sent back</th></tr></thead>
+  {% for row in sent_back.people %}<tr><td>{{ row.name }}</td><td>{{ row.challans }}</td><td>{{ row.challans_back }}</td><td>{{ row.agreements }}</td><td>{{ row.agreements_back }}</td><td>{{ row.week }}</td><td>{{ row.share }}%</td></tr>{% endfor %}
+</table></div>
+    <div class="ac-table-wrap"><table class="vf-table">
+  <thead><tr><th>Slum</th><th>Challans filled</th><th>Challans sent back</th><th>Agreements filled</th><th>Agreements sent back</th><th>Sent back this week</th><th>Share sent back</th></tr></thead>
+  {% for row in sent_back.slums %}<tr><td>{{ row.name }}</td><td>{{ row.challans }}</td><td>{{ row.challans_back }}</td><td>{{ row.agreements }}</td><td>{{ row.agreements_back }}</td><td>{{ row.week }}</td><td>{{ row.share }}%</td></tr>{% endfor %}
+</table></div>
+    {% if sent_back.reasons %}<p><strong>Reasons given most:</strong> {% for text, count in sent_back.reasons %}{{ text }} ({{ count }}){% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
   </div></div>
   {% endif %}
 </div>

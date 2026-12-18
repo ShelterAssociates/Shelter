@@ -15,7 +15,8 @@ from mastersheet.sheet.challans import PHASE_NAMES
 from notification.models import EmailPurpose
 from notification.services import contacts, reporting
 from verification.models import (
-    CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, GAP_KINDS, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, CheckPoint,
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, GAP_KINDS, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, VERIFIED, WITHDRAWN,
+    CheckPoint,
     Clearance, Event, Gap, Item,
 )
 from verification.services import figures, readiness, scope, steps
@@ -134,9 +135,27 @@ def daily_lines(items, step):
     return lines
 
 
+def challan_summary(city_id, cache):
+    """The city's challans by where they stand, each with a link to that list on the check screen."""
+    counts = OrderedDict((key, 0) for key in ("unchecked", "next_level", "rejected", "verified"))
+    for item in Item.objects.filter(kind=CHALLAN, city_id=city_id).exclude(status=WITHDRAWN):
+        chain = steps.chain(CHALLAN, city_id, cache)
+        if item.status == VERIFIED:
+            counts["verified"] += 1
+        elif item.status == REJECTED:
+            counts["rejected"] += 1
+        elif item.is_open:
+            counts["unchecked" if not chain or item.step_order <= chain[0].order else "next_level"] += 1
+    names = {"unchecked": "Not checked yet", "next_level": "Checked by the data team, waiting for Accounts",
+             "rejected": "Sent back to the field team", "verified": "Verified"}
+    return [{"name": names[key], "count": count, "url": link("workbench", tab=CHALLAN, status=key, city=city_id)}
+            for key, count in counts.items()]
+
+
 def daily_mails(since, test_to=None):
-    """[(to, cc, context)]: per city, one email for each group of responsible people with something new at their levels.
-    Accounts hear only about challans the data team has passed, not about the data team's own list."""
+    """[(to, cc, context)]: per city, one email for each group of responsible people with something waiting at their
+    levels, to them only. Accounts hear only about challans the data team has passed, not about the data team's own
+    list. A level with nobody named goes to the purpose's To and CC."""
     if not is_on(DAILY) and not test_to:
         return []
     cache, now, mails = steps.chains(), timezone.now(), []
@@ -152,16 +171,18 @@ def daily_mails(since, test_to=None):
                 lines = daily_lines(fresh, step)
                 audience["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
                                              "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
+        summary = challan_summary(city_id, cache) if audiences else []
         for people, audience in audiences.items():
-            if audience["sections"]:
-                to, cc = to_and_cc(DAILY, list(people))
-                mails.append((to, cc, dict(audience, city=city_name,
-                                           new=sum(section["count"] for section in audience["sections"]))))
+            to, cc = (list(people), []) if people else to_and_cc(DAILY, [])
+            mails.append((to, cc, dict(audience, city=city_name, summary=summary,
+                                       mine=link("workbench", tab=CHALLAN, status="todo", city=city_id),
+                                       new=sum(section["count"] for section in audience["sections"]))))
     return mails
 
 
 def send_daily(to, cc, context, test_to=None):
-    subject = "Data verification, {}: {} new to check".format(context["city"], context["new"])
+    subject = "Data verification, {}: {} waiting for you{}".format(
+        context["city"], context["waiting"], ", {} new".format(context["new"]) if context["new"] else "")
     deliver(to, cc, subject, "verification/email/daily.html", context, test_to)
 
 
@@ -313,28 +334,55 @@ def city_status(city_id, since):
     }
 
 
+OVERVIEW_KINDS = (CHALLAN, AGREEMENT)
+
+
+def week_by_kind(city_id, since, cache):
+    """Per kind: what arrived, was checked at the first level, fully verified, sent back this week, and what waits now."""
+    rows = []
+    for kind in OVERVIEW_KINDS:
+        items = Item.objects.filter(city_id=city_id, kind=kind).exclude(status=WITHDRAWN)
+        events = Event.objects.filter(item__in=items, created_on__gte=since)
+        chain = steps.chain(kind, city_id, cache)
+        first = chain[0].order if chain else 1
+        done = items.filter(status=VERIFIED, decided_on__gte=since)
+        rows.append({
+            "what": KIND_NAMES[kind] + "s", "arrived": events.filter(kind="arrived").count(),
+            "checked": events.filter(kind__in=("verified", "verified_exception"), step_order=first).count(),
+            "verified": done.count(), "exception": done.filter(exception=True).count(),
+            "rejected": events.filter(kind="rejected").count(),
+            "waiting": items.filter(status__in=OPEN_STATUSES).count(), "with_team": items.filter(status=REJECTED).count(),
+            "total": items.count(), "all_verified": items.filter(status=VERIFIED).count(),
+        })
+    return rows
+
+
 def status_mails(test_to=None):
-    """[(to, cc, context)]: one weekly status per city."""
+    """[(to, cc, context)]: one weekly overview of every city, to the purpose's contacts."""
     if not is_on(STATUS) and not test_to:
         return []
-    cache, now, mails = steps.chains(), timezone.now(), []
+    cache, now = steps.chains(), timezone.now()
     since = now - timedelta(days=7)
+    cities = []
     for city_id, city_name in sorted(city_names().items(), key=lambda pair: pair[1]):
-        levels, people = [], []
-        for step in city_steps(city_id, cache):
-            people += addresses_of(step, city_id)
+        levels = []
         for (step, _), items in due_items([(step, city_id) for step in city_steps(city_id, cache)], cache).items():
             days = [(now - item.due_since).days for item in items]
             levels.append({"what": KIND_NAMES[step.kind], "level": step.name, "waiting": len(items),
                            "late": sum(1 for day in days if day > step.due_days), "oldest": max(days)})
+        kinds = week_by_kind(city_id, since, cache)
         row = city_status(city_id, since)
-        if levels or any(row.values()):
-            to, cc = to_and_cc(STATUS, without(people, []))
-            mails.append((to, cc, {"city": city_name, "levels": levels, "cities": [(city_name, row)]}))
-    return mails
+        row["sent_back"] = figures.sent_back(Item.objects.filter(city_id=city_id).select_related("slum"), since)
+        if levels or any(kind["total"] for kind in kinds):
+            cities.append((city_name, dict(row, levels=levels, kinds=kinds)))
+    if not cities:
+        return []
+    to, cc = to_and_cc(STATUS, [])
+    return [(to, cc, {"cities": cities, "since": shown_day(since.date().isoformat()), "until": shown_day(now.date().isoformat()),
+                      "waiting": sum(level["waiting"] for _, row in cities for level in row["levels"]),
+                      "link": link("overview")})]
 
 
 def send_status(to, cc, context, test_to=None):
-    waiting = sum(row["waiting"] for row in context["levels"])
-    deliver(to, cc, "Data verification, {}: weekly status, {} waiting".format(context["city"], waiting),
+    deliver(to, cc, "Data verification: weekly overview, {} waiting".format(context["waiting"]),
             "verification/email/status_weekly.html", context, test_to)
