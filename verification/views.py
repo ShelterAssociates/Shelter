@@ -298,6 +298,7 @@ def household(request, slum_id, house):
                     visit_item=present.item(entry["visit"], request.user, cache, points) if entry["visit"] else None)
                for phase, entry in sorted(phases.items())]
     context.update(
+        desk_notes=desk_notes(uuid), desk_link=present.desk_url(items[0], request.user) if items else "",
         watched=watched, household_uuid=uuid, can_link=decide.may_link(request.user, slum, city_id),
         links=MonitoringLink.objects.filter(household_uuid=uuid).select_related("user", "removed_by"),
         slum=slum, house=items[0].household_number, head=next((item.facts.get("head") for item in items if item.facts.get("head")), ""),
@@ -305,6 +306,16 @@ def household(request, slum_id, house):
         clearances=Clearance.objects.filter(slum=slum, household_number__in=[house, items[0].household_number]).select_related("sponsor_project", "user"),
     )
     return render(request, "verification/household.html", context)
+
+
+def desk_notes(household_uuid):
+    """The Sanitation desk's notes on this household, open ones first; none when the desk is not installed."""
+    try:
+        from sanitation_desk.models import HouseholdNote
+    except ImportError:
+        return []
+    return sorted(HouseholdNote.objects.filter(household_uuid=household_uuid).select_related("author", "closed_by"),
+                  key=lambda note: (note.status != "open", -note.created_on.timestamp()))
 
 
 @view_required

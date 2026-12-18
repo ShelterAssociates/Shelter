@@ -154,6 +154,19 @@ each paper with what was checked:
 Who uploaded a record is AVNI's *Created by*; the field team corrects a paper by opening the same entry
 in the AVNI app.
 
+## With the Sanitation desk
+
+The desk corrects wrong data in AVNI; verification checks papers before a donor. They work on the same records:
+
+- A correction saved in the desk changes what was checked, so that paper comes back to the first level the next
+  night ("Changed in AVNI", with before and after). If the desk's **Undo** later puts the data back exactly as it
+  was verified, and nobody decided anything in between, the earlier decisions stand again.
+- The three dots of a paper offer **Correct in the Sanitation desk** (for people who may open the desk); the
+  household file shows the desk's **notes** on that household.
+- Photos are signed within the same server-wide AVNI limit the desk and the syncs use (`AVNI_CALLS_PER_MINUTE_ALL`),
+  and within verification's own `VERIFICATION_PHOTO_CALLS_PER_MINUTE`.
+- Challans come into the synced copy through the desk's nightly step `material_challans`.
+
 ## Donors
 
 A household in scope is ready for a donor when its agreement is verified, every phase the toilet form

@@ -188,6 +188,17 @@ def short(text, size=120):
     return text if len(text) <= size else text[:size - 1] + "\u2026"
 
 
+def undone(item, print_of):
+    """True when a paper sent back by a change in AVNI returns to exactly what was decided before, with nobody having
+    decided anything since (the Sanitation desk's Undo, or the field team putting the old photo back)."""
+    if item.status not in (CHANGED, SENT_AGAIN):
+        return False
+    last = item.events.filter(kind__in=("changed", "sent_again")).last()
+    if last is None or (last.points or {}).get("before", {}).get("fingerprint") != print_of:
+        return False
+    return not item.events.filter(pk__gt=last.pk, kind__in=DECISIONS + ("reopened",)).exists()
+
+
 def first_order(kind, city_id, cache):
     chain = steps.chain(kind, city_id, cache)
     return chain[0].order if chain else 1
@@ -247,9 +258,21 @@ def apply(slum, city_id, drafts, now):
             item.save()
             log(item, "arrived", now, changes=getattr(item, "changes_on_return", None), comment=note)
             counts["arrived"] += 1
+        elif item.fingerprint != print_of and undone(item, print_of):
+            last = item.events.filter(kind__in=("changed", "sent_again")).last()
+            before = last.points.get("before", {})
+            changed = reader.changes(item.facts, draft.facts)
+            item.facts, item.fingerprint = draft.facts, print_of
+            item.status, item.step_order = before["status"], before["step_order"]
+            item.exception = before.get("exception", False)
+            item.save()
+            log(item, "arrived", now, changes=changed, comment="The change was undone in AVNI; the earlier decisions stand again")
+            counts["restored"] += 1
         elif item.fingerprint != print_of:
             changed = reader.changes(item.facts, draft.facts)
             decided = item.events.filter(kind__in=DECISIONS).exists()
+            before = {"fingerprint": item.fingerprint, "status": item.status, "step_order": item.step_order,
+                      "exception": item.exception}
             item.facts, item.fingerprint = draft.facts, print_of
             if item.status == REJECTED:
                 item.status = SENT_AGAIN
@@ -258,7 +281,9 @@ def apply(slum, city_id, drafts, now):
             if decided:
                 item.step_order, item.due_since, item.decided_on = first_order(item.kind, city_id, cache), now, None
                 item.escalated = item.exception = False
-                log(item, "sent_again" if item.status == SENT_AGAIN else "changed", now, changes=changed)
+                Event.objects.create(item=item, kind="sent_again" if item.status == SENT_AGAIN else "changed", created_on=now,
+                                     fingerprint=item.fingerprint, facts=item.facts, changes=changed,
+                                     step_order=item.step_order, points={"before": before})
                 counts[item.status] += 1
             item.save()
         else:

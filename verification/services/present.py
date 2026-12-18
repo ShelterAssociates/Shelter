@@ -88,6 +88,23 @@ def same_photo_as_rejected(item, events):
     return bool(rejected) and rejected[-1].facts.get("photos") == item.facts.get("photos")
 
 
+def desk_url(row, user):
+    """Where this paper is corrected in the Sanitation desk, for people who may open the desk."""
+    from django.urls import NoReverseMatch, reverse
+
+    try:
+        from sanitation_desk.permissions import can_open
+        base = reverse("sanitation_desk:slum", args=[row.slum_id])
+    except (ImportError, NoReverseMatch):
+        return ""
+    if not can_open(user):
+        return ""
+    if row.kind in ("challan", "challan_house"):
+        return base + "?open=" + row.record_uuid
+    form = {"factsheet": "factsheet", "agreement": "tracking"}.get(row.kind, "tracking")
+    return base + "?tab=households&house={}&form={}".format(row.household_uuid, form)
+
+
 def item(row, user, cache=None, points=None, history=False):
     """One item with everything a screen needs to show it and to decide it."""
     step = steps.due_step(row, cache) if row.is_open else None
@@ -122,6 +139,7 @@ def item(row, user, cache=None, points=None, history=False):
             "exception": bool(allowed and (step.allow_exception or user.is_superuser)),
             "reopen": decide.may_reopen(user, row) and not row.is_open,
         },
+        "desk_url": desk_url(row, user),
         "uploaded_by": row.uploaded_by,
         "uploaded_on": shown_moment(row.uploaded_on),
         "waiting_days": waited,

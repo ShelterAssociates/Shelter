@@ -543,7 +543,8 @@
         (own.some(function (one) { return one.can.exception; }) ? '<button type="button" data-do="exception-mode">Verify with exception</button>' : "") +
         '<button type="button" data-do="note-mode">Add a note<span class="vf-key">N</span></button>' +
         (item.can.reopen ? '<button type="button" data-do="reopen-mode">Reopen</button>' : "") +
-        (item.house ? '<a href="' + esc(path("household", item.slum_id, item.house)) + '">Open the household file</a>' : "") + "</div></div>";
+        (item.house ? '<a href="' + esc(path("household", item.slum_id, item.house)) + '">Open the household file</a>' : "") +
+        (item.desk_url ? '<a href="' + esc(item.desk_url) + '" target="_blank" rel="noopener">Correct in the Sanitation desk</a>' : "") + "</div></div>";
       if (viewer.steps.length > 1 && all > 1) {
         html += '<button type="button" class="ph-btn vf-big" data-do="all">' + (left ? "Verify all: " + left + (left === 1 ? " photo" : " photos") + " still to look at" :
           "Verify all, challan and households (" + all + ")") + '<span class="vf-key">A</span></button>';

@@ -6,7 +6,7 @@ import time
 from django.conf import settings
 from django.core.cache import caches
 
-from avni import media
+from avni import client, media
 
 HOST = re.compile(r"^https://s3[.-][\w-]+\.amazonaws\.com/", re.IGNORECASE)
 
@@ -45,5 +45,7 @@ def sign(url):
     if not HOST.match(url or ""):
         return None
     spend()
+    if client.shared_limit().take() > 0:
+        raise Busy("AVNI is busy with other work just now. This photo will load in a moment.")
     signed = media.sign_urls([url]).get(url)
     return signed if signed and signed != url else None

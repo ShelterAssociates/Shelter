@@ -56,6 +56,19 @@
     </table>
   </div></div>
 
+  {% if desk_notes or desk_link %}
+  <div class="ph-card vf-section"><div class="ph-card-body">
+    <div class="vf-head"><h2>Notes from the Sanitation desk</h2>{% if desk_link %}<a class="ph-btn ph-btn--sm" href="{{ desk_link }}" target="_blank" rel="noopener">Open in the Sanitation desk</a>{% endif %}</div>
+    <ul class="vf-history">
+      {% for note in desk_notes %}
+      <li><b>{% if note.status == "open" %}Open{% else %}Done{% endif %}</b> <small>· {{ note.author|default:"System" }} · {{ note.created_on|date:"d-m-Y H:i" }}{% if note.closed_on %} · closed by {{ note.closed_by }} on {{ note.closed_on|date:"d-m-Y" }}{% endif %}</small>
+        <p>{{ note.text }}</p></li>
+      {% empty %}<li class="vf-muted">No notes on this household in the desk.</li>
+      {% endfor %}
+    </ul>
+  </div></div>
+  {% endif %}
+
   <div class="ph-card vf-section"><div class="ph-card-body">
     <div class="vf-head"><h2>Monitoring by phase</h2>
       {% if can_link %}<button type="button" class="ph-btn ph-btn--sm" data-vf-link data-slum="{{ slum.id }}" data-household="{{ household_uuid }}" data-house="{{ house }}">Link a monitoring visit</button>{% endif %}</div>
