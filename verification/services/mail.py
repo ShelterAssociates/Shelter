@@ -1,6 +1,7 @@
-"""The three data verification emails: new to check (daily), upload again and status (weekly)."""
+"""The data verification emails: the checkers' lists and the city teams' corrections (Monday to Friday), the overview (Mondays)."""
 
 import io
+import re
 from collections import Counter, OrderedDict, defaultdict
 from datetime import timedelta
 
@@ -34,6 +35,21 @@ GAP_WORDS = {
     "no_photo": ("Photo missing", "फोटो नाही"),
     "no_factsheet": ("Toilet completed, no family factsheet", "शौचालय पूर्ण झाले आहे, पण फॅमिली फॅक्टशीट नाही"),
     "no_monitoring": ("Material given, no monitoring visit yet", "साहित्य दिले आहे, पण मॉनिटरिंग भेट झालेली नाही"),
+}
+
+
+# What the team does for each kind of missing paper, in the Excel and the email.
+GAP_TODO = {
+    "no_challan": ("Upload the challan for this phase in the Material Delivery Register and add this household to it",
+                   "या फेजचे चलन मटेरियल डिलिव्हरी रजिस्टरमध्ये अपलोड करा आणि त्यात हे घर जोडा"),
+    "challan_no_delivery": ("Mark this phase as given in the toilet form, or take the household off the challan if it "
+                            "was not given", "टॉयलेट फॉर्ममध्ये हा फेज दिला अशी नोंद करा, किंवा दिला नसेल तर हे घर चलनातून काढा"),
+    "date_mismatch": ("Make the delivery date the same on the challan and in the toilet form",
+                      "चलन आणि टॉयलेट फॉर्ममधील तारीख एकसारखी करा"),
+    "no_photo": ("Upload the missing photo in the same entry", "त्याच नोंदीत राहिलेला फोटो अपलोड करा"),
+    "no_factsheet": ("Fill the family factsheet with its photos", "फोटोसह फॅमिली फॅक्टशीट भरा"),
+    "no_monitoring": ("Do the toilet monitoring visit for this phase and fill the monitoring form",
+                      "या फेजसाठी मॉनिटरिंग भेट करून मॉनिटरिंग फॉर्म भरा"),
 }
 
 
@@ -198,8 +214,12 @@ def rejected_rows(city_id):
     for item in Item.objects.filter(city_id=city_id, status=REJECTED).select_related("slum").order_by("slum__name", "label"):
         event = item.events.filter(kind="rejected").last()
         wrong = [points[code] for code in (event.points if event else {}) if code in points]
+        house = item.household_number
+        if item.kind == CHALLAN:       # a challan names its households: the team finds the paper by them
+            house = ", ".join(sorted(set(Item.objects.filter(kind=CHALLAN_HOUSE, record_uuid=item.record_uuid).exclude(
+                status=WITHDRAWN).values_list("household_number", flat=True)) - {""}))
         rows.append({
-            "item": item, "what": item.label, "slum": item.slum.name, "house": item.household_number,
+            "item": item, "what": item.label, "slum": item.slum.name, "house": house,
             "phase": PHASE_NAMES.get(item.phase, ""), "wrong": [text for text, _ in wrong],
             "wrong_mr": [text_mr or text for text, text_mr in wrong], "comment": event.comment if event else "",
             "on": shown_moment(item.rejected_on)[:10], "times": item.reminder_count, "new": item.reminded_on is None,
@@ -233,25 +253,58 @@ def safe(values):
     return ["'" + value if isinstance(value, str) and value[:1] in ("=", "+", "-", "@") else value for value in values]
 
 
-def workbook(rejected, gaps):
+TODO_COLUMNS = (
+    ("Slum", 30), ("City", 14), ("Household number", 18), ("What to update", 60), ("काय करायचे", 60),
+    ("Paper", 30), ("Phase", 14), ("Why it is listed", 36), ("Checker's comment", 36), ("Date", 12),
+    ("Days waiting", 12), ("New or from before", 16), ("In emails so far", 14),
+)
+
+
+def todo_rows(city_name, rejected, gaps):
+    """Every paper still to do in the city, sent back and missing, new and from before: one row each."""
+    rows = []
+    for row in rejected:
+        reasons = "; ".join(row["wrong"]) or row["comment"]
+        rows.append([row["slum"], city_name, row["house"],
+                     "Open this entry in the AVNI app and correct it: {}".format(reasons),
+                     "AVNI ॲपमध्ये ही नोंद उघडून दुरुस्त करा: {}".format("; ".join(row["wrong_mr"]) or row["comment"]),
+                     row["what"], row["phase"], "Sent back after checking", row["comment"], row["on"], row["days"],
+                     "New" if row["new"] else "From before", row["times"]])
+    for group in gaps:
+        todo, todo_mr = GAP_TODO.get(group["kind"], (group["en"], group["mr"]))
+        for row in group["rows"]:
+            rows.append([row["slum"], city_name, row["house"], todo, todo_mr,
+                         "Challan {}".format(row["challan"]) if row["challan"] else row["label"], row["phase"],
+                         group["en"], "", row["on"], row["days"], "New" if row["new"] else "From before",
+                         row["gap"].reminder_count])
+    rows.sort(key=lambda values: (values[0], house_order(values[2])))
+    return rows
+
+
+def house_order(text):
+    """Natural order of house numbers (12 before 101, 415A after 415), a challan's list by its first house."""
+    first = str(text or "").split(",")[0].strip()
+    digits = re.match(r"\d+", first)
+    return (int(digits.group()) if digits else float("inf"), first)
+
+
+def workbook(city_name, rejected, gaps):
+    """The team's to-do list as an Excel file: every paper still to do, with slum, city, household number and what
+    to update first."""
     book = Workbook()
     sheet = book.active
-    sheet.title = "Upload again"
-    sheet.append(["What", "Slum", "House", "Phase", "What is not right", "Comment", "Sent back on", "Reminders so far"])
-    for row in rejected:
-        sheet.append(safe([row["what"], row["slum"], row["house"], row["phase"], "; ".join(row["wrong"]), row["comment"], row["on"], row["times"]]))
-    sheet = book.create_sheet("Missing")
-    sheet.append(["What", "Slum", "House", "Phase", "Challan or paper", "Date", "Days open"])
-    for group in gaps:
-        for row in group["rows"]:
-            sheet.append(safe([group["en"], row["slum"], row["house"], row["phase"], row["challan"] or row["label"], row["on"], row["days"]]))
-    for sheet in book:
-        sheet.freeze_panes = "A2"
-        for column, width in zip("ABCDEFGH", (38, 34, 10, 16, 44, 44, 14, 16)):
-            sheet.column_dimensions[column].width = width
+    sheet.title = "To do"
+    sheet.append([title for title, _ in TODO_COLUMNS])
+    for values in todo_rows(city_name, rejected, gaps):
+        sheet.append(safe(values))
+    sheet.freeze_panes = "D2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for index, (_, width) in enumerate(TODO_COLUMNS):
+        sheet.column_dimensions[chr(ord("A") + index)].width = width
     content = io.BytesIO()
     book.save(content)
-    return "verification-upload-again.xlsx", content.getvalue(), XLSX
+    name = "to-do-{}-{}.xlsx".format(slugify(city_name), timezone.localdate().isoformat())
+    return name, content.getvalue(), XLSX
 
 
 def send_team(city_id, city_name, test_to=None):
@@ -278,17 +331,16 @@ def send_team(city_id, city_name, test_to=None):
         raise LookupError("No To contact on the email purpose {}".format(purpose))
     cache = steps.chains()
     checkers = [address for step in city_steps(city_id, cache) for address in addresses_of(step, city_id)]
-    long = len(rejected) > SHOWN or any(len(group["rows"]) > SHOWN for group in gaps)
     context = {
         "city": city_name, "fresh": fresh[:SHOWN], "fresh_total": len(fresh), "pending": pending[:SHOWN],
-        "pending_total": len(pending), "long": long, "again": again, "most": most_often(rejected),
+        "pending_total": len(pending), "total": total, "shown_rows": SHOWN, "again": again, "most": most_often(rejected),
         "gaps": [dict(group, total=len(group["rows"]), rows=group["rows"][:SHOWN]) for group in gaps],
     }
     new = len(fresh) + new_missing
     subject = "{}: {} papers to upload or correct in AVNI ({} new, {} still from before)".format(
         city_name, total, new, total - new)
     deliver(to, without(cc + checkers, to), subject, "verification/email/team_daily.html", context, test_to,
-            [workbook(rejected, gaps)] if long else None, bcc)
+            [workbook(city_name, rejected, gaps)], bcc)
     if not test_to:
         stamp(rejected, gaps)
     return total

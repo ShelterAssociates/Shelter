@@ -3,6 +3,8 @@
 {% block body %}
 <p>नमस्कार टीम लीडर्स,<br>खालील कागदपत्रे तपासणीत परत पाठवली आहेत किंवा अजून आलेली नाहीत. कृपया AVNI ॲपमध्ये तीच नोंद उघडून योग्य फोटो किंवा माहिती भरा आणि सिंक करा. दुरुस्त झाल्यावर ती या यादीतून आपोआप जाईल.</p>
 <p>Hello team leaders,<br>These papers were sent back after checking, or have not arrived. Please open the same entry in the AVNI app, put in the right photo or detail, and sync. An item leaves this list by itself once it is corrected.</p>
+<p class="gentle"><strong>कृपया जोडलेली Excel फाईल पाहा.</strong> त्यात सर्व उरलेली कामे आहेत (नवीन आणि आधीची: {{ total }}) – वस्ती, शहर, घर क्रमांक आणि काय दुरुस्त करायचे.<br>
+<strong>Please check the attached Excel.</strong> It has everything still to do ({{ total }}, new and from before): slum, city, household number and what to update. Work from it; this email shows the first {{ shown_rows }} of each list.</p>
 <p class="note"><strong>आज करायचे / To do: {{ fresh_total|add:pending_total }}</strong> परत पाठवलेले कागद ({{ fresh_total }} नवीन, {{ pending_total }} आधीचे) / papers sent back ({{ fresh_total }} new, {{ pending_total }} from before){% if again %}<br>धन्यवाद: {{ again }} दुरुस्त केलेले कागद पुन्हा तपासणीसाठी डेटा टीमकडे आहेत. / Thank you: {{ again }} paper{{ again|pluralize }} you corrected {{ again|pluralize:"is,are" }} back with the data team for checking.{% endif %}</p>
 {% if most and most.person or most and most.place %}
 <p class="gentle">{% if most.person %}यातील बहुतेक नोंदी {{ most.person }} यांनी भरल्या आहेत ({{ most.person_count }} / {{ most.total }}). एकदा सोबत बसून पाहिल्यास मदत होईल.<br>Most of these were filled by {{ most.person }} ({{ most.person_count }} of {{ most.total }}); going through them together once may help.{% endif %}{% if most.person and most.place %}<br>{% endif %}{% if most.place %}सर्वाधिक नोंदी {{ most.place }} मधील आहेत ({{ most.place_count }}). / Most of them are in {{ most.place }} ({{ most.place_count }}).{% endif %}</p>
@@ -44,6 +46,5 @@
   {% endfor %}
 </table>
 {% endfor %}
-{% if long %}<p>The full list is in the attached sheet. / पूर्ण यादी जोडलेल्या शीटमध्ये आहे.</p>{% endif %}
 <p class="muted">काही अडचण आल्यास डेटा टीमशी संपर्क करा. / For any difficulty, contact the data team.</p>
 {% endblock %}

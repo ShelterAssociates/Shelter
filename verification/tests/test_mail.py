@@ -1,6 +1,7 @@
 """Who gets which email, what it says, and that nothing goes out until it is switched on."""
 
 import datetime
+import io
 import re
 
 from django.contrib.auth.models import User
@@ -234,14 +235,31 @@ class WeeklyTests(MailCase):
         self.assertEqual(Gap.objects.get(kind="no_challan").reminder_count, 2)
         self.assertEqual(self.item(CHALLAN).events.filter(kind="reminded").count(), 2)
 
-    def test_a_long_list_comes_with_a_sheet(self):
+    def excel_rows(self, message):
+        from openpyxl import load_workbook
+        name, content, _ = message.attachments[0]
+        sheet = load_workbook(io.BytesIO(content), read_only=True)["To do"]
+        return name, [list(row) for row in sheet.iter_rows(values_only=True)]
+
+    def test_every_email_carries_the_excel_with_everything_still_to_do(self):
         self.on("verification-team-thane")
-        for number in range(100, 120):
-            self.household("hh-{}".format(number), str(number))
-            self.toilet("hh-{}".format(number), p1=DAY(2026, 12, 6))
-        self.refresh()
+        self.reject_challan()
         message, = self.team_mails()
-        self.assertEqual(message.attachments[0][0], "verification-upload-again.xlsx")
+        self.assertIn("Please check the attached Excel.", self.html(message))
+        name, rows = self.excel_rows(message)
+        self.assertTrue(name.startswith("to-do-thane-") and name.endswith(".xlsx"))
+        self.assertEqual(rows[0][:5], ["Slum", "City", "Household number", "What to update", "काय करायचे"])
+        sent_back = [row for row in rows[1:] if row[7] == "Sent back after checking"]
+        self.assertEqual(len(sent_back), 1)
+        self.assertEqual(sent_back[0][:3], ["Lokmanya Nagar", "Thane", "42"], "a challan is found by its households")
+        self.assertIn("Photo is blurred, dark or cut off", sent_back[0][3])
+        self.assertTrue(any(row[3].startswith("Upload the challan for this phase") for row in rows[1:]))
+
+        self.reject_agreement()
+        _, rows = self.excel_rows(self.team_mails()[0])
+        kinds = {(row[5], row[11]) for row in rows[1:] if row[7] == "Sent back after checking"}
+        self.assertEqual(kinds, {("Challan 351", "From before"), ("Agreement, house 42", "New")},
+                         "the file has what came before as well as what is new")
 
     def test_a_team_with_no_contact_fails_that_city_only(self):
         self.on("verification-team-thane")
