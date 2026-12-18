@@ -12,7 +12,7 @@ from django.utils import timezone
 from jsonfield import JSONField
 
 SOURCES = (("challan", "Challan editor"), ("tracking", "Tracking editor"), ("daily", "Daily reporting editor"),
-           ("factsheet", "Family factsheet editor"), ("grid", "Grid"))
+           ("factsheet", "Family factsheet editor"), ("grid", "Grid"), ("avni_void", "Voided in AVNI (nightly sync)"))
 REASON_CATEGORIES = (
     ("missed_household", "Missed household"),
     ("wrong_material", "Wrong material"),

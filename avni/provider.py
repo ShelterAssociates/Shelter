@@ -540,6 +540,8 @@ class AvniProvider(contracts.Provider):
 
     def legacy_void(self, kind, raw, context):
         """A record voided in AVNI leaves the legacy tables; a household takes its members along."""
+        from avni.sync import voided_entries
+
         try:
             if kind == "subject" and raw.get("Subject type") in LEGACY_HOUSEHOLD_TYPES:
                 return households.remove_voided_household(raw, context)
@@ -548,7 +550,10 @@ class AvniProvider(contracts.Provider):
             if kind == "enrolment":
                 return members.remove_voided_enrolment(raw["ID"])
             if kind == "program_encounter":
-                return members.remove_voided_encounter(raw["ID"])
+                removed = members.remove_voided_encounter(raw["ID"])
+                if raw.get("Encounter type") in voided_entries.ENTRY_TYPES:
+                    voided_entries.undo(raw["ID"])       # what this one entry gave the mastersheet goes too
+                return removed
         except Exception as exc:
             logger.error("Voided %s %s not removed: %s", kind, raw.get("ID"), exc)
         return 0
