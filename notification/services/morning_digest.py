@@ -77,7 +77,8 @@ def build_sections(since, until):
     return sections
 
 
-DESK_STATUS = {"done": "success", "partly_failed": "partial", "failed": "failed"}
+DESK_STATUS = {"done": "success", "partly_failed": "partial", "unchecked": "partial", "failed": "failed"}
+DESK_STALE_MINUTES = 10
 
 
 def desk_items(since, until):
@@ -88,13 +89,21 @@ def desk_items(since, until):
     from sanitation_desk.models import ChangeSet
 
     base = (getattr(settings, "BASE_APP_URL", "") or "").rstrip("/")
+    from datetime import timedelta
+
+    from django.db.models import Q
+
+    # finished in the window, or stopped part way (still "running" long after it was confirmed): outcome unknown
+    stalled = Q(status="running", finished_on__isnull=True, confirmed_on__lt=until - timedelta(minutes=DESK_STALE_MINUTES),
+                confirmed_on__gte=since - timedelta(days=1))
     rows = (
-        ChangeSet.objects.filter(status__in=list(DESK_STATUS), dry_run=False, finished_on__gte=since, finished_on__lt=until)
-        .select_related("user", "slum").order_by("finished_on")
+        ChangeSet.objects.filter(Q(status__in=list(DESK_STATUS), finished_on__gte=since, finished_on__lt=until) | stalled,
+                                 dry_run=False)
+        .select_related("user", "slum").order_by("confirmed_on")
     )
     items = []
     for row in rows:
-        status = DESK_STATUS[row.status]
+        status = DESK_STATUS.get(row.status, "partial")
         who = (row.user.get_full_name() or row.user.username) if row.user else "unknown"
         items.append({
             "request": None,
@@ -103,8 +112,10 @@ def desk_items(since, until):
             "params_text": "{}: {}".format(row.get_reason_category_display(), row.reason),
             "status": status,
             "colour": job_email.STATUS_COLOURS.get(status, "#6b7280"),
-            "finished": job_email._when(row.finished_on),
-            "counts": "{} record{}: {}".format(row.record_count, "" if row.record_count == 1 else "s", row.summary),
+            "finished": job_email._when(row.finished_on or row.confirmed_on),
+            "counts": "{} record{}: {}".format(row.record_count, "" if row.record_count == 1 else "s",
+                                               row.summary if row.status != "running" else
+                                               "the save stopped part way; outcome unknown. Open it and check against AVNI."),
             "error": "",
             "emailed_at_once": False,
             "url": base + reverse("sanitation_desk:change_detail", args=[row.pk]),

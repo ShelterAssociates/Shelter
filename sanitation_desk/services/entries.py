@@ -8,6 +8,7 @@ the older Household Level Daily Reporting entry, and the Family factsheet. All t
 from collections import OrderedDict
 
 from avni import paths
+from notification.services import queue
 from avni.models import AvniForm
 from avni_console.services import locks
 from sanitation_desk.services import challan_plan, daily_rules, live, register, slum_view, tracking, tracking_plan, tracking_rules
@@ -55,6 +56,8 @@ class Handler(object):
         """(the entry as AVNI holds it now, the plan). The household is read live to place the entry in this slum."""
         profile = self.profile
         fetched = api.get_json(paths.program_encounter(item["uuid"]))
+        if fetched.get("ID") != item["uuid"]:
+            return self.refused(fetched, "AVNI answered with another record. Nothing can be planned for it.")
         if fetched.get("Encounter type") != profile.encounter_type:
             return self.refused(fetched, "This record is a {} visit, not a {}.".format(fetched.get("Encounter type"), profile.noun))
         household_uuid = str(fetched.get("Subject ID") or "")
@@ -72,13 +75,46 @@ class Handler(object):
                    "profile": profile}
         return fetched, tracking_plan.build(fetched, item.get("wanted") or {}, context)
 
+    # Tracking answers the mastersheet's toilet table keeps, and the column each one fills. The nightly writer never
+    # blanks a column (avni/sync/program_encounters.save_tracking), so an answer removed on the desk is removed here.
+    MIRRORED = {
+        "Date of agreement": "agreement_date", "Date on which septic tank is given": "septic_tank_date",
+        "Phase 1 delivery date (latest)": "phase_one_material_date", "Phase 2 delivery date (latest)": "phase_two_material_date",
+        "Date on which door is given": "phase_three_material_date",
+        "Date on which toilet construction is complete": "completion_date",
+        "Date on whcih toilet is connected to drainage line": "toilet_connected_to",
+        "Comment if any ?": "comment", "Type of material support provided": "material_support_type",
+    }
+
+    def mirror_removals(self, record):
+        """Blank in the toilet table the answers this save removed from a tracking entry, and log each as a web-app change."""
+        from mastersheet.models import ToiletConstruction
+        from sanitation_desk.models import FieldChange
+
+        if self.profile.key != "tracking":
+            return
+        changes = (record.plan.get("planned") or {}).get("changes") or {}
+        removed = {self.MIRRORED[name]: name for name, value in changes.items() if value is None and name in self.MIRRORED}
+        if not removed:
+            return
+        for row in ToiletConstruction.objects.filter(source_uuid=record.record_uuid):
+            blanked = {column: None for column in removed if getattr(row, column) not in (None, "")}
+            if not blanked:
+                continue
+            old = {column: getattr(row, column) for column in blanked}
+            ToiletConstruction.objects.filter(pk=row.pk).update(**blanked)
+            if record.pk:
+                for column in blanked:
+                    FieldChange.objects.create(record_change=record, concept_name="Mastersheet toilet table: " + column,
+                                               old_value=str(old[column]), new_value=None, action="clear", automatic=True,
+                                               target="web_app")
+
     def refresh(self, record):
         """Queue a sync of the household, so the web app's copy and the mastersheet catch up within minutes.
 
         A household's whole tree is many AVNI calls, so this does not run inside the request.
         """
-        from notification.services import queue
-
+        self.mirror_removals(record)
         uuids = record.household_uuids.split()
         if uuids:       # one request for the whole save: requests still waiting are merged into one
             queue.enqueue(SYNC_JOB, {"subject_ids": uuids}, record.change_set.user, dedupe_key="sanitation-desk-households")

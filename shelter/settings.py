@@ -172,6 +172,10 @@ SANITATION_DESK_CALLS_PER_MINUTE = 90
 # AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a
 # minute from us: the nightly sync and the queue runner (bulk updates) can run together, and the desk on top.
 AVNI_CALLS_PER_MINUTE = 75
+# AVNI calls all processes on this server together may make in any sixty seconds (avni.client.SharedLimit), counted
+# in one file. Kept under AVNI's 250 with room for calls made from elsewhere.
+AVNI_CALLS_PER_MINUTE_ALL = 240
+AVNI_CALLS_FILE = ""       # empty: a file in the system's temporary folder
 # Timeout for every AVNI HTTP call, seconds.
 AVNI_REQUEST_TIMEOUT = 60
 # Shared key the Shelter build of the Avni mobile app sends (X-Avni-Gis-Key)

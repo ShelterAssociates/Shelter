@@ -73,12 +73,12 @@ def already_served(challans, own_uuid, phase, materials):
 
 def same_number(challans, own_uuid, number):
     """The form's message when another live challan of the slum carries this number."""
-    wanted = str(number or "").strip().lower()
+    wanted = "".join(str(number or "").split()).lower()       # spaces anywhere do not make another number
     if not wanted:
         return None
     for other in challans:
         if other.get("Voided") or other.get("ID") == own_uuid:
             continue
-        if str((other.get("observations") or {}).get(register.NUMBER) or "").strip().lower() == wanted:
+        if "".join(str((other.get("observations") or {}).get(register.NUMBER) or "").split()).lower() == wanted:
             return "Challan number {} is already entered for this slum. Please check!!!".format(str(number).strip())
     return None

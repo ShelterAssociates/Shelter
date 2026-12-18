@@ -183,6 +183,12 @@ def sync_context(api=None):
     return SyncContext(source)
 
 
+# Subject types whose "First name" is not a house number: a member's is her name, a challan's is the challan number.
+# They never hold a household's number in the copy, so they cannot collide with the household that has it.
+REGISTER_SUBJECT_TYPE = "Material Delivery Register"
+NOT_A_HOUSEHOLD = (MEMBER_SUBJECT_TYPE, REGISTER_SUBJECT_TYPE)
+
+
 class AvniProvider(contracts.Provider):
     key = "avni"
 
@@ -357,7 +363,7 @@ class AvniProvider(contracts.Provider):
             slum_name=(location.get("Slum") or "") if is_subject else "",
             household_number=(
                 identity.household_number_from(observations.get("First name"))
-                if is_subject and subject_type != MEMBER_SUBJECT_TYPE else ""
+                if is_subject and subject_type not in NOT_A_HOUSEHOLD else ""
             ),
             enrolment_external_id=raw.get("Enrolment ID") or "",
         )
@@ -403,7 +409,7 @@ class AvniProvider(contracts.Provider):
             city_name=location.get("City") or "",
             location_id=identity_source.get("Location ID") or "",
             household_number=(
-                "" if subject_type == MEMBER_SUBJECT_TYPE
+                "" if subject_type in NOT_A_HOUSEHOLD
                 else identity.household_number_from(subject_observations.get("First name"))
             ),
             record_datetime=first_of(raw, DATE_KEYS.get(kind, ())),

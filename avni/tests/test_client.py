@@ -1,14 +1,16 @@
 """AvniClient: token caching, retries, paging and counting against a fake transport."""
 
 import base64
+import os
 import json
 import time
+from unittest import mock
 
 from django.conf import settings
 from django.test import SimpleTestCase
 
 from avni import client as client_module
-from avni.client import AvniClient, AvniError, Throttle
+from avni.client import AvniClient, AvniError, SharedLimit, Throttle
 
 
 def fake_jwt(expires_in_seconds):
@@ -190,7 +192,46 @@ class MinuteCapTests(SimpleTestCase):
 
     def test_the_processes_that_can_run_together_stay_under_avnis_limit(self):
         """The nightly sync, the queue runner's bulk update, and the desk (one count for all web workers)."""
-        self.assertLessEqual(2 * settings.AVNI_CALLS_PER_MINUTE + settings.SANITATION_DESK_CALLS_PER_MINUTE, 250)
+        self.assertLessEqual(settings.AVNI_CALLS_PER_MINUTE_ALL, 250)
+        self.assertLessEqual(settings.SANITATION_DESK_CALLS_PER_MINUTE, settings.AVNI_CALLS_PER_MINUTE_ALL)
+
+
+class SharedLimitTests(SimpleTestCase):
+    """Every process on the server shares one count: AVNI never gets more than the limit from us in any 60 seconds."""
+
+    def setUp(self):
+        import tempfile
+        self.path = tempfile.mktemp()
+        self.now = [1000.0]
+        self.addCleanup(lambda: os.path.exists(self.path) and os.remove(self.path))
+
+    def limit(self, cap):
+        return SharedLimit(self.path, cap, clock=lambda: self.now[0], sleep=self.wait)
+
+    def wait(self, seconds):
+        self.now[0] += seconds
+
+    def test_two_processes_together_never_pass_the_limit_in_any_sixty_seconds(self):
+        first, second, sent = self.limit(10), self.limit(10), []
+        for index in range(35):
+            (first if index % 2 else second).before_request()
+            sent.append(self.now[0])
+            self.now[0] += 0.5
+        busiest = max(len([t for t in sent if start <= t < start + 60]) for start in sent)
+        self.assertEqual(busiest, 10)
+
+    def test_a_count_file_that_cannot_be_opened_never_stops_a_call(self):
+        limit = SharedLimit("/proc/no-such-dir/count", 1, clock=lambda: self.now[0], sleep=self.wait)
+        limit.before_request(); limit.before_request()
+        self.assertEqual(self.now[0], 1000.0)
+
+    def test_a_token_fetch_counts_too(self):
+        calls = []
+        avni = AvniClient(base_url="https://avni.test/", token_source=FakeTokenSource([fake_jwt(3600)]),
+                          transport=FakeTransport([FakeResponse()]), sleep=lambda s: None)
+        avni.limit = mock.Mock(before_request=lambda: calls.append(1))
+        avni.get("api/subject/1")
+        self.assertEqual(len(calls), 2)       # the token, then the request
 
 
 class ThrottleTests(SimpleTestCase):

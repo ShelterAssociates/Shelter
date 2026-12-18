@@ -106,6 +106,12 @@ class ResolveTests(SlumCase):
         self.assertEqual(found["found"], [])
         self.assertEqual(found["ambiguous"], [{"text": "42", "matches": ["0042", "042"]}])
 
+    def test_a_letter_typed_apart_belongs_to_the_number_before_it_and_repeats_are_said_once(self):
+        found = slum_view.resolve_numbers(self.slum, "12 A, 0578 579; 999, 999")
+        self.assertEqual([row["number"] for row in found["found"]], ["12A", "0578", "0579"])
+        self.assertEqual(found["missing"], ["999"])
+        self.assertEqual(slum_view.split_numbers("12 a\t42 B 7"), ["12a", "42B", "7"])
+
     def test_a_uuid_of_the_slum_is_accepted_as_it_is(self):
         self.assertEqual(slum_view.resolve_numbers(self.slum, "hh-3")["found"], [{"uuid": "hh-3", "number": "12A"}])
 

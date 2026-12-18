@@ -35,6 +35,10 @@ def sync_material_challans(from_date=None):
     challan is never missed because another slum's was synced by hand first. It runs whatever the subject
     type's sync switch says, because the desk's challan list is read from our copy.
     """
+    from avni.sync import registers
+
+    for subject_id in registers.forget_challan_numbers():       # households a false duplicate group had held back
+        connector.sync_subject(subject_id)
     return connector.sync_kind("subject", DELIVERY_REGISTER, from_date=from_date or window.FIRST_SYNC_START)
 
 

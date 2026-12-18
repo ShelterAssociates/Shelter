@@ -82,8 +82,8 @@ def body_of(request):
     return data if isinstance(data, dict) else {}
 
 
-def problem(message, status):
-    return JsonResponse({"error": message}, status=status)
+def problem(message, status, **extra):
+    return JsonResponse(dict({"error": message}, **extra), status=status)
 
 
 def answering_avni(view):
@@ -96,7 +96,7 @@ def answering_avni(view):
         except AvniError as exc:
             return problem("AVNI did not answer as expected ({}). Nothing was changed. Try again.".format(exc.status_code), 502)
         except safe_write.Refused as exc:
-            return problem(str(exc), 400)
+            return problem(str(exc), 400, redo=exc.redo)
         except (requests.exceptions.RequestException, OSError) as exc:
             logger.warning("Sanitation desk: AVNI not reached: %s", exc)
             return problem("AVNI could not be reached from the server (no connection or no answer). "
@@ -107,7 +107,20 @@ def answering_avni(view):
 
 
 def stamp(moment):
-    return timezone.localtime(moment).strftime("%d %b %Y %H:%M") if moment else ""
+    """Every time on the desk is written the same way: DD-MM-YYYY HH:MM, India time."""
+    return timezone.localtime(moment).strftime("%d-%m-%Y %H:%M") if moment else ""
+
+
+def house_change_sets(text):
+    """Change sets that touched a house with this number: whole numbers, so 42 is 0042 and never 142 or 420."""
+    from mastersheet.sheet.legacy import normalize_household_number
+
+    keys = {(normalize_household_number(piece) or "").upper() for piece in slum_view.split_numbers(text)} - {""}
+    found = set()
+    for change_set_id, numbers in RecordChange.objects.exclude(household_numbers="").values_list("change_set_id", "household_numbers"):
+        if keys & {(normalize_household_number(n) or "").upper() for n in numbers.split(",") if n.strip()}:
+            found.add(change_set_id)
+    return found
 
 
 def set_row(change_set):
@@ -224,7 +237,7 @@ def changes(request):
     if asked.get("source") in dict(SOURCES):
         rows = rows.filter(source=asked["source"])
     if asked.get("house", "").strip():
-        rows = rows.filter(records__household_numbers__icontains=asked["house"].strip())
+        rows = rows.filter(pk__in=house_change_sets(asked["house"]))
     if asked.get("record", "").strip():
         text = asked["record"].strip()
         rows = rows.filter(Q(records__label__icontains=text) | Q(records__record_uuid=text))
@@ -358,8 +371,9 @@ def challans_json(request, slum_id):
     chosen = permitted_slum(request, slum_id)
     listing = slum_view.challan_rows(chosen)
     found = listing["households"]
+    missing = slum_view.missing_challans(chosen, listing["challans"], found)
     return JsonResponse({
-        "rows": listing["rows"], "missing": slum_view.missing_challans(chosen, listing["challans"], found)[:200],
+        "rows": listing["rows"], "missing": missing[:200], "missing_total": len(missing),
         "households": len(found), "copy_synced": copy_as_of(chosen, found), "sync": sync_info(chosen),
         "rule_notice": rule_history.notice(register.FORM_UUID), "has_location": bool(slum_view.locations(chosen)),
     })
@@ -691,7 +705,9 @@ def notes_json(request, slum_id):
         notes = notes.filter(household_uuid__in=request.GET["household"].split(","))
     if request.GET.get("status") in ("open", "done"):
         notes = notes.filter(status=request.GET["status"])
-    return JsonResponse({"notes": [note_row(note) for note in notes.order_by("status", "-created_on")[:200]]})
+    # open notes first, newest first; the count of open ones is the server's, not the page's
+    rows = sorted(notes.order_by("-created_on")[:500], key=lambda note: note.status != "open")[:200]
+    return JsonResponse({"notes": [note_row(note) for note in rows], "open": notes.filter(status="open").count()})
 
 
 @login_required(login_url=LOGIN)

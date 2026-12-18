@@ -229,7 +229,7 @@ class UnverifiedTests(SafeWriteTestCase):
     def test_a_write_avni_accepted_but_did_not_keep_is_never_called_saved(self):
         change_set = self.confirm(self.preview()["token"])
         record = change_set.records.get()
-        self.assertEqual((change_set.status, record.status), ("failed", "unverified"))
+        self.assertEqual((change_set.status, record.status), ("unchecked", "unverified"))
         self.assertIn("Households served", record.error)
 
 
@@ -316,10 +316,11 @@ class NeverArrivedTests(SafeWriteTestCase):
     api_class = NeverArrivedApi
 
     def test_a_write_that_never_reached_avni_is_failed_with_the_reason(self):
+        # AVNI did not answer and still shows the earlier version: it may still be applying it (review of 18-12-2026)
         record = self.confirm(self.preview()["token"]).records.get()
-        self.assertEqual(record.status, "failed")
+        self.assertEqual(record.status, "written")
         self.assertIn("Connection reset", record.error)
-        self.assertIn("AVNI still holds the earlier version", record.error)
+        self.assertIn("may still be applying it", record.error)
 
 
 class LateChangeTests(SafeWriteTestCase):
@@ -384,7 +385,7 @@ class RecheckSetTests(SafeWriteTestCase):
 
         self.api.get_json = flaky
         change_set = self.confirm(token)
-        self.assertEqual(change_set.status, "failed")
+        self.assertEqual(change_set.status, "unchecked")       # written, but the read-back failed
         safe_write.recheck(change_set.records.get(), api=self.api)
         change_set.refresh_from_db()
         self.assertEqual((change_set.status, change_set.summary), ("done", "1 saved and checked"))

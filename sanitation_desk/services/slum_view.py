@@ -1,11 +1,10 @@
 """What the desk shows for one slum: its AVNI locations, its challans, its households, and suggestions.
 
-Challans are read live from AVNI (one call per location). Households and their
-tracking entries come from the synced survey copy, because AVNI cannot list
-tracking entries by slum; the page says how old that copy is, and anything used
-for a decision is read live again before the review (challan_io).
+Challans, households and their entries come from the synced survey copy; a record is read live from AVNI
+when it is opened, and again before anything is saved (challan_io). The page says when the copy was synced.
 """
 
+import re
 from collections import defaultdict
 
 from mastersheet.sheet import visits
@@ -238,6 +237,27 @@ def fitting(challans, tracking, phase, day):
     return fits
 
 
+SEPARATORS = re.compile(r"[,;\t\r\n]+")
+
+
+def split_numbers(text):
+    """House numbers as typed or pasted: separated by commas, semicolons, tabs or new lines, or by spaces between
+    numbers. A short letter part typed apart belongs to the number before it ("12 A" is 12A). Same rule as match.js."""
+    numbers = []
+    for piece in SEPARATORS.split(str(text or "")):
+        for token in piece.split():
+            if numbers and token.isalpha() and len(token) <= 2 and numbers[-1][-1:].isdigit() and starts_here(numbers, piece):
+                numbers[-1] += token
+            else:
+                numbers.append(token)
+    return numbers
+
+
+def starts_here(numbers, piece):
+    """True while the number before still belongs to this piece (a letter never joins across a comma)."""
+    return numbers[-1] in piece.split()
+
+
 def resolve_numbers(slum, text, found=None):
     """Match typed or pasted household numbers (or uuids) against the slum. Nothing ambiguous is guessed."""
     found = households(slum) if found is None else found
@@ -245,8 +265,12 @@ def resolve_numbers(slum, text, found=None):
     for uuid, row in found.items():
         by_number.setdefault((normalize_household_number(row["number"]) or "").upper(), []).append(row)
     result = {"found": [], "missing": [], "ambiguous": []}
-    seen = set()
-    for piece in str(text or "").replace(",", " ").replace(";", " ").split():
+    seen, said = set(), set()
+    for piece in split_numbers(text):
+        key = (normalize_household_number(piece) or "").upper()
+        if key in said:
+            continue        # typed twice: said once
+        said.add(key)
         if piece in found:
             matches = [found[piece]]
         else:

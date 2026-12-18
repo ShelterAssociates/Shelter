@@ -8,9 +8,22 @@
     var stripped = text.replace(/^0+/, "");
     return stripped || "0";
   }
+  /* Numbers are separated by commas, semicolons, tabs or new lines, or by spaces between numbers; a short letter
+     part typed apart belongs to the number before it ("12 A" is 12A). Same rule as slum_view.split_numbers. */
+  function splitNumbers(text) {
+    var numbers = [];
+    String(text || "").split(/[,;\t\r\n]+/).forEach(function (piece) {
+      var tokens = piece.split(/\s+/).filter(Boolean);
+      tokens.forEach(function (token, index) {
+        if (index && /^[A-Za-z]{1,2}$/.test(token) && /\d$/.test(numbers[numbers.length - 1])) numbers[numbers.length - 1] += token;
+        else numbers.push(token);
+      });
+    });
+    return numbers;
+  }
   function searchKeys(text) {
     var keys = [];
-    String(text || "").split(/[\s,;]+/).forEach(function (part) {
+    splitNumbers(text).forEach(function (part) {
       var key = houseKey(part);
       if (key && keys.indexOf(key) < 0) keys.push(key);
     });
@@ -19,7 +32,7 @@
   function matches(keys, value) {
     return !keys.length || keys.indexOf(houseKey(value)) >= 0;
   }
-  var api = { houseKey: houseKey, searchKeys: searchKeys, matches: matches };
+  var api = { houseKey: houseKey, splitNumbers: splitNumbers, searchKeys: searchKeys, matches: matches };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SDMatch = api;
 })(this);

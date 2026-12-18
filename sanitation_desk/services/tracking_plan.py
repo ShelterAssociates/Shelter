@@ -71,7 +71,10 @@ def build(fetched, wanted, context):
         except values.CellError as exc:
             plan.errors.append("{}: {}".format(concept, exc))
             continue
-        if value is values.NO_CHANGE or value is values.CLEAR:
+        if value is values.CLEAR:
+            plan.errors.append("{}: “{}” cannot be written as an answer. To remove the answer, tick “remove value”.".format(concept, raw))
+            continue
+        if value is values.NO_CHANGE:
             continue        # an empty value changes nothing; removing is asked for by name in "clear"
         if isinstance(value, list):
             value = [answer for index, answer in enumerate(value) if answer not in value[:index]]
@@ -127,6 +130,20 @@ def build(fetched, wanted, context):
     for code, text in (rules(after, touched, context.get("today")) if rules else ()):
         plan.warn(code, text, household=household, blocks_phone=True)
     hidden_after = visibility.hidden(profile, form, after)
+    # A mandatory question this save brings into view (or empties) that has no answer: the app will not save the entry.
+    before_values = flat_values(form, fetched, questions)
+    mark_groups(question_map, fetched, questions, before_values)
+    hidden_before = visibility.hidden(profile, form, before_values)
+    for name, row in questions.items():
+        if not (row["mandatory"] and row["editable"]) or row["type"] == "QuestionGroup" or name in hidden_after:
+            continue
+        if visibility.present(after.get(name)):
+            continue
+        if any(warning["text"].startswith(name + " ") for warning in plan.warnings):
+            continue       # the form's own check already says it
+        if name in hidden_before or visibility.present(before_values.get(name)):
+            plan.warn("M1", "{} is mandatory while the app shows it, and after this change it is shown and empty. "
+                            "{}".format(name, PHONE_LINE), household=household, blocks_phone=True)
     for concept in removed_hidden:
         if concept in changes:
             plan.warn("H1", "{} is removed. The app hides this question for this entry now, so it is not mandatory.".format(concept),

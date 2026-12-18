@@ -27,6 +27,7 @@
     return $.ajax({ url: url, method: "POST", data: JSON.stringify(body || {}), contentType: "application/json", dataType: "json" });
   }
   function plural(count, one, many) { return count + " " + (count === 1 ? one : many); }
+  function today() { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }       // the day in India, as YYYY-MM-DD
 
   /* ---- slum search, on every desk page ---------------------------------------------------- */
   if (window.SlumSearch && document.getElementById("sd-slum-input")) {
@@ -1085,7 +1086,7 @@
         var now = entry && entry.data && entry.data.values[m.date] ? " (now " + entry.data.values[m.date].shown + ")" : "";
         return '<label class="sd-choice' + (q.materials[m.label] ? " is-on" : "") + '"><input type="checkbox" class="sd-quick-material" value="' + esc(m.label) + '"' + (q.materials[m.label] ? " checked" : "") + "> " + esc(m.label + now) + "</label>";
       }).join("") + "</div></div>" +
-      '<div class="sd-quick-row"><label>Date given <input type="date" class="ph-input" id="sd-quick-date" value="' + esc(q.date) + '"></label>' +
+      '<div class="sd-quick-row"><label>Date given <input type="date" class="ph-input" id="sd-quick-date" max="' + today() + '" value="' + esc(q.date) + '"></label>' +
       '<label>Challan number <input class="ph-input" id="sd-quick-challan" value="' + esc(q.challan) + '" placeholder="leave empty to keep"></label>' +
       '<label>Bill number <input class="ph-input" id="sd-quick-bill" value="' + esc(q.bill) + '" placeholder="leave empty to keep"></label>' +
       '<button type="button" class="ph-btn ph-btn--primary" id="sd-quick-apply">Fill these in</button></div>' +
@@ -1095,22 +1096,46 @@
     var q = T.quick, phase = H.phases[q.phase] || H.phases[0];
     var chosen = phase.materials.filter(function (m) { return q.materials[m.label]; });
     if (!chosen.length || !q.date) { q.note = "Tick at least one material and give the date."; renderTracking(); return; }
+    if (q.date > today()) { q.note = "The date given cannot be in the future."; renderTracking(); return; }
+    var reading = T.entries.filter(function (e) { return !e.data && !e.error; }).length;
+    if (reading) { q.note = "Wait a moment: " + plural(reading, "entry is", "entries are") + " still being read from AVNI, and would be left out."; renderTracking(); return; }
     var answers = {};
-    answers[phase.gate] = "Yes";
+    // The phase question opens the dates it governs; the septic tank date is opened by the agreement, not by phase 3.
+    if (chosen.some(function (m) { return m.shown_by === "gate"; })) answers[phase.gate] = "Yes";
     chosen.forEach(function (m) {
       answers[m.date] = q.date;
       if (q.challan.trim() && m.challan) answers[m.challan] = q.challan.trim();
       if (q.bill.trim() && m.bill) answers[m.bill] = q.bill.trim();
     });
-    var names = Object.keys(answers).filter(function (name) { return H.byName[name] && H.byName[name].editable; }), filled = 0;
-    T.entries.forEach(function (entry) {
-      if (!entry.data) return;
+    var names = Object.keys(answers).filter(function (name) { return H.byName[name] && H.byName[name].editable; });
+    var rows = T.entries.filter(function (e) { return e.data; }), replaced = 0, shared = {};
+    rows.forEach(function (entry) {
       T.typed[entry.uuid] = T.typed[entry.uuid] || {};
-      names.forEach(function (name) { T.typed[entry.uuid][name] = { raw: answers[name], rm: false }; filled += 1; });
+      names.forEach(function (name) {
+        var before = T.typed[entry.uuid][name];
+        if (before && (before.rm || (String(before.raw) !== "" && String(before.raw) !== String(answers[name])))) replaced += 1;
+        T.typed[entry.uuid][name] = { raw: answers[name], rm: false };
+      });
+      // A challan or bill number shared with a material not chosen here changes for that material too.
+      chosen.forEach(function (m) {
+        [m.challan, m.bill].forEach(function (name) {
+          if (!name || answers[name] === undefined) return;
+          phase.materials.forEach(function (other) {
+            if (!q.materials[other.label] && (other.challan === name || other.bill === name) && entry.data.values[other.date]) {
+              (shared[name] = shared[name] || {})[other.label] = true;
+            }
+          });
+        });
+      });
     });
     if (T.mode === "grid") { names.forEach(function (name) { if (T.chosen.indexOf(name) < 0) T.chosen.push(name); }); saveChosen(); }
-    q.note = filled ? "Filled in for " + plural(T.entries.filter(function (e) { return e.data; }).length, "household", "households") + ": " +
-      chosen.map(function (m) { return m.label; }).join(", ") + ". Check the highlighted answers below, then review." : "Nothing to fill: the entries are still being read.";
+    var notes = ["Filled in for " + plural(rows.length, "household", "households") + ": " + chosen.map(function (m) { return m.label; }).join(", ") + "."];
+    if (replaced) notes.push("This replaced " + plural(replaced, "answer", "answers") + " you had typed.");
+    Object.keys(shared).forEach(function (name) {
+      notes.push("“" + name + "” is also the number for " + Object.keys(shared[name]).join(", ") + " in some entries: it changes for them too.");
+    });
+    if (chosen.some(function (m) { return m.vendor_named; })) notes.push("The app also needs each material's vendor; the review warns where one is missing.");
+    q.note = notes.join(" ") + " Check the highlighted answers below, then review.";
     renderTracking();
   }
   function remember(element) {

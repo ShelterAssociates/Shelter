@@ -46,13 +46,27 @@ def since(kind, subject_type, encounter_type=""):
 
 
 def store(kind, raws, api):
-    """Write these AVNI records to the copy. {"read": n, "failed": n}."""
+    """Write these AVNI records to the copy. {"read": n, "failed": n, "failed_records": [what each one was]}."""
     context = sync_context(api)
-    read = 0
+    read, failed = 0, []
     for raw in raws:
+        before = context.counts.get("failed", 0)
         connector.sync_record(kind, raw, context)
         read += 1
-    return {"read": read, "failed": context.counts.get("failed", 0)}
+        if context.counts.get("failed", 0) > before:
+            failed.append(describe(kind, raw))
+    return {"read": read, "failed": len(failed), "failed_records": failed}
+
+
+def describe(kind, raw):
+    """What a record is, in the words of the page: "challan 366", "house 0578", "<form> entry of house 0578"."""
+    observations = raw.get("observations") or {}
+    if kind == "subject":
+        noun = "challan" if raw.get("Subject type") == register.SUBJECT_TYPE else "house"
+        return "{} {}".format(noun, observations.get(register.NUMBER) or raw.get("ID"))
+    number = Record.objects.filter(kind="subject", external_id=raw.get("Subject ID") or "").exclude(household_number="") \
+        .values_list("household_number", flat=True).first()
+    return "{} entry of house {}".format(raw.get("Encounter type") or "An", number or raw.get("Subject ID") or "unknown")
 
 
 def listed(api, path):

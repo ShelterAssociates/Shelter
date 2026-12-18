@@ -14,6 +14,7 @@ import secrets
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import connection
 from django.utils import timezone
 
 from avni.client import client
@@ -29,10 +30,15 @@ HANDLERS = dict({"challan": challan_io}, **entries.HANDLERS)
 PREVIEW_MINUTES = 30
 BUSY_MINUTES = 10
 SAVED = ("verified", "unchanged", "dry_run")
+WRITTEN = ("verified", "written", "unverified")      # AVNI was (or may have been) changed
 
 
 class Refused(Exception):
-    """The request cannot go ahead; the message is for the user."""
+    """The request cannot go ahead; the message is for the user. `redo`: the review itself must be read again."""
+
+    def __init__(self, message, redo=False):
+        super().__init__(message)
+        self.redo = redo
 
 
 def writes_enabled(user=None):
@@ -61,6 +67,9 @@ def preview(user, slum, source, items, api=None):
     if not permissions.can_save(user) or not permissions.slum_allowed(user, slum):
         raise Refused(permissions.READ_ONLY)
     handler = HANDLERS[source]
+    uuids = [item.get("uuid") for item in items]
+    if len(set(uuids)) != len(uuids):
+        raise Refused("The same record is in this review twice. Open it once.")
     if len(items) > inline_limit():
         raise Refused("At most {} records can be saved together here.".format(inline_limit()))
     api = api or default_api()
@@ -107,11 +116,11 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
     """Save a previewed change. Raises Refused (nothing written, the preview stays usable) or returns the ChangeSet."""
     change_set = ChangeSet.objects.filter(token=token, user=user).first() if token else None
     if change_set is None:
-        raise Refused("This preview is not yours or no longer exists. Review the changes again.")
+        raise Refused("This review is not yours or no longer exists. Review the changes again.", redo=True)
     if change_set.token_spent or change_set.status != "draft":
-        raise Refused("This preview was already saved. Nothing was sent again.")
+        raise Refused("This review was already saved. Nothing was sent again.", redo=True)
     if timezone.now() - change_set.created_on > timedelta(minutes=PREVIEW_MINUTES):
-        raise Refused("This preview is older than {} minutes. Review the changes again.".format(PREVIEW_MINUTES))
+        raise Refused("This review is older than {} minutes. Review the changes again.".format(PREVIEW_MINUTES), redo=True)
     if not permissions.can_save(user) or (change_set.slum and not permissions.slum_allowed(user, change_set.slum)):
         raise Refused(permissions.READ_ONLY)
     reason = (reason or "").strip()
@@ -126,7 +135,7 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
         raise Refused("Tick every warning before saving: " + "; ".join(missing))
 
     if not ChangeSet.objects.filter(pk=change_set.pk, token_spent=False).update(token_spent=True):
-        raise Refused("This preview was already saved. Nothing was sent again.")
+        raise Refused("This review was already saved. Nothing was sent again.", redo=True)
     change_set.token_spent = True
     change_set.reason, change_set.reason_category = reason, category
     change_set.confirmed_on, change_set.status = timezone.now(), "running"
@@ -159,7 +168,25 @@ def confirm(user, token, acknowledged, category, reason, note="", api=None):
     return change_set
 
 
+def lock_name(record_uuid):
+    return "sanitation-desk:" + record_uuid
+
+
 def process(change_set, record, handler, acknowledged, api, cache):
+    """Write one record, holding a lock on it from the last read to the read-back, so two saves never interleave."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(hashtext(%s))", [lock_name(record.record_uuid)])
+        if not cursor.fetchone()[0]:
+            return finish(record, "failed", "This record is being saved by someone else right now. Nothing was written. "
+                                            "Try again in a minute.")
+    try:
+        return write_one(change_set, record, handler, acknowledged, api, cache)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(hashtext(%s))", [lock_name(record.record_uuid)])
+
+
+def write_one(change_set, record, handler, acknowledged, api, cache):
     holder = busy(record.record_uuid, exclude=change_set)
     if holder is not None:
         return finish(record, "failed", "{} is saving this record right now. Try again in a few minutes.".format(holder))
@@ -181,12 +208,8 @@ def process(change_set, record, handler, acknowledged, api, cache):
     record.save(update_fields=["before"])
     if plan.is_empty:
         return finish(record, "unchanged")
-    for field in plan.fields:
-        FieldChange.objects.create(
-            record_change=record, concept_name=field["concept"], old_value=field["old"], new_value=field["new"],
-            action=field["action"], automatic=field["automatic"],
-        )
     if change_set.dry_run:
+        log_fields(record, plan)       # what would have been written, logged as a dry run
         return finish(record, "dry_run")
 
     path = payload.PATH_BUILDERS[handler.form().form_type](record.record_uuid)
@@ -200,6 +223,7 @@ def process(change_set, record, handler, acknowledged, api, cache):
     error, uncertain = send(handler, record.record_uuid, fetched, plan, api)
     if error and not uncertain:
         return finish(record, "failed", error)
+    log_fields(record, plan)       # sent, or perhaps sent: the field rows say what was asked of AVNI
     record.status = "written"
     record.save(update_fields=["status"])
     try:
@@ -208,8 +232,19 @@ def process(change_set, record, handler, acknowledged, api, cache):
         return finish(record, "written", "{}AVNI could not be read back to check it: {}".format(
             "The write did not answer ({}). ".format(error) if error else "Written, but ", exc))
     if uncertain and live.modified(after) == live.modified(fetched):
-        return finish(record, "failed", "{} AVNI still holds the earlier version, so nothing was written.".format(error))
+        # AVNI did not answer, and right after it still shows the earlier version: it may still be applying the
+        # write, so this is not a failure yet. "Check against AVNI" on the change log settles it later.
+        return finish(record, "written", "{} AVNI did not confirm the write and still shows the earlier version; it may still "
+                      "be applying it. Use “check against AVNI” on this change in a few minutes.".format(error))
     settle(record, handler, fetched, after, plan.changes, plan.top_level)
+
+
+def log_fields(record, plan):
+    for field in plan.fields:
+        FieldChange.objects.create(
+            record_change=record, concept_name=field["concept"], old_value=field["old"], new_value=field["new"],
+            action=field["action"], automatic=field["automatic"],
+        )
 
 
 def send(handler, record_uuid, fetched, plan, api):
@@ -298,7 +333,13 @@ def close(change_set, records, notes):
     for record in records:
         counts[record.status] = counts.get(record.status, 0) + 1
     good = sum(counts.get(status, 0) for status in SAVED)
-    change_set.status = "done" if good == len(records) else ("failed" if good == 0 else "partly_failed")
+    unchecked = sum(counts.get(status, 0) for status in ("written", "unverified"))
+    if good == len(records):
+        change_set.status = "done"
+    elif good == 0 and unchecked == len(records):
+        change_set.status = "unchecked"        # AVNI was changed; what it holds was not confirmed
+    else:
+        change_set.status = "failed" if good + unchecked == 0 else "partly_failed"
     labels = dict(RecordChange._meta.get_field("status").choices)
     parts = ["{} {}".format(count, labels[status].lower()) for status, count in sorted(counts.items())]
     change_set.summary = "; ".join(parts + notes)
@@ -311,10 +352,10 @@ def leave_notes(change_set, records, user, note):
     if not note:
         return
     for record in records:
-        if record.status not in SAVED:
+        if record.status not in WRITTEN:
             continue
         uuids = record.household_uuids.split()
-        numbers = [number.strip() for number in record.household_numbers.split(",")] if record.household_numbers else []
+        numbers = list((record.plan.get("planned") or {}).get("household_numbers") or [])
         for index, uuid in enumerate(uuids):
             number = numbers[index] if index < len(numbers) else ""
             if number == uuid or len(number) > 30:      # a household the copy does not know has no number yet
@@ -413,12 +454,21 @@ def challan_opposite(before, after):
     if not days.same_day(was.get(register.DATE), now.get(register.DATE)):
         wanted["date"] = days.iso(was.get(register.DATE)) or ""
     phase = was.get(register.PHASE)
+    blank = [what for what, old, new in (("had no challan number", was.get(register.NUMBER), now.get(register.NUMBER)),
+                                         ("had no delivery date", was.get(register.DATE), now.get(register.DATE)),
+                                         ("had no phase", phase, now.get(register.PHASE))) if not old and new]
+    if blank:
+        raise Refused("This change cannot be undone: before it the challan {}, and the desk cannot remove that again. "
+                      "Correct the challan instead.".format(" and ".join(blank)))
     concept = register.items_concept(phase)
     old_items = register.as_list(was.get(concept)) if concept else []
     new_items = register.as_list(now.get(concept)) if concept else []
     if phase != now.get(register.PHASE):
         wanted["phase"] = phase
     if concept and (phase != now.get(register.PHASE) or sorted(old_items) != sorted(new_items)):
+        if not old_items:
+            raise Refused("This change cannot be undone: before it the challan had no materials, and the desk cannot "
+                          "remove them again. Correct the challan instead.")
         wanted["materials"] = old_items
     old_houses, new_houses = register.as_list(was.get(register.HOUSEHOLDS)), register.as_list(now.get(register.HOUSEHOLDS))
     added_back = [uuid for uuid in old_houses if uuid not in new_houses]
@@ -464,15 +514,22 @@ def recheck(record, api=None):
         raise Refused("This save is still under way. Try again in a few minutes.")
     if record.status not in ("pending", "written", "unverified"):
         return record.status
+    notes = [part for part in (change_set.summary or "").split("; ") if part and not part[0].isdigit()]
+    if record.status == "pending" and record.started_on is None:
+        status = finish(record, "failed", "Not written: the save stopped before this record was sent, so it was never sent.")
+        close(change_set, list(change_set.records.all()), notes)
+        return status
     handler = HANDLERS[change_set.source]
     api = api or default_api()
     after = api.get_json(payload.PATH_BUILDERS[handler.form().form_type](record.record_uuid))
     planned = record.plan.get("planned") or {}
-    if record.status == "pending" and live.modified(after) == record.avni_modified_before:
+    if live.modified(after) == record.avni_modified_before:
+        if record.status == "written" and record.started_on and timezone.now() - record.started_on < timedelta(minutes=BUSY_MINUTES):
+            return record.status       # AVNI may still be applying it: too early to call it either way
         status = finish(record, "failed", "Not written: AVNI still holds the version from before this change.")
     else:
         status = settle(record, handler, record.before or {}, after, planned.get("changes") or {}, planned.get("top_level") or {})
-    close(change_set, list(change_set.records.all()), [])
+    close(change_set, list(change_set.records.all()), notes)
     return status
 
 

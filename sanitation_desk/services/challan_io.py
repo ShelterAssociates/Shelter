@@ -6,7 +6,7 @@ from sanitation_desk.services import budget, challan_plan, live, register, slum_
 KIND = "subject"
 FORM_UUID = register.FORM_UUID
 SUBJECT_TYPE = register.SUBJECT_TYPE
-JUDGES_EVERYONE = ("date", "phase", "materials")
+JUDGES_EVERYONE = ("date", "phase", "materials", "unvoid")
 
 
 def form():
@@ -17,6 +17,10 @@ def plan_for(slum, item, api, cache):
     """(the challan as AVNI holds it now, the plan for `item["wanted"]`). `cache` is shared across one preview."""
     wanted = item.get("wanted") or {}
     fetched = live.challan(item["uuid"], api)
+    if fetched.get("ID") != item["uuid"]:
+        plan = challan_plan.Plan(fetched)
+        plan.errors.append("AVNI answered with another record. Nothing can be planned for it.")
+        return fetched, plan
     slum_locations = cache.setdefault("locations", slum_view.locations(slum))
     if fetched.get("Location ID") not in slum_locations:
         plan = challan_plan.Plan(fetched)
@@ -66,7 +70,11 @@ def overlay(challans, fetched, plan):
             after["observations"].pop(concept, None)
         else:
             after["observations"][concept] = value
-    after["observations"].update(plan.top_level)
+    for key, value in plan.top_level.items():
+        if key == challan_plan.VOIDED:
+            after[key] = value         # a void is on the record itself, not among its answers
+        else:
+            after["observations"][key] = value
     for index, challan in enumerate(challans):
         if challan.get("ID") == after.get("ID"):
             challans[index] = after

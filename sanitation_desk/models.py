@@ -29,6 +29,7 @@ SET_STATUSES = (
     ("running", "Running"),
     ("done", "Done"),
     ("partly_failed", "Partly failed"),
+    ("unchecked", "Written, not checked"),
     ("failed", "Failed"),
 )
 RECORD_STATUSES = (

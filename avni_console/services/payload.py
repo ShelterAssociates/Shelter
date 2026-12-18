@@ -112,6 +112,8 @@ def apply_changes(target, fetched_observations, changes, questions, clear_as_nul
         if parent not in target or not isinstance(target.get(parent), dict):
             target[parent] = questions.group_by_name(fetched_observations.get(parent) or {})
         set_value(target[parent], concept, value, clear_as_null)
+        if not clear_as_null and target[parent] == {}:
+            target.pop(parent)         # a group with no answers left is not sent as an empty group
     return target
 
 
@@ -165,4 +167,6 @@ def same(old, new):
         return sorted(map(str, old)) == sorted(map(str, new))
     if old is None or new is None:
         return old is new
+    if isinstance(old, (int, float)) and isinstance(new, (int, float)) and not isinstance(old, bool) and not isinstance(new, bool):
+        return float(old) == float(new)        # 180 and 180.0 are the same answer
     return str(old) == str(new)

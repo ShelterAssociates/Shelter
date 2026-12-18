@@ -60,3 +60,40 @@ class NightlyTests(SlumCase):
         with mock.patch("avni.provider.client", return_value=api):
             steps["material_challans"][0]()
         self.assertTrue(Record.objects.filter(external_id="ch-1", slum=self.slum).exists())
+
+
+class FailedRecordTests(SlumCase):
+    def test_records_that_could_not_be_read_are_named(self):
+        with mock.patch("sanitation_desk.services.copy_sync.connector.sync_record",
+                        side_effect=lambda kind, raw, context: context.bump("failed") if raw["ID"] == "trk-2" else None):
+            result = copy_sync.store("program_encounter", [dict(support.tracking("trk-1"), **{"Subject ID": "hh-1"}),
+                                                           dict(support.tracking("trk-2"), **{"Subject ID": "hh-2"})], support.FakeApi({}))
+        self.assertEqual((result["read"], result["failed"], result["failed_records"]),
+                         (2, 1, ["Toilet Material & Construction Tracking entry of house 0579"]))
+
+
+class ChallanNumberIsNotAHouseTests(SlumCase):
+    """A challan's number is not a house number: challan 578 and house 578 live side by side in the copy."""
+
+    def test_a_challan_numbered_like_a_house_is_stored_without_taking_the_number(self):
+        self.subject("hh-9", "578")
+        path = paths.subjects(register.SUBJECT_TYPE, window.FIRST_SYNC_START, support.LOCATION)
+        result = copy_sync.run_step("challans", self.slum, [support.LOCATION],
+                                    support.FakeApi({path: support.page([support.challan("ch-1", number="578")])}))
+        self.assertEqual((result["read"], result["failed"]), (1, 0))
+        stored = Record.objects.get(external_id="ch-1")
+        self.assertEqual((stored.household_number, stored.household_id), ("", None))
+        self.assertEqual([row["number"] for row in slum_view.challan_rows(self.slum)["rows"]], ["578"])
+        from survey.models import SyncDuplicate
+        self.assertFalse(SyncDuplicate.objects.exists())
+
+    def test_the_nightly_step_repairs_challans_stored_with_a_number_and_false_duplicate_groups(self):
+        from avni.sync import registers
+        from survey.models import SyncDuplicate
+        challan = Record.objects.create(provider="avni", kind="subject", external_id="ch-7", subject_external_id="ch-7",
+                                        subject_type=register.SUBJECT_TYPE, slum=self.slum, city=self.city, household_number="7")
+        group = SyncDuplicate.objects.create(provider="avni", kind=SyncDuplicate.HOUSEHOLD, key="{}:7".format(self.slum.id),
+                                             slum=self.slum, household_number="7", external_ids=["ch-7", "hh-7"])
+        released = registers.forget_challan_numbers()
+        challan.refresh_from_db(); group.refresh_from_db()
+        self.assertEqual((challan.household_number, group.status, released), ("", SyncDuplicate.RESOLVED, ["hh-7"]))

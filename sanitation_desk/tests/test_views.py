@@ -214,6 +214,43 @@ class ChallanFlowTests(ViewCase):
         self.assertIn("busy", response.json()["error"])
 
 
+class ListDetailTests(ViewCase):
+    def test_the_change_log_house_filter_matches_whole_numbers(self):
+        from sanitation_desk.models import RecordChange
+        for numbers in ("0042", "142, 420", "7, 42"):
+            change_set = ChangeSet.objects.create(user=self.writer, slum=self.slum, city=self.city, source="challan", status="done",
+                                                  reason="A long enough reason.", reason_category="other", token="t" + numbers)
+            RecordChange.objects.create(change_set=change_set, kind="subject", record_uuid="r", form_uuid="f", label=numbers,
+                                        slum=self.slum, household_numbers=numbers)
+        self.login(self.writer)
+        page = self.client.get(self.url("changes") + "?house=42").content.decode()
+        self.assertIn("t0042", "".join("t" + n for n in ("0042",)))        # sanity
+        listed = ChangeSet.objects.filter(pk__in=[int(i) for i in __import__("re").findall(r'/sanitation-desk/changes/(\d+)/', page)])
+        self.assertEqual(sorted(listed.values_list("token", flat=True)), ["t0042", "t7, 42"])
+
+    def test_notes_list_open_ones_first_and_say_how_many_are_open(self):
+        from sanitation_desk.models import HouseholdNote
+        HouseholdNote.objects.create(slum=self.slum, household_uuid="hh-1", household_number="0578", author=self.reader, text="old", status="done")
+        HouseholdNote.objects.create(slum=self.slum, household_uuid="hh-1", household_number="0578", author=self.reader, text="new")
+        self.login(self.reader)
+        data = self.client.get(self.url("notes_json", self.slum.id), **AJAX).json()
+        self.assertEqual(([n["text"] for n in data["notes"]], data["open"]), (["new", "old"], 1))
+
+    def test_times_are_shown_day_month_year(self):
+        from sanitation_desk import views
+        self.assertRegex(views.stamp(timezone.now()), r"^\d\d-\d\d-\d{4} \d\d:\d\d$")
+
+    def test_a_save_that_must_be_reviewed_again_says_so(self):
+        self.login(self.writer)
+        preview = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        ChangeSet.objects.filter(token=preview["token"]).update(created_on=timezone.now() - timezone.timedelta(hours=1))
+        answer = self.post("confirm", {"token": preview["token"], "category": "other", "reason": "A long enough reason."})
+        self.assertEqual((answer.status_code, answer.json()["redo"]), (400, True))
+        fresh = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id).json()
+        answer = self.post("confirm", {"token": fresh["token"], "category": "other", "reason": "short"})
+        self.assertEqual((answer.status_code, answer.json().get("redo")), (400, False))
+
+
 class NoteTests(ViewCase):
     def test_a_note_is_written_listed_and_closed(self):
         self.login(self.reader)

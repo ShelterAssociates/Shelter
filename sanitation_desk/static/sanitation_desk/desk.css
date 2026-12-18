@@ -235,3 +235,4 @@ body.ph-body .sd-quick .ph-input, body.ph-body .sd-quick .ph-select { width: aut
                    border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sd-turn .7s linear infinite; }
 @keyframes sd-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .sd-skel, .sd-busy::before { animation: none; } }
+.sd-status--unchecked { background: var(--ph-amber-soft); color: var(--ph-amber); }

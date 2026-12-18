@@ -19,13 +19,14 @@ NUMBER_LABEL = "Challan number"
 VOIDED = "Voided"
 FIELD_TEAM_DAYS = 2      # the app lets the field team save a challan up to this many days after its delivery date
 RECENT_HOURS = 24
+MAX_NUMBER = 50
 PHONE_LINE = "The field team will not be able to save this challan in the app until this is corrected."
 
 
 class Plan(object):
     def __init__(self, fetched):
         self.record_uuid = fetched.get("ID") or ""
-        self.label = "Challan {}".format(live.number(fetched) or "(no number)")
+        self.label = "Challan {}".format((live.number(fetched) or "(no number)")[:MAX_NUMBER + 10])
         self.modified = live.modified(fetched)
         self.changes = {}        # {concept: value}; None removes the answer
         self.top_level = {}      # {"First name": ...}
@@ -60,11 +61,16 @@ class Plan(object):
 def build(fetched, wanted, context):
     """`wanted`: any of number, date, phase, materials, add, remove; a missing key leaves that part alone."""
     plan = Plan(fetched)
+    if fetched.get("Subject type") != register.SUBJECT_TYPE:       # before anything else: a void must never reach a household
+        plan.errors.append("This record is a {}, not a challan.".format(fetched.get("Subject type") or "record of unknown type"))
+        return plan
     if fetched.get("Voided"):
         if wanted.get("unvoid") is True and len(wanted) == 1:      # only as the undo of a void made on the desk
             plan.top_level[VOIDED] = False
             plan.field("Challan", "voided", "in use again", "set")
             plan.warn("V2", "This brings a voided challan back into the app and the mastersheet.")
+            back_in_use(plan, fetched, context)
+            recently_changed(plan, fetched, context)
             return plan
         plan.errors.append("This challan is voided in AVNI.")
         return plan
@@ -76,9 +82,7 @@ def build(fetched, wanted, context):
         plan.field("Challan", "in use", "voided", "set")
         plan.warn("V1", "Voiding takes this challan out of the app and the mastersheet for everyone. Use it for a challan "
                         "entered twice or by mistake; it can be brought back only by undoing this change from the change log.")
-        return plan
-    if fetched.get("Subject type") not in (None, register.SUBJECT_TYPE):
-        plan.errors.append("This record is a {}, not a challan.".format(fetched.get("Subject type")))
+        recently_changed(plan, fetched, context)
         return plan
 
     observations = fetched.get("observations") or {}
@@ -110,6 +114,23 @@ def build(fetched, wanted, context):
     return plan
 
 
+def back_in_use(plan, fetched, context):
+    """A challan brought back is counted again: the same checks as a new one, on its number and its households."""
+    observations = fetched.get("observations") or {}
+    today = context.get("today") or days.today()
+    day = days.to_day(observations.get(register.DATE))
+    number = str(observations.get(register.NUMBER) or "").strip()
+    duplicate = register_rules.same_number(context.get("challans") or [], plan.record_uuid, number) if number else None
+    if duplicate:
+        plan.warn("W8", duplicate)
+    phase = observations.get(register.PHASE)
+    if phase in register.PHASES:
+        concept = register.items_concept(phase)
+        materials = register.as_list(observations.get(concept)) if concept else []
+        judge_households(plan, register.as_list(observations.get(register.HOUSEHOLDS)), phase, materials, day, context,
+                         Numbers(context), today)
+
+
 class Numbers(object):
     """Household numbers for display, from the live records where there are any."""
 
@@ -132,6 +153,8 @@ def plan_number(plan, observations, wanted):
     new = str(wanted["number"]).strip()
     if not new:
         plan.errors.append("The challan number cannot be removed.")
+    elif len(new) > MAX_NUMBER:
+        plan.errors.append("A challan number has at most {} characters.".format(MAX_NUMBER))
     elif new != old:
         plan.top_level[register.NUMBER] = new
         plan.field(NUMBER_LABEL, old, new, "set")
@@ -176,7 +199,7 @@ def plan_phase(plan, observations, wanted, form):
 
     asked = wanted.get("materials")
     if asked is not None:
-        new_materials = register.as_list(asked)
+        new_materials = unique(register.as_list(asked))
     elif phase_changed and new_concept:
         plan.errors.append("{} has its own list of materials: choose them again.".format(new_phase))
         return new_phase, [], True
@@ -198,9 +221,11 @@ def plan_phase(plan, observations, wanted, form):
     if phase_changed:
         plan.changes[register.PHASE] = new_phase
         plan.field(register.PHASE, old_phase, new_phase, "set")
-        if old_concept and old_concept != new_concept and register.as_list(observations.get(old_concept)):
-            plan.changes[old_concept] = None
-            plan.field(old_concept, register.as_list(observations.get(old_concept)), None, "clear")
+        # every other phase's list goes, not only the old phase's: a challan holds one phase's materials
+        for other in sorted(set(register.ITEMS.values()) - {new_concept}):
+            if register.as_list(observations.get(other)):
+                plan.changes[other] = None
+                plan.field(other, register.as_list(observations.get(other)), None, "clear")
     if materials_changed:
         plan.changes[new_concept] = new_materials
         plan.field(new_concept, old_materials, new_materials, "set")
@@ -209,6 +234,8 @@ def plan_phase(plan, observations, wanted, form):
 
 def plan_households(plan, fetched, observations, wanted, context, numbers):
     current = register.as_list(observations.get(register.HOUSEHOLDS))
+    for uuid in set(unique(wanted.get("add"))) & set(unique(wanted.get("remove"))):
+        plan.errors.append("{} is both added and taken off. Choose one.".format(numbers.of(uuid)))
     removed = [uuid for uuid in unique(wanted.get("remove")) if uuid in current]
     added = [uuid for uuid in unique(wanted.get("add")) if uuid not in current]
     records = context.get("households") or {}

@@ -1,5 +1,6 @@
 """Turn a spreadsheet cell into the value AVNI expects for a question."""
 
+import math
 import re
 from datetime import date, datetime
 
@@ -80,9 +81,12 @@ def number(cell):
     except ValueError:
         pass
     try:
-        return float(str(cell).strip())
+        value = float(str(cell).strip())
     except ValueError:
         raise CellError("'{}' is not a number".format(cell))
+    if not math.isfinite(value):
+        raise CellError("'{}' is not a number".format(cell))
+    return int(value) if value.is_integer() else value
 
 
 def text(cell):
