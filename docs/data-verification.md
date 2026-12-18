@@ -71,7 +71,7 @@ when the data is corrected, go to the city team every week and hold the househol
 | Dates differ | See S13 |
 | No photo | A challan, agreement or factsheet without a photo |
 | No factsheet | Toilet completed more than `VERIFICATION_FACTSHEET_DAYS` (15) days ago and no family factsheet |
-| Material given, not monitored | Phase 1, Phase 2 or the door given on or after the start day and no monitoring visit covers it (in the team's weekly email after `VERIFICATION_MONITORING_DAYS`, 7) |
+| Material given, not monitored | Phase 1, Phase 2 or the door given on or after the start day and no monitoring visit covers it (in the team's daily email after `VERIFICATION_MONITORING_DAYS`, 7) |
 
 A gap that cannot be corrected (the vendor never gave a challan) can be **accepted as an exception**,
 with a reason, from the household file, the slum page or Tasks → Missing.
@@ -206,18 +206,21 @@ these records what it rested on (**Clearance**); a household whose papers change
 
 ## Emails
 
-All three go at 9 AM from `deploy/MORNING_DIGEST.sh` (the summary email's cron line; no cron line of their
-own): the daily one every day, the weekly ones on Mondays. Each can be switched off in **Admin → Email purposes**.
+All go at 9 AM from `deploy/MORNING_DIGEST.sh` (the summary email's cron line; no cron line of their own),
+**Monday to Friday only**: nothing for verification on Saturday and Sunday, and Monday's emails list everything
+since Friday's. The weekly overview goes on Mondays. Each can be switched off in **Admin → Email purposes**.
+developer is copied on every verification email (`VERIFICATION_ALWAYS_CC`). The emails carry their colours and
+table lines as inline styles, so mail apps show them as designed.
 
 | Email | Job | Goes to |
 |---|---|---|
-| **Waiting to check**, daily, on: per city one email for each level's people (Accounts get only the challans the data team passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for Accounts / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the responsible people of the level (Anita and Pratik at data@ for the Data team, Sunita for Accounts), no CC. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
+| **Waiting to check**, daily, on: per city one email for each level's people (Accounts get only the challans the data team passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for Accounts / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the responsible people of the level (Anita and Pratik at data@ for the Data team, Sunita for Accounts), CC developer. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
 | **Weekly overview**, on: every city's challans and agreements of the week (came in, checked by the data team, verified, with exception, sent back, waiting, with the field team, verified so far), what waits at each level, **sent back most** by who filled it and by slum with the reasons given most, exceptions, households held back, changed after going to a donor | `verification_weekly`, Mondays | Purpose `verification_status`: developer, dhana, data |
-| **Upload again**, weekly, one per city, **off**: sent back with the reasons, missing challans and other gaps (Marathi and English, sheet attached when long) | `verification_weekly`, Mondays | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer and data in CC |
+| **Upload again**, daily, one per city, **only when something came in since the last one** (a paper sent back or something found missing; nothing new, no email, the older items were in the earlier one): what to do today (sent back since the last email, and still to correct from before with the days waited and how many emails listed it), a thank-you count of papers already uploaded again and back with the data team, a gentle line on who filled most of the papers to correct and where most of them are (only with 3 or more, and 2 or more by the same person or in the same slum), then missing challans and other gaps (Marathi and English). Every email carries the Excel **to-do-<city>-<date>.xlsx**, and opens by pointing to it: one sheet *To do* with every paper still to do, new and from before, sent back and missing, one row each, by slum and house number, with the columns Slum, City, Household number, What to update, काय करायचे, Paper, Phase, Why it is listed, Checker's comment, Date, Days waiting, New or from before, In emails so far (a challan names its households). The email body shows the first 15 of each list. A paper uploaded again leaves the list once the nightly sync sees the new photo; it goes back to the data team as *Re-check* | `verification_daily`, step `team_corrections` | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer, data and the city's checkers in CC |
 
 An email with nobody to go to is not sent and fails that city on the run (shown in the 9 AM job status).
-A paper sent back and reminded `VERIFICATION_ESCALATE_AFTER` (3) times without a correction is
-**escalated** in the status email. `python manage.py run_job verification_daily --trigger manual --params
+A paper sent back and listed in `VERIFICATION_ESCALATE_AFTER` (5, a working week) team emails without a
+correction is **escalated** in the status email. `python manage.py run_job verification_daily --trigger manual --params
 '{"test_to": "someone@shelter-associates.org"}'` sends everything to that address only, marked [TEST], and
 records nothing.
 
@@ -232,7 +235,7 @@ with that household.
 
 1. Deploy, then on the server: `makemigrations survey verification && migrate`.
 2. `python manage.py seed_verification` (levels, check points, every city from 1 Dec 2026) and
-   `python manage.py seed_notification_config` (jobs, steps, email purposes, all mails off).
+   `python manage.py seed_notification_config` (jobs, steps, email purposes; created switched on).
 3. Turn on the Material Delivery Register sync switch if it is off; run *Material delivery challans* from
    the console with from date 2026-12-01.
 4. `python manage.py verification_backfill --since 2026-12-01 --apply` (who uploaded records synced
@@ -240,7 +243,9 @@ with that household.
 5. `python manage.py verification_refresh`.
 6. Admin: people into the `Data` and `Account` groups (with their city groups); responsible people on
    each level. Check, then set the donor rule to *warn* per city, later *block*.
-7. The daily email and the weekly overview are on and go at 9 AM with the summary email. Switch the city teams' *Upload again* emails on when the teams should get them.
+7. The emails go at 9 AM, Monday to Friday, with the summary email. Team emails created before they became daily are
+   switched on with `python manage.py verification_team_emails` (deploy menu: *verification-team-emails*); a city
+   with no team contact stays off and is named.
 
 ## Settings (`shelter/settings.py`)
 

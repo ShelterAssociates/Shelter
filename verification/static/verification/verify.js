@@ -553,7 +553,7 @@
     };
     if (mode === "reject") {
       html = '<p class="vf-filler">Filled by <b>' + esc(item.uploaded_by || "not recorded") + "</b>" + (item.uploaded_on ? " on " + esc(item.uploaded_on) : "") +
-        ". The city team is told in Monday's email.</p>" + targetHtml(step) +
+        ". The city team is told in the next 9 AM email (Monday to Friday) and every working day until it is corrected.</p>" + targetHtml(step) +
         '<span class="vf-label">What is wrong? Switch on each problem</span><div class="vf-reasons">' + item.points.map(function (point) {
         return '<label class="vf-switch"><input type="checkbox" data-point="' + esc(point.code) + '"><i></i>' + esc(point.text) + "</label>";
       }).join("") + '</div><label class="vf-label" for="vf-comment">Anything else? Type it here</label>' +

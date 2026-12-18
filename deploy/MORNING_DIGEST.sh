@@ -1,5 +1,7 @@
 #!/bin/bash
-# 9 AM emails: data verification (job verification_daily; on Mondays also verification_weekly), then the summary
+# 9 AM emails: data verification Monday to Friday (job verification_daily: the checkers' lists and the city teams'
+# corrections; on Mondays also verification_weekly, the overview), then the summary. Nothing for verification on
+# Saturday and Sunday: Monday's email lists everything since Friday's.
 # email (job morning_digest):
 # yesterday's KML changes and console / shell runs.
 # Readers: Admin -> Email purposes kml_change, avni_console_activity, avni_bulk_update. Install as:
@@ -36,8 +38,10 @@ exec >>"$LOG_FILE" 2>&1
 
 trap 'echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - FAILED at line $LINENO running: $BASH_COMMAND"' ERR
 
-echo "========== $(date "+%Y-%m-%d %H:%M:%S") : data verification email starting =========="
-"$VENV_DIR/bin/python" manage.py run_job verification_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_daily failed; the morning digest still runs"
+if [ "$(date +%u)" -le 5 ]; then
+	echo "========== $(date "+%Y-%m-%d %H:%M:%S") : data verification email starting =========="
+	"$VENV_DIR/bin/python" manage.py run_job verification_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_daily failed; the morning digest still runs"
+fi
 if [ "$(date +%u)" = "1" ]; then
 	"$VENV_DIR/bin/python" manage.py run_job verification_weekly --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_weekly failed; the morning digest still runs"
 fi

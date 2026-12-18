@@ -231,10 +231,12 @@ VERIFICATION_PHOTO_CALLS_PER_MINUTE = 60
 VERIFICATION_DATE_TOLERANCE_DAYS = 2
 # A completed toilet with no family factsheet after this many days is reported as missing.
 VERIFICATION_FACTSHEET_DAYS = 15
-# Days after a phase is given before a missing monitoring visit goes into the team's weekly reminder.
+# Days after a phase is given before a missing monitoring visit goes into the team's daily email.
 VERIFICATION_MONITORING_DAYS = 7
-# Weekly reminders for a rejected item before it is escalated to management.
-VERIFICATION_ESCALATE_AFTER = 3
+# Daily team emails listing a sent-back paper (a working week) before it is escalated to management.
+VERIFICATION_ESCALATE_AFTER = 5
+# Copied on every data verification email (checkers' lists, the teams' corrections, the overview).
+VERIFICATION_ALWAYS_CC = ["developer@shelter-associates.org"]
 
 # Use BigAutoField by default to avoid Django warnings about auto-created PK types
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

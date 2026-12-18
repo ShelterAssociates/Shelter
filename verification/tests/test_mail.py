@@ -1,6 +1,8 @@
 """Who gets which email, what it says, and that nothing goes out until it is switched on."""
 
 import datetime
+import io
+import re
 
 from django.contrib.auth.models import User
 from django.core import mail as django_mail
@@ -20,6 +22,8 @@ class MailCase(Case):
     def setUp(self):
         super().setUp()
         call_command("seed_notification_config", stdout=open("/dev/null", "w"))
+        # The teams' emails are seeded on; the tests of one email switch on only what they test.
+        EmailPurpose.objects.filter(key__startswith="verification-team-").update(is_active=False)
         self.household()
         self.toilet(p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 9))
         self.challan()
@@ -37,7 +41,13 @@ class MailCase(Case):
         return django_mail.outbox
 
     def html(self, message):
-        return message.alternatives[0][0]
+        """The email's HTML without the inline styles, so tests read its words and structure."""
+        html = re.sub(r' style="[^"]*"', "", message.alternatives[0][0])
+        return html.replace(' cellpadding="0" cellspacing="0" width="100%"', "")
+
+    def reject_agreement(self):
+        item = self.item(AGREEMENT)
+        decide.reject(self.data, item.pk, item.fingerprint, 1, comment="The back side of the agreement is missing")
 
     def reject_challan(self):
         item = self.item(CHALLAN)
@@ -45,9 +55,9 @@ class MailCase(Case):
 
 
 class SwitchTests(MailCase):
-    def test_daily_and_overview_are_seeded_on_and_off_means_nothing_is_sent(self):
-        active = EmailPurpose.objects.filter(key__startswith="verification", is_active=True).values_list("key", flat=True)
-        self.assertEqual(sorted(active), ["verification_daily", "verification_status"])
+    def test_every_verification_email_is_seeded_on_and_off_means_nothing_is_sent(self):
+        from notification.management.commands.seed_notification_config import verification_purposes
+        self.assertTrue(all(spec["is_active"] for spec in verification_purposes()))
         EmailPurpose.objects.filter(key__in=("verification_daily", "verification_status")).update(is_active=False)
         self.reject_challan()
         self.assertEqual(self.run_job("daily"), [])
@@ -84,7 +94,7 @@ class DailyTests(MailCase):
             Responsible.objects.create(step=step, user=meera)
         message, = self.run_job("daily")
         self.assertIn("Thane", message.subject)
-        self.assertEqual((message.to, message.cc), ([meera.email], []))
+        self.assertEqual((message.to, message.cc), ([meera.email], ["developer@shelter-associates.org"]))
 
     def test_accounts_hear_about_a_challan_only_when_it_reaches_them(self):
         self.on("verification_daily")
@@ -103,7 +113,7 @@ class DailyTests(MailCase):
             Responsible.objects.create(step=Step.objects.get(kind=AGREEMENT), user=person)
         message = next(message for message in self.run_job("daily") if "meera@shelter-associates.org" in message.to)
         self.assertEqual(sorted(message.to), ["meera@shelter-associates.org", "ravi@shelter-associates.org"])
-        self.assertEqual(message.cc, [])
+        self.assertEqual(message.cc, ["developer@shelter-associates.org"])
 
     def test_nobody_to_mail_fails_the_city_and_sends_nothing(self):
         self.on("verification_daily")
@@ -135,9 +145,69 @@ class DailyTests(MailCase):
         self.assertEqual(self.run_job("daily"), [])
 
 
+class TeamTests(MailCase):
+    """The city team's email, Monday to Friday with the checkers' daily list."""
+
+    def team_mails(self):
+        return [message for message in self.run_job("daily") if "arvind@shelter-associates.org" in message.to]
+
+    def test_new_and_still_pending_are_listed_apart(self):
+        self.on("verification-team-thane")
+        self.reject_challan()
+        first, = self.team_mails()
+        self.assertIn("(4 new, 0 still from before)", first.subject, "the paper sent back and 3 found missing")
+        self.assertIn("Sent back since the last email: 1", self.html(first))
+        self.assertNotIn("Still to correct from before", self.html(first))
+        self.assertEqual(self.team_mails(), [], "nothing new since: no email, the older ones were in the last")
+        self.reject_agreement()
+        third, = self.team_mails()
+        self.assertIn("(1 new, 4 still from before)", third.subject)
+        html = self.html(third)
+        self.assertIn("Sent back since the last email: 1", html)
+        self.assertIn("Still to correct from before: 1", html)
+        self.assertIn("in 1 email so far", html)
+
+    def test_a_paper_uploaded_again_leaves_the_list_and_is_thanked_for(self):
+        self.on("verification-team-thane")
+        self.reject_challan()
+        self.team_mails()
+        Item.objects.filter(kind=CHALLAN).update(status="sent_again")
+        self.reject_agreement()
+        message, = self.team_mails()
+        html = self.html(message)
+        self.assertNotIn("Still to correct from before", html)
+        self.assertIn("Thank you: 1 paper you corrected is back with the data team for checking.", html)
+        self.assertIn("developer@shelter-associates.org", message.cc)
+
+    def test_who_filled_most_and_where_is_said_gently_only_for_a_pattern(self):
+        self.on("verification-team-thane")
+        self.reject_challan()
+        self.assertNotIn("Most of these were filled by", self.html(self.team_mails()[0]), "one paper is no pattern")
+        for number in ("352", "353"):
+            self.challan("ch-" + number, number=number)
+        self.refresh()
+        for item in Item.objects.filter(kind=CHALLAN).exclude(status="rejected"):
+            decide.reject(self.data, item.pk, item.fingerprint, 1, points=["CH1"], comment="The photo is too dark")
+        Item.objects.filter(kind=CHALLAN).update(uploaded_by="ravi.k")
+        html = self.html(self.team_mails()[0])
+        self.assertIn("Most of these were filled by ravi.k (3 of 3); going through them together once may help.", html)
+        self.assertIn("Most of them are in Lokmanya Nagar (3).", html)
+
+    def test_the_weekly_job_no_longer_mails_the_team(self):
+        self.on("verification-team-thane")
+        self.reject_challan()
+        self.assertFalse([message for message in self.run_job("weekly") if "arvind@shelter-associates.org" in message.to])
+
+    def test_the_switch_command_turns_on_teams_with_a_contact_only(self):
+        EmailRecipient.objects.filter(purpose__key="verification-team-pune", kind="to").delete()
+        call_command("verification_team_emails", stdout=open("/dev/null", "w"))
+        self.assertTrue(EmailPurpose.objects.get(key="verification-team-thane").is_active)
+        self.assertFalse(EmailPurpose.objects.get(key="verification-team-pune").is_active)
+
+
 class WeeklyTests(MailCase):
     def team_mails(self):
-        return [message for message in self.run_job("weekly") if "arvind@shelter-associates.org" in message.to]
+        return [message for message in self.run_job("daily") if "arvind@shelter-associates.org" in message.to]
 
     def test_the_team_gets_what_was_sent_back_and_the_missing_challans(self):
         self.on("verification-team-thane")
@@ -155,28 +225,47 @@ class WeeklyTests(MailCase):
     def test_reminders_are_counted_and_then_escalated(self):
         self.on("verification-team-thane")
         self.reject_challan()
-        self.run_job("weekly")
+        self.run_job("daily")
         self.assertEqual((self.item(CHALLAN).reminder_count, self.item(CHALLAN).escalated), (1, False))
-        self.run_job("weekly")
+        self.run_job("daily")
+        self.assertEqual(self.item(CHALLAN).reminder_count, 1, "no email with nothing new, so no reminder counted")
+        self.reject_agreement()
+        self.run_job("daily")
         self.assertEqual((self.item(CHALLAN).reminder_count, self.item(CHALLAN).escalated), (2, True))
         self.assertEqual(Gap.objects.get(kind="no_challan").reminder_count, 2)
         self.assertEqual(self.item(CHALLAN).events.filter(kind="reminded").count(), 2)
 
-    def test_a_long_list_comes_with_a_sheet(self):
+    def excel_rows(self, message):
+        from openpyxl import load_workbook
+        name, content, _ = message.attachments[0]
+        sheet = load_workbook(io.BytesIO(content), read_only=True)["To do"]
+        return name, [list(row) for row in sheet.iter_rows(values_only=True)]
+
+    def test_every_email_carries_the_excel_with_everything_still_to_do(self):
         self.on("verification-team-thane")
-        for number in range(100, 120):
-            self.household("hh-{}".format(number), str(number))
-            self.toilet("hh-{}".format(number), p1=DAY(2026, 12, 6))
-        self.refresh()
+        self.reject_challan()
         message, = self.team_mails()
-        self.assertEqual(message.attachments[0][0], "verification-upload-again.xlsx")
+        self.assertIn("Please check the attached Excel.", self.html(message))
+        name, rows = self.excel_rows(message)
+        self.assertTrue(name.startswith("to-do-thane-") and name.endswith(".xlsx"))
+        self.assertEqual(rows[0][:5], ["Slum", "City", "Household number", "What to update", "काय करायचे"])
+        sent_back = [row for row in rows[1:] if row[7] == "Sent back after checking"]
+        self.assertEqual(len(sent_back), 1)
+        self.assertEqual(sent_back[0][:3], ["Lokmanya Nagar", "Thane", "42"], "a challan is found by its households")
+        self.assertIn("Photo is blurred, dark or cut off", sent_back[0][3])
+        self.assertTrue(any(row[3].startswith("Upload the challan for this phase") for row in rows[1:]))
+
+        self.reject_agreement()
+        _, rows = self.excel_rows(self.team_mails()[0])
+        kinds = {(row[5], row[11]) for row in rows[1:] if row[7] == "Sent back after checking"}
+        self.assertEqual(kinds, {("Challan 351", "From before"), ("Agreement, house 42", "New")},
+                         "the file has what came before as well as what is new")
 
     def test_a_team_with_no_contact_fails_that_city_only(self):
-        self.on("verification-team-thane", "verification_status")
+        self.on("verification-team-thane")
         EmailRecipient.objects.filter(purpose__key="verification-team-thane", kind="to").delete()
-        sent = self.run_job("weekly")
-        self.assertEqual([message.to for message in sent], [["data@shelter-associates.org", "developer@shelter-associates.org",
-                                                              "dhana@shelter-associates.org"]])
+        EmailPurpose.objects.filter(key="verification_daily").update(is_active=False)
+        self.assertEqual(self.run_job("daily"), [])
         self.assertIn(self.run.status, ("partial", "failed"))
 
     def test_the_status_lists_exceptions_and_households_held_back(self):
@@ -223,7 +312,7 @@ class PeopleTests(MailCase):
         accounts = sent[("sunita@shelter-associates.org",)]
         self.assertIn("Challan 351", self.html(accounts))
         self.assertNotIn("Agreement, house 42", self.html(accounts))
-        self.assertEqual(accounts.cc, [])
+        self.assertEqual(accounts.cc, ["developer@shelter-associates.org"])
 
     def test_the_team_email_goes_to_the_duplicates_city_team_with_the_usual_cc(self):
         emails = lambda key, kind: sorted(EmailRecipient.objects.filter(purpose__key=key, kind=kind)
