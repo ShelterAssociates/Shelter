@@ -99,6 +99,33 @@ class PickTests(SimpleTestCase):
             self.pick("1")
 
 
+class BlockedAppTests(SimpleTestCase):
+    OPTIONS = PickTests.OPTIONS
+
+    def test_a_blocked_app_cannot_be_picked_and_says_why(self):
+        out = io.StringIO()
+        chosen = menu.pick("Apps to migrate", self.OPTIONS, ask=scripted("1", "2", "yes"), say=out.write,
+                           blocked={"avni": "schema is changed by hand"})
+        self.assertEqual(chosen, ["survey"])
+        self.assertIn("schema is changed by hand", out.getvalue())
+        self.assertIn("cannot be picked", out.getvalue())
+
+    def test_the_steps_file_blocks_reports_and_design_studio(self):
+        blocked = json.load(open(os.path.join(DEPLOY, "deploy_steps.json")))["apps_not_to_migrate"]
+        self.assertIn("donor_report_card.sql", blocked["reports"])
+        self.assertIn("switch_from_plates", blocked["design_studio"])
+
+    def test_a_blocked_app_is_never_suggested(self):
+        out = io.StringIO()
+        result = menu.choose(apps=["avni", "reports"], seeds=ChooseTests.SEEDS, suggested_apps=["avni", "reports"],
+                             new_seeds=[], ask=scripted("yes", "yes", "yes"), say=out.write,
+                             blocked_apps={"reports": "hand-run SQL"})
+        self.assertEqual(result["apps"], [])
+        said = out.getvalue()
+        self.assertNotIn("suggested app not picked: reports", said)
+        self.assertIn("reports has model changes; it is migrated by hand: hand-run SQL", said)
+
+
 class SuggestionTests(SimpleTestCase):
     def test_apps_whose_models_changed(self):
         changed = ["avni/models.py", "survey/models/answers.py", "avni/admin.py", "component/views.py",

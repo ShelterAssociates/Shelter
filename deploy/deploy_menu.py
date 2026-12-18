@@ -27,9 +27,15 @@ class Cancelled(Exception):
     pass
 
 
-def pick(title, options, ask, say, marks=None):
-    """The values the user picks from [(value, label)], in the order typed. 'yes' ends the list."""
-    marks = marks or {}
+def pick(title, options, ask, say, marks=None, blocked=None):
+    """The values the user picks from [(value, label)], in the order typed. 'yes' ends the list.
+
+    A value in `blocked` ({value: reason}) is listed with its reason and cannot be picked.
+    """
+    marks = dict(marks or {})
+    blocked = blocked or {}
+    for value, reason in blocked.items():
+        marks[value] = "cannot be picked: {}".format(reason)
     chosen = []
     say("\n{}\n".format(title))
     for number, (value, label) in enumerate(options, start=1):
@@ -55,6 +61,9 @@ def pick(title, options, ask, say, marks=None):
                 say("  No number {} in the list.\n".format(number))
                 continue
             value = options[number - 1][0]
+            if value in blocked:
+                say("  {} cannot be picked: {}\n".format(value, blocked[value]))
+                continue
             if value in chosen:
                 chosen.remove(value)
             else:
@@ -81,9 +90,10 @@ def new_seed_ids(seeds, base_text):
     return [seed["id"] for seed in seeds if seed["id"] not in known]
 
 
-def choose(apps, seeds, suggested_apps, new_seeds, ask, say):
-    app_marks = {app: "suggested: its models changed in this deploy" for app in suggested_apps}
-    chosen_apps = pick("Apps to migrate on production", [(app, app) for app in apps], ask, say, app_marks)
+def choose(apps, seeds, suggested_apps, new_seeds, ask, say, blocked_apps=None):
+    blocked_apps = blocked_apps or {}
+    app_marks = {app: "suggested: its models changed in this deploy" for app in suggested_apps if app not in blocked_apps}
+    chosen_apps = pick("Apps to migrate on production", [(app, app) for app in apps], ask, say, app_marks, blocked_apps)
     seed_marks = {seed["id"]: "NEW: pick this" for seed in seeds if seed["id"] in new_seeds}
     seed_options = [(seed["id"], "{}  [{}]\n        {}".format(seed["label"], seed["id"], seed["when"])) for seed in seeds]
     chosen_seeds = pick("Seeds to run on production", seed_options, ask, say, seed_marks)
@@ -99,7 +109,9 @@ def choose(apps, seeds, suggested_apps, new_seeds, ask, say):
     for seed_id in chosen_seeds:
         say("  - manage.py {}\n".format(" ".join(by_id[seed_id]["args"])))
     for app in suggested_apps:
-        if app not in chosen_apps:
+        if app in blocked_apps:
+            say("  ! {} has model changes; it is migrated by hand: {}\n".format(app, blocked_apps[app]))
+        elif app not in chosen_apps:
             say("  ! suggested app not picked: {}\n".format(app))
     for seed_id in new_seeds:
         if seed_id not in chosen_seeds:
@@ -128,7 +140,9 @@ def main(argv=None):
 
     listed = git("ls-files", "*/migrations/__init__.py") or ""
     apps = sorted({line.split("/")[0] for line in listed.splitlines() if line.count("/") == 2})
-    seeds = json.load(open(os.path.join(ROOT, STEPS_FILE)))["seeds"]
+    steps = json.load(open(os.path.join(ROOT, STEPS_FILE)))
+    seeds = steps["seeds"]
+    blocked_apps = steps.get("apps_not_to_migrate", {})
     changed = (git("diff", "--name-only", options.base, "HEAD") or "").splitlines() if options.base else []
     base_text = git("show", "{}:{}".format(options.base, STEPS_FILE)) if options.base else None
     pick_flags = {seed["id"]: seed.get("pick_when_new", False) for seed in seeds}
@@ -139,7 +153,7 @@ def main(argv=None):
 
     try:
         result = choose(apps, seeds, apps_with_model_changes(changed, apps), new_seeds,
-                        ask=input, say=sys.stdout.write)
+                        ask=input, say=sys.stdout.write, blocked_apps=blocked_apps)
     except (Cancelled, KeyboardInterrupt):
         print("\nDeploy stopped. Nothing was pushed or deployed.")
         return 3

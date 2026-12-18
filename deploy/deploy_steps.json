@@ -5,41 +5,61 @@
     "through deploy/post_deploy.sh -> deploy/run_seeds.py, as: python manage.py <args>.",
     "To add one: add an entry below (id: lowercase letters, digits and dashes; args: the command and its flags).",
     "pick_when_new: true makes the menu say 'NEW: pick this' on the first deploy that carries the entry.",
-    "shelter/tests/test_deploy_steps.py checks every entry is a real command with flags it accepts."
+    "shelter/tests/test_deploy_steps.py checks every entry is a real command with flags it accepts.",
+    "apps_not_to_migrate: apps the menu refuses to migrate, with the reason shown; remove an entry once its schema can go through makemigrations + migrate on production."
   ],
+  "apps_not_to_migrate": {
+    "reports": "production's migration history for reports is irregular; its schema changes are applied by hand with DBScripts/donor_report_card.sql (docs/donor-report-card.md, sections 7-8).",
+    "design_studio": "a server is set up with the one-time switch_from_plates procedure (content.md, 'Switching a server from plates'); a plain migrate would create empty tables beside the old plates data."
+  },
   "seeds": [
     {
       "id": "map-filter-menu",
       "label": "Avni map filter menu: create it (team order) or add lines for new filters",
-      "args": ["seed_map_filters", "--menu-only"],
+      "args": [
+        "seed_map_filters",
+        "--menu-only"
+      ],
       "when": "Safe on every deploy. Never reorders a menu that exists or touches forms, stages or scopes.",
       "pick_when_new": true
     },
     {
       "id": "map-filter-menu-team-order",
       "label": "Avni map filter menu: put back the team's order and headings",
-      "args": ["seed_map_filters", "--menu-only", "--arrange-menu"],
+      "args": [
+        "seed_map_filters",
+        "--menu-only",
+        "--arrange-menu"
+      ],
       "when": "Only to undo order changes made in admin. Labels and hidden lines are kept.",
       "pick_when_new": false
     },
     {
       "id": "map-filters-v2",
       "label": "Avni map filters v2: forms, stages, answer questions, cup rule, for every city",
-      "args": ["seed_map_filters", "--global-scope", "--with-answer-filters"],
+      "args": [
+        "seed_map_filters",
+        "--global-scope",
+        "--with-answer-filters"
+      ],
       "when": "After the curated list in seed_map_filters.py changes. Re-adds preset forms deleted in admin.",
       "pick_when_new": false
     },
     {
       "id": "notification-config",
       "label": "Email address book, purposes and job definitions",
-      "args": ["seed_notification_config"],
+      "args": [
+        "seed_notification_config"
+      ],
       "when": "After a new email purpose or job is added in code. Rows edited in admin are kept.",
       "pick_when_new": false
     },
     {
       "id": "design-presets",
       "label": "Design studio group, fonts, logos and plate templates",
-      "args": ["seed_design_presets"],
+      "args": [
+        "seed_design_presets"
+      ],
       "when": "After the bundled design presets change.",
       "pick_when_new": false
     }
