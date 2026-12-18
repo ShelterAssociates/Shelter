@@ -41,7 +41,7 @@ class ViewCase(TestCase):
         patcher = mock.patch("sanitation_desk.services.safe_write.refresh_copy")
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.writer = self.user("writer", "Data team", "ulb:Thane")
+        self.writer = self.user("writer", "Sanitation desk editors", "Data team", "ulb:Thane")
         self.reader = self.user("reader", "Data readers", "ulb:Thane")
 
     def user(self, name, *groups):
@@ -451,7 +451,7 @@ class UndoAndVoidViewTests(ViewCase):
         record_id = self.save({"add": ["hh-3"]})["records"][0]["id"]
         self.login(self.reader)
         self.assertEqual(self.post("revert", {}, record_id).status_code, 403)
-        self.login(self.user("pune", "Data team", "ulb:Pune"))
+        self.login(self.user("pune", "Sanitation desk editors", "ulb:Pune"))      # may save, but not in Thane
         self.assertEqual(self.post("revert", {}, record_id).status_code, 403)
 
     def test_void_is_asked_for_with_a_plain_true_and_nothing_else(self):
@@ -460,12 +460,18 @@ class UndoAndVoidViewTests(ViewCase):
         self.assertEqual(preview["records"][0]["warnings"][0]["code"], "V1")
         self.assertEqual(self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"void": "yes"}}]}, self.slum.id).status_code, 400)
 
-    @override_settings(SANITATION_DESK_WRITES_ENABLED=False, SANITATION_DESK_TRIAL_USERS=["writer"])
-    def test_the_dry_run_notice_is_shown_to_everyone_but_the_trial_users(self):
-        self.login(self.writer)
-        self.assertNotIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
-        self.login(self.reader)
-        self.assertIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
+    def test_the_dry_run_notice_follows_the_one_switch_for_everyone(self):
+        for user in (self.writer, self.reader):
+            self.login(user)
+            with override_settings(SANITATION_DESK_WRITES_ENABLED=False):
+                self.assertIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
+            self.assertNotIn("Dry run on this server", self.client.get(self.url("home")).content.decode())
+
+    def test_the_console_write_group_alone_cannot_save_from_the_desk(self):
+        self.login(self.user("console", "Data team", "ulb:Thane"))
+        answer = self.post("preview", {"items": [{"uuid": "ch-1", "wanted": {"add": ["hh-3"]}}]}, self.slum.id)
+        self.assertEqual(answer.status_code, 403)
+        self.assertIn("Sanitation desk editors", answer.json()["error"])
 
 
 class DataEdgeViewTests(ViewCase):

@@ -43,11 +43,9 @@ class Refused(Exception):
 
 
 def writes_enabled(user=None):
-    """Whether this user's saves reach AVNI. Off for everyone by default; trial users save for real first."""
-    if getattr(settings, "SANITATION_DESK_WRITES_ENABLED", False):
-        return True
-    trial = getattr(settings, "SANITATION_DESK_TRIAL_USERS", None)
-    return bool(user is not None and isinstance(trial, (list, tuple, set)) and user.username in trial)
+    """Whether saves reach AVNI: one switch for everyone (SANITATION_DESK_WRITES_ENABLED). Off, every save is a dry
+    run, checked and logged but not sent. Who may save at all is permissions.can_save."""
+    return getattr(settings, "SANITATION_DESK_WRITES_ENABLED", False) is True
 
 
 def inline_limit():

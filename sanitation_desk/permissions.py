@@ -4,19 +4,24 @@ from functools import wraps
 
 from django.http import HttpResponseForbidden, JsonResponse
 
-from avni_console.permissions import can_use_console, can_write_avni
+from avni_console.permissions import can_use_console
 
-READ_ONLY = "Saving to AVNI is limited to the AVNI write group."
+# The one group, besides administrators, whose members may save to AVNI from the desk. Created by
+# `manage.py seed_sanitation_desk`; people are added to it in Django admin (Authentication > Groups).
+EDITOR_GROUP = "Sanitation desk editors"
+READ_ONLY = "Saving to AVNI from the Sanitation desk is limited to administrators and the Sanitation desk editors group."
 
 
 def can_open(user):
-    """Superusers and members of the AVNI sync or write groups."""
-    return can_use_console(user)
+    """Superusers, members of the AVNI sync or write groups, and the desk editors."""
+    return can_use_console(user) or can_save(user)
 
 
 def can_save(user):
-    """Superusers and members of the AVNI write group."""
-    return can_write_avni(user)
+    """Administrators (superusers) and members of the Sanitation desk editors group, and nobody else."""
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return False
+    return bool(user.is_superuser or user.groups.filter(name=EDITOR_GROUP).exists())
 
 
 def slum_allowed(user, slum):

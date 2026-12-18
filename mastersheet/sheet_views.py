@@ -312,9 +312,9 @@ def admin_links(row):
 
 def desk_links(user, slum, house):
     """A link to this household on the Sanitation desk, for those who can open the desk."""
-    from avni_console.permissions import can_use_console
+    from sanitation_desk.permissions import can_open
 
-    if not can_use_console(user):
+    if not can_open(user):
         return []
     return [["Correct in the Sanitation desk",
              "{}?tab=households&hq={}".format(reverse("sanitation_desk:slum", args=[slum.id]), quote(str(house)))]]

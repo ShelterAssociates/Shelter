@@ -72,10 +72,10 @@ The deploy script (`deploy/deploy.sh`) runs with migrations set to `NONE`, so af
 6. AVNI calls: every process shares one count in a small file (`AVNI_CALLS_FILE`, default in the system's
    temporary folder), at most `AVNI_CALLS_PER_MINUTE_ALL` (240) in any 60 seconds. The web server and the cron
    jobs must be able to write that file; if one cannot, it logs a warning and counts per process only.
-7. Try a change: it is a dry run. Then put your username in `SANITATION_DESK_TRIAL_USERS = ["..."]` in
-   `local_settings.py`, restart (`sudo service shelter restart`), correct one challan and one tracking entry,
-   check the change log and the phone app. When both are right, set `SANITATION_DESK_WRITES_ENABLED = True`.
-   To stop all saving: `False`, empty the trial list, restart.
+7. `python manage.py seed_sanitation_desk` creates the group "Sanitation desk editors". In Django admin
+   (Authentication and Authorization > Groups) add the people who may save to AVNI from the desk.
+8. Try a change: it is a dry run. When ready, set `SANITATION_DESK_WRITES_ENABLED = True` in `local_settings.py`
+   and restart (`sudo service shelter restart`). To stop all saving, set it back to `False` and restart.
 
 ## The copy and "Sync now"
 
@@ -173,16 +173,18 @@ apply on the desk. No checks of the factsheet form are copied.
   open the desk.
 - Previews that were never confirmed are dropped after a day.
 
-## The first real saves
+## Who may save, and the switch
 
-Saving is off for everyone until `SANITATION_DESK_WRITES_ENABLED = True`. To try it yourself first, leave that
-off and name yourself in `local_settings.py`:
+- **Who:** administrators (superusers) and members of the group "Sanitation desk editors". Anyone else who can
+  open the desk (the AVNI sync console's groups) reads, reviews and leaves notes, but cannot save; the AVNI write
+  group of the console alone is not enough. The group is created by `manage.py seed_sanitation_desk`; members are
+  added in Django admin.
+- **The switch:** `SANITATION_DESK_WRITES_ENABLED` in `local_settings.py`, one for everyone. False (the default):
+  every save is a dry run, checked and logged but not sent, and every page says so. True: saves reach AVNI.
+  Restart the web app after changing it.
 
-    SANITATION_DESK_TRIAL_USERS = ["your-username"]
-
-You then save for real while everyone else stays in dry run (their pages keep the dry-run notice). Correct one
-challan and one tracking entry, read both in the change log, and open them in the app as a field user who is
-not in `MasterUpdate(sanitation)`: the entry must open and save without an error.
+After switching on, correct one challan and one tracking entry first, read both in the change log, and open them
+in the app as a field user who is not in `MasterUpdate(sanitation)`: the entry must open and save without an error.
 
 ## Not yet built
 

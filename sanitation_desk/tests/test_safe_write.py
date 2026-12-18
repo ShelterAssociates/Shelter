@@ -500,7 +500,7 @@ class WholeRecordCheckTests(TrackingWriteTestCase):
         self.assertEqual(sorted(queued.get().params["subject_ids"]), ["hh-1", "hh-2"])
 
 
-# -- void (the owner's own action), trial users, undo, forgotten previews --------------------
+# -- void (the owner's own action), undo, forgotten previews --------------------
 
 class VoidTests(SafeWriteTestCase):
     def test_a_challan_is_voided_only_through_the_same_reviewed_logged_save(self):
@@ -516,18 +516,6 @@ class VoidTests(SafeWriteTestCase):
     def test_voiding_cannot_be_mixed_with_other_changes(self):
         self.assertEqual(self.preview({"void": True, "add": ["hh-3"]})["records"][0]["errors"],
                          ["Void a challan on its own, not together with other changes."])
-
-
-class TrialUserTests(SafeWriteTestCase):
-    @override_settings(SANITATION_DESK_WRITES_ENABLED=False, SANITATION_DESK_TRIAL_USERS=["data"])
-    def test_a_trial_user_saves_for_real_while_everyone_else_stays_in_dry_run(self):
-        self.assertEqual(self.confirm(self.preview()["token"]).records.get().status, "verified")
-        self.assertEqual(len(self.patches()), 1)
-        other = User.objects.create(username="other", is_superuser=True)
-        second = self.preview({"number": "0367"}, user=other)
-        ticks = [w["key"] for record in second["records"] for w in record["warnings"]]
-        change_set = self.confirm(second["token"], acknowledged=ticks, user=other)
-        self.assertEqual((change_set.dry_run, change_set.records.get().status, len(self.patches())), (True, "dry_run", 1))
 
 
 class RevertTests(SafeWriteTestCase):
@@ -604,12 +592,6 @@ class RevertChangedSinceTests(SafeWriteTestCase):
         self.assertIn("U1", [w["code"] for w in again["records"][0]["warnings"]])
 
 
-class TrialUserSettingTests(SafeWriteTestCase):
-    @override_settings(SANITATION_DESK_WRITES_ENABLED=False, SANITATION_DESK_TRIAL_USERS="database")
-    def test_a_name_written_without_the_list_brackets_does_not_switch_on_others(self):
-        self.assertFalse(safe_write.writes_enabled(self.user))       # "data" is inside "database"
-
-
 class DraftPurgeTests(SafeWriteTestCase):
     def test_previews_never_confirmed_are_dropped_after_a_day_and_saved_changes_never(self):
         kept = self.confirm(self.preview()["token"])
@@ -619,3 +601,14 @@ class DraftPurgeTests(SafeWriteTestCase):
         self.assertEqual(safe_write.purge_drafts(), 1)
         self.assertEqual(ChangeSet.objects.filter(status="draft").count(), 1)
         self.assertTrue(ChangeSet.objects.filter(pk=kept.pk).exists())
+
+
+class WritesSwitchTests(SafeWriteTestCase):
+    @override_settings(SANITATION_DESK_WRITES_ENABLED=False)
+    def test_with_the_switch_off_every_save_is_a_dry_run(self):
+        self.assertEqual(self.confirm(self.preview()["token"]).records.get().status, "dry_run")
+        self.assertEqual(self.patches(), [])
+
+    def test_the_switch_alone_decides_there_are_no_trial_users(self):
+        from django.conf import settings as live_settings
+        self.assertFalse(hasattr(live_settings, "SANITATION_DESK_TRIAL_USERS"))

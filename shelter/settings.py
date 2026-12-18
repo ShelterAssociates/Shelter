@@ -159,12 +159,12 @@ AVNI_DASHBOARD_QUEUE_HOUR = 1
 # Where uploaded bulk-update files are kept (under MEDIA_ROOT); never auto-cleaned.
 AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
 # Sanitation desk (sanitation_desk app): corrections to challans and tracking entries in AVNI.
-# Off: every save is a dry run (planned, checked and logged, but nothing is sent to AVNI).
-# Development machines talk to production AVNI, so only the production server turns this on.
+# The one switch for saving to AVNI. False: every save is a dry run (checked and logged, nothing sent to AVNI).
+# True: saves reach AVNI. Set it in local_settings.py on the server and restart. Development machines talk to
+# production AVNI, so keep it False there. Who may save at all: administrators and the "Sanitation desk editors"
+# group (sanitation_desk.permissions).
 SANITATION_DESK_WRITES_ENABLED = False
-# Usernames who save for real while the switch above is off: for the first real saves, before the team gets it.
-SANITATION_DESK_TRIAL_USERS = []
-# Up to this many records are saved inside the request; more go to the job queue.
+# Up to this many records are saved in one batch; the page sends larger saves batch by batch.
 SANITATION_DESK_INLINE_RECORDS = 15
 SANITATION_DESK_MAX_RECORDS = 100
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
