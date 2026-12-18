@@ -39,12 +39,15 @@ def overview(user):
     })
     slums = defaultdict(set)
     uploaders = defaultdict(lambda: [0, 0])
+    waiting_on_challan = steps.sent_back_challans()
     for item in items:
         row = cities[item.city_id]
         slums[item.city_id].add(item.slum_id)
         uploaders[item.uploaded_by or "Not recorded"][0] += 1
         row["exceptions"] += item.exception
         if item.status in OPEN_STATUSES:
+            if steps.held(item, waiting_on_challan):
+                continue
             step = steps.due_step(item, cache)
             row["waiting"][step.name if step else "No level"] += 1
             row["overdue"] += bool(step and (now - item.due_since).days > step.due_days)

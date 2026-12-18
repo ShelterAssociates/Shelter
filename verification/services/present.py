@@ -15,6 +15,9 @@ FIELD_NAMES = {
 }
 
 
+SHOWN_STATUS = dict(STATUS_NAMES, sent_again="Re-check", rejected="Sent back")
+
+
 def shown_day(value):
     """2026-12-05 -> 05-12-2026."""
     if not value:
@@ -88,6 +91,28 @@ def same_photo_as_rejected(item, events):
     return bool(rejected) and rejected[-1].facts.get("photos") == item.facts.get("photos")
 
 
+def recheck(item, events, texts):
+    """For a paper uploaded again after it was sent back: when and why it was sent back, and what changed since."""
+    if item.status != SENT_AGAIN:
+        return None
+    sent = [row for row in events if row.kind == "rejected"]
+    if not sent:
+        return None
+    again = [row for row in events if row.kind == "sent_again" and row.pk > sent[-1].pk]
+    last = event(sent[-1], texts)
+    changes = []
+    for row in again:
+        for change in event(row, texts)["changes"]:
+            if change not in changes:
+                changes.append(change)
+    return {
+        "sent_back_on": last["when"], "by": last["who"], "wrong": last["wrong"], "comment": last["comment"],
+        "again_on": event(again[0], texts)["when"] if again else "",
+        "changes": changes,
+        "same_photo": same_photo_as_rejected(item, events),
+    }
+
+
 def desk_url(row, user):
     """Where this paper is corrected in the Sanitation desk, for people who may open the desk."""
     from django.urls import NoReverseMatch, reverse
@@ -105,11 +130,13 @@ def desk_url(row, user):
     return base + "?tab=households&house={}&form={}".format(row.household_uuid, form)
 
 
-def item(row, user, cache=None, points=None, history=False):
-    """One item with everything a screen needs to show it and to decide it."""
+def item(row, user, cache=None, points=None, history=False, sent_back=None):
+    """One item with everything a screen needs to show it and to decide it. `sent_back`: the record ids of
+    challans now sent back, when the caller already has them (saves a query per house)."""
     step = steps.due_step(row, cache) if row.is_open else None
     chain = steps.chain(row.kind, row.city_id, cache)
-    allowed, why = steps.may_decide(user, row, cache) if step else (False, "")
+    allowed, why = steps.may_decide(user, row, cache, sent_back) if step else (False, "")
+    held = why == steps.HELD
     waited = (timezone.now() - row.due_since).days if row.is_open else 0
     data = {
         "id": row.pk,
@@ -117,7 +144,7 @@ def item(row, user, cache=None, points=None, history=False):
         "kind_name": KIND_NAMES[row.kind],
         "label": row.label,
         "status": row.status,
-        "status_name": STATUS_NAMES[row.status],
+        "status_name": SHOWN_STATUS[row.status],
         "exception": row.exception,
         "passed_as_exception": bool(step and row.exception and step.order > chain[0].order),
         "phase": row.phase,
@@ -139,11 +166,12 @@ def item(row, user, cache=None, points=None, history=False):
             "exception": bool(allowed and (step.allow_exception or user.is_superuser)),
             "reopen": decide.may_reopen(user, row) and not row.is_open,
         },
+        "held": held,
         "desk_url": desk_url(row, user),
         "uploaded_by": row.uploaded_by,
         "uploaded_on": shown_moment(row.uploaded_on),
         "waiting_days": waited,
-        "overdue": bool(step and waited > step.due_days),
+        "overdue": bool(step and waited > step.due_days and not held),
         "rejected_on": shown_moment(row.rejected_on) if row.status == REJECTED else "",
         "points": (points if points is not None else points_by_kind()).get(row.kind, []),
     }
@@ -152,6 +180,7 @@ def item(row, user, cache=None, points=None, history=False):
         texts = point_texts()
         data["history"] = [event(entry, texts) for entry in reversed(events)]
         data["same_photo"] = same_photo_as_rejected(row, events)
+        data["recheck"] = recheck(row, events, texts)
     return data
 
 

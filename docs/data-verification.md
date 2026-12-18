@@ -116,20 +116,21 @@ phase") and is dated on or after the day the phase was given; one visit can cove
 
 **Check** (`/verification/`): the list of what waits for you on the left (Challans, Agreements,
 Monitoring, Factsheets; filter by city and state), the selected paper on the right: the challan photo and a card per
-household with its agreement photos. **Check this challan** (Enter) opens the review.
+household with where its line and agreement stand. The list counts a challan while it or one of its houses waits
+for you; a house of a challan that is sent back waits for the challan to come again and is not counted, overdue or
+waiting anywhere (lists, Overview, emails). *Waiting
+for me* holds the levels of your groups (an administrator in none of them sees every level), and never a paper
+you passed at another level. **Check this challan** (Enter) opens the review.
 
-**The review** shows the photos large, two side by side, with the house number and head of household
-above them (it flashes when the household changes). Steps:
-
-1. The challan and the houses written on it: one **Verify** passes the challan and every house on it.
-   A house that is not on the paper: **Not on it** next to it.
-2. Each household: the agreement's front and back. **Verify**. Then its monitoring visits waiting for you.
+**The review** shows the photos large, two side by side, with the phase and slum above them. A challan
+and the houses written on it are decided together: one **Verify** passes the challan and every house on it.
+A house that is not on the paper: **Not on it** next to it. **Reject** sends back the challan itself; its
+houses then wait for it. Agreements, monitoring visits and factsheets are checked in their own lists.
 
 Every photo of a step must have been shown large before it can be verified. Anything the system found
-is listed; tick *I have read the remarks above* to verify anyway. **Verify all** (A) passes everything
-of the challan in one go once all its photos have been seen; papers with remarks are left for you. **Reject**
+is listed; tick *I have read the remarks above* to verify anyway. **Reject**
 (R) shows who filled the paper and opens *What is wrong?*: switch on the problems, type anything else, **Send back**. The three dots hold *Verify with
-exception*, *Add a note*, *Reopen* and the household file. Keys: ← → photos, V verify, A all,
+exception*, *Add a note*, *Reopen* and the household file. Keys: ← → photos, V verify,
 R reject, L remarks seen, N note, + − 0 T zoom and turn, Esc close.
 
 Photos are signed by AVNI a few at a time (`VERIFICATION_PHOTO_CALLS_PER_MINUTE`, 60 across all
@@ -140,7 +141,10 @@ donor, every paper with its photos, what is missing, donor allocations and the f
 **Slum page** (`/verification/slum/<id>/`): one row per household: agreement, each phase's challan, factsheet,
 monitoring of Phase 1, Phase 2 and the door (one column each), ready or not; filters for not ready,
 something missing, sent back and *Monitoring not done*; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
-everything (CSV). **Overview**: per city, what waits at each level, overdue, sent back, missing,
+everything (CSV). A challan and its houses share one row (when only a house matched, the row shows the house's
+state); the history joins verifications one person made on a challan and its houses at the same level within two
+minutes, while rejections and notes stay one line each with their own reasons; *One line each* lists every paper on
+its own, a house as "House 42 on challan 351". **Overview**: per city, what waits at each level, overdue, sent back, missing,
 households ready or not, exceptions, **sent back most** (by who filled it and by slum, with the reasons given
 most; a challan counts once), and the full **report** (Excel: households, papers, history,
 missing, donor allocations).
@@ -153,7 +157,7 @@ each paper with what was checked:
 | Was | Now | Becomes |
 |---|---|---|
 | Waiting, nobody decided | changed | Updated quietly |
-| Sent back | changed (a new photo) | **Sent again**, first level, with before → after |
+| Sent back | changed (a new photo) | **Re-check**, first level: the review says when and why it was sent back, when it first came again and everything that changed since (the *Uploaded again, to re-check* filter lists them). Its houses, held while it was sent back, are due from that day and go back to the first level |
 | Verified or part-way | changed | **Changed**, first level, with before → after |
 | Any | voided, taken off the challan, out of scope | **Withdrawn** |
 | Withdrawn | back, unchanged | Its earlier decisions stand |

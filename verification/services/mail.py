@@ -92,11 +92,11 @@ def city_steps(city_id, cache):
 
 def due_items(duties, cache):
     """{(step, city id): [items waiting there]} for one reader."""
-    found = OrderedDict()
+    found, sent_back = OrderedDict(), steps.sent_back_challans()
     for step, city_id in duties:
         rows = Item.objects.filter(kind=step.kind, city_id=city_id, status__in=OPEN_STATUSES).select_related(
             "slum").order_by("slum__name", "label")
-        waiting = [item for item in rows if steps.due_step(item, cache) == step]
+        waiting = [item for item in rows if steps.due_step(item, cache) == step and not steps.held(item, sent_back)]
         if waiting:
             found[(step, city_id)] = waiting
     return found
@@ -104,7 +104,7 @@ def due_items(duties, cache):
 
 def why(item, step):
     if item.status == "sent_again":
-        return "sent again after it was rejected"
+        return "re-check: uploaded again after it was sent back"
     if item.status == "changed":
         return "changed in AVNI after it was checked"
     return "passed by the level before" if item.step_order > 1 else "new"

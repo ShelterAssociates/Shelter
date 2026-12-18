@@ -10,9 +10,12 @@ from django.core.cache import caches
 from django.test import override_settings
 from django.urls import reverse
 
-from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, REJECTED, VERIFIED, Gap
-from verification.services import decide, photos
-from verification.tests.support import DAY, Case, monitoring_visit
+import datetime
+
+from survey.models import Record
+from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, REJECTED, SENT_AGAIN, VERIFIED, WAITING, Gap
+from verification.services import decide, facts, photos, steps
+from verification.tests.support import DAY, NOW, Case, monitoring_visit
 
 
 class ViewCase(Case):
@@ -127,7 +130,55 @@ class QueueTests(ViewCase):
         _, data = self.get_json("queue_json")
         self.assertEqual(data["tabs"], {"challan": 1, "agreement": 1, "monitoring": 1, "factsheet": 0})
         row = data["rows"][0]
-        self.assertEqual((row["label"], row["todo"], row["houses"], row["day"]), ("Challan 351", 3, 1, "05-12-2026"))
+        self.assertEqual((row["label"], row["todo"], row["houses"], row["day"]), ("Challan 351", 2, 1, "05-12-2026"),
+                         "the challan and its house; the agreement waits in its own tab")
+
+    def test_once_the_challan_and_its_houses_are_verified_it_leaves_my_count(self):
+        self.decide(self.item(CHALLAN_HOUSE))
+        self.decide(self.item(CHALLAN))
+        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0)
+        self.assertEqual(self.get_json("queue_json", tab="agreement")[1]["tabs"]["agreement"], 1)
+
+    def test_a_sent_back_challan_leaves_the_list_and_its_houses_wait_for_it(self):
+        self.decide(self.item(CHALLAN), "reject", points=["CH7"])
+        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0)
+        response = self.decide(self.item(CHALLAN_HOUSE))
+        self.assertEqual((response.status_code, self.item(CHALLAN_HOUSE).status), (403, WAITING))
+        self.assertIn("challan was sent back", json.loads(response.content.decode("utf-8"))["error"])
+        _, data = self.get_json("item_json", self.item(CHALLAN).pk)
+        self.assertTrue(data["houses"][0]["line"]["held"])
+
+    def test_a_challan_uploaded_again_comes_back_as_a_re_check(self):
+        self.decide(self.item(CHALLAN), "reject", points=["CH7"], comment="Nothing can be read")
+        paper = Record.objects.get(external_id="ch-1")
+        self.replace(paper, facts.CHALLAN_PHOTO, "https://s3.ap-south-1.amazonaws.com/media/new.jpg")
+        self.refresh(NOW + datetime.timedelta(days=1))
+        self.assertEqual(self.item(CHALLAN).status, SENT_AGAIN)
+        _, data = self.get_json("queue_json", status="recheck")
+        self.assertEqual((data["rows"][0]["label"], data["rows"][0]["recheck"], data["rows"][0]["todo"]), ("Challan 351", True, 2))
+        _, data = self.get_json("item_json", self.item(CHALLAN).pk)
+        again = data["item"]["recheck"]
+        self.assertEqual((data["item"]["status_name"], again["by"], again["wrong"], again["comment"]),
+                         ("Re-check", "data", ["Blank photo"], "Nothing can be read"))
+        self.assertEqual(again["changes"][0]["field"], "Photos")
+        self.assertFalse(again["same_photo"])
+
+    def test_an_administrator_in_the_data_group_works_through_the_data_level_only(self):
+        anita = self.user("anita", "Data", "Thane", superuser=True)
+        self.client.force_login(anita)
+        self.decide(self.item(CHALLAN_HOUSE))
+        self.decide(self.item(CHALLAN))
+        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0, "waits for Accounts now, not for her")
+        self.assertTrue(self.get_json("item_json", self.item(CHALLAN).pk)[1]["item"]["can"]["decide"] is False)
+
+    def test_an_administrator_in_no_group_does_not_see_again_what_they_passed(self):
+        boss = self.user("boss", superuser=True)
+        self.client.force_login(boss)
+        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 1)
+        self.decide(self.item(CHALLAN_HOUSE))
+        self.decide(self.item(CHALLAN))
+        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0, "Accounts must be a second person")
+        self.assertEqual(steps.my_steps(boss), {step.id for chain in steps.chains().values() for step in chain})
 
     def test_accounts_see_the_challan_only_after_the_data_team(self):
         self.client.force_login(self.accounts)
@@ -151,6 +202,29 @@ class QueueTests(ViewCase):
     def test_the_agreement_tab(self):
         _, data = self.get_json("queue_json", tab="agreement")
         self.assertEqual((data["rows"][0]["label"], data["rows"][0]["house"]), ("Agreement, house 42", "42"))
+
+
+class TaskListTests(ViewCase):
+    def page(self, **query):
+        return self.client.get(reverse("verification:tasks"), query).content.decode("utf-8")
+
+    def test_a_challan_and_its_houses_share_one_row(self):
+        html = self.page(tab="mine")
+        self.assertEqual(html.count("<strong>Challan 351</strong>"), 1)
+        self.assertIn("House 42", html)
+        self.assertNotIn("House 42 on challan 351", html)
+        self.assertIn("House 42 on challan 351", self.page(tab="mine", one="1"))
+
+    def test_the_history_joins_what_was_decided_together(self):
+        self.client.post(reverse("verification:verify_json"), json.dumps({"items": [
+            dict(id=item.pk, fingerprint=item.fingerprint, step_order=item.step_order, seen=[])
+            for item in (self.item(CHALLAN), self.item(CHALLAN_HOUSE))]}), content_type="application/json")
+        html = self.page(tab="done")
+        self.assertEqual(html.count(">Challan 351</button>"), 1)
+        self.assertIn("House 42", html)
+        one = self.page(tab="done", one="1")
+        self.assertEqual(one.count(">Challan 351</button>"), 1)
+        self.assertIn(">House 42 on challan 351</button>", one, "one line each names the house")
 
 
 class BundleTests(ViewCase):
