@@ -720,15 +720,15 @@
   });
 
   function startReview(source, items, after) {
-    /* More records than one save takes are reviewed in batches and shown as one review; each batch is its own
-       logged change with the same reason. */
+    /* A large change is reviewed in batches and shown as one review; each batch is its own logged change with the
+       same reason. The server sizes the batches by the AVNI calls each will make (about a minute each), from its
+       synced copy, so no request holds the page for minutes. */
     S.review = { source: source, done: after.done, reopen: after.reopen };
     S.preview = null; S.resultShown = false; lock();
     $("#sd-review-title").text("Reading from AVNI…"); $("#sd-review-body").html(skeletonBlocks(Math.min(items.length, 3)));
     $("#sd-review-foot").empty(); $("#sd-review-panel").prop("hidden", false);
-    var size = config.inline_limit, chunks = [], finished = $.Deferred();
-    var merged = { tokens: [], batches: [], records: [], dry_run: false, rule_notice: "", at: Date.now() };
-    for (var at = 0; at < items.length; at += size) chunks.push(items.slice(at, at + size));
+    var chunks = [], finished = $.Deferred();
+    var merged = { tokens: [], batches: [], records: [], dry_run: false, rule_notice: "", at: Date.now(), minutes: 0 };
     var next = function (index) {
       if (index >= chunks.length) {
         merged.token = merged.tokens.length && merged.tokens.every(Boolean) ? merged.tokens[0] : null;
@@ -747,7 +747,13 @@
         next(index + 1);
       }).fail(function (xhr) { renderReview({ token: null, tokens: [], records: [], failure: message(xhr, true) }); finished.resolve(); });
     };
-    next(0);
+    postJSON(urls.batches, { source: source, items: items }).done(function (plan) {
+      chunks = plan.batches.map(function (indexes) { return indexes.map(function (index) { return items[index]; }); });
+      merged.minutes = plan.minutes;
+    }).fail(function () {        // the split is a convenience: without it, fall back to batches of the most records a save takes
+      chunks = [];
+      for (var at = 0; at < items.length; at += config.inline_limit) chunks.push(items.slice(at, at + config.inline_limit));
+    }).always(function () { next(0); });
     return finished.promise();
   }
 
@@ -762,7 +768,8 @@
     var html = data.failure ? '<div class="sd-error">' + esc(data.failure) + "</div>" : "";
     if (data.rule_notice) html += '<div class="sd-warning">' + esc(data.rule_notice) + "</div>";
     if (data.undo_of) html += '<p class="ac-note">This undoes change #' + esc(data.undo_of) + " (" + esc(data.label) + "). It is saved and logged as a new change.</p>";
-    if (data.tokens && data.tokens.length > 1) html += '<p class="ac-note">These are saved in ' + data.tokens.length + " batches of up to " + config.inline_limit + ", one after the other. Each batch is checked and logged on its own.</p>";
+    if (data.tokens && data.tokens.length > 1) html += '<p class="ac-note">These are saved in ' + data.tokens.length + " batches, one after the other, each about a minute of AVNI calls" +
+      (data.minutes > 1 ? " (about " + data.minutes + " minutes in all)" : "") + ". Each batch is checked and logged on its own. Keep this page open until it says it is done.</p>";
     if (data.token && data.dry_run) html += '<div class="sd-warning"><span><strong>Dry run.</strong> Saving is switched off on this server: this will be checked and logged, and nothing will be sent to AVNI.</span></div>';
     data.records.forEach(function (record) {
       if (record.empty && !record.errors.length) return;

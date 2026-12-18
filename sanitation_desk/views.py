@@ -37,8 +37,8 @@ from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD
 from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
-from sanitation_desk.services import (budget, copy_sync, daily_rules, days, entries, live, register, rule_history, safe_write, slum_view,
-                                      tracking, tracking_plan, visibility)
+from sanitation_desk.services import (batching, budget, copy_sync, daily_rules, days, entries, live, register, rule_history,
+                                      safe_write, slum_view, tracking, tracking_plan, visibility)
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +187,7 @@ def desk_config(request, slum=None):
             "candidates": reverse("sanitation_desk:candidates_json", args=[slum.id, "UUID"]),
             "resolve": reverse("sanitation_desk:resolve_json", args=[slum.id]),
             "preview": reverse("sanitation_desk:preview", args=[slum.id]),
+            "batches": reverse("sanitation_desk:batches", args=[slum.id]),
             "notes": reverse("sanitation_desk:notes_json", args=[slum.id]),
             "note_add": reverse("sanitation_desk:note_add", args=[slum.id]),
             "note_done": reverse("sanitation_desk:note_done", args=[0]),
@@ -682,6 +683,29 @@ def clean_item(item, source="challan"):
     return cleaned
 
 
+def requested_items(data):
+    """(source, cleaned items) of a review request; ValueError when it is not what the desk sends."""
+    source = data.get("source") or "challan"
+    if not isinstance(source, str) or source not in safe_write.HANDLERS or not isinstance(data.get("items") or [], list):
+        raise ValueError
+    return source, [clean_item(item, source) for item in data.get("items") or []]
+
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_POST
+def batches_json(request, slum_id):
+    """How a large save is split: batches that each fit about a minute of AVNI calls. Reads the copy only."""
+    chosen = permitted_slum(request, slum_id)
+    try:
+        source, items = requested_items(body_of(request))
+    except ValueError:
+        return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
+    if len(items) > int(getattr(settings, "SANITATION_DESK_MAX_RECORDS", 100)):
+        return problem("Too many records for one save.", 400)
+    return JsonResponse(batching.batches(source, chosen, items, most=safe_write.inline_limit()))
+
+
 @login_required(login_url=LOGIN)
 @permissions.save_required
 @require_POST
@@ -689,11 +713,8 @@ def clean_item(item, source="challan"):
 def preview(request, slum_id):
     chosen = permitted_slum(request, slum_id)
     data = body_of(request)
-    source = data.get("source") or "challan"
     try:
-        if source not in safe_write.HANDLERS:
-            raise ValueError
-        items = [clean_item(item, source) for item in data.get("items") or []]
+        source, items = requested_items(data)
     except ValueError:
         return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
     if not items:
@@ -707,8 +728,11 @@ def preview(request, slum_id):
 @answering_avni
 def confirm(request):
     data = body_of(request)
+    acknowledged = data.get("acknowledged") or []
+    if not isinstance(acknowledged, list) or not all(isinstance(key, str) for key in acknowledged):
+        return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
     change_set = safe_write.confirm(
-        request.user, str(data.get("token") or ""), data.get("acknowledged") or [], str(data.get("category") or ""),
+        request.user, str(data.get("token") or ""), acknowledged, str(data.get("category") or ""),
         str(data.get("reason") or ""), note=str(data.get("note") or ""), api=api(),
     )
     return JsonResponse(result_of(change_set))

@@ -18,6 +18,7 @@ urlpatterns = [
     url(r"^slum/(?P<slum_id>[0-9]+)/households\.json$", views.households_json, name="households_json"),
     url(r"^slum/(?P<slum_id>[0-9]+)/entry/(?P<kind>[A-Za-z]+)/" + UUID + r"\.json$", views.entry_json, name="entry_json"),
     url(r"^slum/(?P<slum_id>[0-9]+)/preview\.json$", views.preview, name="preview"),
+    url(r"^slum/(?P<slum_id>[0-9]+)/batches\.json$", views.batches_json, name="batches"),
     url(r"^slum/(?P<slum_id>[0-9]+)/changes\.json$", views.changes_json, name="changes_json"),
     url(r"^slum/(?P<slum_id>[0-9]+)/notes\.json$", views.notes_json, name="notes_json"),
     url(r"^slum/(?P<slum_id>[0-9]+)/notes/add\.json$", views.note_add, name="note_add"),

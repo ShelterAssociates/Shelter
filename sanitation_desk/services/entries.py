@@ -114,7 +114,8 @@ class Handler(object):
 
         A household's whole tree is many AVNI calls, so this does not run inside the request.
         """
-        self.mirror_removals(record)
+        if record.status == "verified":    # only what AVNI is seen to hold; otherwise the queued sync brings it
+            self.mirror_removals(record)
         uuids = record.household_uuids.split()
         if uuids:       # one request for the whole save: requests still waiting are merged into one
             queue.enqueue(SYNC_JOB, {"subject_ids": uuids}, record.change_set.user, dedupe_key="sanitation-desk-households")
