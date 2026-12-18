@@ -116,16 +116,22 @@ phase") and is dated on or after the day the phase was given; one visit can cove
 
 **Check** (`/verification/`): the list of what waits for you on the left (Challans, Agreements,
 Monitoring, Factsheets; filter by city and state), the selected paper on the right: the challan photo and a card per
-household with where its line and agreement stand. The list counts a challan while it or one of its houses waits
+household with its agreement's photos and where its line and agreement stand. The list counts a challan while it or one of its houses waits
 for you; a house of a challan that is sent back waits for the challan to come again and is not counted, overdue or
 waiting anywhere (lists, Overview, emails). *Waiting
 for me* holds the levels of your groups (an administrator in none of them sees every level), and never a paper
 you passed at another level. **Check this challan** (Enter) opens the review.
 
-**The review** shows the photos large, two side by side, with the phase and slum above them. A challan
-and the houses written on it are decided together: one **Verify** passes the challan and every house on it.
-A house that is not on the paper: **Not on it** next to it. **Reject** sends back the challan itself; its
-houses then wait for it. Agreements, monitoring visits and factsheets are checked in their own lists.
+**The review** shows the photos large, two side by side, with the phase and slum above them. Steps:
+
+1. The challan and the houses written on it: one **Verify** passes the challan and every house on it, after a
+   confirmation ("Verify 3 papers? Challan 925, house 1207A and house 669", Enter to confirm). A house that is
+   not on the paper: **Not on it** next to it. **Reject** sends back the challan itself; its houses then wait for
+   it, and the review moves on to the agreements.
+2. Each household's agreement, front and back, with its own **Verify** and **Reject**. These are also in the
+   Agreements list, which is where they are counted; the challan's count is the challan and its houses only.
+
+**Verify all** (A) passes everything of the challan still waiting for you, also after a confirmation.
 
 Every photo of a step must have been shown large before it can be verified. Anything the system found
 is listed; tick *I have read the remarks above* to verify anyway. **Reject**

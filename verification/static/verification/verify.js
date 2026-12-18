@@ -284,7 +284,8 @@
   }
 
   // ---------- steps: what is decided together ----------
-  // A challan and the houses written on it are one step. Agreements, monitoring and factsheets have lists of their own.
+  // A challan and the houses written on it are one step; each house's agreement is a step after it. The agreements
+  // are checked here too, but they are not counted as the challan's work (the Agreements list counts them).
 
   var PAGE = 2;  // photos side by side
 
@@ -297,8 +298,14 @@
     if (item.kind !== "challan") {
       return [newStep("House " + (item.house || "?"), [item.facts.head, item.kind_name, where].filter(Boolean).join(" · "), [item], item.household_uuid)];
     }
-    return [newStep(item.label, [item.phase_name, where].filter(Boolean).join(" · "),
+    var steps = [newStep(item.label, [item.phase_name, where].filter(Boolean).join(" · "),
       [item].concat(bundle.houses.map(function (house) { return house.line; }).filter(Boolean)), null)];
+    bundle.houses.forEach(function (house) {
+      if (house.agreement) {
+        steps.push(newStep("House " + (house.number || "?"), [house.head, "Agreement", where].filter(Boolean).join(" · "), [house.agreement], house.uuid));
+      }
+    });
+    return steps;
   }
 
   function photosOf(step) { return step.items[0].photos; }
@@ -323,7 +330,7 @@
 
   var viewer = {
     node: byId("vf-viewer"), steps: [], slides: [], index: 0, mode: "view", target: null, zoom: 1, turn: 0, focused: 0,
-    open: false, busy: false, hooks: {}, returnTo: null, draft: "", house: undefined
+    open: false, busy: false, hooks: {}, returnTo: null, draft: "", house: undefined, pending: null
   };
   // The page shell stacks its own layers; the pop-ups must sit above all of them.
   document.body.appendChild(viewer.node);
@@ -556,6 +563,13 @@
       html = targetHtml(step) + '<label class="vf-label" for="vf-category">Why is this an exception?</label><select class="vf-select" id="vf-category"><option value="">Choose</option>' +
         CATEGORIES.map(function (pair) { return '<option value="' + esc(pair[0]) + '">' + esc(pair[1]) + "</option>"; }).join("") + "</select>" +
         box("Reason for the exception (needed)") + buttons("exception", "Verify with exception");
+    } else if (mode === "confirm") {
+      var names = (viewer.pending || []).map(paperName), shown = names.slice(0, 6);
+      var list = shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1] : shown[0] || "";
+      if (names.length > shown.length) { list = shown.join(", ") + " and " + (names.length - shown.length) + " more"; }
+      html = '<p class="vf-confirm"><b>Verify ' + names.length + " papers?</b> " + esc(list.charAt(0).toUpperCase() + list.slice(1)) + ".</p>" +
+        message + '<div class="vf-actions"><button type="button" class="ph-btn" data-do="back">Cancel</button>' +
+        '<button type="button" class="ph-btn ph-btn--primary" data-do="confirm">Yes, verify<span class="vf-key">Enter</span></button></div>';
     } else if (mode === "note") {
       html = box("Note for the team") + buttons("note", "Save the note");
     } else if (mode === "reopen") {
@@ -584,7 +598,7 @@
         (item.desk_url ? '<a href="' + esc(item.desk_url) + '" target="_blank" rel="noopener">Correct in the Sanitation desk</a>' : "") + "</div></div>";
       if (viewer.steps.length > 1 && all > 1) {
         html += '<button type="button" class="ph-btn vf-big" data-do="all">' + (left ? "Verify all: " + left + (left === 1 ? " photo" : " photos") + " still to look at" :
-          "Verify all, challan and households (" + all + ")") + '<span class="vf-key">A</span></button>';
+          "Verify all: challan, houses and agreements (" + all + ")") + '<span class="vf-key">A</span></button>';
       }
       html += '<p class="vf-keys">&larr; &rarr; photos &middot; V verify &middot; R reject' + (viewer.steps.length > 1 ? " &middot; A all" : "") + " &middot; Esc close</p>";
     }
@@ -606,7 +620,7 @@
     if (box) { box.focus(); }
   }
 
-  function cancelMode() { viewer.draft = ""; viewer.mode = "view"; viewer.target = null; drawFoot(); viewer.node.focus(); }
+  function cancelMode() { viewer.draft = ""; viewer.mode = "view"; viewer.target = null; viewer.pending = null; drawFoot(); viewer.node.focus(); }
   function say(text) { var line = byId("vf-msg"); if (line) { line.className = "vf-msg"; line.textContent = text; } }
 
   function replaceItem(fresh) {
@@ -676,7 +690,21 @@
       return;
     }
     if (remarks(step).length && !step.seen) { say("Switch on \"I have read the remarks above\" first (L)."); return; }
-    verifyItems(items);
+    if (items.length > 1) { askToVerify(items); } else { verifyItems(items); }
+  }
+
+  // Verifying several papers in one click asks first: the button is easy to press by mistake.
+  function paperName(item) {
+    if (item.kind === "challan_house") { return "house " + (item.house || "?"); }
+    if (item.kind === "agreement") { return "the agreement of house " + (item.house || "?"); }
+    return item.label;
+  }
+  function askToVerify(items) {
+    viewer.pending = items;
+    viewer.mode = "confirm";
+    drawFoot();
+    var yes = byId("vf-panel-foot").querySelector('[data-do="confirm"]');
+    if (yes) { yes.focus(); }
   }
 
   function verifyAll() {
@@ -693,11 +721,18 @@
     viewer.steps.forEach(function (one) {
       ready(one).forEach(function (item) { if (!item.findings.length || one.seen) { items.push(item); } });
     });
-    if (items.length) { verifyItems(items); } else { say("What is left has a remark. Look at each one."); }
+    if (items.length) { askToVerify(items); } else { say("What is left has a remark. Look at each one."); }
   }
 
   function act(what) {
     if (viewer.busy) { return; }
+    if (what === "confirm") {
+      var chosen = viewer.pending || [];
+      viewer.pending = null;
+      viewer.mode = "view";
+      if (chosen.length) { verifyItems(chosen); }
+      return;
+    }
     if (what === "verify") { verifyStep(); return; }
     if (what === "all") { verifyAll(); return; }
     keepDraft();
@@ -786,6 +821,7 @@
       return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) { return; }
+    if (viewer.mode === "confirm" && key === "Enter") { event.preventDefault(); act("confirm"); return; }
     var viewing = viewer.mode === "view", own = mine(current()).length > 0;
     var keys = {
       ArrowRight: function () { go(1); }, ArrowLeft: function () { go(-1); },
@@ -1129,12 +1165,15 @@
     return found;
   }
 
-  // A house on the challan. Its agreement is only shown here: it is checked in the Agreements list.
+  // A house on the challan, with its agreement's photos; a click opens the agreement's step in the review.
   function card(house) {
-    var agreement = house.agreement, notes = [];
-    if (house.line) { house.line.findings.forEach(function (finding) { notes.push(finding.text); }); }
-    return '<div class="vf-card" data-step="0"><div class="vf-card-no">House ' + esc(house.number || "?") + '</div><div class="vf-card-name">' +
+    var agreement = house.agreement, stepIndex = 0, notes = [];
+    view.steps.forEach(function (step, position) { if (step.house === house.uuid && step.items[0].kind === "agreement") { stepIndex = position; } });
+    var photos = agreement ? agreement.photos.slice(0, 2) : [];
+    [house.line, agreement].forEach(function (part) { if (part) { part.findings.forEach(function (finding) { notes.push(finding.text); }); } });
+    return '<div class="vf-card" data-step="' + stepIndex + '"><div class="vf-card-no">House ' + esc(house.number || "?") + '</div><div class="vf-card-name">' +
       esc(house.head || "Head not recorded") + "</div>" +
+      (photos.length ? '<div class="vf-card-photos">' + photos.map(function (photo) { return thumb(agreement, photo, stepIndex); }).join("") + "</div>" : "") +
       (house.line ? '<div class="vf-card-line"><span>On this challan</span>' + shortState(house.line) + "</div>" : "") +
       '<div class="vf-card-line"><span>Agreement</span>' + shortState(agreement) + "</div>" +
       monitoringLine(house) +
