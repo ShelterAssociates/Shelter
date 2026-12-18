@@ -198,7 +198,7 @@ All created switched off (**Admin → Email purposes**); nobody gets one until i
 | Email | Job, cron | Goes to |
 |---|---|---|
 | New to check, daily, per city one email for each level's people (Accounts get only the challans the data team passed), only when something arrived | `verification_daily`, `0 9 * * *` (`deploy/VERIFICATION_DAILY.sh`) | The responsible people of the levels with something new in To; the purpose `verification_daily` contacts in CC (in To when nobody is named) |
-| Upload again, weekly, one per city: sent back with the reasons, missing challans and other gaps (Marathi and English, sheet attached when long) | `verification_weekly`, `0 9 * * 1` (`deploy/VERIFICATION_WEEKLY.sh`) | Purpose `verification-team-<city>`: the same city team and CC as the duplicates email (pmc, nmmc, arvind, imc; dhana, nilima, developer, data); the city's responsible checkers in CC |
+| Upload again, weekly, one per city: sent back with the reasons, missing challans and other gaps (Marathi and English, sheet attached when long) | `verification_weekly`, `0 9 * * 1` (`deploy/VERIFICATION_WEEKLY.sh`) | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer and data in CC; the city's responsible checkers in CC |
 | Weekly status, one per city: waiting per level, overdue, escalated, exceptions of the week, households held back, changed after going to a donor | same job | The city's responsible people; purpose `verification_status` in CC |
 
 An email with nobody to go to is not sent and fails that city on the run (shown in the 9 AM job status).

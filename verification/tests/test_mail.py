@@ -200,6 +200,9 @@ class PeopleTests(MailCase):
         self.assertNotIn("Agreement, house 42", self.html(accounts))
         self.assertIn("data@shelter-associates.org", accounts.cc)
 
-    def test_the_team_email_has_the_same_cc_as_the_duplicates_email(self):
-        cc = lambda key: sorted(EmailRecipient.objects.filter(purpose__key=key, kind="cc").values_list("contact__email", flat=True))
-        self.assertEqual(cc(mail.team_purpose("Thane")), cc("duplicates-thane"))
+    def test_the_team_email_goes_to_the_duplicates_city_team_with_the_usual_cc(self):
+        emails = lambda key, kind: sorted(EmailRecipient.objects.filter(purpose__key=key, kind=kind)
+                                          .values_list("contact__email", flat=True))
+        self.assertEqual(emails(mail.team_purpose("Thane"), "to"), emails("duplicates-thane", "to"))
+        self.assertEqual(emails(mail.team_purpose("Thane"), "cc"), ["data@shelter-associates.org",
+                         "developer@shelter-associates.org", "dhana@shelter-associates.org"])
