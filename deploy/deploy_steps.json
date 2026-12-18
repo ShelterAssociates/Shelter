@@ -51,7 +51,7 @@
       "args": [
         "seed_notification_config"
       ],
-      "when": "After a new email purpose or job is added in code. Rows edited in admin are kept.",
+      "when": "After a new email purpose or job is added in code. Rows edited in admin are kept. The Sanitation desk's first deploy needs it (the nightly form rule history step).",
       "pick_when_new": false
     },
     {
@@ -62,6 +62,36 @@
       ],
       "when": "After the bundled design presets change.",
       "pick_when_new": false
+    },
+    {
+      "id": "sanitation-desk-group",
+      "label": "Sanitation desk: create the group \"Sanitation desk editors\" (who may save to AVNI)",
+      "args": [
+        "seed_sanitation_desk"
+      ],
+      "when": "Safe on every deploy. Never removes anyone; members are added in Django admin.",
+      "pick_when_new": true
+    },
+    {
+      "id": "avni-form-cache",
+      "label": "AVNI form cache refresh now (forms the desk and the console read, and the form rule history)",
+      "args": [
+        "run_job",
+        "avni_form_cache_refresh",
+        "--trigger",
+        "manual"
+      ],
+      "when": "On the first deploy of the Sanitation desk; afterwards it runs every night by itself. Reads form definitions only.",
+      "pick_when_new": true
+    },
+    {
+      "id": "voided-entries-report",
+      "label": "List voided AVNI entries still shown in the mastersheet (changes nothing, no AVNI calls)",
+      "args": [
+        "avni_voided_entries"
+      ],
+      "when": "After the first deploy of the voided-entry fix. Read the list in the deploy log, then run it with --apply on the server.",
+      "pick_when_new": true
     }
   ]
 }
