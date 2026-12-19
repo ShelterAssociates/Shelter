@@ -1,5 +1,6 @@
 """The vendor desk: one card per vendor of a city, saying what is ready to bill, waiting, or nothing."""
 
+import hashlib
 from decimal import Decimal
 
 from django.core.cache import caches
@@ -13,10 +14,11 @@ from verification.models import Event
 def stamp(city, day):
     """What the cards depend on that changes in this app: any change gives a new cache key."""
     bills = Invoice.objects.aggregate(changed=Max("modified_on"), count=Count("id"))
-    return "invoices-cards:{}:{}:{}:{}:{}:{}:{}:{}".format(
+    parts = "{}:{}:{}:{}:{}:{}:{}:{}".format(
         city.id, day.isoformat(), bills["changed"], bills["count"], Event.objects.aggregate(last=Max("id"))["last"],
         VendorRate.objects.aggregate(last=Max("id"))["last"], KitItem.objects.aggregate(last=Max("id"))["last"],
         ChangeRequest.objects.aggregate(last=Max("answered_on"))["last"])
+    return "invoices-cards-" + hashlib.sha1(parts.encode("utf-8")).hexdigest()
 
 
 def cards(city, day):

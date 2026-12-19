@@ -250,13 +250,22 @@ class BillNumberEdgeTests(Case):
         with self.assertRaises((DataError, InvalidOperation)), transaction.atomic():
             make_bill(self.vendor, "BIGGER", self.accounts, bill_total=D("1000000000000.00"))
 
-    def test_money_with_a_third_decimal_is_stored_rounded_half_up(self):
-        bill = make_bill(self.vendor, "R/1", self.accounts, transport=D("0.125"), loading=D("2.675"))
-        bill.refresh_from_db()
-        self.assertEqual((bill.transport, bill.loading), (D("0.13"), D("2.68")))
+    def test_money_with_a_third_decimal_is_refused(self):
+        """The database rounds unrounded decimals differently in Django 3.0 (half even) and 3.2 (half up), so the app
+        never hands it one: typed amounts have at most 2 decimals."""
+        from invoices import bills
+        for value in ("0.125", "2.675"):
+            with self.assertRaises(bills.Refused):
+                bills.amount(value, "Transport")
+        self.assertEqual(bills.amount("2.68", "Transport"), D("2.68"))
 
-    def test_rate_with_a_fifth_decimal_is_stored_rounded_to_four(self):
-        row = add_rate(self.vendor, self.bricks, "8.12345", "5", DAY(2026, 4, 1), self.admin)
+    def test_rate_with_a_fifth_decimal_is_refused(self):
+        from invoices import bills, rates
+        with self.assertRaises(bills.Refused):
+            rates.add_rate(self.admin, self.vendor, {"material": self.bricks.pk, "rate": "8.12345", "gst_percent": "5",
+                                                     "valid_from": "2026-04-01"})
+        row = rates.add_rate(self.admin, self.vendor, {"material": self.bricks.pk, "rate": "8.1235", "gst_percent": "5",
+                                                       "valid_from": "2026-04-01"})
         self.assertEqual(VendorRate.objects.get(pk=row.pk).rate, D("8.1235"))
 
 
