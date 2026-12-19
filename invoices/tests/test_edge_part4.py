@@ -94,7 +94,7 @@ class PermissionTests(EdgeCase):
 
     def test_rates_and_kits_of_another_city_are_refused(self):
         self.client.force_login(self.pune_user)
-        self.assertEqual(self.client.get(reverse("invoices:rates_vendor", args=[self.vendor.id])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("invoices:rates_vendor", args=[self.vendor.id])).status_code, 403)
         self.assertEqual(self.client.get(reverse("invoices:kits_city", args=[self.city.id])).status_code, 403)
 
     def test_ready_json_and_preview_of_another_citys_bill_are_refused(self):
@@ -159,11 +159,12 @@ class EscapingTests(EdgeCase):
         self.ask(bill)
         self.client.force_login(self.accounts)
         pages = [reverse("invoices:" + name) for name in ("dashboard", "new", "bills", "to_bill", "downloads", "requests",
-                                                          "rates")]
+                                                          "vendors", "materials")]
         pages += [reverse("invoices:rates_vendor", args=[self.vendor.id]), reverse("invoices:worksheet", args=[self.vendor.id]),
                   reverse("invoices:invoice", args=[bill.id])]
+        pages += [reverse("invoices:vendor", args=[self.vendor.id]) + "?tab=" + tab for tab in ("details", "names", "bills", "history")]
         for page in pages:
-            response = self.client.get(page, {"city": self.city.id})
+            response = self.client.get(page, {"city": self.city.id}) if "?" not in page else self.client.get(page)
             self.assertEqual(response.status_code, 200, page)
             self.assertNotIn(b"<script>alert(1)", response.content, page)
 

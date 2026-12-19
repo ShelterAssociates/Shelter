@@ -1,7 +1,7 @@
 <header class="inv-top">
   <h1 class="inv-title">Invoices</h1>
   <nav class="inv-tabs" aria-label="Invoices">
-    {% for key, label in tabs %}<a href="{% url 'invoices:'|add:key %}{% if city %}?city={{ city.id }}{% endif %}"{% if key == active %} class="is-active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for key, label, href in tabs %}<a href="{{ href }}{% if city %}?city={{ city.id }}{% endif %}"{% if key == active %} class="is-active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </nav>
   <form method="get" class="inv-top-form">
     {% if cities|length > 1 %}<label class="inv-sr" for="inv-city">City</label>

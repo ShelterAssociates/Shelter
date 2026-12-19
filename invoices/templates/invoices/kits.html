@@ -2,7 +2,7 @@
 {% block title %}Kits{% endblock %}
 {% block page %}
 {% include "invoices/partials/head.html" %}
-{% include "invoices/partials/setup_tabs.html" with sub="kits" %}
+<p><a class="ws-back" href="{% url 'invoices:materials' %}">‹ Materials and kits</a></p>
 <div class="inv-grid-side">
   <nav class="inv-card inv-pick" aria-label="Cities">{% for item in kit_cities %}<a href="{% url 'invoices:kits_city' item.pk %}"{% if item == kit_city %} class="is-active" aria-current="page"{% endif %}>{{ item }}</a>{% endfor %}</nav>
   <div>

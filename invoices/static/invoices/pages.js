@@ -43,6 +43,13 @@
     gst.addEventListener("change", show);
   });
 
+  Array.prototype.forEach.call(document.querySelectorAll("[data-check-all]"), function (all) {
+    all.addEventListener("change", function () {
+      var rows = document.querySelector(all.getAttribute("data-check-all"));
+      Array.prototype.forEach.call(rows.querySelectorAll("tr:not([hidden]) input[type=checkbox]"), function (box) { box.checked = all.checked; });
+    });
+  });
+
   Array.prototype.forEach.call(document.querySelectorAll("[data-autosubmit-file]"), function (input) {
     input.addEventListener("change", function () { if (input.files.length) { input.form.submit(); } });
   });

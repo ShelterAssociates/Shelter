@@ -24,11 +24,16 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true", help="Write; without it nothing is kept")
         parser.add_argument("--vendors-only", action="store_true",
                             help="Load only the Vendors sheet and the AVNI vendor names that point to them")
+        parser.add_argument("--materials-in-use", action="store_true",
+                            help="Switch on the materials of old-screen bills of the last --months months (default 12)")
+        parser.add_argument("--months", type=int, default=12)
         parser.add_argument("--vendors-now", action="store_true",
                             help="Propose and load the vendors (and AVNI vendor names matched exactly) in one go, with no "
                                  "workbook to check; recorded under --user or the first administrator")
 
     def handle(self, *args, **options):
+        if options["materials_in_use"]:
+            return self.materials_in_use(options["user"], options["months"])
         if options["vendors_now"]:
             return self.vendors_now(options["user"], options["today"])
         if options["propose"]:
@@ -60,6 +65,18 @@ class Command(BaseCommand):
                 self.stdout.write("{}: {} rows added".format(name, value))
         if not apply:
             self.stdout.write("Dry run: nothing written. Add --apply to write.")
+
+    def materials_in_use(self, username, months):
+        from invoices import setup
+
+        user = User.objects.filter(username=username).first() if username else User.objects.filter(
+            is_superuser=True, is_active=True).order_by("id").first()
+        if user is None:
+            raise CommandError("No active administrator to record the change under; give --user.")
+        names = setup.materials_in_use(user, datetime.date.today(), months)
+        for name in names:
+            self.stdout.write("switched on: {}".format(name))
+        self.stdout.write("Materials switched on: {}.".format(len(names)))
 
     def vendors_now(self, username, today):
         import os

@@ -2,43 +2,48 @@
 {% block title %}Materials{% endblock %}
 {% block page %}
 {% include "invoices/partials/head.html" %}
-{% include "invoices/partials/setup_tabs.html" with sub="materials" %}
-<div class="inv-setup">
-  <section class="inv-card inv-table-wrap">
-    <div class="inv-card-head"><h2>Materials</h2>
-      <input type="search" class="inv-input inv-input--wide" data-filter="#inv-material-rows" data-filter-empty="#inv-material-none" maxlength="100" placeholder="Find a material" aria-label="Find a material"></div>
-    <p class="inv-muted">A bill lists the materials of the challan's phase that the vendor has a rate for. The quantity per house comes from the AVNI count question when the material has one, otherwise from the city's kit for the house's type.</p>
-    <table class="inv-table"><thead><tr><th>Material</th><th>Phase</th><th>Unit</th><th class="num">Order</th><th>Quantity from</th><th>Vendors with a rate</th><th>State</th><th></th></tr></thead>
+<div class="vd-list-head">
+  <h2>Materials</h2>
+  <div class="rt-tools">
+    <input type="search" class="inv-input inv-input--wide" data-filter="#inv-material-rows" data-filter-empty="#inv-material-none" maxlength="100" placeholder="Find a material" aria-label="Find a material">
+    <a class="inv-btn" href="{% url 'invoices:kits' %}">Kits per city</a>
+    <button type="button" class="inv-btn inv-btn--primary" data-toggle="#mt-add" aria-controls="mt-add" aria-expanded="{% if material %}true{% else %}false{% endif %}">+ Add a material</button>
+  </div>
+</div>
+<p class="inv-muted mt-note">A bill lists the materials of the challan's phase that the vendor has a rate for. The quantity per house comes from the AVNI count question when the material has one, otherwise from the city's kit.</p>
+<section class="inv-card rt-panel rt-add" id="mt-add"{% if not material %} hidden{% endif %}>
+    <h2>{% if material %}Edit {{ material.name }}{% else %}Add a material{% endif %}</h2>
+    {% if not can_change %}<p class="inv-muted">Materials are shared by every city. You can add one; changing or switching one off is for an administrator.</p>{% endif %}
+    <form method="post" class="inv-stack"{% if material %} action="{% url 'invoices:material' material.pk %}"{% endif %}>{% csrf_token %}
+      <label>Name<input class="inv-input" name="name" maxlength="200" required value="{{ material.name|default:'' }}"></label>
+      <label>Phase<select class="inv-select" name="phase" required>{% for key, label in phases %}<option value="{{ key }}"{% if material.phase == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Unit<select class="inv-select" name="unit">{% for key, label in units %}<option value="{{ key }}"{% if material.unit == key or not material and key == "3" %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Order on the bill<input class="inv-input" name="display_order" inputmode="numeric" value="{{ material.display_order|default:'0' }}"></label>
+      <label>Quantity from AVNI question<select class="inv-select" name="count_question"><option value="">None: the kit gives the quantity</option>{% for question in questions %}<option{% if question == chosen_count %} selected{% endif %}>{{ question }}</option>{% endfor %}</select></label>
+      {% if material %}<label class="inv-check"><input type="checkbox" name="is_active"{% if material.is_active %} checked{% endif %}> On: can be given a rate and billed</label>{% endif %}
+      <button class="inv-btn inv-btn--primary">{% if material %}Save{% else %}Add material{% endif %}</button>
+      {% if material %}<a href="{% url 'invoices:materials' %}">Add a new one instead</a>{% endif %}
+    </form>
+  </section>
+<form method="post" id="mt-bulk">{% csrf_token %}
+{% if can_change %}<div class="mt-bulk"><span class="inv-muted">With the ticked materials:</span>
+  <button class="inv-btn" name="action" value="switch_on">Switch on</button>
+  <button class="inv-btn" name="action" value="switch_off" data-confirm="Switch off the ticked materials? Bills already saved keep them; new bills leave them out.">Switch off</button></div>{% endif %}
+<section class="inv-card inv-table-wrap">
+    <table class="inv-table"><thead><tr>{% if can_change %}<th class="mt-pick"><input type="checkbox" data-check-all="#inv-material-rows" aria-label="Select every material shown"></th>{% endif %}<th>Material</th><th>Phase</th><th>Unit</th><th class="num">Order</th><th>Quantity from</th><th>Vendors with a rate</th><th>State</th><th></th></tr></thead>
     <tbody id="inv-material-rows">
-    {% for row in rows %}<tr{% if not row.material.is_active %} class="is-off"{% endif %}><td>{{ row.material.name }}{% if row.material.old_material_id %}<br><span class="inv-muted">also in the old screen</span>{% endif %}</td>
+    {% for row in rows %}<tr{% if not row.material.is_active %} class="is-off"{% endif %}>{% if can_change %}<td class="mt-pick"><input type="checkbox" name="material" value="{{ row.material.pk }}" aria-label="Select {{ row.material.name }}"></td>{% endif %}<td>{{ row.material.name }}{% if row.material.old_material_id %}<br><span class="inv-muted">also in the old screen</span>{% endif %}</td>
       <td>{{ row.material.get_phase_display }}</td><td>{{ row.material.get_unit_display }}</td><td class="num">{{ row.material.display_order }}</td>
       <td>{% if row.count %}AVNI: {{ row.count }}{% else %}Kit{% endif %}</td><td>{{ row.vendors|join:", "|default:"—" }}</td>
       <td>{% if row.material.is_active %}<span class="inv-state inv-state--ready">On</span>{% else %}<span class="inv-state inv-state--none">Off</span>{% endif %}</td>
       <td>{% if can_change %}<a href="{% url 'invoices:material' row.material.pk %}">Edit</a>{% endif %}</td></tr>
-    {% empty %}<tr><td colspan="8" class="inv-muted">No material yet. Add one on the right.</td></tr>{% endfor %}
+    {% empty %}<tr><td colspan="9" class="inv-muted">No material yet. Use + Add a material.</td></tr>{% endfor %}
     </tbody></table>
     <p class="inv-muted" id="inv-material-none" hidden>No material matches.</p>
   </section>
-  <aside>
-    <section class="inv-card">
-      <h2>{% if material %}Edit {{ material.name }}{% else %}Add a material{% endif %}</h2>
-      {% if not can_change %}<p class="inv-muted">Materials are shared by every city. You can add one; changing or switching one off is for an administrator.</p>{% endif %}
-      <form method="post" class="inv-stack"{% if material %} action="{% url 'invoices:material' material.pk %}"{% endif %}>{% csrf_token %}
-        <label>Name<input class="inv-input" name="name" maxlength="200" required value="{{ material.name|default:'' }}"></label>
-        <label>Phase<select class="inv-select" name="phase" required>{% for key, label in phases %}<option value="{{ key }}"{% if material.phase == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-        <label>Unit<select class="inv-select" name="unit">{% for key, label in units %}<option value="{{ key }}"{% if material.unit == key or not material and key == "3" %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-        <label>Order on the bill<input class="inv-input" name="display_order" inputmode="numeric" value="{{ material.display_order|default:'0' }}"></label>
-        <label>Quantity from AVNI question<select class="inv-select" name="count_question"><option value="">None: the kit gives the quantity</option>{% for question in questions %}<option{% if question == chosen_count %} selected{% endif %}>{{ question }}</option>{% endfor %}</select></label>
-        {% if material %}<label class="inv-check"><input type="checkbox" name="is_active"{% if material.is_active %} checked{% endif %}> On: can be given a rate and billed</label>{% endif %}
-        <button class="inv-btn inv-btn--primary">{% if material %}Save{% else %}Add material{% endif %}</button>
-        {% if material %}<a href="{% url 'invoices:materials' %}">Add a new one instead</a>{% endif %}
-      </form>
-    </section>
-    <section class="inv-card">
-      <h2>Recent changes</h2>
+</form>
+<details class="vd-waiting"><summary>Recent changes</summary>
       <ul class="inv-plain-list inv-history">{% for change in history %}<li><strong>{{ change.label }}</strong>, {{ change.field }}: {{ change.before|default:"—" }} → {{ change.after|default:"—" }}<br><span class="inv-muted">{{ change.user.get_full_name|default:change.user.username }}, {{ change.at|date:"d-M-Y H:i" }}</span></li>
       {% empty %}<li class="inv-muted">No change from this page yet.</li>{% endfor %}</ul>
-    </section>
-  </aside>
-</div>
+</details>
 {% endblock %}

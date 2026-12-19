@@ -2,41 +2,46 @@
 {% block title %}Vendors{% endblock %}
 {% block page %}
 {% include "invoices/partials/head.html" %}
-{% include "invoices/partials/setup_tabs.html" with sub="vendors" %}
 {% if not city %}<p class="inv-note">You do not cover any city yet.</p>{% else %}
-<div class="inv-setup">
-  <section class="inv-card inv-table-wrap">
-    <div class="inv-card-head"><h2>Vendors of {{ city }}</h2>
-      <input type="search" class="inv-input inv-input--wide" data-filter="#inv-vendor-rows" data-filter-empty="#inv-vendor-none" maxlength="100" placeholder="Find a vendor" aria-label="Find a vendor"></div>
-    <p class="inv-muted">A switched-off vendor gets no new bills; its old bills stay as they are. A bill can name a vendor only when an AVNI vendor name stands for it.</p>
-    <table class="inv-table"><thead><tr><th>Vendor</th><th>GST number</th><th>GST</th><th class="num">AVNI names</th><th>Last bill</th><th>State</th><th></th></tr></thead>
-    <tbody id="inv-vendor-rows">
-    {% for item in vendors %}<tr{% if not item.is_active %} class="is-off"{% endif %}><td><a href="{% url 'invoices:vendor' item.pk %}">{{ item.name }}</a></td><td>{{ item.gstin|default:"—" }}</td>
-      <td>{{ item.get_gst_mode_display }}</td><td class="num">{{ item.names }}</td><td>{{ item.last_bill|date:"d-M-Y"|default:"—" }}</td>
-      <td>{% if item.is_active %}<span class="inv-state inv-state--ready">On</span>{% else %}<span class="inv-state inv-state--none">Switched off</span>{% endif %}</td>
-      <td><a href="{% url 'invoices:vendor' item.pk %}">Open</a> · <a href="{% url 'invoices:rates_vendor' item.pk %}">Rates</a></td></tr>
-    {% empty %}<tr><td colspan="7" class="inv-muted">No vendor of {{ city }} yet. Add one on the right.</td></tr>{% endfor %}
-    </tbody></table>
-    <p class="inv-muted" id="inv-vendor-none" hidden>No vendor matches.</p>
-  </section>
-  <aside>
-    <section class="inv-card">
-      <h2>Add a vendor of {{ city }}</h2>
-      <form method="post" class="inv-stack">{% csrf_token %}
-        <label>Name<input class="inv-input" name="name" maxlength="200" required value="{{ typed.name|default:'' }}"></label>
-        <label>GST number<input class="inv-input" name="gstin" maxlength="15" value="{{ typed.gstin|default:'' }}" placeholder="27AGQPD9105P1ZT"></label>
-        <label>GST<select class="inv-select" name="gst_mode">{% for key, label in gst_modes %}<option value="{{ key }}"{% if typed.gst_mode == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-        <label>Phone<input class="inv-input" name="phone" maxlength="15" value="{{ typed.phone|default:'' }}"></label>
-        <label>Email<input class="inv-input" name="email" type="email" maxlength="254" value="{{ typed.email|default:'' }}"></label>
-        <button class="inv-btn inv-btn--primary">Add vendor</button>
-      </form>
-    </section>
-    <section class="inv-card">
-      <h2>AVNI vendor names not matched ({{ waiting_names|length }})</h2>
-      <p class="inv-muted">Names the field team picks in AVNI for {{ city }} that stand for no vendor yet. Houses with these names cannot be billed. Open a vendor to match a name to it.</p>
-      <ul class="inv-plain-list">{% for name in waiting_names %}<li>{{ name }}</li>{% empty %}<li class="inv-muted">Every name is matched.</li>{% endfor %}</ul>
-    </section>
-  </aside>
+<div class="vd-list-head">
+  <h2>Vendors of {{ city }}</h2>
+  <div class="rt-tools">
+    <input type="search" class="inv-input inv-input--wide" data-filter="#inv-vendor-rows" data-filter-empty="#inv-vendor-none" maxlength="100" placeholder="Find a vendor" aria-label="Find a vendor">
+    <button type="button" class="inv-btn inv-btn--primary" data-toggle="#vd-add" aria-controls="vd-add" aria-expanded="{% if typed %}true{% else %}false{% endif %}">+ Add vendor</button>
+  </div>
 </div>
+
+<section class="inv-card rt-panel rt-add" id="vd-add"{% if not typed %} hidden{% endif %}>
+  <h3>Add a vendor of {{ city }}</h3>
+  <form method="post" class="rt-form">{% csrf_token %}
+    <label class="rt-wide">Name<input class="inv-input" name="name" maxlength="200" required value="{{ typed.name|default:'' }}"></label>
+    <label>GST number<input class="inv-input" name="gstin" maxlength="15" value="{{ typed.gstin|default:'' }}" placeholder="27AGQPD9105P1ZT"></label>
+    <label>GST<select class="inv-select" name="gst_mode">{% for key, label in gst_modes %}<option value="{{ key }}"{% if typed.gst_mode == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Phone<input class="inv-input" name="phone" maxlength="15" value="{{ typed.phone|default:'' }}"></label>
+    <label>Email<input class="inv-input" name="email" type="email" maxlength="254" value="{{ typed.email|default:'' }}"></label>
+    <div class="rt-buttons"><button class="inv-btn inv-btn--primary">Add vendor</button><button type="button" class="inv-btn" data-toggle="#vd-add">Close</button></div>
+  </form>
+  <p class="inv-muted">Next you add its rates: one Excel file for all its materials.</p>
+</section>
+
+<section class="inv-card inv-table-wrap">
+  <table class="inv-table vd-table"><thead><tr><th>Vendor</th><th>GST number</th><th>GST</th><th class="num">Rates</th><th class="num">AVNI names</th><th>Last bill</th><th>State</th></tr></thead>
+  <tbody id="inv-vendor-rows">
+  {% for item in vendors %}<tr{% if not item.is_active %} class="is-off"{% endif %}>
+    <td><a href="{% url 'invoices:vendor' item.pk %}">{{ item.name }}</a></td><td>{{ item.gstin|default:"—" }}</td>
+    <td>{{ item.get_gst_mode_display }}</td><td class="num">{% if item.rates_count %}{{ item.rates_count }}{% else %}<a href="{% url 'invoices:rates_vendor' item.pk %}">Add</a>{% endif %}</td>
+    <td class="num">{{ item.names }}</td><td>{{ item.last_bill|date:"d-M-Y"|default:"—" }}</td>
+    <td>{% if item.is_active %}<span class="inv-state inv-state--ready">On</span>{% else %}<span class="inv-state inv-state--none">Switched off</span>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="7" class="inv-muted">No vendor of {{ city }} yet. Use + Add vendor.</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="inv-muted" id="inv-vendor-none" hidden>No vendor matches.</p>
+</section>
+
+{% if waiting_names %}
+<details class="vd-waiting"><summary>{{ waiting_names|length }} AVNI vendor name{{ waiting_names|pluralize }} not matched yet</summary>
+  <p class="inv-muted">Houses picked with these names cannot be billed. Open the vendor each one stands for, tab AVNI names, and match it.</p>
+  <ul class="inv-plain-list">{% for name in waiting_names %}<li>{{ name }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
 {% endif %}
 {% endblock %}

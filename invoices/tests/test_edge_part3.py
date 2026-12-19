@@ -147,12 +147,12 @@ class AccessTests(EdgeCase):
     def test_rate_card_of_another_citys_vendor_cannot_be_opened_or_added_to(self):
         self.client.force_login(self.stranger)
         url = reverse("invoices:rates_vendor", args=[self.vendor.id])
-        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 403)
         response = self.client.post(url, {"material": self.bricks.id, "rate": "1", "gst_percent": "5",
                                           "valid_from": "2027-01-01"})
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
         self.assertFalse(VendorRate.objects.filter(rate=D("1")).exists())
-        self.assertNotContains(self.client.get(reverse("invoices:rates")), self.vendor.name)
+        self.assertNotContains(self.client.get(reverse("invoices:rates"), follow=True), self.vendor.name)
 
     def test_kit_page_of_another_city_refuses_a_post(self):
         self.client.force_login(self.stranger)
@@ -521,7 +521,7 @@ class DirectCheckEdgeTests(VerificationCase):
 class RateEdgeTests(EdgeCase):
     def add(self, **values):
         data = dict({"material": self.bricks.id, "gst_percent": "5", "valid_from": "2027-01-01"}, **values)
-        return self.client.post(reverse("invoices:rates_vendor", args=[self.vendor.id]), data)
+        return self.client.post(reverse("invoices:rates_vendor", args=[self.vendor.id]), data, follow=True)
 
     def new_rows(self):
         return VendorRate.objects.filter(valid_from=DAY(2027, 1, 1))
@@ -639,7 +639,7 @@ class TemplateTests(EdgeCase):
     def pages(self):
         found = []
         for url in (reverse("invoices:new"), reverse("invoices:invoice", args=[self.bill["id"]]),
-                    reverse("invoices:rates"), reverse("invoices:rates_vendor", args=[self.vendor.id]),
+                    reverse("invoices:vendors"), reverse("invoices:materials"), reverse("invoices:rates_vendor", args=[self.vendor.id]),
                     reverse("invoices:kits"), reverse("invoices:kits_city", args=[self.city.id]),
                     reverse("invoices:requests")):
             response = self.client.get(url)

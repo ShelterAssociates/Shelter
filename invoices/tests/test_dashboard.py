@@ -132,7 +132,7 @@ class CardCacheTests(DashboardCase):
 class PageTests(DashboardCase):
     def test_dashboard_desk_and_tabs_render(self):
         self.client.force_login(self.accounts)
-        for name in ("dashboard", "new", "bills", "to_bill", "downloads", "requests", "rates"):
+        for name in ("dashboard", "new", "bills", "to_bill", "downloads", "requests", "vendors", "materials", "kits"):
             response = self.client.get(reverse("invoices:" + name), {"city": self.city.id})
             self.assertEqual(response.status_code, 200, name)
             self.assertNotContains(response, " onclick=")

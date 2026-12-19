@@ -229,3 +229,58 @@ class VendorsNowTests(TestCase):
         self.assertEqual(AvniVendorName.objects.get(avni_name="Navkar hardware").confirmed_by, admin)
         self.assertEqual((Material.objects.count(), VendorRate.objects.count()), (0, 0))
         self.assertEqual(str(Vendor.objects.get(old_vendor=old.navkar).city), "Navi Mumbai")
+
+
+class VendorTabsTests(DashboardCase):
+    def test_every_tab_of_a_vendor(self):
+        self.client.force_login(self.accounts)
+        url = reverse("invoices:vendor", args=[self.vendor.pk])
+        expected = {"rates": "Rates in use today", "details": "On: new bills can be entered", "names": "Names in AVNI",
+                    "bills": "No bill of", "history": "No change yet"}
+        expected["names"] = "AVNI picks one of these"
+        for tab, words in expected.items():
+            self.assertContains(self.client.get(url, {"tab": tab}), words, msg_prefix=tab)
+        self.assertContains(self.client.get(url, {"tab": "nonsense"}), "Rates in use today")
+        self.client.post(url, {"action": "save", "name": self.vendor.name, "gst_mode": "added"})
+        response = self.client.post(url, {"action": "save", "name": self.vendor.name, "gst_mode": "added", "is_active": "on"})
+        self.assertRedirects(response, url + "?tab=details", fetch_redirect_response=False)
+
+    def test_the_vendor_list_and_old_addresses(self):
+        self.client.force_login(self.accounts)
+        page = self.client.get(reverse("invoices:vendors"), {"city": self.city.id})
+        self.assertContains(page, "+ Add vendor")
+        self.assertContains(page, reverse("invoices:vendor", args=[self.vendor.pk]))
+        self.assertRedirects(self.client.get(reverse("invoices:rates")), reverse("invoices:vendors"), fetch_redirect_response=False)
+        self.assertContains(self.client.get(reverse("invoices:rates_vendor", args=[self.vendor.pk])), "Rates in use today")
+
+
+class MaterialSwitchTests(DashboardCase):
+    def test_switch_several_at_once_by_an_administrator_only(self):
+        door = Material.objects.create(name="Door", phase="p3", unit="3", is_active=False)
+        frame = Material.objects.create(name="Frame", phase="p3", unit="3", is_active=False)
+        with self.assertRaises(bills.Refused):
+            setup.switch_materials(self.accounts, [door.pk], True)
+        self.client.force_login(self.admin)
+        self.client.post(reverse("invoices:materials"), {"action": "switch_on", "material": [door.pk, frame.pk, "abc"]})
+        self.assertEqual(Material.objects.filter(pk__in=[door.pk, frame.pk], is_active=True).count(), 2)
+        self.assertEqual(SetupChange.objects.filter(kind="material", field="On", after="yes").count(), 2)
+        self.client.post(reverse("invoices:materials"), {"action": "switch_off", "material": [door.pk]})
+        self.assertFalse(Material.objects.get(pk=door.pk).is_active)
+        page = self.client.get(reverse("invoices:materials"))
+        self.assertContains(page, "data-check-all")
+        self.assertContains(page, "Kits per city")
+
+
+class MaterialsInUseTests(TestCase):
+    def test_materials_of_bills_of_the_last_months_are_switched_on(self):
+        from invoices import copying
+        old = OldBills()
+        admin = make_user("admin", superuser=True)
+        copying.copy_all(admin, apply=True, today=DAY(2026, 12, 18))
+        Material.objects.update(is_active=False)
+        names = setup.materials_in_use(admin, DAY(2026, 12, 18), months=3)
+        self.assertIn("Bricks-230 Phase-1", names)
+        self.assertNotIn("Patra", names)
+        self.assertTrue(Material.objects.get(old_material=old.bricks).is_active)
+        self.assertFalse(Material.objects.get(old_material=old.patra).is_active)
+        call_command("seed_invoices", "--materials-in-use", stdout=open("/dev/null", "w"))

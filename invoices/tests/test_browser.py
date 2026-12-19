@@ -451,7 +451,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         result = self.drive("tabs")
         self.clean(result)
         self.assertEqual([name for name, href in result["tabs"]],
-                         ["Overview", "All bills", "Houses to bill", "Requests", "Vendors and rates", "Downloads"])
+                         ["Overview", "All bills", "Houses to bill", "Requests", "Vendors", "Materials and kits"])
         self.assertEqual(result["vendorsPage"], "Vendors of Navi Mumbai")
         self.assertEqual(result["bills"]["all"], 1)
         self.assertIn("status=entered", result["bills"]["entered"]["url"])
