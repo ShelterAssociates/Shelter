@@ -564,12 +564,15 @@
         CATEGORIES.map(function (pair) { return '<option value="' + esc(pair[0]) + '">' + esc(pair[1]) + "</option>"; }).join("") + "</select>" +
         box("Reason for the exception (needed)") + buttons("exception", "Verify with exception");
     } else if (mode === "confirm") {
-      var names = (viewer.pending || []).map(paperName), shown = names.slice(0, 6);
-      var list = shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1] : shown[0] || "";
-      if (names.length > shown.length) { list = shown.join(", ") + " and " + (names.length - shown.length) + " more"; }
-      html = '<p class="vf-confirm"><b>Verify ' + names.length + " papers?</b> " + esc(list.charAt(0).toUpperCase() + list.slice(1)) + ".</p>" +
-        message + '<div class="vf-actions"><button type="button" class="ph-btn" data-do="back">Cancel</button>' +
-        '<button type="button" class="ph-btn ph-btn--primary" data-do="confirm">Yes, verify<span class="vf-key">Enter</span></button></div>';
+      var pending = viewer.pending || [];
+      html = '<p class="vf-confirm"><b>Verify these papers?</b> Switch off any you do not want to verify now.</p><ul class="vf-pick">' +
+        pending.map(function (one, position) {
+          var name = paperName(one);
+          return '<li><label class="vf-switch vf-switch--plain"><input type="checkbox" data-pick="' + position + '" checked><i></i>' +
+            esc(name.charAt(0).toUpperCase() + name.slice(1)) + "</label></li>";
+        }).join("") + "</ul>" + message + '<div class="vf-actions"><button type="button" class="ph-btn" data-do="back">Cancel</button>' +
+        '<button type="button" class="ph-btn ph-btn--primary" data-do="confirm" id="vf-pick-go">Verify ' + pending.length +
+        ' switched on<span class="vf-key">Enter</span></button></div>';
     } else if (mode === "note") {
       html = box("Note for the team") + buttons("note", "Save the note");
     } else if (mode === "reopen") {
@@ -690,10 +693,10 @@
       return;
     }
     if (remarks(step).length && !step.seen) { say("Switch on \"I have read the remarks above\" first (L)."); return; }
-    if (items.length > 1) { askToVerify(items); } else { verifyItems(items); }
+    verifyItems(items);
   }
 
-  // Verifying several papers in one click asks first: the button is easy to press by mistake.
+  // Verify all asks first, listing every paper with a switch: the button covers many papers at once.
   function paperName(item) {
     if (item.kind === "challan_house") { return "house " + (item.house || "?"); }
     if (item.kind === "agreement") { return "the agreement of house " + (item.house || "?"); }
@@ -705,6 +708,14 @@
     drawFoot();
     var yes = byId("vf-panel-foot").querySelector('[data-do="confirm"]');
     if (yes) { yes.focus(); }
+  }
+
+  function countPicked() {
+    var go = byId("vf-pick-go");
+    if (!go) { return; }
+    var on = byId("vf-panel-foot").querySelectorAll("[data-pick]:checked").length;
+    go.firstChild.nodeValue = "Verify " + on + " switched on";
+    go.disabled = !on;
   }
 
   function verifyAll() {
@@ -727,7 +738,9 @@
   function act(what) {
     if (viewer.busy) { return; }
     if (what === "confirm") {
-      var chosen = viewer.pending || [];
+      var boxes = byId("vf-panel-foot").querySelectorAll("[data-pick]");
+      var chosen = (viewer.pending || []).filter(function (one, position) { return !boxes.length || (boxes[position] && boxes[position].checked); });
+      if (!chosen.length) { say("Switch on at least one paper, or Cancel."); return; }
       viewer.pending = null;
       viewer.mode = "view";
       if (chosen.length) { verifyItems(chosen); }
@@ -781,6 +794,7 @@
   });
   byId("vf-panel-foot").addEventListener("change", function (event) {
     if (event.target.id === "vf-target") { setMode(viewer.mode, event.target.value); }
+    if (event.target.hasAttribute("data-pick")) { countPicked(); }
   });
   byId("vf-panel-body").addEventListener("click", function (event) {
     var wrong = event.target.closest("[data-wrong]");

@@ -356,6 +356,9 @@
       var waitBox = section("Check before adding (" + waiting.length + ")", "Not ready yet. Check it yourself, or ask the data team.", "ws-group--wait");
       waiting.forEach(function (group) {
         var actions = el("div", { className: "ws-challan-actions" });
+        if (group.needs_rates) {
+          actions.appendChild(el("a", { className: "ws-btn ws-btn--small", href: URLS.rates, text: "Add rates" }));
+        }
         var challanPaper = group.papers.filter(function (paper) { return paper.kind === "challan"; })[0];
         if (challanPaper && !locked()) {
           var check = el("button", { type: "button", className: "ws-btn ws-btn--small", text: "Check now" });

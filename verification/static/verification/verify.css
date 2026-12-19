@@ -364,3 +364,7 @@ a.vf-missing-tab:hover, a.vf-missing-tab.is-active { background: #2c5078; border
 .vf-bulk .ph-input { flex: 1 1 260px; }
 .vf-gap-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .vf-tick { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; }
+
+/* Verify all: every paper listed with a switch, all on */
+.vf-pick { list-style: none; margin: 6px 0 10px; padding: 0; max-height: 220px; overflow: auto; }
+.vf-pick li { margin: 0; }

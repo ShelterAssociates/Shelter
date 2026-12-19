@@ -45,7 +45,7 @@ def build_cards(city, day):
     found = []
     for vendor in vendors.distinct():
         if not vendor.is_active:
-            found.append({"vendor": vendor, "state": off, "houses_ready": 0, "challans_ready": 0, "challans_waiting": 0,
+            found.append({"vendor": vendor, "state": off, "houses_ready": 0, "challans_ready": 0, "challans_waiting": 0, "needs_rates": 0, "checks_waiting": 0,
                           "expected": Decimal("0.00"), "waiting_houses": 0, "last_bill": last.get(vendor.id), "groups": [],
                           "house_ids": set()})
             continue
@@ -59,6 +59,8 @@ def build_cards(city, day):
             "waiting_houses": len({entry["uuid"] for group in groups if group["state"] != "ready"
                                    for entry in group["houses"].values()}),
             "last_bill": last.get(vendor.id), "groups": groups, "house_ids": houses,
+            "needs_rates": sum(1 for group in groups if group.get("needs_rates")),
+            "checks_waiting": sum(1 for group in groups if group["state"] != "ready" and not group.get("needs_rates")),
         })
     order = {"ready": 0, "waiting": 1, "none": 2, "off": 3}
     return sorted(found, key=lambda card: (order[card["state"]], -card["houses_ready"], card["vendor"].name))

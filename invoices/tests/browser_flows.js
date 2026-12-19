@@ -756,10 +756,10 @@ const flows = {
     out.popup = squash(await page.textContent(".inv-popup h2"));
     await click(page, "[data-close-popup]");
     out.popupHidden = await page.$eval(".inv-popup", (n) => n.hidden);
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click("a:has-text('Download the format')")]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(".rt-tools a:has-text('Download Excel')")]);
     out.formatName = download.suggestedFilename();
-    await page.setInputFiles("#rt-file", cfg.upload);
-    await Promise.all([page.waitForNavigation(), page.click(".rt-upload button:has-text('Upload and check')")]);
+    await shot(page, "tools", false);
+    await Promise.all([page.waitForNavigation(), page.setInputFiles("#rt-file", cfg.upload)]);
     out.check = await page.$$eval(".rt-check tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
     out.checkTitle = squash(await page.textContent(".rt-check h3"));
     await shot(page, "check", true);
@@ -767,6 +767,38 @@ const flows = {
     out.saved = await page.$$eval(".messagelist li", (n) => n.map((p) => p.textContent.trim()));
     out.rows = await page.$$eval(".rt-item .rt-row", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
     await shot(page, "after", true);
+  },
+
+  /* Verification desk: one Verify passes the challan and its houses at once; Verify all lists every paper with a switch. */
+  async vfdesk(page) {
+    const open = async () => {
+      await page.goto(cfg.base + cfg.household);
+      await page.click("[data-vf-review='" + cfg.challan + "']");
+      await page.waitForSelector("#vf-panel-foot [data-do]");
+      await page.waitForTimeout(1200);
+    };
+    await open();
+    await page.click("#vf-panel-foot [data-do='verify']");
+    await page.waitForTimeout(1500);
+    out.askedOnVerify = await page.$$eval("#vf-panel-foot .vf-confirm", (n) => n.length);
+    await shot(page, "after-verify", false);
+  },
+
+  async vfall(page) {
+    await page.goto(cfg.base + cfg.household);
+    await page.click("[data-vf-review='" + cfg.challan + "']");
+    await page.waitForSelector("#vf-panel-foot [data-do]");
+    for (let step = 0; step < 6; step += 1) { await page.waitForTimeout(700); await page.keyboard.press("ArrowRight"); }
+    await page.waitForTimeout(800);
+    await page.click("#vf-panel-foot [data-do='all']");
+    await page.waitForSelector("#vf-panel-foot .vf-pick");
+    out.list = await page.$$eval("#vf-panel-foot .vf-pick li", (n) => n.map((li) => li.textContent.trim()));
+    out.allOn = await page.$$eval("#vf-panel-foot [data-pick]", (n) => n.every((box) => box.checked));
+    await shot(page, "list", false);
+    await page.click("#vf-panel-foot .vf-pick li:last-child label");
+    out.button = squash(await page.textContent("#vf-pick-go"));
+    await page.click("#vf-pick-go");
+    await page.waitForTimeout(2000);
   },
 
   async menu(page) {

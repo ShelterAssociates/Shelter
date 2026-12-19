@@ -204,7 +204,9 @@ Tab **Vendors and rates** (Accounts users for their cities; superusers for all).
    material word, read as its phase.
 2. A challan carries one phase. For that challan, a vendor's bill takes the houses where AVNI names this vendor for
    that phase.
-3. The items are the materials **of that phase** that the vendor has a rate for on the bill date.
+3. The items are the materials **of that phase** that the vendor has a rate for on the bill date. A challan whose vendor has no
+   rate yet for that phase is listed under *Check before adding* as "Needs rates for Phase N", with **Add rates**; the
+   vendor's card on New invoice says "N challans need rates".
 4. Each house's quantity is the AVNI count when the material has an AVNI count question, else the city's kit for the
    house's type (A–D) and phase. No count and no kit stops the bill (A14).
 

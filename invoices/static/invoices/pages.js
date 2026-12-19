@@ -43,6 +43,10 @@
     gst.addEventListener("change", show);
   });
 
+  Array.prototype.forEach.call(document.querySelectorAll("[data-autosubmit-file]"), function (input) {
+    input.addEventListener("change", function () { if (input.files.length) { input.form.submit(); } });
+  });
+
   Array.prototype.forEach.call(document.querySelectorAll("[data-close-popup]"), function (button) {
     var popup = button.closest(".inv-popup");
     function close() { popup.hidden = true; }
