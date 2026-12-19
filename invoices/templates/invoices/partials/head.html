@@ -1,0 +1,20 @@
+<header class="inv-top">
+  <h1 class="inv-title">Invoices</h1>
+  <nav class="inv-tabs" aria-label="Invoices">
+    {% for key, label in tabs %}<a href="{% url 'invoices:'|add:key %}{% if city %}?city={{ city.id }}{% endif %}"{% if key == active %} class="is-active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  <form method="get" class="inv-top-form">
+    {% if cities|length > 1 %}<label class="inv-sr" for="inv-city">City</label>
+    <select id="inv-city" name="city" class="inv-select" data-autosubmit>{% for item in cities %}<option value="{{ item.id }}"{% if item == city %} selected{% endif %}>{{ item }}</option>{% endfor %}</select>{% endif %}
+    {% if months %}<label class="inv-sr" for="inv-month">Month</label>
+    <select id="inv-month" name="month" class="inv-select" data-autosubmit>{% for item in months %}<option value="{{ item|date:'Y-m' }}"{% if item == month %} selected{% endif %}>{{ item|date:"F Y" }}</option>{% endfor %}</select>{% endif %}
+    <noscript><button class="inv-btn">Show</button></noscript>
+  </form>
+  <form method="get" action="{% url 'invoices:bills' %}" class="inv-search" role="search">
+    {% if city %}<input type="hidden" name="city" value="{{ city.id }}">{% endif %}
+    <label class="inv-sr" for="inv-search">Search bills</label>
+    <input type="search" id="inv-search" name="q" class="inv-input" maxlength="100" value="{% if active == 'bills' %}{{ query.q }}{% endif %}" placeholder="Search bills: number, vendor, slum, house no.">
+  </form>
+  <a class="inv-btn inv-btn--primary" href="{% url 'invoices:new' %}{% if city %}?city={{ city.id }}{% endif %}">+ New invoice</a>
+</header>
+{% if mode_banner %}<p class="inv-mode" role="note">{{ mode_banner }}</p>{% endif %}

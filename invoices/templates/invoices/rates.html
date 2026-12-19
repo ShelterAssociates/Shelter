@@ -1,0 +1,150 @@
+{% extends "invoices/base.html" %}
+{% load invoice_money %}
+{% block title %}Vendor rates{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% include "invoices/partials/setup_tabs.html" with sub="rates" %}
+<div class="rt">
+  <aside class="inv-card rt-vendors" aria-label="Vendors">
+    <input type="search" class="inv-input" data-filter="#rt-vendor-list" data-filter-empty="#rt-vendor-none" maxlength="100" placeholder="Find a vendor" aria-label="Find a vendor">
+    <nav class="inv-pick" id="rt-vendor-list">{% for item in vendors %}<a href="{% url 'invoices:rates_vendor' item.pk %}"{% if item == vendor %} class="is-active" aria-current="page"{% endif %}>{{ item.name }}<span>{{ item.city }}{% if not item.is_active %}, switched off{% endif %}</span></a>{% empty %}<p class="inv-muted">No vendors in your cities.</p>{% endfor %}</nav>
+    <p class="inv-muted" id="rt-vendor-none" hidden>No vendor matches.</p>
+  </aside>
+  <div class="rt-main">
+  {% if not vendor %}
+    <section class="inv-card rt-start"><h2>Pick a vendor</h2><p class="inv-muted">Choose a vendor on the left to see the rates in use, change one, or add a material it supplies.</p></section>
+  {% else %}
+    <header class="rt-head">
+      <div><h2>{{ vendor.name }}</h2><p>{{ vendor.city }} · {{ vendor.get_gst_mode_display }}{% if not vendor.is_active %} · switched off{% endif %}</p></div>
+      <button type="button" class="inv-btn inv-btn--primary" data-toggle="#rt-add" aria-controls="rt-add" aria-expanded="false">+ Add a material</button>
+    </header>
+
+    <section class="inv-card rt-upload">
+      <div>
+        <h3>Many materials at once? Use the Excel upload</h3>
+        <p>For adding materials in bulk, use the Excel upload only. Download the format: it already has {{ vendor.name }}'s rates in use, a sheet of every material and a Read me.</p>
+        <p class="inv-muted">Columns: <strong>Material</strong> · <strong>Phase</strong> (Phase 1, Phase 2, Septic tank, Phase 3) · <strong>Unit</strong> (Nos, Bags, Tempo/Piago; for a new material) · <strong>Rate before GST</strong> or <strong>Price with GST</strong> · <strong>GST %</strong> · <strong>From</strong> (DD-MM-YYYY, blank = today). You see every row before anything is saved.</p>
+      </div>
+      <div class="rt-upload-actions">
+        <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}">Download the format (.xlsx)</a>
+        {% include "invoices/partials/rate_upload.html" with upload_id="rt-file" %}
+      </div>
+    </section>
+
+    {% if upload %}
+    <section class="inv-card rt-check" id="rt-check">
+      <div class="rt-title"><h3>Check before saving: {{ upload.name }}</h3>
+        <p>{% if upload.problems %}<strong class="rt-up">{{ upload.problems }} row{{ upload.problems|pluralize }} with a problem.</strong> Nothing is saved until every row is right: fix the file and upload it again.{% else %}{{ upload.saving }} rate{{ upload.saving|pluralize }} will be saved{% if upload.same %}; {{ upload.same }} row{{ upload.same|pluralize }} without change stay as they are{% endif %}.{% endif %}</p></div>
+      <table class="inv-table"><thead><tr><th class="num">Row</th><th>Material</th><th class="num">Rate</th><th class="num">GST %</th><th>From</th><th>What happens</th></tr></thead><tbody>
+      {% for entry in upload.plan %}<tr class="{% if entry.problem %}is-problem{% elif entry.action == 'same' %}is-same{% endif %}">
+        <td class="num">{{ entry.row }}</td><td>{{ entry.name }}</td>
+        <td class="num">{% if entry.rate %}{{ entry.rate|rate }}{% endif %}</td><td class="num">{% if entry.gst is not None and not entry.problem %}{{ entry.gst|floatformat:"-2" }}{% endif %}</td>
+        <td>{% if entry.since %}{{ entry.since|date:"d-M-Y" }}{% endif %}</td>
+        <td>{% if entry.problem %}<span class="rt-up">{{ entry.problem }}</span>
+          {% elif entry.action == "same" %}<span class="inv-muted">No change</span>
+          {% elif entry.action == "new_material" %}New material ({{ entry.phase_name }}), saved as v1
+          {% elif entry.action == "new_rate" %}First rate, saved as v1
+          {% else %}New version v{{ entry.version }}{% if entry.change is not None %} · {% if entry.change > 0 %}<span class="rt-up{% if entry.big %} is-big{% endif %}">▲ {{ entry.change }}%</span>{% elif entry.change < 0 %}<span class="rt-down{% if entry.big %} is-big{% endif %}">▼ {{ entry.change|stringformat:"s"|slice:"1:" }}%</span>{% else %}same rate, GST changed{% endif %}{% endif %}{% endif %}</td></tr>
+      {% endfor %}</tbody></table>
+      <div class="rt-buttons">
+        {% if not upload.problems and upload.saving %}<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="upload_save"><button class="inv-btn inv-btn--primary">Save {{ upload.saving }} rate{{ upload.saving|pluralize }}</button></form>{% endif %}
+        <form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="upload_cancel"><button class="inv-btn">{% if upload.problems or not upload.saving %}Close{% else %}Cancel{% endif %}</button></form>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="inv-card rt-panel rt-add" id="rt-add" hidden>
+      <h3>Add one material {{ vendor.name }} supplies</h3>
+      <p class="inv-muted">For several materials, use the Excel upload above.</p>
+      <form method="post" class="rt-form">{% csrf_token %}<input type="hidden" name="action" value="add">
+        <label class="rt-wide">Material<select class="inv-select" name="material" required><option value="">Choose a material</option>
+          {% regroup new_materials by get_phase_display as phases %}{% for phase in phases %}<optgroup label="{{ phase.grouper }}">{% for material in phase.list %}<option value="{{ material.pk }}">{{ material.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+        {% include "invoices/partials/rate_fields.html" with gst=18 %}
+        <div class="rt-buttons"><button class="inv-btn inv-btn--primary">Add the rate</button><button type="button" class="inv-btn" data-toggle="#rt-add">Close</button></div>
+      </form>
+      <p class="inv-muted">A material that is not in the list: add it under Materials first.</p>
+    </section>
+
+    <section class="inv-card">
+      <div class="rt-title"><h3>Rates in use today ({{ in_use|length }})</h3>
+        <p class="inv-muted">A bill takes the version in use on its bill date. Changing a rate adds a new version; bills already entered keep theirs.</p></div>
+      {% for item in in_use %}{% with current=item.current row=item.current.row key=item.material.pk %}
+      <article class="rt-item">
+        <div class="rt-row">
+          <div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }} · {{ item.material.get_unit_display }}</span></div>
+          <div class="rt-rate"><strong>{{ row.rate|rate }}</strong><span class="rt-v" title="Version {{ current.number }} of {{ item.versions|length }}">v{{ current.number }}</span>
+            <span class="inv-muted">GST {{ row.gst_percent|floatformat:"-2" }}% · since {{ row.valid_from|date:"d-M-Y" }}{% if current.same_as %} · same as v{{ current.same_as }}{% endif %}</span></div>
+          <div class="rt-change">{% if current.change is None %}<span class="inv-muted">First version</span>{% elif current.change > 0 %}<span class="rt-up{% if current.big %} is-big{% endif %}" title="Up from v{{ current.previous }}">▲ {{ current.change }}%</span> <span class="inv-muted">from v{{ current.previous }}</span>{% elif current.change < 0 %}<span class="rt-down{% if current.big %} is-big{% endif %}" title="Down from v{{ current.previous }}">▼ {{ current.change|stringformat:"s"|slice:"1:" }}%</span> <span class="inv-muted">from v{{ current.previous }}</span>{% else %}<span class="inv-muted">Same as v{{ current.previous }}</span>{% endif %}</div>
+          <div class="rt-actions">
+            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-change-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">Change rate</button>
+            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-versions-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">Versions ({{ item.versions|length }})</button>
+            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-stop-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">Stop</button>
+          </div>
+        </div>
+        <div class="rt-panel" id="rt-change-{{ key }}" hidden>
+          <form method="post" class="rt-form">{% csrf_token %}<input type="hidden" name="action" value="change"><input type="hidden" name="material" value="{{ key }}">
+            {% include "invoices/partials/rate_fields.html" with gst=row.gst_percent %}
+            <div class="rt-buttons"><button class="inv-btn inv-btn--primary">Save as v{{ item.versions|length|add:"1" }}</button></div>
+          </form>
+        </div>
+        <div class="rt-panel" id="rt-versions-{{ key }}" hidden>{% include "invoices/partials/rate_versions.html" %}</div>
+        <div class="rt-panel" id="rt-stop-{{ key }}" hidden>
+          <form method="post" class="rt-form">{% csrf_token %}<input type="hidden" name="action" value="stop"><input type="hidden" name="material" value="{{ key }}">
+            <p class="rt-wide">{{ vendor.name }} no longer supplies {{ item.material.name }}. Bills dated from this day leave it out; bills already saved keep it.</p>
+            <label>From<input class="inv-input" name="valid_from" type="date" value="{{ today|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required></label>
+            <div class="rt-buttons"><button class="inv-btn">Stop {{ item.material.name }}</button></div>
+          </form>
+        </div>
+      </article>
+      {% endwith %}{% empty %}
+      <p class="rt-empty">No rates yet. Use <strong>+ Add a material</strong> for each material {{ vendor.name }} supplies.</p>
+      {% endfor %}
+    </section>
+
+    {% if later %}
+    <section class="inv-card">
+      <div class="rt-title"><h3>Coming later ({{ later|length }})</h3><p class="inv-muted">Saved with a start day still to come.</p></div>
+      {% for item in later %}{% for entry in item.later %}
+      <div class="rt-row rt-row--plain"><div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }}</span></div>
+        <div class="rt-rate">{% if entry.stop %}<strong>Stops</strong>{% else %}<strong>{{ entry.row.rate|rate }}</strong><span class="rt-v">v{{ entry.number }}</span>{% endif %}<span class="inv-muted">from {{ entry.row.valid_from|date:"d-M-Y" }}</span></div></div>
+      {% endfor %}{% endfor %}
+    </section>
+    {% endif %}
+
+    {% if stopped %}
+    <section class="inv-card">
+      <div class="rt-title"><h3>Stopped ({{ stopped|length }})</h3><p class="inv-muted">{{ vendor.name }} no longer supplies these. Start again with the last version, or give a new rate under + Add a material.</p></div>
+      {% for item in stopped %}{% with key=item.material.pk %}
+      <article class="rt-item">
+        <div class="rt-row">
+          <div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }}</span></div>
+          <div class="rt-rate"><span class="inv-muted">Stopped from {{ item.current.row.valid_from|date:"d-M-Y" }}{% if item.last_rate %} · last v{{ item.last_rate.number }} {{ item.last_rate.row.rate|rate }}{% endif %}</span></div>
+          <div class="rt-change"></div>
+          <div class="rt-actions">
+            {% if item.last_rate %}<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="reuse"><input type="hidden" name="row" value="{{ item.last_rate.row.pk }}"><input type="hidden" name="valid_from" value="{{ today|date:'Y-m-d' }}"><button class="inv-btn inv-btn--small">Start again with v{{ item.last_rate.number }}</button></form>{% endif %}
+            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-versions-{{ key }}" aria-expanded="false">Versions ({{ item.versions|length }})</button>
+          </div>
+        </div>
+        <div class="rt-panel" id="rt-versions-{{ key }}" hidden>{% include "invoices/partials/rate_versions.html" %}</div>
+      </article>
+      {% endwith %}{% endfor %}
+    </section>
+    {% endif %}
+  {% endif %}
+  </div>
+</div>
+{% if welcome %}
+<div class="inv-popup" role="dialog" aria-modal="true" aria-labelledby="rt-welcome-title">
+  <div class="inv-popup-box">
+    <h2 id="rt-welcome-title">{{ vendor.name }} is added. Now its materials and rates</h2>
+    <p>The quickest way is one Excel file with every material {{ vendor.name }} supplies:</p>
+    <ol>
+      <li><a href="{% url 'invoices:rates_format' vendor.pk %}">Download the format (.xlsx)</a> and fill in one row per material: Material, Phase, Unit, Rate before GST (or Price with GST), GST %, From.</li>
+      <li>Upload it here. You check every row before anything is saved.</li>
+    </ol>
+    {% include "invoices/partials/rate_upload.html" with upload_id="rt-file-popup" %}
+    <div class="rt-buttons"><button type="button" class="inv-btn" data-close-popup>Add materials one by one instead</button></div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

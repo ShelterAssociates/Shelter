@@ -1,0 +1,51 @@
+{% extends "invoices/base.html" %}
+{% load invoice_money %}
+{% block title %}{{ vendor.name }}{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% include "invoices/partials/setup_tabs.html" with sub="vendors" %}
+<div class="inv-setup">
+  <div>
+    <section class="inv-card">
+      <div class="inv-card-head"><h2>{{ vendor.name }}</h2>{% if vendor.is_active %}<span class="inv-state inv-state--ready">On</span>{% else %}<span class="inv-state inv-state--none">Switched off</span>{% endif %}</div>
+      <p class="inv-muted">{{ vendor.city }}{% if vendor.old_vendor_id %}, also in the old screen{% endif %}</p>
+      <form method="post" class="inv-form-grid">{% csrf_token %}
+        <input type="hidden" name="action" value="save">
+        <label>Name<input class="inv-input" name="name" maxlength="200" required value="{{ vendor.name }}"></label>
+        <label>GST number<input class="inv-input" name="gstin" maxlength="15" value="{{ vendor.gstin }}"></label>
+        <label>GST<select class="inv-select" name="gst_mode">{% for key, label in gst_modes %}<option value="{{ key }}"{% if vendor.gst_mode == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <label>Phone<input class="inv-input" name="phone" maxlength="15" value="{{ vendor.phone }}"></label>
+        <label>Email<input class="inv-input" name="email" type="email" maxlength="254" value="{{ vendor.email }}"></label>
+        <label class="inv-check"><input type="checkbox" name="is_active"{% if vendor.is_active %} checked{% endif %}> On: new bills can be entered for this vendor</label>
+        <div><button class="inv-btn inv-btn--primary">Save</button></div>
+      </form>
+    </section>
+    <section class="inv-card inv-table-wrap">
+      <div class="inv-card-head"><h2>Current rates</h2><a class="inv-btn" href="{% url 'invoices:rates_vendor' vendor.pk %}">Add or change rates</a></div>
+      <table class="inv-table"><thead><tr><th>Material</th><th>Phase</th><th class="num">Rate</th><th class="num">GST %</th><th>From</th></tr></thead><tbody>
+      {% for row in current %}<tr><td>{{ row.material.name }}</td><td>{{ row.material.get_phase_display }}</td><td class="num">{{ row.rate|rate }}</td><td class="num">{{ row.gst_percent|floatformat:"-2" }}</td><td>{{ row.valid_from|date:"d-M-Y" }}</td></tr>
+      {% empty %}<tr><td colspan="5" class="inv-muted">No rates yet: a bill for this vendor has no items until it has rates.</td></tr>{% endfor %}
+      </tbody></table>
+    </section>
+  </div>
+  <aside>
+    <section class="inv-card">
+      <h2>Names in AVNI</h2>
+      <p class="inv-muted">The names the field team picks in AVNI for this vendor. A house is billed to this vendor only when AVNI picks one of these.</p>
+      <ul class="inv-plain-list">{% for row in names %}<li><span>{{ row.avni_name }}{% if not row.confirmed_on %} <span class="inv-muted">(not confirmed)</span>{% endif %}</span>
+        <form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="unmap"><input type="hidden" name="name_id" value="{{ row.pk }}"><button class="inv-link-btn" data-confirm="Take {{ row.avni_name }} off {{ vendor.name }}? Houses with this AVNI name can then not be billed until it is matched again.">Take off</button></form></li>
+      {% empty %}<li class="inv-muted">No AVNI name stands for this vendor yet.</li>{% endfor %}</ul>
+      {% if waiting_names %}
+      <form method="post" class="inv-stack">{% csrf_token %}<input type="hidden" name="action" value="map">
+        <label>Match a name<select class="inv-select" name="avni_name" required><option value="">Choose a name from AVNI</option>{% for name in waiting_names %}<option>{{ name }}</option>{% endfor %}</select></label>
+        <button class="inv-btn">Match to {{ vendor.name }}</button>
+      </form>{% endif %}
+    </section>
+    <section class="inv-card">
+      <h2>History</h2>
+      <ul class="inv-plain-list inv-history">{% for change in history %}<li><strong>{{ change.field }}</strong>: {{ change.before|default:"—" }} → {{ change.after|default:"—" }}<br><span class="inv-muted">{{ change.user.get_full_name|default:change.user.username }}, {{ change.at|date:"d-M-Y H:i" }}{% if change.kind == "avni_name" %}, AVNI name {{ change.label }}{% endif %}</span></li>
+      {% empty %}<li class="inv-muted">No change from this page yet.</li>{% endfor %}</ul>
+    </section>
+  </aside>
+</div>
+{% endblock %}

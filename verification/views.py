@@ -8,9 +8,11 @@ from django.core.paginator import Paginator
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from master.models import City, Slum
+from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.legacy import normalize_household_number
 from notification.models import JobRun
 from verification.models import (
@@ -26,9 +28,12 @@ MOST_AT_ONCE = 200
 
 
 def body(request):
+    """The JSON body of a POST; {} when it is too long (200 KB), unreadable or too deeply nested."""
+    if len(request.body) > 200 * 1024:
+        return {}
     try:
         data = json.loads(request.body.decode("utf-8") or "{}")
-    except ValueError:
+    except (ValueError, UnicodeDecodeError, RecursionError):
         data = {}
     return data if isinstance(data, dict) else {}
 
@@ -56,6 +61,9 @@ def item_for(user, pk):
 
 def page_context(request, active, trail=()):
     return {
+        "missing_count": in_cities(Gap.objects.filter(closed_on__isnull=True), request.user).order_by().values(
+            "slum_id", "household_number").distinct().count(),
+        "check_count": in_cities(Item.objects.filter(status__in=OPEN_STATUSES), request.user).count(),
         "active": active,
         "trail": trail,
         "cities": cities_for(request.user),
@@ -161,6 +169,29 @@ def decide_json(request, pk):
             answer["item"] = present.item(item_for(request.user, pk), request.user, history=True)
         return JsonResponse(answer, status=error.status)
     return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True)})
+
+
+@view_required
+@require_GET
+def direct_check_json(request, pk):
+    """Why Accounts cannot verify this challan directly right now (empty when they can); nothing is decided."""
+    return JsonResponse({"blockers": decide.direct_blockers(request.user, item_for(request.user, pk))})
+
+
+@view_required
+@require_POST
+def verify_direct_json(request, pk):
+    """Accounts verify a challan and its houses directly (from the invoice page's Check now)."""
+    item = item_for(request.user, pk)
+    data = body(request)
+    seen = [str(code) for code in data.get("seen") if isinstance(code, str)] if isinstance(data.get("seen"), list) else []
+    try:
+        result = decide.verify_direct(request.user, item.pk, str(data.get("fingerprint") or ""), seen=seen,
+                                      comment=str(data.get("comment") or ""))
+    except decide.Refused as error:
+        return JsonResponse({"error": str(error)}, status=error.status)
+    return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True),
+                         "left": [line.household_number for line in result["left"]]})
 
 
 @view_required
@@ -549,6 +580,12 @@ def tasks(request):
     items = in_cities(Item.objects.exclude(status=WITHDRAWN).select_related("slum"), user)
     gaps = in_cities(Gap.objects.select_related("slum", "excepted_by"), user)
     context = page_context(request, "tasks", [("Tasks and history", "")])
+    from invoices import requests as invoice_requests
+
+    changes, checks = invoice_requests.open_for(user), invoice_requests.open_checks_for(user)
+    context["accounts_count"] = len(changes) + len(checks)
+    if tab == "accounts":
+        return render(request, "verification/tasks_accounts.html", dict(context, tab=tab, changes=changes, checks=checks))
     if tab == "mine":
         waiting = queue.waiting_for(user, list(items.filter(status__in=OPEN_STATUSES).order_by("due_since")), cache)
         rows = task_rows(waiting, user, cache, one, lambda item: {"overdue": queue.overdue(item, cache)})
@@ -624,6 +661,106 @@ def city_report(request, city_id):
 
 
 # -- overview -----------------------------------------------------------------
+
+def missing_filters(request):
+    """The Missing page's filters from the address: city, slum (id or name search), house, kind."""
+    def value(key):
+        return (request.GET.get(key) or "").strip()[:100]
+
+    return {"city": value("city"), "slum": value("slum"), "q": value("q"), "house": value("house"), "kind": value("kind"),
+            "view": "check" if value("view") == "check" else "missing"}
+
+
+def narrowed(rows, filters):
+    if filters["city"].isdecimal() and len(filters["city"]) <= 9:
+        rows = rows.filter(city_id=int(filters["city"]))
+    if filters["slum"].isdecimal() and len(filters["slum"]) <= 9:
+        rows = rows.filter(slum_id=int(filters["slum"]))
+    elif filters["q"]:
+        rows = rows.filter(slum__name__icontains=filters["q"])
+    if filters["house"]:
+        rows = rows.filter(household_number__iexact=filters["house"])
+    return rows
+
+
+@view_required
+@require_GET
+def missing(request):
+    """Everything missing, household by household (what the header button counts), and the papers still to check;
+    filters for city, slum (search), house and kind; missing papers can be accepted as exceptions several at a time."""
+    from verification.models import GAP_KINDS
+    from verification.services.mail import GAP_TODO, house_order
+
+    filters = missing_filters(request)
+    items = narrowed(in_cities(Item.objects.filter(status__in=OPEN_STATUSES).select_related("slum"), request.user), filters)
+    gaps = narrowed(in_cities(Gap.objects.filter(closed_on__isnull=True).select_related("slum"), request.user), filters)
+    if filters["kind"] in dict(GAP_KINDS):
+        gaps = gaps.filter(kind=filters["kind"])
+    every_gap = in_cities(Gap.objects.filter(closed_on__isnull=True), request.user)
+    every_item = in_cities(Item.objects.filter(status__in=OPEN_STATUSES), request.user)
+    city_ids_with = set(every_gap.order_by().values_list("city_id", flat=True).distinct()) | set(
+        every_item.order_by().values_list("city_id", flat=True).distinct())
+    context = page_context(request, "missing", [("Missing and to check", "")])
+    keep = request.GET.copy()
+    keep.pop("page", None)
+    keep.pop("view", None)
+    filtered = keep.urlencode()
+    keep["view"] = filters["view"]
+    context.update(filters=filters, kinds=GAP_KINDS, keep=keep.urlencode(), filtered=filtered,
+                   city_options=City.objects.filter(pk__in=city_ids_with).select_related("name").order_by("name__city_name"),
+                   slum_names=sorted(set(every_gap.values_list("slum__name", flat=True)) |
+                                     set(every_item.values_list("slum__name", flat=True))),
+                   missing_total=gaps.count(), check_total=items.count(), can_accept=bool(request.user.is_superuser or
+                                                                                          steps.my_steps(request.user)))
+    if filters["view"] == "check":
+        rows = [{"id": item.pk, "what": KIND_NAMES[item.kind], "label": item.label, "house": item.household_number,
+                 "slum": item.slum, "phase": PHASE_NAMES.get(item.phase, ""),
+                 "status": present.SHOWN_STATUS.get(item.status, item.status), "days": (timezone.now() - item.due_since).days}
+                for item in items.order_by("slum__name", "due_since", "id")]
+        context["pager"] = Paginator(rows, 100).get_page(request.GET.get("page"))
+        return render(request, "verification/missing.html", context)
+    households = {}
+    for gap in gaps.order_by("slum__name", "first_seen", "id"):
+        row = households.setdefault((gap.slum_id, normalize_household_number(gap.household_number)),
+                                    {"slum": gap.slum, "house": gap.household_number, "gaps": [], "days": 0})
+        shown = dict(present.gap(gap), todo=GAP_TODO.get(gap.kind, ("", ""))[0])
+        row["gaps"].append(shown)
+        row["days"] = max(row["days"], shown["days"])
+    rows = sorted(households.values(), key=lambda row: (row["slum"].name, house_order(row["house"] or "")))
+    context["pager"] = Paginator(rows, 50).get_page(request.GET.get("page"))
+    context["households_total"] = len(rows)
+    return render(request, "verification/missing.html", context)
+
+
+@view_required
+@require_POST
+def missing_accept(request):
+    """Accept the ticked missing papers as exceptions, each with the same category and reason, one decision each."""
+    from django.contrib import messages
+    from django.shortcuts import redirect
+
+    ids = [value for value in request.POST.getlist("gap") if value.isdecimal() and len(value) <= 9][:500]
+    category, reason = request.POST.get("category", ""), request.POST.get("reason", "")
+    done, refusals = 0, []
+    for pk in ids:
+        gap = in_cities(Gap.objects.all(), request.user).filter(pk=int(pk)).first()
+        if gap is None:
+            continue
+        try:
+            decide.accept_gap(request.user, gap.pk, category, reason)
+            done += 1
+        except decide.Refused as error:
+            refusals.append("house {}: {}".format(gap.household_number or "-", error))
+    if not ids:
+        messages.error(request, "Tick at least one missing paper first.")
+    if done:
+        messages.success(request, "{} accepted as exception{}.".format(done, "" if done == 1 else "s"))
+    if refusals:
+        messages.error(request, "Not accepted: " + "; ".join(refusals[:5]) + (" and {} more".format(len(refusals) - 5)
+                                                                              if len(refusals) > 5 else ""))
+    back = request.POST.get("back", "")
+    return redirect(reverse("verification:missing") + ("?" + back if back and "//" not in back and "\\" not in back else ""))
+
 
 @view_required
 @require_GET

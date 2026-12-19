@@ -1,0 +1,57 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="tasks">
+  {% include "verification/partials/tasks_nav.html" %}
+  <div class="ph-card"><div class="ph-card-body">
+    <h2 class="ph-card-title">Change requests from Accounts</h2>
+    <p class="ac-note">Accounts found a value from AVNI that looks wrong on a vendor's bill. Correct it in AVNI (Sanitation desk) and press Corrected, or reject it with the reason. A corrected request closes by itself after the next sync, when AVNI shows the asked value.</p>
+    {% if changes %}
+    <table class="ph-table">
+      <thead><tr><th>House</th><th>What</th><th>AVNI now</th><th>Asked</th><th>Note</th><th>Bill</th><th>Asked by</th><th>Waiting</th><th></th></tr></thead>
+      <tbody>
+      {% for request in changes %}
+        <tr>
+          <td>{{ request.slum.name }} · {{ request.household_number }}</td>
+          <td>{{ request.get_what_display }}{% if request.material %} · {{ request.material.name }}{% endif %}</td>
+          <td>{{ request.current_value|default:"—" }}</td>
+          <td>{{ request.asked_value|default:"—" }}</td>
+          <td>{{ request.note }}</td>
+          <td>{% if request.invoice %}{{ request.invoice.bill_number }} · {{ request.invoice.vendor.name }}{% endif %}</td>
+          <td>{{ request.asked_by.get_full_name|default:request.asked_by.username }}</td>
+          <td>{{ request.asked_on|timesince }}{% if request.status == "corrected" %} · corrected, waiting for the sync{% endif %}</td>
+          <td>
+            <form method="post" action="{% url 'invoices:answer_request' request.pk %}" class="ac-row">{% csrf_token %}
+              <input class="ph-input" name="note" placeholder="Note (a reason of 10 characters or more to reject)" maxlength="1000">
+              {% if request.status == "open" %}<button class="ph-btn ph-btn--sm ph-btn--primary" name="action" value="corrected">Corrected</button>
+              <button class="ph-btn ph-btn--sm" name="action" value="reject">Reject</button>{% endif %}
+              <button class="ph-btn ph-btn--sm" name="action" value="note">Add note</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="ph-empty">Nothing from Accounts is waiting.</p>{% endif %}
+  </div></div>
+  <div class="ph-card"><div class="ph-card-body">
+    <h2 class="ph-card-title">Papers Accounts are waiting for</h2>
+    {% if checks %}
+    <table class="ph-table">
+      <thead><tr><th>Paper</th><th>Slum</th><th>Asked by</th><th>Bill</th><th>Waiting</th></tr></thead>
+      <tbody>
+      {% for check in checks %}
+        <tr><td>{{ check.item.label }}</td><td>{{ check.item.slum.name }}</td>
+            <td>{{ check.asked_by.get_full_name|default:check.asked_by.username }}</td>
+            <td>{% if check.invoice %}{{ check.invoice.bill_number }}{% endif %}</td><td>{{ check.asked_on|timesince }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="ph-empty">No paper is asked for.</p>{% endif %}
+  </div></div>
+</div>
+{% endblock %}

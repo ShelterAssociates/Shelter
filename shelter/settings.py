@@ -237,6 +237,8 @@ VERIFICATION_MONITORING_DAYS = 7
 VERIFICATION_ESCALATE_AFTER = 5
 # Copied on every data verification email (checkers' lists, the teams' corrections, the overview).
 VERIFICATION_ALWAYS_CC = ["developer@shelter-associates.org"]
+INVOICES_ALERT_TO = ["developer@shelter-associates.org"]
+INVOICES_READ_NEW = os.environ.get("INVOICES_READ_NEW", "") == "1"
 
 # Use BigAutoField by default to avoid Django warnings about auto-created PK types
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -299,6 +301,8 @@ INSTALLED_APPS = (
     "sanitation_desk.apps.SanitationDeskConfig",
     "survey.apps.SurveyConfig",
     "verification.apps.VerificationConfig",
+    "invoices.apps.InvoicesConfig",
+    "navigation.apps.NavigationConfig",
     "photos",
     "design_studio.apps.DesignStudioConfig",
     "reports.apps.ReportsConfig",
@@ -390,6 +394,10 @@ CACHES = {
         "TIMEOUT": 30 * 24 * 3600,
         "OPTIONS": {"MAX_ENTRIES": 500},
     },
+    # Invoices: each worker keeps the vendor cards of a city (houses ready to bill) for a minute; a saved bill, a
+    # verification decision or a new rate makes a new key at once.
+    "invoices": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "invoices", "TIMEOUT": 60,
+                 "OPTIONS": {"MAX_ENTRIES": 10}},
     # New mastersheet: one generation number per slum (never rows or personal data), so a reload in one
     # worker makes every worker rebuild that slum. The rows themselves live only in each worker's memory.
     "mastersheet": {

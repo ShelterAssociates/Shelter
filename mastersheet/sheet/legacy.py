@@ -261,12 +261,20 @@ def household_rows(slum_id, fetch_rhs=True, fetch_ff=True):
     }
     rows = {normalize_household_number(x["Household_number"]): x for x in formdict}
 
-    for item in InvoiceItems.objects.filter(slum__id=slum.id).select_related("invoice", "material_type"):
-        for number in household_list(item.household_numbers):
-            number = normalize_household_number(number)
+    if settings.INVOICES_READ_NEW:
+        from invoices import billed
+
+        for (number, material), (bill_number, bill_id) in billed.numbers_by_material(slum.id).items():
             row = rows.setdefault(number, placeholder(number))
-            row["invoice_number" + str(item.material_type)] = item.invoice.invoice_number
-            row[str(item.material_type) + " Invoice Number_id"] = item.invoice.id
+            row["invoice_number" + material] = bill_number
+            row[material + " Invoice Number_id"] = bill_id
+    else:
+        for item in InvoiceItems.objects.filter(slum__id=slum.id).select_related("invoice", "material_type"):
+            for number in household_list(item.household_numbers):
+                number = normalize_household_number(number)
+                row = rows.setdefault(number, placeholder(number))
+                row["invoice_number" + str(item.material_type)] = item.invoice.invoice_number
+                row[str(item.material_type) + " Invoice Number_id"] = item.invoice.id
 
     for item in CommunityMobilizationActivityAttendance.objects.filter(slum_id=slum.id).select_related("activity_type"):
         number = normalize_household_number(item.household_number)

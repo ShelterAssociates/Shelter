@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+from django.conf import settings
+
 from mastersheet.models import InvoiceItems, household_list
 from mastersheet.sheet import visits
 from mastersheet.sheet.legacy import normalize_household_number
@@ -59,6 +61,10 @@ def by_house_phase(deliveries):
 
 def invoice_lines(slum_id):
     """{(house, phase): [line, ...]} from InvoiceItems; each household carries its share of the line total."""
+    if settings.INVOICES_READ_NEW:
+        from invoices import billed
+
+        return billed.lines_for_slum(slum_id)
     index = defaultdict(list)
     items = InvoiceItems.objects.filter(slum_id=slum_id).select_related("invoice", "invoice__vendor", "material_type")
     for item in items:

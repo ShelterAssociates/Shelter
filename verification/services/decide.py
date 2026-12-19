@@ -109,6 +109,90 @@ def verify(user, item_id, fingerprint, step_order, seen=(), comment=""):
     return event
 
 
+def direct_blockers(user, item):
+    """[{text, houses}]: why Accounts cannot verify this challan directly right now, read-only, before they try."""
+    from verification.permissions import city_ids
+    from verification.services import monitoring
+
+    if item.kind != CHALLAN:
+        return [{"text": "Only a challan and its houses can be verified directly by Accounts", "houses": []}]
+    if item.status not in OPEN_STATUSES:
+        return [{"text": "This challan was already decided. Reload the page to see how it stands.", "houses": []}]
+    chain = steps.chain(item.kind, item.city_id)
+    if not chain:
+        return [{"text": "No level is set for challans. Ask an administrator.", "houses": []}]
+    last, found = chain[-1], []
+    allowed = city_ids(user)
+    if not user.is_superuser and (not user.groups.filter(pk=last.group_id).exists()
+                                  or (allowed is not None and item.city_id not in allowed)):
+        found.append({"text": "Only {} of this city verify a challan directly. Ask the data team to check it instead."
+                      .format(last.group.name), "houses": []})
+    if last.needs_monitoring:
+        held = monitoring.unmonitored_on_challan(item)
+        if held:
+            found.append({"text": "No monitoring visit yet for {} of house{} {}. The data team links a visit or accepts it "
+                                  "without one on the household page.".format(PHASE_NAMES.get(item.phase, "this phase"),
+                                                                             "" if len(held) == 1 else "s", ", ".join(held)),
+                          "houses": list(held)})
+    stops = system_checks.stops(item.findings)
+    if stops:
+        found.append({"text": "This challan cannot be verified as it is: {}. {}".format(
+            "; ".join(finding["text"] for finding in stops), system_checks.STOP_HINT), "houses": []})
+    return found
+
+
+@transaction.atomic
+def verify_direct(user, item_id, fingerprint, seen=(), comment=""):
+    """Accounts pass a challan and its open house lines at every level in one decision; agreements are never touched.
+
+    The same rules as at the Accounts level: the paper unchanged, findings seen, the needs-monitoring rule, the city.
+    A house line the system stops stays open and is returned in "left".
+    """
+    from verification.permissions import city_ids
+
+    now = timezone.now()
+    item = locked(item_id)
+    if item.kind != CHALLAN:
+        raise Refused("Only a challan and its houses can be verified directly by Accounts")
+    if item.status not in OPEN_STATUSES:
+        raise Refused("This was already decided. The page shows how it stands now.", 409)
+    if item.fingerprint != fingerprint:
+        raise Refused("This changed in AVNI since you opened it. The page shows how it stands now.", 409)
+    chain = steps.chain(item.kind, item.city_id)
+    if not chain:
+        raise Refused("No level is set for challans. Ask an administrator.", 400)
+    last = chain[-1]
+    allowed = city_ids(user)
+    if not user.is_superuser and (not user.groups.filter(pk=last.group_id).exists()
+                                  or (allowed is not None and item.city_id not in allowed)):
+        raise Refused("Only {} of this city verify a challan directly".format(last.group.name), 403)
+    monitored_first(item, last)
+    if system_checks.stops(item.findings):
+        raise Refused("This cannot be verified as it is: {}. {}".format(
+            "; ".join(finding["text"] for finding in system_checks.stops(item.findings)), system_checks.STOP_HINT))
+    unseen = [finding["text"] for finding in item.findings if finding["code"] not in set(seen)]
+    if unseen:
+        raise Refused("Tick what the system found as seen first: {}".format("; ".join(unseen)))
+    passed, left = [item], []
+    for line in Item.objects.select_for_update().filter(kind=CHALLAN_HOUSE, record_uuid=item.record_uuid,
+                                                        status__in=OPEN_STATUSES):
+        (left if system_checks.stops(line.findings) else passed).append(line)
+    unseen = ["house {}: {}".format(line.household_number, finding["text"]) for line in passed[1:]
+              for finding in line.findings if finding["code"] not in set(seen)]
+    if unseen:
+        raise Refused("Tick what the system found as seen first: {}".format("; ".join(unseen)))
+    events = []
+    for paper in passed:
+        paper.exception = False
+        paper.status, paper.step_order, paper.decided_on = VERIFIED, last.order, now
+        paper.rejected_on, paper.escalated = None, False
+        paper.save()
+        events.append(record(paper, last, user, "verified_direct", now,
+                             points={point.code: True for point in points_of(paper.kind)},
+                             seen=[finding["code"] for finding in paper.findings], comment=clean(comment)))
+    return {"events": events, "passed": passed, "left": left}
+
+
 @transaction.atomic
 def verify_with_exception(user, item_id, fingerprint, step_order, category, reason):
     """Pass an item that cannot be confirmed in the usual way, with a category and a reason."""

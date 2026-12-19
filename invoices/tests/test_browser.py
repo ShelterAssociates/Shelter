@@ -1,0 +1,583 @@
+"""The invoice screens in a real browser (Playwright, Chromium, 1366x768). Off unless INVOICES_E2E=1; needs node and Playwright.
+
+    INVOICES_E2E=1 python manage.py test invoices.tests.test_browser --settings=shelter.test_settings
+
+The flows are in browser_flows.js next to this file; screenshots, downloads and each flow's JSON go to INVOICES_E2E_DIR.
+"""
+
+import json
+import os
+import re
+import subprocess
+import unittest
+from unittest import mock
+
+import openpyxl
+from django.contrib.auth.models import Group
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.test import override_settings
+
+from invoices import bills, requests
+from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, KitItem, Vendor, VendorRate
+from invoices.tests.bill_support import BillCase
+from shelter.middleware import SESSION_DEVICE_KEY, SESSION_FINGERPRINT_KEY
+from sponsor.models import Sponsor
+from survey.models import Answer, Concept
+from verification.management.commands.seed_verification import seed
+from verification.models import Item
+
+ON = os.environ.get("INVOICES_E2E") == "1"
+DIR = os.environ.get("INVOICES_E2E_DIR", "/tmp/claude-1000/s/603063798080/scratchpad/e2e2")
+FLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser_flows.js")
+NODE_PATH = os.environ.get("NODE_PATH", os.path.expanduser("~/node_modules"))
+MARKUP = "<b>bold</b><script>x</script><img src=x onerror=window.__xss=1>"
+PIXEL = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+INDIAN = re.compile(r"^-?₹\d{1,2}(,\d\d)*,\d{3}\.\d{2}$|^-?₹\d{1,3}\.\d{2,4}$")
+
+
+@unittest.skipUnless(ON, "set INVOICES_E2E=1 to drive the pages in a browser")
+@override_settings(SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class Browser(StaticLiveServerTestCase, BillCase):
+    """BillCase's city, committed (no wrapping transaction) so the live server sees it."""
+
+    @classmethod
+    def _databases_support_transactions(cls):
+        return False
+
+    def setUp(self):
+        super().setUp()
+        seed()
+        self.accounts.groups.add(Group.objects.get_or_create(name=str(self.city))[0])
+        self.client.force_login(self.accounts)
+        session = self.client.session
+        for key in (SESSION_FINGERPRINT_KEY, SESSION_DEVICE_KEY):
+            session.pop(key, None)
+        session.save()
+        patcher = mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=[])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.makedirs(DIR, exist_ok=True)
+
+    def drive(self, flow, **extra):
+        config = dict(base=self.live_server_url, session=self.client.cookies["sessionid"].value, city=self.city.id,
+                      vendor=self.vendor.id, navkar=self.navkar.id, cement=self.cement.id, bricks=self.bricks.id, pan=self.pan.id,
+                      shots=DIR, markup=MARKUP, **extra)
+        done = subprocess.run(["node", FLOWS, flow, json.dumps(config)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=300, env=dict(os.environ, NODE_PATH=NODE_PATH))
+        line = next((row for row in done.stdout.splitlines() if row.startswith("RESULT ")), None)
+        if line is None:
+            self.fail("browser_flows.js {} gave no result:\n{}\n{}".format(flow, done.stdout[-2000:], done.stderr[-2000:]))
+        result = json.loads(line[len("RESULT "):])
+        with open(os.path.join(DIR, flow + ".json"), "w") as handle:
+            json.dump(result, handle, indent=1, ensure_ascii=False)
+        return result
+
+    def clean(self, result, refusals=()):
+        """No flow error, no JavaScript error, no failed request except the refusals a flow expects."""
+        self.assertNotIn("error", result, result.get("error"))
+        self.assertEqual(result["pageErrors"], [])
+        self.assertEqual([line for line in result["console"] if "status of 4" not in line], [])
+        self.assertEqual([row for row in result["failed"] if not any(word in row for word in refusals)], [])
+
+    def entered(self, vendor, groups, number):
+        """A bill entered the way the page enters it: the paper total equal to the system's."""
+        data = self.form(vendor=vendor, groups=groups, bill_number=number)
+        total = bills.build(dict(data), self.accounts, None, require_number=False)["figures"].system_total
+        data["bill_total"] = str(total)
+        return bills.save(data, self.accounts, finish=True)[0]
+
+    def test_look(self):
+        """Screenshots of the bill page for a design review."""
+        self.clean(self.drive("look"), refusals=("save.json",))
+
+    # 1 -------------------------------------------------------------------------------------------------------------
+
+    def test_normal_bill(self):
+        """Overview → + New invoice → Krupa's card → bill page: challan 123 already on the bill, ₹ with Indian commas,
+        rate ₹8.50, quantities with units; bill number and total typed; the difference says it matches; Ctrl+S enters it at
+        /invoices/<id>/ and the challan stays on the bill."""
+        Answer.objects.filter(record__external_id="tr-hh-1", question__name="Number of bricks given").update(value_number=23000)
+        result = self.drive("normal")
+        self.clean(result)
+        self.assertTrue(result["desk"]["url"].endswith("/invoices/new/?city={}".format(self.city.id)), result["desk"]["url"])
+        self.assertEqual(result["desk"]["heading"], "Which vendor's bill is on your desk?")
+        self.assertIn(str(self.city), result["desk"]["cities"])
+        self.assertIn("Ready to bill", result["desk"]["cards"][0])
+        self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["chipsAtStart"]), result["chipsAtStart"])
+        rows = {row["material"]: row for row in result["lines"]}
+        self.assertEqual(rows["Bricks-230 Phase-1"]["rate"], "₹8.50")
+        self.assertTrue(rows["Bricks-230 Phase-1"]["qty"].startswith("23,200 "), rows["Bricks-230 Phase-1"]["qty"])
+        self.assertEqual(rows["Bricks-230 Phase-1"]["amount"], "₹2,07,060.00")
+        self.assertEqual(rows["Bricks-230 Phase-1"]["toggle"], "2 houses")
+        self.assertEqual(rows["Bricks-230 Phase-1"]["numbers"], "415, 416")
+        self.assertTrue(rows["Cement-4 Bags Phase-1"]["qty"].startswith("7 "), rows["Cement-4 Bags Phase-1"]["qty"])
+        self.assertTrue(all(row["inputs"] == 0 and row["detailHidden"] for row in result["lines"]))
+        self.assertTrue(all(INDIAN.match(row["amount"]) for row in result["lines"]), [row["amount"] for row in result["lines"]])
+        self.assertEqual(result["systemTotal"], "₹2,09,868.40")
+        self.assertEqual(result["focusAtStart"], "inv-number")
+        self.assertEqual(result["diff"]["text"], "Matches")
+        self.assertIn("is-ok", result["diff"]["className"])
+        self.assertTrue(all(state == "done" for state, text in result["todoBeforeEnter"]), result["todoBeforeEnter"])
+        self.assertEqual(result["message"], "Bill entered.")
+        bill = Invoice.objects.get()
+        self.assertEqual(bill.status, "entered")
+        self.assertTrue(result["url"].endswith("/invoices/{}/".format(bill.id)), result["url"])
+        self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["chipsAfter"]), result["chipsAfter"])
+        self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["reopened"]["chips"]))
+        self.assertEqual(result["reopened"]["enterText"], "Save changes (Ctrl+S)")
+        self.assertLessEqual(result["clicks"], 3, "clicks from the Overview to an entered bill")
+
+    def test_breadcrumb_names_the_page(self):
+        """Home › Accounts › Invoices › New invoice › the vendor; a saved bill names its number."""
+        result = self.drive("normal")
+        self.assertEqual(result["breadcrumb"], "Home › Accounts › Invoices › New invoice › Shree Sai Krupa Enterprises")
+        self.assertEqual(result["reopened"]["breadcrumb"],
+                         "Home › Accounts › Invoices › All bills › Shree Sai Krupa Enterprises, bill SK/412")
+
+    def test_primary_link_buttons_are_readable(self):
+        """'+ New invoice' and 'Enter this vendor's bill' are links styled as blue buttons: their text must not take the
+        button's colour."""
+        result = self.drive("normal")
+        for name, seen in result["colours"].items():
+            self.assertTrue(seen["text"], name)
+            self.assertNotEqual(seen["color"], seen["background"], name)
+            self.assertEqual(seen["color"], "rgb(247, 248, 249)", name)
+
+    def test_no_red_remarks_before_typing(self):
+        """A fresh bill page shows no red problems before anything is typed: the checklist already lists what is left."""
+        result = self.drive("normal")
+        self.assertEqual([text for kind, text in result["remarksAtStart"] if "is-stop" in kind], [])
+        self.assertTrue(any(state == "todo" and "Bill number" in text for state, text in result["todoAtStart"]))
+
+    def test_remove_a_challan_and_add_it_back_and_open_its_houses(self):
+        """Remove takes challan 123 off the bill into 'Ready to add' and empties the items; Add puts it back; the
+        'N houses' toggle shows the house buttons."""
+        result = self.drive("removeadd")
+        self.clean(result)
+        self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["start"]))
+        self.assertTrue(any(row["ready"] and "Challan 123" in row["text"] for row in result["afterRemove"]), result["afterRemove"])
+        self.assertFalse(any(row["onBill"] and "Challan 123" in row["text"] for row in result["afterRemove"]))
+        self.assertIn("Add a challan from the left", result["itemsAfterRemove"])
+        self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["afterAdd"]), result["afterAdd"])
+        self.assertEqual(len(result["linesAfterAdd"]), result["linesAtStart"])
+        self.assertFalse(result["toggled"]["hidden"])
+        self.assertTrue(result["toggled"]["visible"])
+        self.assertEqual(sorted(result["toggled"]["houses"]), ["415 (230)", "416 (200)"])
+        self.assertEqual(result["expanded"], "true")
+
+    # 2 -------------------------------------------------------------------------------------------------------------
+
+    def test_total_off_by_five_needs_a_reason(self):
+        """A difference over ₹1: a reason box in plain words (no codes), the difference in red, an open checklist item;
+        Ctrl+S opens the pop-up and the top message says why; entered once a reason is written."""
+        result = self.drive("off5")
+        self.clean(result, refusals=("save.json",))
+        self.assertIn("differs", result["remarks"])
+        self.assertNotRegex(result["remarks"], r"\bA\d+\b")
+        self.assertTrue(result["reasonBox"])
+        self.assertIn("is-off", result["diff"]["className"])
+        self.assertTrue(any(state == "todo" and text.startswith("Reason for") for state, text in result["todoWithReason"]))
+        self.assertTrue(result["popupVisible"])
+        self.assertEqual(result["popupTitle"], "The bill is not entered yet")
+        self.assertIn("differs", result["popup"])
+        self.assertIn("differs", result["refusedMessage"])
+        self.assertIn("/invoices/new/", result["urlAfterRefused"])
+        self.assertTrue(any(state == "done" and text.startswith("Reason for") for state, text in result["todoAfterReason"]))
+        self.assertEqual(result["entered"], "Bill entered.")
+        self.assertEqual(Invoice.objects.get().status, "entered")
+
+    def test_error_popup_shows_the_field(self):
+        """Entering without a bill number: the pop-up lists it, the box is outlined with its error written under it,
+        Show me closes the pop-up and puts the cursor in the box; typing clears the error."""
+        result = self.drive("showme")
+        self.clean(result, refusals=("save.json",))
+        self.assertTrue(result["popupVisible"])
+        self.assertIn("bill number", result["popup"].lower())
+        self.assertIn("is-problem", result["problemField"])
+        self.assertIn("bill number", result["fieldError"].lower())
+        self.assertTrue(result["popupClosed"])
+        self.assertEqual(result["focus"], "inv-number")
+        self.assertNotIn("is-problem", result["afterTyping"]["cls"])
+        self.assertEqual(result["afterTyping"]["errors"], 0)
+
+    # 3 -------------------------------------------------------------------------------------------------------------
+
+    def waiting_challan(self, photos=()):
+        Item.objects.filter(kind="challan", record_uuid="ch-2").update(
+            status="waiting", step_order=1, label="Challan 124", phase="p2", facts={"photos": [{"q": "Challan photo", "url": url} for url in photos]})
+
+    def test_check_now_with_photos(self):
+        """Navkar's challan 124 waits: Check now shows the challan, its houses, two photos and a green 'you can verify'
+        box; Verify stays off until both photos are opened; verifying adds the challan to the bill.
+
+        Fails while verification.services.decide.verify_direct has no @transaction.atomic (the decorator sits on
+        direct_blockers above it): select_for_update outside a transaction makes verify-direct.json answer 503."""
+        self.waiting_challan(["https://app.avniproject.org/media/one.jpg", "https://app.avniproject.org/media/two.jpg"])
+        with mock.patch("verification.services.photos.sign", return_value=PIXEL):
+            result = self.drive("checknow")
+        self.clean(result)
+        self.assertIn("Waiting for checks", result["navkarCard"])
+        self.assertTrue(any(row["waiting"] and "Challan 124" in row["text"] and "Needs" in row["text"] for row in result["chipsBefore"]))
+        self.assertTrue(result["checkButton"])
+        self.assertTrue(result["dialogVisible"], "the Check now dialog is not visible")
+        self.assertIn("is-clear", result["blockers"]["className"])
+        self.assertIn("124", result["dialog"])
+        self.assertIn("415", result["dialog"])
+        self.assertEqual(result["photos"], 2)
+        self.assertTrue(result["verifyDisabledAtStart"])
+        self.assertEqual(result["verifyDisabledAfterEach"], [True, False])
+        self.assertEqual(result["message"], "Verified and added to this bill.")
+        self.assertEqual(Item.objects.get(kind="challan", record_uuid="ch-2").status, "verified")
+        self.assertTrue(result["dialogClosed"])
+        self.assertTrue(any(row["onBill"] and "Challan 124" in row["text"] for row in result["chipsAfter"]), result["chipsAfter"])
+
+    def test_check_now_shows_what_to_compare(self):
+        """The dialog shows the challan number, date, phase and houses to compare with the photos."""
+        self.waiting_challan(["https://app.avniproject.org/media/one.jpg"])
+        with mock.patch("verification.services.photos.sign", return_value=PIXEL):
+            result = self.drive("checknow")
+        for wanted in ("124", "Phase 2", "415", "07-Dec"):
+            self.assertIn(wanted, result["dialog"])
+
+    def test_check_now_says_why_it_cannot_verify(self):
+        """A house on the challan has no monitoring visit: the dialog says so before anything is clicked, names the house,
+        and Verify stays off even after every photo is opened; nothing is verified."""
+        self.waiting_challan(["https://app.avniproject.org/media/one.jpg"])
+        with mock.patch("verification.services.photos.sign", return_value=PIXEL), \
+                mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=["415"]):
+            result = self.drive("checknow")
+        self.clean(result)
+        self.assertIn("is-blocked", result["blockers"]["className"])
+        self.assertIn("monitoring visit", result["blockers"]["text"])
+        self.assertIn("House 415", result["blockers"]["text"])
+        self.assertTrue(all(result["verifyDisabledAfterEach"]), result["verifyDisabledAfterEach"])
+        self.assertNotEqual(Item.objects.get(kind="challan", record_uuid="ch-2").status, "verified")
+
+    def test_check_now_without_photo_and_ask(self):
+        """No photo: the dialog says so and Verify stays off; Ask data team answers 'Asked' and records the request."""
+        self.waiting_challan()
+        result = self.drive("waiting")
+        self.clean(result)
+        self.assertTrue(result["dialogVisible"])
+        self.assertIn("AVNI has no photo of this challan", result["dialog"])
+        self.assertTrue(result["verifyDisabled"])
+        self.assertTrue(result["closedByEscape"])
+        self.assertTrue(result["askButton"])
+        self.assertEqual(result["askText"], "Asked")
+        self.assertEqual(result["message"], "The data team will check these first.")
+        self.assertEqual(CheckRequest.objects.count(), 1)
+
+    # 4 -------------------------------------------------------------------------------------------------------------
+
+    def test_request_a_change_blocks_paid(self):
+        """Open the houses, click 415 (230): the dialog; Send flags the house and its line with ⚑; Mark paid is greyed
+        out and says why."""
+        result = self.drive("request")
+        self.clean(result, refusals=("paid.json",))
+        self.assertEqual(result["entered"], "Bill entered.")
+        self.assertTrue(result["dialogVisible"], "the change-request dialog is not visible")
+        self.assertIn("House 415", result["dialog"])
+        self.assertEqual(result["sent"], "Sent to the data team.")
+        self.assertIn("⚑", result["houseAfter"])
+        self.assertIn("⚑", result["toggleAfter"])
+        self.assertIn("still open with the data team", result["remarksAfter"])
+        self.assertTrue(result["paidDisabled"], "Mark paid stays clickable while requests are open")
+        self.assertIn("still open with the data team", result["paidTitle"])
+        self.assertEqual(ChangeRequest.objects.get().asked_value, "200")
+        self.assertEqual(Invoice.objects.get().status, "entered")
+
+    def test_header_buttons_stay_on_one_row(self):
+        """On an entered bill the header's buttons (History, Cancel bill, Save changes, Mark paid) keep one row at 1366 px."""
+        result = self.drive("request")
+        self.assertEqual(result["head"]["rows"], 1, result["head"])
+        self.assertLessEqual(result["head"]["right"], 1366)
+
+    # 5 -------------------------------------------------------------------------------------------------------------
+
+    def test_paid_locks_the_page(self):
+        """Mark paid asks first; then the locked strip shows, every input and button on the bill is disabled, also after
+        a reload; History lists the events."""
+        result = self.drive("paid")
+        self.clean(result)
+        self.assertTrue(result["confirmVisible"])
+        self.assertEqual(result["message"], "Paid: this bill is now locked.")
+        for state in (result["after"], result["afterReload"]):
+            self.assertTrue(state["locked"])
+            self.assertEqual(state["lockedText"], "Paid: this bill is locked.")
+            self.assertTrue(all(entry.endswith(":true") for entry in state["disabled"]), state["disabled"])
+            self.assertTrue(state["todoHidden"])
+        self.assertEqual(result["ctrlSOnPaid"], "")
+        self.assertTrue(result["historyVisible"])
+        self.assertIn("Marked paid", result["history"])
+        self.assertEqual(Invoice.objects.get().status, "paid")
+
+    def test_paid_bill_offers_no_cancel_to_an_accountant(self):
+        """Only an administrator cancels a paid bill, so an accountant's paid bill shows History only."""
+        result = self.drive("paid")
+        self.assertEqual(result["after"]["buttons"], ["History"])
+        self.assertEqual(result["afterReload"]["buttons"], ["History"])
+
+    def test_history_times_are_local(self):
+        """History shows India time, the same clock as 'saved HH:MM'."""
+        result = self.drive("paid")
+        shown = re.findall(r"(\d\d):(\d\d)", result["historyText"])[0]
+        now = result["browserNow"].split(":")
+        gap = abs((int(shown[0]) * 60 + int(shown[1])) - (int(now[0]) * 60 + int(now[1])))
+        self.assertLessEqual(min(gap, 1440 - gap), 2, (result["historyText"], result["browserNow"]))
+
+    # 6 -------------------------------------------------------------------------------------------------------------
+
+    def test_cancel_needs_a_long_reason(self):
+        """'short' is refused inside the dialog, which stays open; a real reason cancels and locks the page."""
+        result = self.drive("cancel")
+        self.clean(result)
+        self.assertTrue(result["dialogVisible"])
+        self.assertIn("Write why (at least 10 characters).", result["shortError"])
+        self.assertTrue(result["stillOpen"])
+        self.assertEqual(result["message"], "Cancelled.")
+        self.assertTrue(result["locked"].startswith("Cancelled"), result["locked"])
+        self.assertTrue(result["disabledNumber"])
+        self.assertEqual(Invoice.objects.get().status, "cancelled")
+
+    # 7 -------------------------------------------------------------------------------------------------------------
+
+    def test_draft_autosaves_and_can_be_thrown_away(self):
+        """The draft saves itself about 5 s after the bill number; leaving with unsaved changes asks; Throw away draft
+        goes back to the desk."""
+        result = self.drive("autosave")
+        self.clean(result)
+        self.assertTrue(result["firstSave"].startswith("Draft saved"), result["firstSave"])
+        self.assertLess(result["savedAfterMs"], 9000)
+        self.assertRegex(result["urlAfterSave"], r"/invoices/\d+/$")
+        self.assertIn("Throw away draft", result["buttons"])
+        self.assertEqual(result["afterTransport"], "Not saved yet")
+        self.assertEqual(result["leaveDialog"], "beforeunload")
+        self.assertTrue(result["discardVisible"])
+        self.assertTrue(result["urlAfterDiscard"].endswith("/invoices/new/?city={}".format(self.city.id)), result["urlAfterDiscard"])
+        self.assertEqual(result["deskHeading"], "Which vendor's bill is on your desk?")
+        self.assertEqual(Invoice.objects.exclude(status="cancelled").count(), 0)
+
+    # 8 -------------------------------------------------------------------------------------------------------------
+
+    def test_bill_date(self):
+        """Default is today as DD-MM-YYYY; 31-02-2026 gets a message; Ctrl+S does not save it and shows the date box."""
+        import datetime
+
+        result = self.drive("date")
+        self.clean(result, refusals=("preview.json",))
+        self.assertEqual(result["dateDefault"], datetime.date.today().strftime("%d-%m-%Y"))
+        self.assertEqual(result["dateLabel"], "Bill date")
+        self.assertTrue(result["blurMessage"], "no message for 31-02-2026")
+        self.assertTrue(result["saveMessage"], "no message when saving with 31-02-2026")
+        self.assertTrue(result["savePopup"])
+        self.assertIn("is-problem", result["saveField"])
+        self.assertFalse(Invoice.objects.exists())
+        self.assertEqual(result["goodTitle"], "10-Dec-2026")
+
+    def test_corrected_date_clears_the_message(self):
+        result = self.drive("date")
+        self.assertEqual(result["goodMessage"], "")
+
+    def test_typing_a_date_shows_no_error_midway(self):
+        """Typing 09-12-2026 key by key does not flash messages or send previews the server refuses."""
+        result = self.drive("date")
+        self.assertEqual(result["whileTyping"], [])
+        self.assertEqual(result["failedWhileTyping"], [])
+
+    def test_impossible_date_is_named(self):
+        """31-02-2026 is written DD-MM-YYYY: the message says the day does not exist."""
+        result = self.drive("date")
+        self.assertNotIn("Write the bill date as DD-MM-YYYY", result["blurMessage"])
+        self.assertIn("not a day of the calendar", result["blurMessage"])
+
+    # 9 -------------------------------------------------------------------------------------------------------------
+
+    def test_quick_transport_changes_keep_the_last(self):
+        """Transport 100 (its answer held back 2.5 s), then 250, then 300: the totals end on 300."""
+        result = self.drive("race")
+        self.clean(result)
+        self.assertGreaterEqual(result["delayed"], 1)
+        figures = result["figures"]
+
+        def number(text):
+            return float(text.replace("₹", "").replace(",", ""))
+
+        self.assertEqual(figures["transport"], "300")
+        self.assertEqual(number(figures["charges"]), 300)
+        self.assertAlmostEqual(number(figures["system"]), number(figures["subtotal"]) + number(figures["gst"]) + 300, places=2)
+
+    # 10 ------------------------------------------------------------------------------------------------------------
+
+    def test_names_are_shown_as_text(self):
+        """Vendor and sponsor names with <b>, <script> and <img onerror> are shown literally on the desk, the bill page
+        (header and breadcrumb), the bills list, the overview and the rates page."""
+        self.vendor.name = "Krupa " + MARKUP
+        self.vendor.save()
+        Sponsor.objects.filter(pk=self.hdfc.pk).update(organization_name="HDFC " + MARKUP)
+        named = Concept.objects.create(key="avni-markup-sponsor", name="AVNI " + MARKUP)
+        Answer.objects.filter(record__external_id="tr-hh-2", question__name="Select Sponsor Details").update(
+            value_text="AVNI " + MARKUP, answer=named)
+        result = self.drive("escaping")
+        self.clean(result)
+        self.assertEqual(result["entered"], "Bill entered.")
+        for name, page in result["pages"].items():
+            self.assertEqual((page["b"], page["img"], page["script"], page["xss"]), (0, 0, 0, 0), name)
+        self.assertTrue(result["pages"]["desk"]["text"])
+        self.assertTrue(result["pages"]["worksheet"]["head"])
+        self.assertTrue(result["pages"]["worksheet"]["crumb"])
+        self.assertTrue(result["pages"]["bills"]["text"])
+        self.assertTrue(result["pages"]["rates"]["title"])
+
+    def test_unmapped_sponsor_is_named(self):
+        """House 416's AVNI sponsor is not mapped here: the sponsors box names it, not 'No sponsor in AVNI'."""
+        named = Concept.objects.create(key="avni-unknown-sponsor", name="Tata Trusts")
+        Answer.objects.filter(record__external_id="tr-hh-2", question__name="Select Sponsor Details").update(
+            value_text="Tata Trusts", answer=named)
+        result = self.drive("escaping")
+        self.assertNotIn("No sponsor in AVNI", result["pages"]["worksheet"]["sponsors"])
+        self.assertIn("Tata Trusts", result["pages"]["worksheet"]["sponsors"])
+
+    # 11 ------------------------------------------------------------------------------------------------------------
+
+    def test_every_tab(self):
+        """With a city: bills filters, houses to bill, each Excel download (200, opens), requests Withdraw and Accept AVNI,
+        rates (GST select, rate and price together refused, price with GST saved), kits."""
+        bill = self.entered(self.vendor, [{"challan": "ch-1"}], "SK/412")
+        values = {"what": "quantity", "material": self.bricks.id, "asked_value": "200", "note": "Challan says 200 bricks"}
+        requests.ask_change(self.accounts, bill, dict(values, house="hh-1"))
+        rejected = requests.ask_change(self.accounts, bill, dict(values, house="hh-2", asked_value="180"))
+        ChangeRequest.objects.filter(pk=rejected.pk).update(status="rejected", answer_note="The challan photo says 200")
+        result = self.drive("tabs")
+        self.clean(result)
+        self.assertEqual([name for name, href in result["tabs"]],
+                         ["Overview", "All bills", "Houses to bill", "Requests", "Vendors and rates", "Downloads"])
+        self.assertEqual(result["vendorsPage"], "Vendors of Navi Mumbai")
+        self.assertEqual(result["bills"]["all"], 1)
+        self.assertIn("status=entered", result["bills"]["entered"]["url"])
+        self.assertIn("SK/412", result["bills"]["entered"]["rows"][0])
+        self.assertIn("No bill matches", result["bills"]["paid"][0])
+        self.assertIn("SK/412", result["bills"]["search"][0])
+        self.assertTrue(any("124" in row and "Navkar" in row for row in result["toBill"]), result["toBill"])
+        self.assertEqual(len(result["downloads"]), 5)
+        self.assertEqual(sorted(set(result["downloadStatuses"].values())), [200])
+        for entry in result["downloads"]:
+            book = openpyxl.load_workbook(entry["file"])
+            self.assertTrue(book.sheetnames, entry["name"])
+        self.assertIn("Request withdrawn.", result["afterWithdraw"]["notes"])
+        self.assertIn("Open (0)", result["afterWithdraw"]["open"])
+        self.assertTrue(any(note.startswith("AVNI accepted") for note in result["afterAccept"]["notes"]), result["afterAccept"])
+        self.assertEqual(result["afterAccept"]["acceptLeft"], 0)
+        self.assertEqual(result["gstOptions"], ["0", "0.1", "0.25", "1", "1.5", "3", "5", "6", "7.5", "12", "18", "28"])
+        self.assertEqual(result["gstSelected"], "18")
+        self.assertIn("Type the rate or the price including GST, not both", result["bothWays"])
+        self.assertIn("New rate saved; the earlier one stays as a version.", result["rateSaved"])
+        self.assertEqual(result["withGst"], "= ₹354.00 with GST")
+        self.assertTrue(any("305.0847" in row for row in result["rateRows"]), result["rateRows"])
+        self.assertTrue(VendorRate.objects.filter(vendor=self.vendor, material=self.cement, rate="305.0847").exists())
+        self.assertIn("New kit row saved.", result["kitMessage"])
+        self.assertEqual(result["kitAfter"], result["kitBefore"] + 1)
+        self.assertTrue(KitItem.objects.filter(city=self.city, kit_type="A", phase="p1", material=self.bricks).exists())
+
+    # 12 ------------------------------------------------------------------------------------------------------------
+
+    def test_fits_1366_by_768(self):
+        """No horizontal scroll on any invoices page; on the bill page the sticky header never covers the box being
+        typed in, stays in view at the bottom, and its buttons fit the width."""
+        result = self.drive("viewport")
+        self.clean(result)
+        for name, size in result["pages"].items():
+            self.assertLessEqual(size["scroll"], size["client"], name)
+        self.assertEqual(result["covered"], {"inv-number": False, "inv-total": False, "inv-toilet": False})
+        self.assertTrue(result["headVisibleAtBottom"])
+        self.assertTrue(all(right <= 1366 for name, right in result["head"]), result["head"])
+
+    # Bill entry switch, vendors and rates, menu -----------------------------------------------------------------
+
+    def test_trial_line_and_kind(self):
+        """Switch on trial: the overview and a new bill say the old screen is the real one; the bill says New bill."""
+        BillEntrySwitch.objects.update_or_create(pk=1, defaults={"mode": TRIAL})
+        result = self.drive("trialline")
+        self.clean(result)
+        self.assertIn("Trial: the old screen is the real one for Navi Mumbai", result["overview"])
+        self.assertIn("Bills entered here are saved as trial", result["worksheet"])
+        self.assertEqual(result["kind"], "New bill")
+
+    def test_make_real(self):
+        """A trial bill, after the switch moves to Both live: the banner offers Make this a real bill; it becomes entered."""
+        BillEntrySwitch.objects.update_or_create(pk=1, defaults={"mode": TRIAL})
+        trial = self.entered(self.vendor, [{"challan": "ch-1"}], "TR/1")
+        BillEntrySwitch.objects.update_or_create(pk=1, defaults={"mode": BOTH})
+        result = self.drive("makereal", trial=trial.pk)
+        self.clean(result)
+        self.assertEqual(result["kindBefore"], "Bill TR/1, trial")
+        self.assertIn("make it real, or delete it", result["banner"])
+        self.assertIn("inv-real", result["buttons"])
+        self.assertIn("inv-delete", result["buttons"])
+        self.assertNotIn("inv-paid", result["buttons"])
+        self.assertEqual(result["kindAfter"], "Bill TR/1, entered")
+        self.assertTrue(result["bannerHidden"])
+        trial.refresh_from_db()
+        self.assertFalse(trial.is_practice)
+
+    def test_vendors_and_rates(self):
+        """Add a vendor and switch it off; add a material; stop a rate from today."""
+        self.accounts.is_superuser = True
+        self.accounts.save()
+        result = self.drive("setup")
+        self.clean(result)
+        self.assertEqual(result["vendorsTitle"], "Vendors of Navi Mumbai")
+        self.assertEqual(result["state"], "Switched off")
+        self.assertFalse(Vendor.objects.get(name="Om Traders").is_active)
+        self.assertEqual(len(result["material"]), 1)
+        self.assertEqual(result["inUseTitle"], "Rates in use today ({})".format(result["ratesToday"] - 1))
+        self.assertEqual(result["stoppedTitle"], "Stopped (1)")
+
+    def test_menu_badges(self):
+        """The accountant's menu: the Accounts section, Trial on the new overview and New invoice."""
+        result = self.drive("menu")
+        self.clean(result)
+        self.assertIn("Accounts", result["labels"])
+        self.assertIn(["New invoice", "Trial"], result["items"])
+        self.assertIn(["Invoices overview", "Trial"], result["items"])
+        self.assertIn(["Invoices overview", ""], result["items"])
+
+    def test_edit_quantities(self):
+        """Navkar's kit pan changed from 1 to 3 on the bill: the reason is asked before it counts; entered and reopened."""
+        result = self.drive("editqty")
+        self.clean(result)
+        self.assertTrue(result["editVisible"])
+        self.assertTrue(any(text.startswith("415") and "kit 1" in text for text in result["inputs"]), result["inputs"])
+        self.assertIn("kit 1 → 3", result["dialog"])
+        self.assertIn("Choose the reason", result["okWithoutReason"])
+        self.assertIn("Bill entered", result["message"])
+        invoice = Invoice.objects.get(bill_number="NV/77")
+        house = invoice.lines.get(material=self.pan).houses.get()
+        self.assertEqual((str(house.quantity), house.change_reason), ("3.000", "Paper shows 3 pans"))
+        self.assertTrue(any("changed from kit 1 to 3" in text for text in result["remarks"]), result["remarks"])
+        pan = next(line for line in result["reopened"] if line["material"].startswith("Pan"))
+        self.assertEqual((pan["qty"], pan["toggle"]), ("3 Nos", "1 house · changed"))
+        self.assertIn("415 (3*)", pan["houses"])
+
+    def test_rates_from_excel(self):
+        """The popup after adding a vendor, the format download, an upload checked row by row, then saved."""
+        import openpyxl
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet.title = "Rates"
+        sheet.append(["Material", "Phase", "Unit", "Rate before GST", "Price with GST", "GST %", "From"])
+        sheet.append(["Cement-4 Bags Phase-1", "Phase 1", "", 374, None, 18, None])
+        sheet.append(["Door frame", "Phase 3", "Nos", 1000, None, 18, None])
+        sheet.append(["Bricks-230 Phase-1", "Phase 1", "", 8.5, None, 5, None])
+        path = os.path.join(DIR, "upload.xlsx")
+        book.save(path)
+        result = self.drive("rateupload", upload=path)
+        self.clean(result)
+        self.assertIn("is added. Now its materials and rates", result["popup"])
+        self.assertTrue(result["popupHidden"])
+        self.assertTrue(result["formatName"].startswith("rates-shree-sai-krupa-enterprises-"))
+        self.assertEqual(result["checkTitle"], "Check before saving: upload.xlsx")
+        self.assertIn("New version v2 · ▲ 10.0%", result["check"][0])
+        self.assertIn("New material (Phase 3 (door)), saved as v1", result["check"][1])
+        self.assertIn("No change", result["check"][2])
+        self.assertIn("2 rates saved from upload.xlsx, 1 without change.", result["saved"])
+        self.assertTrue(any(row.startswith("Door frame") for row in result["rows"]), result["rows"])

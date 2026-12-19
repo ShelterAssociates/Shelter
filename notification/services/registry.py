@@ -31,6 +31,9 @@ JOBS = {
     "morning_digest": "notification.services.morning_digest:run",
     "verification_daily": "verification.services.jobs:daily",
     "verification_weekly": "verification.services.jobs:weekly",
+    "invoices_daily": "invoices.jobs:daily",
+    "invoices_weekly": "invoices.jobs:weekly",
+    "invoices_copy": "invoices.jobs:copy",
 }
 
 

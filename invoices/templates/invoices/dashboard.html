@@ -1,0 +1,57 @@
+{% extends "invoices/base.html" %}
+{% load invoice_money %}
+{% block title %}Invoices overview{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% if not city %}<p class="inv-note">You do not cover any city yet. Ask the developer to add you to your city's group.</p>{% else %}
+<div class="inv-tiles">
+  <a class="inv-tile" href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;status=counted&amp;month={{ month|date:'Y-m' }}"><span>Billed in {{ month|date:"F" }}</span><strong>{{ figures.billed.amount|whole_rupees }}</strong><span>{{ figures.billed.count }} bill{{ figures.billed.count|pluralize }}</span></a>
+  <a class="inv-tile" href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;status=paid"><span>Paid in {{ month|date:"F" }}</span><strong>{{ figures.paid.amount|whole_rupees }}</strong><span>{{ figures.paid.count }} bill{{ figures.paid.count|pluralize }}</span></a>
+  <a class="inv-tile" href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;status=entered"><span>Unpaid, all as of today</span><strong>{{ figures.unpaid.amount|whole_rupees }}</strong><span>{{ figures.unpaid.count }} bill{{ figures.unpaid.count|pluralize }}{% if figures.unpaid.oldest_days is not None %} · oldest {{ figures.unpaid.oldest_days }} days{% endif %}</span></a>
+  <a class="inv-tile inv-tile--blue" href="{% url 'invoices:new' %}?city={{ city.id }}"><span>Ready to bill</span><strong>{{ ready_houses }} house{{ ready_houses|pluralize }}</strong><span>{{ ready_cards|length }} vendor{{ ready_cards|length|pluralize }} · about {{ ready_amount|whole_rupees }}</span></a>
+  <a class="inv-tile inv-tile--yellow" href="{% url 'invoices:to_bill' %}?city={{ city.id }}"><span>Waiting on checks</span><strong>{{ waiting_houses }} house{{ waiting_houses|pluralize }}</strong><span>{{ waiting_challans }} challan{{ waiting_challans|pluralize }} not ready yet</span></a>
+</div>
+<div class="inv-grid-2">
+  <div>
+    <section class="inv-card">
+      <h2>For you today</h2>
+      <ul class="inv-list">
+        {% for card in ready_cards|slice:":4" %}<li><span class="inv-dot"></span>{{ card.vendor.name }} · {{ card.challans_ready }} challan{{ card.challans_ready|pluralize }} · {{ card.houses_ready }} house{{ card.houses_ready|pluralize }} ready<a href="{% url 'invoices:worksheet' card.vendor.id %}">Start bill</a></li>{% endfor %}
+        {% for item in figures.for_you %}<li><span class="inv-dot {% if item.kind == 'answer' %}inv-dot--green{% else %}inv-dot--yellow{% endif %}"></span>{{ item.text }}{% if item.invoice %}<a href="{% url 'invoices:invoice' item.invoice %}">Open</a>{% elif item.kind == 'held' %}<a href="{% url 'invoices:requests' %}">See</a>{% endif %}</li>{% endfor %}
+        {% if not ready_cards and not figures.for_you %}<li class="inv-muted">Nothing waiting for you.</li>{% endif %}
+      </ul>
+    </section>
+    <section class="inv-card">
+      <h2>Billed and paid, last 6 months</h2>
+      <div class="inv-bars" role="img" aria-label="Billed and paid for the last six months">
+        {% for row in figures.months %}<div><div class="inv-bar-pair"><span class="inv-bar" style="height:{% widthratio row.billed figures.most 120 %}px" title="Billed {{ row.billed|whole_rupees }}"></span><span class="inv-bar inv-bar--paid" style="height:{% widthratio row.paid figures.most 120 %}px" title="Paid {{ row.paid|whole_rupees }}"></span></div>{{ row.label }}</div>{% endfor %}
+      </div>
+      <div class="inv-legend"><span><span class="inv-bar" style="display:inline-block;height:10px;width:10px"></span> Billed</span><span><span class="inv-bar inv-bar--paid" style="display:inline-block;height:10px;width:10px"></span> Paid</span></div>
+    </section>
+  </div>
+  <div>
+    <section class="inv-card inv-table-wrap">
+      <h2>By vendor, this financial year</h2>
+      <table class="inv-table"><thead><tr><th>Vendor</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Unpaid</th><th class="num">Oldest unpaid</th></tr></thead><tbody>
+      {% for row in figures.by_vendor %}<tr><td>{{ row.vendor }}</td><td class="num">{{ row.billed|whole_rupees }}</td><td class="num">{{ row.paid|whole_rupees }}</td><td class="num">{% if row.unpaid %}<strong>{{ row.unpaid|whole_rupees }}</strong>{% else %}—{% endif %}</td><td class="num">{% if row.oldest_days is not None %}{{ row.oldest_days }} days{% else %}—{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="5" class="inv-muted">No bills entered this financial year.</td></tr>{% endfor %}
+      </tbody></table>
+    </section>
+    <section class="inv-card inv-table-wrap">
+      <h2>By sponsor, this financial year</h2>
+      <table class="inv-table"><thead><tr><th>Sponsor</th><th class="num">Houses</th><th class="num">Billed</th><th class="num">Per house</th></tr></thead><tbody>
+      {% for row in figures.by_sponsor %}<tr><td>{{ row.sponsor }}</td><td class="num">{{ row.houses }}</td><td class="num">{{ row.amount|whole_rupees }}</td><td class="num">{{ row.per_house|whole_rupees }}</td></tr>
+      {% empty %}<tr><td colspan="4" class="inv-muted">No houses billed this financial year.</td></tr>{% endfor %}
+      </tbody></table>
+    </section>
+    <section class="inv-card">
+      <h2>Download Excel</h2>
+      <ul class="inv-list">
+        {% for key, label, text in kinds %}<li><span class="inv-dot"></span><span>{{ label }}<br><span class="inv-muted">{{ text }}</span></span><a href="{% url 'invoices:download' key %}?city={{ city.id }}">Download</a></li>{% endfor %}
+        <li><span class="inv-dot inv-dot--yellow"></span><span>Old overview and download (archive)<br><span class="inv-muted">Bills typed in the old screen, as before</span></span><a href="{% url 'accounts_home' %}">Open</a></li>
+      </ul>
+    </section>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

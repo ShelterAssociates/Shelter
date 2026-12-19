@@ -1304,3 +1304,28 @@
     if (wanted) { choose(wanted, openNow ? function () { review(); } : null); }
   });
 })();
+
+/* A select marked data-vf-autosubmit shows its choice at once (the Missing page's city). */
+(function () {
+  "use strict";
+  Array.prototype.forEach.call(document.querySelectorAll("select[data-vf-autosubmit]"), function (select) {
+    select.addEventListener("change", function () { select.form.submit(); });
+  });
+}());
+
+/* Missing page: "Tick all on this page", and a confirmation before a bulk decision. */
+(function () {
+  "use strict";
+  Array.prototype.forEach.call(document.querySelectorAll("input[data-vf-check-all]"), function (all) {
+    all.addEventListener("change", function () {
+      Array.prototype.forEach.call(all.form.querySelectorAll("input[name='" + all.getAttribute("data-vf-check-all") + "']"), function (box) {
+        box.checked = all.checked;
+      });
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-vf-confirm]"), function (button) {
+    button.addEventListener("click", function (event) {
+      if (!window.confirm(button.getAttribute("data-vf-confirm"))) { event.preventDefault(); }
+    });
+  });
+}());

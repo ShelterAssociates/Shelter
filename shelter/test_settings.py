@@ -34,6 +34,7 @@ GOOGLE_API_KEY = "test-google-maps-key"
 CACHES = dict(CACHES, auth_throttle={"BACKEND": "django.core.cache.backends.dummy.DummyCache"},
               design_preview={"BACKEND": "django.core.cache.backends.dummy.DummyCache"},
               home_insights={"BACKEND": "django.core.cache.backends.dummy.DummyCache"},
+              invoices={"BACKEND": "django.core.cache.backends.dummy.DummyCache"},
               mastersheet={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "mastersheet-tests"})
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

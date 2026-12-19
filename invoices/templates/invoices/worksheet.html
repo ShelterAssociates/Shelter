@@ -1,0 +1,127 @@
+{% extends "invoices/base.html" %}
+{% load donor_card %}
+{% block title %}{% if invoice %}Bill {{ invoice.bill_number }}{% else %}New bill{% endif %} · {{ vendor.name }}{% endblock %}
+{% block page %}
+<div class="ws">
+<header class="ws-head">
+  <div class="ws-head-title">
+    {% if invoice %}<a class="ws-back" href="{% url 'invoices:bills' %}?city={{ city.id }}">‹ All bills</a>
+    {% else %}<a class="ws-back" href="{% url 'invoices:new' %}?city={{ city.id }}">‹ {{ city }} vendors</a>{% endif %}
+    <h2>{{ vendor.name }} <span class="ws-kind {% if invoice %}ws-kind--existing{% else %}ws-kind--new{% endif %}" id="inv-kind">{% if invoice %}{% if invoice.bill_number %}Bill {{ invoice.bill_number }}{% else %}Draft bill{% endif %}, {% if invoice.is_practice %}trial{% else %}{{ invoice.get_status_display|lower }}{% endif %}{% else %}New bill{% endif %}</span></h2>
+    <p>{% if vendor.gstin %}GSTIN {{ vendor.gstin }}, {% endif %}{{ vendor.get_gst_mode_display }}{% if invoice %}{% if invoice.bill_date %}, dated {{ invoice.bill_date|date:"d-M-Y" }}{% endif %}{% if invoice.source == "copied" %}, copied from the old screen{% endif %}{% else %}, adding a new bill{% endif %}</p>
+  </div>
+  <div class="ws-head-actions">
+    <span class="ws-saved" id="inv-saved">Not saved yet</span>
+    <button type="button" class="ws-btn" id="inv-history" hidden>History</button>
+    <button type="button" class="ws-btn" id="inv-discard" hidden>Throw away draft</button>
+    <button type="button" class="ws-btn" id="inv-delete" hidden>Delete trial bill</button>
+    <button type="button" class="ws-btn" id="inv-cancel" hidden>Cancel bill</button>
+    <button type="button" class="ws-btn" id="inv-unpaid" hidden>Take out of paid</button>
+    <button type="button" class="ws-btn" id="inv-save">Save draft</button>
+    <button type="button" class="ws-btn ws-btn--primary" id="inv-paid" hidden>Mark paid</button>
+    <button type="button" class="ws-btn ws-btn--primary" id="inv-enter">Enter bill</button>
+  </div>
+</header>
+<p class="ws-message" id="inv-message" role="status" aria-live="polite"></p>
+{% if mode_banner %}<p class="ws-banner ws-banner--mode" id="inv-mode">{{ mode_banner }}</p>{% endif %}
+<p class="ws-banner" id="inv-practice" hidden><span id="inv-practice-text">Trial bill: it counts nowhere and holds no houses. Keep entering the real bill in the old screen.</span>
+  <button type="button" class="ws-btn ws-btn--primary ws-btn--small" id="inv-real" hidden>Make this a real bill</button></p>
+<p class="ws-banner ws-banner--locked" id="inv-locked" hidden></p>
+
+<div class="ws-grid">
+  <aside class="ws-source" aria-labelledby="ws-challans">
+    <div class="ws-source-head"><h3 id="ws-challans">Challans</h3><span>Add the ones written on this bill</span></div>
+    <div id="inv-chips"><div class="inv-skeleton inv-skeleton--line" aria-hidden="true"></div><span class="inv-sr">Loading the challans</span></div>
+    <details class="ws-fold" id="inv-before">
+      <summary>Material given before challans were compulsory</summary>
+      <div class="ws-form ws-form--stack">
+        <div class="ws-field"><label for="inv-slum">Slum</label><select class="ws-input" id="inv-slum"><option value="">Choose</option></select></div>
+        <div class="ws-field"><label for="inv-phase">Phase</label><select class="ws-input" id="inv-phase">{% for key, label in phases %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+        <button type="button" class="ws-btn" id="inv-toilet">Show houses</button>
+      </div>
+      <div class="inv-houses" id="inv-toilet-houses"></div>
+    </details>
+  </aside>
+
+  <div class="ws-main">
+    <section class="ws-card" aria-labelledby="ws-details">
+      <div class="ws-card-head"><h3 id="ws-details">Bill details</h3><span>Copy these from the paper bill</span></div>
+      <div class="ws-form">
+        <div class="ws-field"><label for="inv-number">Bill number</label><input class="ws-input" id="inv-number" maxlength="100" autocomplete="off"></div>
+        <div class="ws-field"><label for="inv-date">Bill date</label><input class="ws-input" id="inv-date" maxlength="10" autocomplete="off" inputmode="numeric" placeholder="DD-MM-YYYY"></div>
+        <div class="ws-field"><label for="inv-transport">Transport</label><input class="ws-input ws-input--money" id="inv-transport" inputmode="decimal" autocomplete="off" value="0"><small id="inv-transport-hint"></small></div>
+        <div class="ws-field"><label for="inv-loading">Loading</label><input class="ws-input ws-input--money" id="inv-loading" inputmode="decimal" autocomplete="off" value="0"></div>
+      </div>
+    </section>
+
+    <section class="ws-card" aria-labelledby="ws-items">
+      <div class="ws-card-head"><h3 id="ws-items">Items</h3><span>Filled in from AVNI and the rate card</span>
+        <button type="button" class="ws-btn ws-btn--small ws-card-action" id="inv-edit-qty" hidden>Edit quantities</button></div>
+      <div id="inv-lines"><p class="ws-empty">Add a challan from the left and its items appear here.</p></div>
+    </section>
+
+    <div class="ws-bottom">
+      <section class="ws-card ws-checks" aria-labelledby="ws-checks-title">
+        <div class="ws-card-head"><h3 id="ws-checks-title">Before you enter</h3></div>
+        <ul class="ws-checklist" id="inv-todo" aria-live="polite"></ul>
+        <div class="ws-problems" id="inv-remarks"></div>
+      </section>
+      <section class="ws-card ws-match" aria-labelledby="ws-match">
+        <div class="ws-card-head"><h3 id="ws-match">Match the paper</h3></div>
+        <dl class="ws-figures">
+          <div><dt>Material</dt><dd id="inv-subtotal">₹0.00</dd></div>
+          <div><dt>GST</dt><dd id="inv-gst-total">₹0.00</dd></div>
+          <div><dt>Transport and loading</dt><dd id="inv-charges">₹0.00</dd></div>
+          <div class="ws-figures-total"><dt>System total</dt><dd id="inv-system">₹0.00</dd></div>
+        </dl>
+        <div class="ws-field ws-field--paper"><label for="inv-total">Total on the paper</label><input class="ws-input ws-input--money ws-input--big" id="inv-total" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
+        <div class="ws-diff" id="ws-diff"><span>Difference</span><strong id="inv-round">—</strong><small id="inv-should" hidden></small></div>
+        <div class="ws-hints" id="inv-hints"></div>
+      </section>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="inv-modal" id="inv-modal" hidden>
+  <div class="inv-modal-back" data-close></div>
+  <div class="inv-modal-box" role="dialog" aria-modal="true" aria-labelledby="inv-modal-title">
+    <h2 id="inv-modal-title"></h2>
+    <div id="inv-modal-body"></div>
+    <div class="inv-modal-actions"><button type="button" class="ws-btn" data-close>Close</button><button type="button" class="ws-btn ws-btn--primary" id="inv-modal-ok" hidden>OK</button></div>
+  </div>
+</div>
+<script type="application/json" id="inv-data" data-token="{{ csrf_token }}" nonce="{{ csp_nonce }}">{
+  "urls": {
+    "ready": "{% url 'invoices:ready_json' %}",
+    "toilet": "{% url 'invoices:toilet_json' %}",
+    "preview": "{% url 'invoices:preview_json' %}",
+    "save": "{% url 'invoices:save_json' %}",
+    "paid": "{% url 'invoices:paid_json' 0 %}",
+    "unpaid": "{% url 'invoices:unpaid_json' 0 %}",
+    "cancel": "{% url 'invoices:cancel_json' 0 %}",
+    "discard": "{% url 'invoices:discard_json' 0 %}",
+    "real": "{% url 'invoices:real_json' 0 %}",
+    "delete": "{% url 'invoices:delete_json' 0 %}",
+    "history": "{% url 'invoices:history_json' 0 %}",
+    "invoice": "{% url 'invoices:invoice' 0 %}",
+    "desk": "{% url 'invoices:new' %}",
+    "request": "{% url 'invoices:request_json' %}",
+    "check_request": "{% url 'invoices:check_request_json' %}",
+    "item": "{% url 'verification:item_json' 0 %}",
+    "photo": "{% url 'verification:photo_json' %}",
+    "verify_direct": "{% url 'verification:verify_direct_json' 0 %}",
+    "direct_check": "{% url 'verification:direct_check_json' 0 %}",
+    "household": "{% url 'verification:household' 0 'HOUSE' %}"
+  },
+  "slums": {{ slums_json|safe }},
+  "invoice": {{ invoice_json|safe }},
+  "city": {{ city.id }},
+  "mode": {{ mode }},
+  "quantity_reasons": {{ quantity_reasons_json|safe }},
+  "vendor": {{ vendor.id }},
+  "vendor_name": {{ vendor_name_json|safe }},
+  "superuser": {% if request.user.is_superuser %}true{% else %}false{% endif %}
+}</script>
+<script src="{% fresh_static "invoices/worksheet.js" %}" defer></script>
+{% endblock %}

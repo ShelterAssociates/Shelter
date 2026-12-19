@@ -1,0 +1,15 @@
+{% for label, items in sections %}
+  {% if label %}<div class="side-label"><span>{{ label }}</span></div>{% endif %}
+  {% for item in items %}{% include "navigation/item.html" %}
+  {% endfor %}
+{% endfor %}
+{% if archived %}
+  <button type="button" class="side-toggle" id="side-archived-toggle" aria-expanded="false" aria-controls="side-archived">
+    <svg class="side-icon" aria-hidden="true"><use href="#icon-archive"></use></svg><span>Archived</span>
+    <svg class="side-icon side-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+  </button>
+  <div class="side-archived" id="side-archived" data-group="Archived" hidden>
+    {% for item in archived %}{% include "navigation/item.html" %}
+    {% endfor %}
+  </div>
+{% endif %}

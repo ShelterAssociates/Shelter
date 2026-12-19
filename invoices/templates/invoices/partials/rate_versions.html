@@ -1,0 +1,13 @@
+{% load invoice_money %}
+<table class="inv-table rt-versions"><thead><tr><th>Version</th><th class="num">Rate</th><th class="num">GST %</th><th>From</th><th>Change</th><th>Set by</th><th></th></tr></thead><tbody>
+{% for entry in item.entries %}
+  {% if entry.stop %}<tr class="is-stop"><td colspan="3">Stopped</td><td>{{ entry.row.valid_from|date:"d-M-Y" }}</td><td></td><td>{{ entry.row.created_by.get_full_name|default:entry.row.created_by.username }}</td><td></td></tr>
+  {% else %}<tr{% if entry.current %} class="is-current"{% endif %}>
+    <td><span class="rt-v">v{{ entry.number }}</span>{% if entry.current %} <span class="inv-muted">in use</span>{% endif %}{% if entry.same_as %} <span class="inv-muted">same as v{{ entry.same_as }}</span>{% endif %}</td>
+    <td class="num">{{ entry.row.rate|rate }}</td><td class="num">{{ entry.row.gst_percent|floatformat:"-2" }}</td><td>{{ entry.row.valid_from|date:"d-M-Y" }}</td>
+    <td>{% if entry.change is None %}—{% elif entry.change > 0 %}<span class="rt-up{% if entry.big %} is-big{% endif %}">▲ {{ entry.change }}%</span>{% elif entry.change < 0 %}<span class="rt-down{% if entry.big %} is-big{% endif %}">▼ {{ entry.change|stringformat:"s"|slice:"1:" }}%</span>{% else %}same{% endif %}</td>
+    <td>{{ entry.row.created_by.get_full_name|default:entry.row.created_by.username }}<br><span class="inv-muted">{{ entry.row.get_source_display }}</span></td>
+    <td>{% if not entry.current %}<form method="post" class="rt-reuse">{% csrf_token %}<input type="hidden" name="action" value="reuse"><input type="hidden" name="row" value="{{ entry.row.pk }}"><input class="inv-input" type="date" name="valid_from" value="{{ today|date:'Y-m-d' }}" aria-label="Use v{{ entry.number }} again from"><button class="inv-btn inv-btn--small">Use v{{ entry.number }} again</button></form>{% endif %}</td>
+  </tr>{% endif %}
+{% endfor %}
+</tbody></table>

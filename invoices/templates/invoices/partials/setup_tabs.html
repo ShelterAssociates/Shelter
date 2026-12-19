@@ -1,0 +1,6 @@
+<nav class="inv-subtabs" aria-label="Vendors and rates">
+  <a href="{% url 'invoices:vendors' %}"{% if sub == "vendors" %} class="is-active" aria-current="page"{% endif %}>Vendors</a>
+  <a href="{% url 'invoices:materials' %}"{% if sub == "materials" %} class="is-active" aria-current="page"{% endif %}>Materials</a>
+  <a href="{% url 'invoices:rates' %}"{% if sub == "rates" %} class="is-active" aria-current="page"{% endif %}>Vendor rates</a>
+  <a href="{% url 'invoices:kits' %}"{% if sub == "kits" %} class="is-active" aria-current="page"{% endif %}>Kits</a>
+</nav>

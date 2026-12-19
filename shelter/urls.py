@@ -126,6 +126,7 @@ urlpatterns = (
         url(r"^sanitation-desk/", include("sanitation_desk.urls")),
         # Internal-only: challans, agreements, factsheets and monitoring checked before a donor
         url(r"^verification/", include("verification.urls")),
+        url(r"^invoices/", include("invoices.urls")),
         url(r"^design-studio/", include("design_studio.urls")),
         # Old Plates address (links in emails already sent): same page under /design-studio/.
         url(r"^plates/(?P<rest>.*)$", RedirectView.as_view(url="/design-studio/%(rest)s", permanent=True, query_string=True)),

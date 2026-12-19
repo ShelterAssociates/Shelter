@@ -1,0 +1,77 @@
+{% extends "admin/base_site.html" %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="missing">
+  <form method="get" class="vf-missing-filter" role="search">
+    <input type="hidden" name="view" value="{{ filters.view }}">
+    <label>City<select class="ph-select" name="city" data-vf-autosubmit><option value="">Every city</option>{% for item in city_options %}<option value="{{ item.id }}"{% if filters.city == item.id|stringformat:"s" %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+    <label>Slum<input class="ph-input" type="search" name="q" value="{{ filters.q }}" list="vf-slum-names" placeholder="Type a slum name" autocomplete="off"></label>
+    <datalist id="vf-slum-names">{% for name in slum_names %}<option value="{{ name }}">{% endfor %}</datalist>
+    <label>House<input class="ph-input vf-input-short" type="search" name="house" value="{{ filters.house }}" placeholder="e.g. 415" autocomplete="off"></label>
+    {% if filters.view == "missing" %}<label>What is missing<select class="ph-select" name="kind" data-vf-autosubmit><option value="">Everything</option>{% for key, label in kinds %}<option value="{{ key }}"{% if filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
+    <button class="ph-btn ph-btn--primary">Search</button>
+    {% if filters.city or filters.q or filters.house or filters.kind or filters.slum %}<a class="ph-btn" href="?view={{ filters.view }}">Clear</a>{% endif %}
+  </form>
+
+  <nav class="vf-nav" aria-label="What to show">
+    <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=missing"{% if filters.view == "missing" %} class="is-active"{% endif %}>Missing ({{ missing_total }} paper{{ missing_total|pluralize }})</a>
+    <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=check"{% if filters.view == "check" %} class="is-active"{% endif %}>To check ({{ check_total }})</a>
+  </nav>
+
+  {% if filters.view == "missing" %}
+  <form method="post" action="{% url 'verification:missing_accept' %}" class="ph-card">{% csrf_token %}
+    <input type="hidden" name="back" value="{{ keep }}">
+    <div class="ph-card-body">
+      <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} with something missing. The city team uploads or fills it in AVNI; it disappears here after the next sync. When it really cannot be done, tick it and accept it as an exception.</p>
+      {% if can_accept %}
+      <div class="vf-bulk">
+        <label class="vf-tick"><input type="checkbox" data-vf-check-all="gap"> Tick all on this page</label>
+        <select class="ph-select" name="category" aria-label="Why"><option value="">Why is it an exception?</option>{% for key, label in categories %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+        <input class="ph-input" name="reason" maxlength="500" placeholder="Reason (10 characters or more)" aria-label="Reason">
+        <button class="ph-btn ph-btn--primary" data-vf-confirm="Accept every ticked paper as an exception with this reason?">Accept ticked as exceptions</button>
+      </div>
+      {% endif %}
+      <div class="ac-table-wrap"><table class="vf-table">
+        <thead><tr><th>Slum</th><th>House</th><th>What is missing</th><th>Oldest</th></tr></thead>
+        <tbody>
+        {% for row in pager %}<tr>
+          <td><a class="vf-link" href="{% url 'verification:slum' row.slum.id %}">{{ row.slum.name }}</a></td>
+          <td>{% if row.house %}<a class="vf-link" href="{% url 'verification:household' row.slum.id row.house %}"><strong>{{ row.house }}</strong></a>{% else %}—{% endif %}</td>
+          <td><ul class="vf-gap-list">{% for gap in row.gaps %}<li>{% if can_accept %}<label class="vf-tick"><input type="checkbox" name="gap" value="{{ gap.id }}">{% endif %}
+            <strong>{{ gap.kind_name }}</strong>{% if gap.phase_name %} · {{ gap.phase_name }}{% endif %} <span class="vf-muted">({{ gap.days }} day{{ gap.days|pluralize }})</span>{% if can_accept %}</label>{% endif %}
+            <br><span class="vf-muted">{{ gap.todo }}</span></li>{% endfor %}</ul></td>
+          <td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
+        {% empty %}<tr><td colspan="4" class="vf-muted">Nothing missing{% if filters.city or filters.q or filters.house or filters.kind %} for this search{% endif %}.</td></tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </div>
+  </form>
+  {% else %}
+  <div class="ph-card"><div class="ph-card-body">
+    <p class="vf-muted">Challans, agreements, factsheets and monitoring visits uploaded and waiting for a check. Open one to look at its photos and verify or send it back.</p>
+    <div class="ac-table-wrap"><table class="vf-table">
+      <thead><tr><th>Slum</th><th>House</th><th>Paper</th><th>Phase</th><th>Where it stands</th><th>Days</th><th></th></tr></thead>
+      <tbody>
+      {% for row in pager %}<tr><td><a class="vf-link" href="{% url 'verification:slum' row.slum.id %}">{{ row.slum.name }}</a></td>
+        <td>{% if row.house %}<a class="vf-link" href="{% url 'verification:household' row.slum.id row.house %}">{{ row.house }}</a>{% endif %}</td>
+        <td>{{ row.what }}<br><span class="vf-muted">{{ row.label }}</span></td><td>{{ row.phase }}</td><td>{{ row.status }}</td><td>{{ row.days }}</td>
+        <td><button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ row.id }}">Open</button></td></tr>
+      {% empty %}<tr><td colspan="7" class="vf-muted">Nothing waits for a check{% if filters.city or filters.q or filters.house %} for this search{% endif %}.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </div></div>
+  {% endif %}
+  {% if pager.paginator.num_pages > 1 %}
+  <div class="vf-pager">
+    <span>Page {{ pager.number }} of {{ pager.paginator.num_pages }}</span>
+    <span>{% if pager.has_previous %}<a class="vf-link" href="?{{ keep }}&amp;page={{ pager.previous_page_number }}">Previous</a>{% endif %}
+          {% if pager.has_next %} <a class="vf-link" href="?{{ keep }}&amp;page={{ pager.next_page_number }}">Next</a>{% endif %}</span>
+  </div>
+  {% endif %}
+</div>
+{% include "verification/partials/viewer.html" %}
+{% endblock %}

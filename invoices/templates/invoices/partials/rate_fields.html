@@ -1,0 +1,8 @@
+<label>Rate before GST<input class="inv-input" name="rate" inputmode="decimal" autocomplete="off" data-rate placeholder="e.g. 350"></label>
+<label>GST %<select class="inv-select" name="gst_percent" data-gst>{% if vendor.gst_mode == "none" %}<option value="0">0</option>{% else %}{% for rate in gst_rates %}<option value="{{ rate }}"{% if rate == gst %} selected{% endif %}>{{ rate }}</option>{% endfor %}{% endif %}</select></label>
+<label>From<input class="inv-input" name="valid_from" type="date" value="{{ today|date:'Y-m-d' }}" required></label>
+<p class="rt-with-gst" data-with-gst aria-live="polite"></p>
+<details class="rt-price"><summary>I only have the price with GST</summary>
+  <label>Price with GST<input class="inv-input" name="price_with_gst" inputmode="decimal" autocomplete="off"></label>
+  <span class="inv-muted">Leave the rate empty; the rate before GST is worked out from it.</span>
+</details>

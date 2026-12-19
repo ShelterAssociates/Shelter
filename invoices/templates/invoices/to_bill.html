@@ -1,0 +1,20 @@
+{% extends "invoices/base.html" %}
+{% block title %}Houses to bill{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% if city %}
+<p class="inv-muted">Challans of {{ city }} with houses not billed yet. Ready ones can be billed now; the others say what they wait for.</p>
+<div class="inv-filters"><label>Search <input type="search" class="inv-input inv-input--wide" data-filter="#inv-to-bill-rows" data-filter-empty="#inv-to-bill-none" maxlength="100" placeholder="Vendor, slum, challan or house no."></label></div>
+<section class="inv-card inv-table-wrap">
+  <table class="inv-table"><thead><tr><th>Vendor</th><th>Slum</th><th>Phase</th><th>Challan</th><th>Houses</th><th>State</th><th class="num">Days</th><th></th></tr></thead><tbody id="inv-to-bill-rows">
+  {% for row in groups %}<tr><td>{{ row.vendor.name }}</td><td>{{ row.group.slum }}</td><td>{{ row.phase }}</td><td>{{ row.group.challan.number }} · {{ row.group.challan.day|date:"d-M" }}</td><td>{{ row.group.houses_to_bill }}{% if row.group.house_numbers %}<br><span class="inv-muted inv-house-list">{{ row.group.house_numbers|join:", " }}</span>{% endif %}</td>
+    <td>{% if row.group.state == "ready" %}<span class="inv-state inv-state--ready">Ready</span>{% else %}<span class="inv-state inv-state--waiting">Waiting</span><ul class="inv-why">{% for text in row.group.waiting|slice:":3" %}<li>{{ text }}</li>{% endfor %}{% if row.group.waiting|length > 3 %}<li>and {{ row.group.waiting|length|add:"-3" }} more</li>{% endif %}</ul>{% endif %}</td>
+    <td class="num">{% if row.waiting_days is not None %}{{ row.waiting_days }}{% endif %}</td>
+    <td><a href="{% url 'invoices:worksheet' row.vendor.id %}">{% if row.group.state == "ready" %}Start bill{% else %}Open{% endif %}</a></td></tr>
+  {% empty %}<tr><td colspan="8" class="inv-muted">Nothing waiting to be billed in {{ city }}.</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="inv-muted" id="inv-to-bill-none" hidden>No challan matches the search.</p>
+</section>
+<p><a href="{% url 'invoices:download' 'not_billed' %}?city={{ city.id }}">Download this list (Excel)</a></p>
+{% else %}<p class="inv-note">You do not cover any city yet.</p>{% endif %}
+{% endblock %}

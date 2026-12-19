@@ -1,0 +1,255 @@
+# Invoices
+
+Internal tool at `/invoices/` (menu: Accounts → Invoices overview **New**, New invoice; the plain *Invoices overview* entry is the old screen's overview, kept as before). Accounts enter each vendor's
+paper bill here. The houses, materials, quantities, rates, GST and sponsors come from AVNI and the checked
+challans, so the accountant copies only what is printed on the paper: the bill number, the date and the total
+(and transport or loading when the paper has them). Every rupee is worked out to the paisa and adds up; one house
+is never billed twice for the same material and phase; a paid bill is locked.
+
+Nothing here is public. Vendors, rates, bills and sponsors are staff data.
+
+The old screen (Django admin, `mastersheet.Invoice` / `InvoiceItems`) is untouched. Its bills are copied in
+(`copy_old_invoices`), and the old overview at `/mastersheet/accounts/` with its Excel download stays as an
+archive until it is switched off.
+
+## Who can do what
+
+| Who | Can |
+|---|---|
+| Group **Account** (their cities, through the city groups) | Overview, all bills, new bills, mark paid, cancel an unpaid bill, change requests, priority checks, **check a challan directly**, rate cards and kits |
+| Group **Data** (their cities) | Answer change requests (corrected in AVNI / reject / note) from Data verification → Tasks → From Accounts; every verification check as before, including all agreements |
+| Superuser | All of the above; take a bill out of paid; cancel a paid bill; AVNI name mappings; city stage and challan-from date (Admin → Invoices) |
+
+## The screens
+
+| Screen | Address | What it is for |
+|---|---|---|
+| Overview | `/invoices/` | Tiles (billed this month, paid in the month, unpaid as of today, ready to bill, waiting on checks), *For you today*, billed and paid for 6 months, by vendor and by sponsor for the financial year, and every Excel download (plus the old overview). City and month pickers. |
+| New invoice (vendor desk) | `/invoices/new/` | "Which vendor's bill is on your desk?": cities on the left, the chosen city's vendor cards on the right: *Ready to bill*, *Waiting for checks* or *Nothing to bill*, with houses ready, challans ready and waiting, the expected amount and the last bill date. |
+| The bill (worksheet) | `/invoices/new/<vendor>/`, `/invoices/<id>/` | One vendor's bill laid out like the paper. See below. |
+| All bills | `/invoices/bills/` | Every bill of the city with filters (status, vendor, month) and a search over bill number, vendor, slum, challan number and house number. The last filters come back on the next visit; *Clear filters* drops them. The search box at the top of every Invoices page searches here. |
+| Houses to bill | `/invoices/to-bill/` | Every challan with houses not billed yet, by vendor, with what it waits for and how long. |
+| Requests | `/invoices/requests/` | Accounts' change requests: open ones (Withdraw), answered ones (Accept AVNI as it is after a rejection). |
+| Vendors and rates | `/invoices/vendors/`, `/invoices/materials/`, `/invoices/rates/`, `/invoices/kits/` | Vendors (on or off, details, AVNI names), materials, vendor rates and kits; see *Vendors and rates* below. |
+| Downloads | `/invoices/downloads/` | Excel files, by financial year (see Downloads). |
+
+### Entering a bill
+
+1. **New invoice → pick the city on the left → the vendor's card → Enter this vendor's bill.** The bill page
+   has the vendor's challans on the left (On this bill, Ready to add, Check before adding) and the bill on the
+   right (Bill details, Items, Before you enter, Match the paper).
+2. The worksheet opens with every **ready** challan of the vendor ticked (*1. Challans on this bill*). The to-do
+   line at the top says what is left. Untick a challan that is not on this paper. Challans that are not ready are in
+   *Waiting for checks*, one row each with what they wait for in a few words (challan check, house lines,
+   agreements, …; hover the row for every reason).
+3. Type the **bill number**, check the **date** (it starts at today; type the paper's date as DD-MM-YYYY),
+   type **transport / loading** if the paper has them and the **total printed on the paper**.
+4. **Enter the bill** (Ctrl+S). A draft is saved by itself 5 seconds after the last change.
+
+What fills itself in, and cannot be changed on the bill:
+
+| Value | Comes from |
+|---|---|
+| Houses | the challan (material given on or after the city's challan-from date, 1 Dec 2026); before that day, the toilet data ("Material given before challans were compulsory") |
+| Vendor | AVNI: the tracking form's "Phase N vendors", or the old Daily Reporting "Vendor name for <city> for <material>", through the AVNI vendor names mapping |
+| Materials | the vendor's rate card for the phase |
+| Quantity per house | the AVNI count, or the kit of the house's type (A–D) for items AVNI does not count |
+| Rate, GST % | the vendor's rate card on the bill date; the vendor's GST setting (GST added on top as CGST + SGST, or no GST added) |
+| Sponsor | AVNI "Select Sponsor Details" through the sponsor mapping, and the sponsor's project covering the slum (a choice when it has several) |
+
+Material shifted to another house is billed to the house that got it. A house already on another bill for the
+same material and phase is left out (the database refuses it too).
+
+**A value is wrong?** Click the house (for example `415 (230)`) and send a change request: what is wrong, the right
+value, a note. The data team corrects AVNI or says why it is right. The bill can still be entered, but not marked
+paid while a request is open. A corrected request closes by itself after the next sync when AVNI shows the asked
+value; a rejected one is either accepted on the Requests page or the bill is cancelled.
+
+**A challan is waiting for checks?** Its row says why. **Check now** opens the challan: the photos on the left
+(the first one large; click each other one to see it large), the houses written on the challan on the right; tick
+what the system found as seen, then Verify. A challan verified there is ticked on the bill at once. This passes the challan and the houses on it at every level in
+one decision, recorded as *Verified directly by Accounts*. Agreements stay with the data team. **Ask data team**
+puts the papers at the top of the data team's list instead.
+
+**The total differs from the paper by more than ₹1?** A reason is needed; the hints under the remarks suggest the
+likely cause (one house's share, another GST slab, transport not typed). Up to ₹1 is round-off.
+
+**Paid** locks the bill. Only a superuser can take it out of paid (with a reason). Cancelling needs a reason;
+the houses of a cancelled unpaid bill can be billed again. A draft nobody touched for 7 days is thrown away by the
+morning job so its houses are free again.
+
+### Checks
+
+Each save re-reads AVNI and verification. *Stops* = cannot be entered; *needs a reason* = a one-line reason is
+kept; *holds paid* = can be entered, not paid; *remark* = shown only.
+
+| Code | Kind | Check |
+|---|---|---|
+| A1 | remark (house left out) | Already on another bill for this material and phase |
+| A2 | stops | Material given on or after the challan-from date with no challan |
+| A3, A4, A5 | stops | Challan / house on the challan / agreement not verified |
+| A6 | stops | Toilet data does not mark the phase as given, or dates more than 2 days apart |
+| A7, A8 | remark (house left out) | Material shifted away; house not in the synced copy, voided or of another slum |
+| A9 | stops | Toilet-data line for material given on or after the challan-from date |
+| A10, A11 | remark (house left out) | AVNI does not name this vendor; AVNI name not mapped |
+| A12 | stops | No rate card for a material |
+| A13 | holds paid | Change requests open on the bill |
+| A14 | stops | No quantity: kit type "Other" or no kit row |
+| A16, A17 | stops | GST on a no-GST vendor; quantity or rate zero or below |
+| A18 | stops | No total on the bill |
+| A19 | needs a reason | Total on the bill differs from the system's total by more than ₹1 |
+| A20 | stops | Same vendor and bill number already entered |
+| A21 | stops / needs a reason | Date in the future / before a challan date |
+| A22, A23, A24 | remark | No sponsor in AVNI; no project of the sponsor covers the slum (or pick one); AVNI sponsor differs from the allocation |
+| A25 | stops, emails the developer | A money rule broken (a bug) |
+
+### Money
+
+All amounts are exact decimals, rounded half up only at two points per line: `taxable = qty × rate` and
+`CGST = SGST = taxable × GST% / 200`. Line total = taxable + CGST + SGST. System total = Σ lines + transport +
+loading; round-off = total on the paper − system total. Each house's share of a line is split by quantity to the
+paisa (largest remainder, ties in house order); transport, loading and round-off are split equally over the
+bill's houses. House costs therefore always add up to the bill.
+
+## Cities
+
+The first time, Invoices opens on Pune (or the user's first city when Pune is not theirs). After that it opens on the
+last city chosen, even after signing out, until another is picked. Houses to bill and the vendor list on New invoice have
+a search box that keeps what was typed for the next visit. Challans, item lines and Houses to bill show the house
+numbers, not only how many. A bill page says *New bill* until it is first saved, and *Bill SK/412, entered* (with a
+link back to All bills) once it exists.
+
+Every city choice in Invoices lists only the user's cities where the sanitation programme runs: a city with AVNI
+Daily Reporting or tracking forms, or toilet construction data (worked out again every 10 minutes).
+
+## Downloads
+
+The files are on the Overview and on the Downloads tab. All counted bills are **entered or paid**; drafts, trial and cancelled bills are never counted.
+
+| File | Holds |
+|---|---|
+| Purchase register with GST | *Lines*: date, bill no., vendor, GSTIN, slum, material, phase, challan, qty, rate, taxable, GST %, CGST, SGST, line total. *Bills*: taxable, CGST, SGST, GST, transport, loading, round-off, total on the bill, status, GSTIN, reason for a difference. |
+| Cost per house and sponsor | Each house's share, its part of transport and round-off, cost, sponsor and project. Old bills whose house numbers could not be read are one row "(not split to houses)". |
+| Unpaid bills | Entered and not paid, oldest first, with open requests (as of today). |
+| Houses given, not billed | Every house of every challan still to bill, with why it waits (as of today). |
+| Reasons and changes (audit) | Every change to every bill with who and when (India time), the reasons typed, the change requests. |
+
+Pick a financial year above the files for an earlier year; the default is this financial year so far.
+
+## Emails
+
+| Email | When | To |
+|---|---|---|
+| Data verification daily list gets a section **From Accounts** (open change requests, new ones, papers Accounts asked to check first) | Mon–Fri 9 AM, inside `verification_daily` | the Data-level responsible people of the city |
+| **Bills waiting for checks** (purpose `invoices_weekly_data`): per city the challans, houses on challans and agreements still to check that hold bills, open and answered requests, priority checks, material given with no challan; Excel of every pending paper | Mondays 9 AM, job `invoices_weekly` | data@ (CC dhana, developer) |
+| **Answers from the data team** (purpose `invoices_accounts_daily`): requests answered since the last email | Mon–Fri 9 AM, job `invoices_daily`, only when something was answered | the Accounts people added as To in Admin → Email purposes |
+
+Every job takes `--params '{"test_to": "address"}'` to send to one address only.
+
+## Bills copied from the old screen
+
+Opening a bill copied from the old screen shows it read only: the totals, every item grouped by slum and phase with its
+challan, quantity, rate, GST and amount, the houses of each item with their quantity, share and sponsor project, the
+old screen's own total when it differs, a link to it in the old screen, and the history. It cannot be saved, cancelled or
+marked paid here while the old screen is open for its city (change it there; the copy brings the change the next
+morning). Once the city is *New only*, it can be marked paid here.
+
+## Bill entry switch
+
+**Admin → Invoices → Bill entry switch** (superuser) says which screen bills are entered in, for every city. A city
+can be set differently in **Admin → Invoices → City settings → stage** (blank = same as the switch). Every change is
+logged (Admin → Invoices → City setting changes). The line at the top of every invoices page says the city's mode.
+
+| Mode | Old admin screen | New invoices page | Copy of old bills |
+|---|---|---|---|
+| New page off | the real one | opens, but saving a bill is refused | — |
+| **Old only, new page on trial** (until the switch row is saved, this is the mode) | the real one | bills are saved as **Trial**: they count nowhere and hold no houses | every morning (job `invoices_copy`) |
+| Both live | real | real | every morning; a bill entered in both is skipped |
+| New only | **read-only** for that city: old bills open for look-up; adding, changing and deleting are refused, and its vendors are left out of *Add invoice* | the only one | off |
+
+- A bill is trial or real **when it is first saved**; moving the switch later never changes a saved bill.
+- **Make this a real bill** (on a trial bill, once its city is Both live or New only) runs every check of a real bill
+  again. It is refused when the same vendor and bill number is already entered for real (for example typed in the
+  old screen and copied), or when a house was billed meanwhile; then cancel or delete the trial bill.
+- **Delete trial bill** (bill page) or **Delete all N trial bills** (All bills → Status Trial, superusers) removes
+  trial bills with their lines and history. One line per bill stays in Admin → Invoices → Deleted trial bills. Change
+  requests asked from it stay with the data team.
+
+The mastersheet reads invoice numbers and amounts from the old tables until the environment variable
+`INVOICES_READ_NEW=1` is set on the server (after the first full copy). Then it reads entered and paid bills from
+the new tables (`invoices/billed.py`); the old overview keeps reading the old tables.
+
+## Vendors and rates
+
+Tab **Vendors and rates** (Accounts users for their cities; superusers for all). Every change is kept in
+`SetupChange` and shown on the vendor's page or under Materials.
+
+| Page | What it does |
+|---|---|
+| Vendors | The city's vendors with their GST number, GST setting, AVNI names and last bill; search; **Add a vendor** (then its Vendor rates open with a popup offering the Excel upload); the AVNI vendor names the field team picks that stand for no vendor yet |
+| Vendor (one) | Change name, GST number, GST setting, phone, email; **switch on or off** (a switched-off vendor gets no new bills and shows as *Switched off* on New invoice; its bills stay); match or take off AVNI names (only names AVNI uses in the vendor's city); current rates; history. *No GST added* is refused while current rates carry GST |
+| Materials | Every material with phase, unit, order on the bill, where its quantity comes from (an AVNI count question, else the kit) and the vendors with a rate; **Add a material** (any Accounts user); edit, change the AVNI count question or switch off (materials are shared by every city: an administrator, or an Accounts user not limited to some cities). The phase of a material with rates, kits or bills stays. A bill already saved keeps a material switched off later |
+| Vendor rates | Pick a vendor (search on the left). **Rates in use today**: one row per material with the rate in use, its **version** (v1, v2… by start day), GST, since when, and the change from the version before (▲ up, ▼ down, highlighted at 10 % or more). Per material: **Change rate** (rate before GST, or the price with GST; the figure with GST shows as you type; saved as the next version from a day), **Versions** (every version with who set it; **Use vN again** from a day adds a new version marked *same as vN*), **Stop** (from today or later; bills already saved keep it). **+ Add a material** for one material the vendor does not supply yet. **Excel upload** for many at once: *Download the format* gives the vendor's rates in use, a Read me and a sheet of every material; columns Material, Phase, Unit (for a new material), Rate before GST or Price with GST, GST %, From (blank = today). *Upload and check* lists every row with what it would do (new material, first rate, new version with its % change, no change, or the problem); *Save* writes them all in one go, and a file with any problem saves nothing. Only `.xlsx`, at most 500 rows. *Coming later* lists versions whose start day is still to come; *Stopped* lists stopped materials with **Start again** (the last version). Versions are never changed or deleted, so old bills keep their rates |
+| Kits | Quantity per house of the items AVNI does not count, per city, kit type A–D and phase |
+
+### How a bill picks its items
+
+1. AVNI's tracking form names vendors per phase (*Phase 1 vendors*: bricks, sand, cement; *Phase 2 vendors*: pan,
+   pipes, tiles and other hardware; *Phase 3 vendors*: the door). The old Daily Reporting form names a vendor per
+   material word, read as its phase.
+2. A challan carries one phase. For that challan, a vendor's bill takes the houses where AVNI names this vendor for
+   that phase.
+3. The items are the materials **of that phase** that the vendor has a rate for on the bill date.
+4. Each house's quantity is the AVNI count when the material has an AVNI count question, else the city's kit for the
+   house's type (A–D) and phase. No count and no kit stops the bill (A14).
+
+### Changing a kit quantity on a bill
+
+When a house got more or less than its kit (the paper says 3 pipes, the kit says 2), **Edit quantities** at the top
+of the Items card opens a box per house on every kit item. Type what the house got; 0 leaves the house out of that
+item on this bill. The totals follow as you type. **Done editing** (or saving) first asks why: a reason from the list
+(Admin → Invoices → Quantity reasons; seeded by the deploy step **invoices-quantity-reasons**) or Other with the
+reason typed.
+
+- Only kit items change this way. A quantity AVNI counts (bricks, cement bags, sand, pre-mix plaster, sanala, tile
+  boxes) is corrected in AVNI by the data team through *Request a change*; asking that for a kit item points here.
+- No approval: the bill shows the house as `415 (3*)`, the remark *Quantity changed on this bill* (A26) names the kit
+  value, the new one and the reason, and the history keeps it.
+- The change belongs to this bill only; the kit stays as it is. A paid bill keeps its quantities; making a trial bill
+  real keeps them.
+- Downloads: *Cost per house* has Qty from (AVNI count, Kit, Typed on the bill), Kit qty and the reason; *Audit* has a
+  sheet *Quantities changed*.
+
+So a hardware vendor named only in *Phase 2 vendors* is billed only phase 2 materials it has rates for, and a bulk
+vendor named in *Phase 1 vendors* only phase 1 ones. When two vendors of the same phase have a rate for the same
+material, the first bill takes it and the second is told the house is already billed (A1): give each material's
+rate only to the vendor who supplies it, or stop it for the other.
+
+## Setting up (first deploy)
+
+1. Deploy menu, apps to migrate: **invoices**, **verification**, **navigation**.
+2. Deploy menu, seeds in this order: **notification-config**, **menu-seed**, **invoices-quantity-reasons**,
+   **invoices-vendors** (every city's vendors from the old screen, with the AVNI vendor names that match exactly),
+   **invoices-copy** (the old screen's bills). The new page then starts on trial: the old screen stays the real one
+   and the morning job copies its new bills every day.
+3. On Vendors and rates: switch vendors on or off, match the AVNI names left, switch on the copied materials still
+   bought (or add materials), upload each vendor's rates in Excel, add the kits per city.
+4. Put the Accounts users in the city groups and in the Accounts level group of Data verification (Admin →
+   Verification → Levels) so *Check now* works for them; add their address as To on `invoices_accounts_daily`.
+5. `deploy/MORNING_DIGEST.sh` runs `invoices_copy`, `invoices_daily` and on Mondays `invoices_weekly`;
+   `deploy/AVNI_DAILY_SYNC.sh` runs `close_change_requests` after the nightly sync.
+6. Move a city to Both live when its trial bills match the old screen, then New only. Set `INVOICES_READ_NEW=1` when
+   the first city goes Both live, so the mastersheet reads bills entered on the new page.
+
+To check the vendors in a workbook first instead: **invoices-seed-proposal** writes `/tmp/invoices-seed-proposal.xlsx`,
+loaded with `seed_invoices --load <file> --user <name> --vendors-only --apply`; **invoices-copy-dry-run** shows the copy
+without writing.
+
+## Where the code is
+
+`invoices/`: `money.py` (arithmetic), `models.py`, `sources.py` (AVNI copy reads), `compose.py` (what a vendor
+can bill), `checks.py` (A1–A25), `bills.py` (the only writer of bills), `requests.py`, `rates.py`, `copying.py`,
+`seeding.py`, `setup.py` (vendors, materials, AVNI names, rate stops), `switch.py` (bill entry mode), `suggest.py`, `desk.py` (vendor cards, cached a minute per worker), `dashboard.py`, `downloads.py`,
+`billed.py` (what the mastersheet reads), `mail.py`, `jobs.py`, `api.py` (JSON for the worksheet), `views.py`,
+`templates/invoices/`, `static/invoices/` (`worksheet.js`, `pages.js`, `invoices.css`). Tests in
+`invoices/tests/` (browser tests run with `INVOICES_E2E=1`).

@@ -1,0 +1,11 @@
+{% extends "admin/base_site.html" %}
+{% load donor_card %}
+{% block bodyclass %}ph-body inv-body{% endblock %}
+{% block extrastyle %}{% include "avni_console/partials/styles.html" %}<link rel="stylesheet" href="{% fresh_static "invoices/invoices.css" %}">{% endblock %}
+{% block crumbs %}{% if crumbs %}<span class="crumb-sep">&rsaquo;</span><span>Accounts</span>{% for text, href in crumbs %}<span class="crumb-sep">&rsaquo;</span>{% if href %}<a href="{{ href }}">{{ text }}</a>{% else %}<span class="crumb-current">{{ text }}</span>{% endif %}{% endfor %}{% endif %}{% endblock %}
+{% block content %}
+<div class="inv-page">
+  {% block page %}{% endblock %}
+</div>
+<script src="{% fresh_static "invoices/pages.js" %}" defer></script>
+{% endblock %}

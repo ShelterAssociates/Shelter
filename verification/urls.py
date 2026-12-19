@@ -10,6 +10,8 @@ urlpatterns = [
     url(r"^item/(?P<pk>\d+)\.json$", views.item_json, name="item_json"),
     url(r"^item/(?P<pk>\d+)/decide\.json$", views.decide_json, name="decide_json"),
     url(r"^verify\.json$", views.verify_json, name="verify_json"),
+    url(r"^item/(?P<pk>\d+)/verify-direct\.json$", views.verify_direct_json, name="verify_direct_json"),
+    url(r"^item/(?P<pk>\d+)/direct-check\.json$", views.direct_check_json, name="direct_check_json"),
     url(r"^item/(?P<pk>\d+)/reopen\.json$", views.reopen_json, name="reopen_json"),
     url(r"^item/(?P<pk>\d+)/note\.json$", views.note_json, name="note_json"),
     url(r"^gap/(?P<pk>\d+)/accept\.json$", views.gap_accept_json, name="gap_accept_json"),
@@ -22,6 +24,8 @@ urlpatterns = [
     url(r"^link/(?P<pk>\d+)/remove\.json$", views.unlink_json, name="unlink_json"),
     url(r"^slum/(?P<slum_id>\d+)/$", views.slum_register, name="slum"),
     url(r"^tasks/$", views.tasks, name="tasks"),
+    url(r"^missing/$", views.missing, name="missing"),
+    url(r"^missing/accept/$", views.missing_accept, name="missing_accept"),
     url(r"^overview/$", views.overview, name="overview"),
     url(r"^report/(?P<city_id>\d+)\.xlsx$", views.city_report, name="city_report"),
 ]

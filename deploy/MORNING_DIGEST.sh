@@ -1,5 +1,6 @@
 #!/bin/bash
-# 9 AM emails: data verification Monday to Friday (job verification_daily: the checkers' lists and the city teams'
+# 9 AM emails: invoices (Accounts' answers Mon-Fri, the data team's list of checks holding bills on Mondays) and
+# data verification Monday to Friday (job verification_daily: the checkers' lists and the city teams'
 # corrections; on Mondays also verification_weekly, the overview), then the summary. Nothing for verification on
 # Saturday and Sunday: Monday's email lists everything since Friday's.
 # email (job morning_digest):
@@ -42,7 +43,12 @@ if [ "$(date +%u)" -le 5 ]; then
 	echo "========== $(date "+%Y-%m-%d %H:%M:%S") : data verification email starting =========="
 	"$VENV_DIR/bin/python" manage.py run_job verification_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_daily failed; the morning digest still runs"
 fi
+"$VENV_DIR/bin/python" manage.py run_job invoices_copy --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - invoices_copy failed; the morning digest still runs"
+if [ "$(date +%u)" -le 5 ]; then
+	"$VENV_DIR/bin/python" manage.py run_job invoices_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - invoices_daily failed; the morning digest still runs"
+fi
 if [ "$(date +%u)" = "1" ]; then
+	"$VENV_DIR/bin/python" manage.py run_job invoices_weekly --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - invoices_weekly failed; the morning digest still runs"
 	"$VENV_DIR/bin/python" manage.py run_job verification_weekly --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_weekly failed; the morning digest still runs"
 fi
 

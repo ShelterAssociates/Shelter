@@ -7,6 +7,15 @@
 <table class="data">
   {% for row in summary %}<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.count }}</td></tr>{% endfor %}
 </table>
+{% if accounts %}
+<h3>From Accounts: {{ accounts.open }} change request{{ accounts.open|pluralize }} open{% if accounts.oldest %}, oldest {{ accounts.oldest }} day{{ accounts.oldest|pluralize }}{% endif %}</h3>
+<p>Accounts cannot pay these bills until you correct AVNI or say why it is right. <a href="{{ accounts.link }}"><strong>Open Tasks, From Accounts</strong></a></p>
+{% if accounts.new %}<table class="data">
+  <tr><th>House</th><th>What</th><th>AVNI says</th><th>Accounts ask</th><th>Bill</th></tr>
+  {% for row in accounts.new %}<tr><td>{{ row.slum }} · {{ row.house }}</td><td>{{ row.what }}{% if row.material %} · {{ row.material }}{% endif %}{% if row.note %}<br><span class="muted">{{ row.note }}</span>{% endif %}</td><td>{{ row.current|default:"—" }}</td><td>{{ row.asked|default:"—" }}</td><td>{{ row.bill }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if accounts.checks %}<p><strong>Accounts asked you to check these first:</strong> {% for check in accounts.checks %}{{ check.what }} ({{ check.slum }}, {{ check.days }} day{{ check.days|pluralize }}){% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+{% endif %}
 {% for section in sections %}
 <h3>New since the last email, {{ section.title }}: {{ section.count }}</h3>
 <table class="data">

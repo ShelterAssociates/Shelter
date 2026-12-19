@@ -1,0 +1,49 @@
+{% extends "invoices/base.html" %}
+{% load invoice_money %}
+{% block title %}New invoice{% endblock %}
+{% block page %}
+<div class="inv-top">
+  <a href="{% url 'invoices:dashboard' %}{% if city %}?city={{ city.id }}{% endif %}">‹ Invoices overview</a>
+</div>
+<div class="inv-ask">
+  <h2>Which vendor's bill is on your desk?</h2>
+  <p>Click the vendor. The houses, quantities, rates and GST fill in from the challans the data team has checked; you only copy the bill number, the date and the total from the paper.</p>
+</div>
+{% if not city %}<p class="inv-note">You do not cover any city yet. Ask the developer to add you to your city's group.</p>{% else %}
+<div class="inv-desk">
+<nav class="inv-card inv-pick inv-city-list" aria-label="City">
+  <span class="inv-muted">City</span>
+  {% for item in cities %}<a href="?city={{ item.id }}"{% if item == city %} class="is-active" aria-current="page"{% endif %}>{{ item }}</a>{% endfor %}
+</nav>
+<div>
+<div class="inv-desk-bar"><h3 class="inv-desk-title">Vendors of {{ city }} <span class="inv-muted">· ready to bill first</span></h3>
+<label class="inv-sr" for="inv-vendor-search">Find a vendor</label>
+<input type="search" id="inv-vendor-search" class="inv-input inv-input--wide" data-filter="#inv-vendor-cards" data-filter-empty="#inv-vendor-none" maxlength="100" placeholder="Find a vendor"></div>
+<p class="inv-muted" id="inv-vendor-none" hidden>No vendor of {{ city }} matches.</p>
+<div class="inv-cards" id="inv-vendor-cards">
+{% for card in cards %}
+  {% if card.state == "off" %}
+  <div class="inv-vendor inv-vendor--none">
+    <div class="inv-vendor-head"><strong>{{ card.vendor.name }}</strong><span class="inv-state inv-state--none">Switched off</span></div>
+    <span class="inv-muted">AVNI still names this vendor for houses not billed. Switch it on to bill them.</span>
+    <a class="inv-btn" href="{% url 'invoices:vendor' card.vendor.id %}">Open in Vendors</a>
+  </div>
+  {% else %}
+  <div class="inv-vendor{% if card.state == 'waiting' %} inv-vendor--waiting{% elif card.state == 'none' %} inv-vendor--none{% endif %}">
+    <div class="inv-vendor-head"><strong>{{ card.vendor.name }}</strong>
+      {% if card.state == "ready" %}<span class="inv-state inv-state--ready">Ready to bill</span>{% elif card.state == "waiting" %}<span class="inv-state inv-state--waiting">Waiting for checks</span>{% else %}<span class="inv-state inv-state--none">Nothing to bill</span>{% endif %}</div>
+    <span class="inv-muted">{{ card.vendor.get_gst_mode_display }}{% if card.last_bill %} · last bill {{ card.last_bill|date:"d-M" }}{% endif %}</span>
+    <span class="inv-vendor-big">{% if card.houses_ready %}{{ card.houses_ready }} house{{ card.houses_ready|pluralize }} ready{% else %}Nothing ready{% endif %}</span>
+    <span>{% if card.challans_ready %}{{ card.challans_ready }} challan{{ card.challans_ready|pluralize }} ready{% endif %}{% if card.challans_ready and card.challans_waiting %} · {% endif %}{% if card.challans_waiting %}{{ card.challans_waiting }} waiting for the data team{% endif %}{% if not card.challans_ready and not card.challans_waiting %}No challan in AVNI to bill{% endif %}</span>
+    {% if card.expected %}<span class="inv-muted">Expected about <strong>{{ card.expected|rupees }}</strong></span>{% endif %}
+    {% if card.state == "ready" %}<a class="inv-btn inv-btn--primary" href="{% url 'invoices:worksheet' card.vendor.id %}">Enter this vendor's bill</a>
+    {% elif card.state == "waiting" %}<a class="inv-btn" href="{% url 'invoices:worksheet' card.vendor.id %}">See what is waiting</a>
+    {% else %}<a class="inv-btn" href="{% url 'invoices:worksheet' card.vendor.id %}">Open anyway</a>{% endif %}
+  </div>
+  {% endif %}
+{% empty %}<p class="inv-muted">No vendor of {{ city }} yet. Vendors come from the setup workbook.</p>{% endfor %}
+</div>
+</div>
+</div>
+{% endif %}
+{% endblock %}
