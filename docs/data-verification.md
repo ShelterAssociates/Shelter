@@ -124,14 +124,15 @@ you passed at another level. **Check this challan** (Enter) opens the review.
 
 **The review** shows the photos large, two side by side, with the phase and slum above them. Steps:
 
-1. The challan and the houses written on it: one **Verify** passes the challan and every house on it, after a
-   confirmation ("Verify 3 papers? Challan 925, house 1207A and house 669", Enter to confirm). A house that is
+1. The challan and the houses written on it: one **Verify** passes the challan and every house on it at once. A house that is
    not on the paper: **Not on it** next to it. **Reject** sends back the challan itself; its houses then wait for
    it, and the review moves on to the agreements.
 2. Each household's agreement, front and back, with its own **Verify** and **Reject**. These are also in the
    Agreements list, which is where they are counted; the challan's count is the challan and its houses only.
 
-**Verify all** (A) passes everything of the challan still waiting for you, also after a confirmation.
+**Verify all** (A) first lists every paper of the challan still waiting for you (the challan, each house, each
+agreement), each with a switch already on. Switch off any you do not want to verify now, then **Verify N switched
+on** (Enter).
 
 Every photo of a step must have been shown large before it can be verified. Anything the system found
 is listed; tick *I have read the remarks above* to verify anyway. **Reject**

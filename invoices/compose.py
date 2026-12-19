@@ -7,6 +7,7 @@ from invoices import checks, sources
 from invoices.models import CHALLAN_FROM, CitySetting, InvoiceHouse, InvoiceLine, KitItem, VendorRate, house_key
 from invoices.money import house_order, line as money_line
 from master.models import Slum
+from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.visits import DELIVERY_REGISTER
 from survey.models import Record
 from verification.services import facts, readiness
@@ -299,6 +300,14 @@ def ready(city, vendor, day, picture=None, invoice=None):
         group_lines = lines(vendor, [group], day, invoice=invoice, picture=picture,
                             practice=invoice.is_practice if invoice is not None and invoice.pk else None)
         if not group_lines:
+            if any(material.phase == group["phase"] for material in picture.card(vendor, kept_materials(invoice))):
+                continue
+            numbers = sorted({entry["number"] for entry in mine if entry["number"] and entry["facts"]
+                              and vendor.id in entry["facts"]["vendors"].get(group["phase"], set())}, key=house_order)
+            group.update(lines=[], state="waiting", waiting_codes=["A12"], needs_rates=True, houses_to_bill=len(numbers),
+                         house_numbers=numbers, waiting=["No rates for {} items of {}: add them under Vendor rates".format(
+                             PHASE_NAMES.get(group["phase"], group["phase"]), vendor.name)])
+            found.append(group)
             continue
         stops = list(group["problems"])
         for entry in mine:

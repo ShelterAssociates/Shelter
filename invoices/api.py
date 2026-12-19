@@ -76,7 +76,9 @@ def group_json(group, ids=None):
         "slum": {"id": group["slum_id"], "name": group["slum"].name if group["slum"] else ""},
         "challan": {"uuid": challan["uuid"], "number": challan["number"], "day": day_text(challan["day"])} if challan else None,
         "state": group.get("state", ""), "waiting": group.get("waiting", []),
-        "waits_for": waits_for(group.get("waiting_codes", [])),
+        "waits_for": (["rates for {}".format(PHASE_NAMES.get(group["phase"], group["phase"]))] if group.get("needs_rates")
+                      else waits_for(group.get("waiting_codes", []))),
+        "needs_rates": bool(group.get("needs_rates")),
         "houses_to_bill": group.get("houses_to_bill", 0), "house_numbers": group.get("house_numbers", []),
         "houses": [{"uuid": entry["uuid"], "number": entry["number"],
                     "given": day_text(entry["facts"]["toilet"]["dates"].get(group["phase"])) if entry["facts"] else "",

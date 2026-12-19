@@ -16,6 +16,7 @@ import openpyxl
 from django.contrib.auth.models import Group
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import override_settings
+from django.urls import reverse
 
 from invoices import bills, requests
 from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, KitItem, Vendor, VendorRate
@@ -582,3 +583,40 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertIn("No change", result["check"][2])
         self.assertIn("2 rates saved from upload.xlsx, 1 without change.", result["saved"])
         self.assertTrue(any(row.startswith("Door frame") for row in result["rows"]), result["rows"])
+
+    def desk_papers(self):
+        """Challan 124 waiting at the Data level with two photos, its house 415 and the agreement of 415 waiting too."""
+        self.accounts.groups.add(Group.objects.get(name="Data"))
+        photos = {"photos": [{"q": "Challan photo", "url": "https://app.avniproject.org/media/one.jpg"}]}
+        challan = Item.objects.get(kind="challan", record_uuid="ch-2")
+        Item.objects.filter(pk=challan.pk).update(status="waiting", step_order=1, label="Challan 124", phase="p2", facts=photos)
+        Item.objects.filter(kind="challan_house", record_uuid="ch-2").update(status="waiting", step_order=1, facts={})
+        Item.objects.filter(kind="agreement", household_uuid="hh-1").update(status="waiting", step_order=1, facts={
+            "photos": [{"q": "Agreement front", "url": "https://app.avniproject.org/media/front.jpg"}]})
+        household = reverse("verification:household", args=[self.slum.id, "415"])
+        return challan, household
+
+    def test_desk_verify_is_direct_and_verify_all_lists_switches(self):
+        """On the desk, Verify on the challan step passes the challan and its house at once, without a question;
+        Verify all lists every paper with a switch on, and only those left on are verified."""
+        challan, household = self.desk_papers()
+        with mock.patch("verification.services.photos.sign", return_value=PIXEL):
+            result = self.drive("vfdesk", household=household, challan=challan.pk)
+        self.clean(result)
+        self.assertEqual(result["askedOnVerify"], 0)
+        self.assertEqual(Item.objects.get(kind="challan_house", record_uuid="ch-2").status, "verified")
+        self.assertEqual(Item.objects.get(pk=challan.pk).step_order, 2)
+        challan, household = self.desk_papers()
+        session = self.client.session
+        for key in (SESSION_FINGERPRINT_KEY, SESSION_DEVICE_KEY):
+            session.pop(key, None)
+        session.save()
+        with mock.patch("verification.services.photos.sign", return_value=PIXEL):
+            result = self.drive("vfall", household=household, challan=challan.pk)
+        self.clean(result)
+        self.assertTrue(result["allOn"])
+        self.assertEqual(len(result["list"]), 3, result["list"])
+        self.assertTrue(result["button"].startswith("Verify 2 switched on"), result["button"])
+        statuses = {item.kind: item.status for item in Item.objects.filter(record_uuid__in=["ch-2", "hh-1"])}
+        self.assertEqual(statuses["challan_house"], "verified")
+        self.assertEqual(statuses["agreement"], "waiting")

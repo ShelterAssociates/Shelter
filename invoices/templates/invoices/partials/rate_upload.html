@@ -1,5 +1,5 @@
 <form method="post" enctype="multipart/form-data" class="rt-upload-form">{% csrf_token %}<input type="hidden" name="action" value="upload">
-  <label class="inv-sr" for="{{ upload_id }}">Excel file of {{ vendor.name }}'s rates</label>
-  <input type="file" id="{{ upload_id }}" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
-  <button class="inv-btn inv-btn--primary">Upload and check</button>
+  <input type="file" id="{{ upload_id }}" name="file" class="inv-sr" data-autosubmit-file accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+  <label class="inv-btn rt-file" for="{{ upload_id }}">Upload Excel</label>
+  <noscript><button class="inv-btn">Upload and check</button></noscript>
 </form>

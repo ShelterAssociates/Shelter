@@ -484,3 +484,19 @@
 .bv-numbers { font-size: 12px; }
 .bv-houses { margin: 4px 0 8px; background: #eef2f6; }
 .bv-table tbody [hidden] { display: none; }
+.inv-needs-rates { color: #7a5700; font-weight: 600; }
+.inv-needs-rates a { margin-left: 6px; color: #3d6a96; }
+
+/* Vendor rates: quiet tools instead of a big upload box */
+.rt-head h2 { font-size: 20px; font-weight: 600; }
+.rt-main h3 { font-size: 17px; font-weight: 600; }
+.rt-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rt-tools .rt-upload-form, .inv-popup .rt-upload-form { display: inline-flex; }
+.rt-file { cursor: pointer; }
+.rt-upload-form input:focus + .rt-file, .rt-file:focus-within { outline: 2px solid #3d6a96; outline-offset: 2px; }
+.rt-hint { display: flex; gap: 6px 16px; align-items: baseline; flex-wrap: wrap; margin-top: -6px; color: var(--inv-muted); font-size: 13px; }
+.rt-hint summary { cursor: pointer; color: #3d6a96; }
+.rt-columns { margin-top: 8px; border-collapse: collapse; font-size: 13px; }
+.rt-columns th { text-align: left; padding: 3px 12px 3px 0; color: var(--inv-ink, #1f2a37); white-space: nowrap; }
+.rt-columns td { padding: 3px 0; }
+.inv-popup .inv-link-btn { align-self: flex-start; }

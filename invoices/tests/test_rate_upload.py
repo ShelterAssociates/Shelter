@@ -122,7 +122,8 @@ class PageTests(DashboardCase):
 
     def test_upload_check_and_save(self):
         page = self.client.get(self.url)
-        self.assertContains(page, "For adding materials in bulk, use the Excel upload only")
+        self.assertContains(page, "Many materials? Download the Excel")
+        self.assertContains(page, "What goes in the file?")
         fmt = self.client.get(reverse("invoices:rates_format", args=[self.vendor.pk]))
         self.assertEqual(fmt["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.client.post(self.url, {"action": "upload", "file": upload([["Cement-4 Bags Phase-1", "", "", 374, None, 18, None]])})
