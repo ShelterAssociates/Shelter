@@ -171,6 +171,16 @@
       "pick_when_new": true
     },
     {
+      "id": "invoices-avni-counts",
+      "label": "Invoices: link each AVNI count question (Number of bricks given, cement bags, sand…) to its material, so bills take the house's count",
+      "args": [
+        "seed_invoices",
+        "--counts-now"
+      ],
+      "when": "Once, after invoices-copy (the materials come from the old screen). Safe to run again: links already made, also by hand on Materials, are kept. The links made are in the deploy log.",
+      "pick_when_new": true
+    },
+    {
       "id": "invoices-seed-proposal",
       "label": "Invoices: write the setup workbook (vendors per city, GST setting, AVNI vendor name matches) to /tmp/invoices-seed-proposal.xlsx",
       "args": [

@@ -313,6 +313,12 @@ def ready(city, vendor, day, picture=None, invoice=None):
         for entry in mine:
             problems = entry["problems"] + checks.vendor_problems(entry["uuid"], entry["facts"], group["phase"], vendor)
             stops.extend(problem for problem in problems if problem.kind == checks.STOP and problem.code != "A10")
+        for line in group_lines:
+            for house in line["houses"]:
+                if house["quantity"] is None:
+                    stops.append(checks.remark("A14", "House {}: no quantity for {} ({})".format(
+                        house["number"], line["material"].name, "AVNI has no count for this house" if line.get("counted")
+                        else "no kit for kit type {}".format(house["kit_type"] or "not set"))))
         waiting = [problem.text for problem in stops]
         group.update(lines=group_lines, waiting=waiting, waiting_codes=[problem.code for problem in stops],
                      state="waiting" if waiting else "ready",

@@ -64,9 +64,21 @@ async function system(page) {
   await page.waitForFunction(() => document.getElementById("inv-system").textContent !== "₹0.00", null, { timeout: 10000 });
   return (await page.textContent("#inv-system")).trim();
 }
+async function addReady(page) {
+  /* What the accountant does on a new bill: Add each ready challan (nothing is added by itself). */
+  for (let round = 0; round < 10; round += 1) {
+    const before = await page.$$eval("#inv-chips .ws-group--bill .ws-challan", (n) => n.length);
+    const add = await page.$("#inv-chips .ws-challan .ws-btn--primary:has-text('Add')");
+    if (!add) { return; }
+    await add.click().catch(() => null);
+    await page.waitForFunction((count) => document.querySelectorAll("#inv-chips .ws-group--bill .ws-challan").length > count,
+      before, { timeout: 5000 }).catch(() => null);
+  }
+}
 async function worksheet(page, vendor) {
   await page.goto(cfg.base + "/invoices/new/" + (vendor || cfg.vendor) + "/");
   await waitChips(page);
+  await addReady(page);
 }
 async function enter(page, offBy) {
   await worksheet(page);
@@ -133,6 +145,10 @@ const flows = {
     out.colours.cardButton = await colours(page, ".inv-cards a[href$='/invoices/new/" + cfg.vendor + "/']");
     await click(page, ".inv-cards a[href$='/invoices/new/" + cfg.vendor + "/']");
     await waitChips(page);
+    out.focusAtStart = await page.evaluate(() => document.activeElement && document.activeElement.id);
+    out.chipsBeforeAdd = await chips(page);
+    out.todoBeforeAdd = await todo(page);
+    await addReady(page);
     await waitLines(page);
     out.breadcrumb = await crumb(page);
     out.chipsAtStart = await chips(page);
@@ -140,7 +156,6 @@ const flows = {
     out.todoAtStart = await todo(page);
     out.remarksAtStart = await page.$$eval("#inv-remarks .inv-remark", (n) => n.map((r) => [r.className, r.textContent.trim()]));
     out.dateDefault = await page.inputValue("#inv-date");
-    out.focusAtStart = await page.evaluate(() => document.activeElement && document.activeElement.id);
     await shot(page, "worksheet");
     await typeIn(page, "#inv-number", "SK/412");
     out.systemTotal = await system(page);
@@ -717,6 +732,7 @@ const flows = {
   async editqty(page) {
     await page.goto(cfg.base + "/invoices/new/" + cfg.navkar + "/");
     await waitChips(page);
+    await addReady(page);
     await waitLines(page);
     out.editVisible = !(await page.$eval("#inv-edit-qty", (b) => b.hidden));
     await click(page, "#inv-edit-qty");

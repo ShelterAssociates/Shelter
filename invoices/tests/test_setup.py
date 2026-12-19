@@ -284,3 +284,58 @@ class MaterialsInUseTests(TestCase):
         self.assertTrue(Material.objects.get(old_material=old.bricks).is_active)
         self.assertFalse(Material.objects.get(old_material=old.patra).is_active)
         call_command("seed_invoices", "--materials-in-use", stdout=open("/dev/null", "w"))
+
+
+class CountsNowTests(TestCase):
+    def test_count_questions_are_linked_to_the_copied_materials(self):
+        from invoices import copying
+        old = OldBills()
+        admin = make_user("admin", superuser=True)
+        copying.copy_all(admin, apply=True, today=DAY(2026, 12, 18))
+        Material.objects.update(is_active=False)
+        made = dict(setup.counts_from_avni(admin, DAY(2026, 12, 18)))
+        self.assertEqual(made["Number of bricks given"], "Bricks-230 Phase-1")
+        bricks = Material.objects.get(old_material=old.bricks)
+        self.assertEqual(AvniCount.objects.get(question="Number of bricks given").material, bricks)
+        self.assertTrue(bricks.is_active)
+        self.assertEqual(setup.counts_from_avni(admin, DAY(2026, 12, 18)), [])
+        call_command("seed_invoices", "--counts-now", stdout=open("/dev/null", "w"))
+
+
+class CountsLinkedByThemselvesTests(TestCase):
+    def test_the_morning_copy_job_links_counts(self):
+        from io import StringIO
+        old = OldBills()
+        make_user("admin", superuser=True)
+        call_command("seed_notification_config", stdout=StringIO())
+        call_command("run_job", "invoices_copy", "--trigger", "manual", stdout=StringIO(), stderr=StringIO())
+        self.assertEqual(AvniCount.objects.get(question="Number of bricks given").material,
+                         Material.objects.get(old_material=old.bricks))
+
+    def test_a_material_added_on_the_page_is_linked(self):
+        OldBills()
+        admin = make_user("admin", superuser=True)
+        made = setup.add_material(admin, {"name": "Bricks red", "unit": "3", "phase": "p1"})
+        self.assertEqual(AvniCount.objects.get(question="Number of bricks given").material, made)
+
+    def test_a_link_made_by_hand_is_kept(self):
+        OldBills()
+        admin = make_user("admin", superuser=True)
+        mine = Material.objects.create(name="Brick special", phase="p1", unit="3")
+        AvniCount.objects.create(question="Number of bricks given", material=mine)
+        setup.counts_from_avni(admin, DAY(2026, 12, 18))
+        self.assertEqual(AvniCount.objects.get(question="Number of bricks given").material, mine)
+
+
+class NoQuantityTests(DashboardCase):
+    def test_a_challan_without_quantities_waits_and_says_why(self):
+        from invoices.models import KitItem
+        from django.db import models
+        models.QuerySet(KitItem).filter(material=self.pan).delete()
+        group = compose.ready(self.city, self.navkar, TODAY)[0]
+        self.assertEqual(group["state"], "waiting")
+        self.assertIn("A14", group["waiting_codes"])
+        self.assertIn("no kit for kit type", group["waiting"][-1])
+        self.client.force_login(self.accounts)
+        data = self.client.get(reverse("invoices:ready_json"), {"vendor": self.navkar.pk, "city": self.city.id}).json()
+        self.assertIn("a quantity (AVNI count or kit)", data["groups"][0]["waits_for"])

@@ -226,6 +226,7 @@ def add_material(user, values):
         material = Material.objects.create(is_active=True, **found)
         log(user, "material", material, {}, found)
         set_count(user, material, values.get("count_question"))
+    counts_from_avni(user, datetime.date.today())
     return material
 
 
@@ -311,6 +312,8 @@ def switch_materials(user, ids, on):
             material.save(update_fields=["is_active"])
             log(user, "material", material, {"is_active": not on}, {"is_active": on})
             changed += 1
+    if on:
+        counts_from_avni(user, datetime.date.today())
     return changed
 
 
@@ -332,3 +335,58 @@ def materials_in_use(user, today, months=12):
             log(user, "material", material, {"is_active": False}, {"is_active": True})
             names.append(material.name)
     return sorted(names)
+
+
+def count_material(question, materials, used):
+    """The material an AVNI count question fills, by the same name rules as the setup workbook (seeding.COUNT_WORDS):
+    among the matches, the one with vendor rates, then the most billed in the old screen lately, then switched on."""
+    from invoices import seeding
+
+    text = question.lower()
+    for words, needs, refuses in seeding.COUNT_WORDS:
+        if words not in text:
+            continue
+        found = [material for material in materials if needs and all(need in material.name.lower() for need in needs)
+                 and not any(refuse in material.name.lower() for refuse in refuses)]
+        if words in ("river sand", "sand bags"):
+            found = [material for material in found if material.name.lower().startswith("sand")]
+        if not found:
+            return None
+        return max(found, key=lambda material: (material.rated, used.get(material.old_material_id, 0), material.is_active,
+                                                -material.pk))
+    return None
+
+
+def counts_from_avni(user, today):
+    """Link every AVNI count question ("Number of bricks given") not linked yet to the material it counts, and switch that
+    material on. Links already made, by hand or before, are kept. Runs every morning (copy job), after a copy, and when a
+    material is added or switched on, so a bill always takes the house's count. [(question, material name)]."""
+    from collections import Counter
+
+    from django.db.models import Exists, OuterRef
+
+    from invoices import seeding
+    from mastersheet.models import InvoiceItems
+
+    questions = {question for question, answers in seeding.form_questions() if seeding.COUNT_QUESTION.match(question)}
+    linked = set(AvniCount.objects.filter(city=None).values_list("question", flat=True))
+    waiting = sorted(questions - linked)
+    if not waiting:
+        return []
+    materials = list(Material.objects.annotate(rated=Exists(VendorRate.objects.filter(material=OuterRef("pk")))))
+    used = Counter(InvoiceItems.objects.filter(invoice__invoice_date__gte=seeding.months_before(today, 12)).values_list(
+        "material_type_id", flat=True))
+    made = []
+    with transaction.atomic():
+        for question in waiting:
+            material = count_material(question, materials, used)
+            if material is None or AvniCount.objects.filter(question=question, city=None).exists():
+                continue
+            AvniCount.objects.create(question=question, city=None, material=material)
+            log(user, "count", material, {"AVNI count": ""}, {"AVNI count": question})
+            if not material.is_active:
+                Material.objects.filter(pk=material.pk).update(is_active=True)
+                log(user, "material", material, {"is_active": False}, {"is_active": True})
+                material.is_active = True
+            made.append((question, material.name))
+    return made
