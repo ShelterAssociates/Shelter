@@ -167,6 +167,11 @@ logged (Admin → Invoices → City setting changes). The line at the top of eve
 | Both live | real | real | every morning; a bill entered in both is skipped |
 | New only | **read-only** for that city: old bills open for look-up; adding, changing and deleting are refused, and its vendors are left out of *Add invoice* | the only one | off |
 
+- A trial bill is not held by bills copied from the old screen: while a city is on trial, its December challans stay
+  billable on the new page even when the old screen already has the bill, so the team can enter the same bill in both
+  and compare. Such houses carry the remark *Also on an old-screen bill* (A27) with the old bill's number. Bills entered
+  for real on the new page still hold their houses, and a trial bill that repeats an old-screen bill cannot be made
+  real (its houses would be left out).
 - A bill is trial or real **when it is first saved**; moving the switch later never changes a saved bill.
 - **Make this a real bill** (on a trial bill, once its city is Both live or New only) runs every check of a real bill
   again. It is refused when the same vendor and bill number is already entered for real (for example typed in the

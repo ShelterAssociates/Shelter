@@ -612,7 +612,8 @@
     A23: ["Sponsor has no project here", "Only a note: the bill can still be paid."],
     A24: ["Sponsor differs from the allocation", "Only a note: AVNI is followed."],
     A25: ["A money rule failed", "The developer has been told; do not enter this bill yet."],
-    A26: ["Quantity changed on this bill", "Typed instead of the kit, with the reason."]
+    A26: ["Quantity changed on this bill", "Typed instead of the kit, with the reason."],
+    A27: ["Also on an old-screen bill", "Fine on a trial bill: compare it with the old screen. It cannot be made real."]
   };
 
   function houseNumber(remark) {

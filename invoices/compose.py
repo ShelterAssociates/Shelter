@@ -51,9 +51,15 @@ def kits_on(city, day):
     return kits
 
 
-def billed(slum_ids, invoice=None):
-    """{(slum id, house key, material id, phase): (bill number, vendor name)} held by active houses of other bills."""
+def billed(slum_ids, invoice=None, without_copied=False, only_copied=False):
+    """{(slum id, house key, material id, phase): (bill number, vendor name)} held by active houses of other bills.
+    without_copied leaves out bills copied from the old screen (a trial bill may take their houses); only_copied gives
+    just those."""
     rows = InvoiceHouse.objects.filter(slum_id__in=list(slum_ids), is_active=True, repeat_reason="")
+    if without_copied:
+        rows = rows.exclude(line__invoice__source="copied")
+    if only_copied:
+        rows = rows.filter(line__invoice__source="copied")
     if invoice is not None and invoice.pk:
         rows = rows.exclude(line__invoice=invoice)
     return {(slum_id, key, material_id, phase): (number, vendor) for slum_id, key, material_id, phase, number, vendor in
@@ -74,6 +80,10 @@ class Picture:
         self.cache, self.cards, self.held, self.eligible_cache, self.projects = {}, {}, {}, {}, {}
         self.kits = kits_on(city, day)
         self.counted = set(sources.count_materials(city.id).values())
+        from invoices import switch
+        from invoices.models import TRIAL
+
+        self.trial = switch.mode_for(city) == TRIAL
 
     def challan_slums(self):
         """Slums of the city whose register has a live challan: the only ones a vendor's challans can be in."""
@@ -86,10 +96,12 @@ class Picture:
             self.cards[key] = rate_card(vendor, self.day, keep)
         return self.cards[key]
 
-    def billed(self, slum_ids, invoice=None):
-        key = (tuple(sorted(slum_ids)), invoice.pk if invoice is not None else None)
+    def billed(self, slum_ids, invoice=None, practice=None, only_copied=False):
+        """Held houses; a trial bill (practice, or a new bill while the city is on trial) is not held by old-screen bills."""
+        without = self.trial if practice is None else practice
+        key = (tuple(sorted(slum_ids)), invoice.pk if invoice is not None else None, bool(without), only_copied)
         if key not in self.held:
-            self.held[key] = billed(slum_ids, invoice)
+            self.held[key] = billed(slum_ids, invoice, without_copied=bool(without) and not only_copied, only_copied=only_copied)
         return self.held[key]
 
     def eligible(self, slum, numbers):
@@ -186,7 +198,7 @@ def shifted_into(group):
     return moved
 
 
-def lines(vendor, groups, day, invoice=None, picture=None, typed=None):
+def lines(vendor, groups, day, invoice=None, picture=None, typed=None, practice=None):
     """Draft lines: one per group and rate-card material of the group's phase, with the houses this vendor supplied.
     typed: {(house uuid, material id): (quantity, reason)} kit quantities changed on the bill; 0 leaves the house out."""
     typed = typed or {}
@@ -198,7 +210,7 @@ def lines(vendor, groups, day, invoice=None, picture=None, typed=None):
             return []
         picture = Picture(slum.electoral_ward.administrative_ward.city, day)
     card = picture.card(vendor, kept_materials(invoice))
-    held = picture.billed({group["slum_id"] for group in groups}, invoice)
+    held = picture.billed({group["slum_id"] for group in groups}, invoice, practice)
     kits, counted = picture.kits, picture.counted
     found = []
     taken = {}
@@ -284,7 +296,8 @@ def ready(city, vendor, day, picture=None, invoice=None):
         mine = vendor_houses(group, vendor)
         if not any(entry["facts"] and vendor.id in entry["facts"]["vendors"].get(group["phase"], set()) for entry in mine):
             continue
-        group_lines = lines(vendor, [group], day, invoice=invoice, picture=picture)
+        group_lines = lines(vendor, [group], day, invoice=invoice, picture=picture,
+                            practice=invoice.is_practice if invoice is not None and invoice.pk else None)
         if not group_lines:
             continue
         stops = list(group["problems"])
