@@ -27,6 +27,8 @@ class Command(BaseCommand):
         parser.add_argument("--materials-in-use", action="store_true",
                             help="Switch on the materials of old-screen bills of the last --months months (default 12)")
         parser.add_argument("--months", type=int, default=12)
+        parser.add_argument("--tidy-names", action="store_true",
+                            help="Drop the phase and the Case 1 counts from material names (Bricks-230 Phase-1 -> Bricks)")
         parser.add_argument("--counts-now", action="store_true",
                             help="Link each AVNI count question to the material it counts (matched by name); links made are kept")
         parser.add_argument("--vendors-now", action="store_true",
@@ -34,6 +36,8 @@ class Command(BaseCommand):
                                  "workbook to check; recorded under --user or the first administrator")
 
     def handle(self, *args, **options):
+        if options["tidy_names"]:
+            return self.tidy_names(options["user"])
         if options["counts_now"]:
             return self.counts_now(options["user"])
         if options["materials_in_use"]:
@@ -76,6 +80,14 @@ class Command(BaseCommand):
         if user is None:
             raise CommandError("No active administrator to record the change under; give --user.")
         return user
+
+    def tidy_names(self, username):
+        from invoices import setup
+
+        renamed = setup.tidy_material_names(self.admin_or(username))
+        for before, after in renamed:
+            self.stdout.write("renamed: {} -> {}".format(before, after))
+        self.stdout.write("Materials renamed: {}.".format(len(renamed)))
 
     def counts_now(self, username):
         from invoices import setup

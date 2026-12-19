@@ -4,7 +4,7 @@ import datetime
 from collections import defaultdict
 
 from invoices import checks, sources
-from invoices.models import CHALLAN_FROM, CitySetting, InvoiceHouse, InvoiceLine, KitItem, VendorRate, house_key
+from invoices.models import CASES, CHALLAN_FROM, CitySetting, InvoiceHouse, InvoiceLine, KitItem, VendorRate, house_key
 from invoices.money import house_order, line as money_line
 from master.models import Slum
 from mastersheet.sheet.challans import PHASE_NAMES
@@ -318,7 +318,7 @@ def ready(city, vendor, day, picture=None, invoice=None):
                 if house["quantity"] is None:
                     stops.append(checks.remark("A14", "House {}: no quantity for {} ({})".format(
                         house["number"], line["material"].name, "AVNI has no count for this house" if line.get("counted")
-                        else "no kit for kit type {}".format(house["kit_type"] or "not set"))))
+                        else "no kit for {}".format(CASES.get(house["kit_type"], "case not set")))))
         waiting = [problem.text for problem in stops]
         group.update(lines=group_lines, waiting=waiting, waiting_codes=[problem.code for problem in stops],
                      state="waiting" if waiting else "ready",

@@ -20,11 +20,12 @@ from verification.models import AppendOnly, AppendOnlyError, Item
 PHASES = tuple((key, PHASE_NAMES[key]) for key in ("p1", "p2", "st", "p3"))
 GST_MODES = (("added", "GST added on top"), ("none", "No GST added"))
 KIT_TYPES = (
-    ("A", "Type A - 3 walls and 1 door wall"),
-    ("B", "Type B - 2 walls and 1 door wall"),
-    ("C", "Type C - 1 wall and 1 door wall"),
-    ("D", "Type D - door wall only"),
+    ("A", "Case 1 (Type A) - 3 walls and 1 door wall"),
+    ("B", "Case 2 (Type B) - 2 walls and 1 door wall"),
+    ("C", "Case 3 (Type C) - 1 wall and 1 door wall"),
+    ("D", "Case 4 (Type D) - door wall only"),
 )
+CASES = {"A": "Case 1", "B": "Case 2", "C": "Case 3", "D": "Case 4"}
 STAGES = ((0, "New page off"), (1, "Old only, new page on trial"), (2, "Both live"), (3, "New only (old screen read-only)"))
 OFF, TRIAL, BOTH, NEW_ONLY = 0, 1, 2, 3
 CHALLAN_FROM = datetime.date(2026, 12, 1)

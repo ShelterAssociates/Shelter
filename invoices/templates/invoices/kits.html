@@ -9,9 +9,9 @@
   {% if kit_city %}
   <section class="inv-card">
     <h2>Kits of {{ kit_city }}</h2>
-    <p class="inv-muted">Quantity per house of the items AVNI does not count, by kit type and phase. A quantity of 0 takes an item out from that day.</p>
+    <p class="inv-muted">Quantity per house of the items AVNI does not count, by case (Type A to D in AVNI) and phase. A quantity of 0 takes an item out from that day.</p>
     <form method="post" class="inv-form-row">{% csrf_token %}
-      <label>Kit type<select class="inv-select" name="kit_type" required><option value="A">Type A</option><option value="B">Type B</option><option value="C">Type C</option><option value="D">Type D</option></select></label>
+      <label>Case<select class="inv-select" name="kit_type" required><option value="A">Case 1 (Type A)</option><option value="B">Case 2 (Type B)</option><option value="C">Case 3 (Type C)</option><option value="D">Case 4 (Type D)</option></select></label>
       <label>Phase<select class="inv-select" name="phase" required><option value="p1">Phase 1</option><option value="p2">Phase 2</option><option value="st">Septic tank</option><option value="p3">Door</option></select></label>
       <label>Material<select class="inv-select" name="material" required><option value="">Choose</option>{% for material in materials %}<option value="{{ material.pk }}">{{ material.name }}</option>{% endfor %}</select></label>
       <label>Per house<input class="inv-input" name="qty_per_house" inputmode="decimal" required autocomplete="off"></label>
@@ -20,8 +20,8 @@
     </form>
   </section>
   <section class="inv-card inv-table-wrap">
-    <table class="inv-table"><thead><tr><th>Type</th><th>Phase</th><th>Material</th><th class="num">Per house</th><th>From</th><th>Set by</th></tr></thead><tbody>
-    {% for row in rows %}<tr><td>{{ row.kit_type }}</td><td>{{ row.get_phase_display }}</td><td>{{ row.material.name }}</td><td class="num">{{ row.qty_per_house|floatformat:"-3" }}</td>
+    <table class="inv-table"><thead><tr><th>Case</th><th>Phase</th><th>Material</th><th class="num">Per house</th><th>From</th><th>Set by</th></tr></thead><tbody>
+    {% for row in rows %}<tr><td>{{ row.get_kit_type_display }}</td><td>{{ row.get_phase_display }}</td><td>{{ row.material.name }}</td><td class="num">{{ row.qty_per_house|floatformat:"-3" }}</td>
       <td>{{ row.valid_from|date:"d-M-Y" }}</td><td>{{ row.created_by.get_full_name|default:row.created_by.username }}</td></tr>{% empty %}<tr><td colspan="6" class="inv-muted">No kit rows yet.</td></tr>{% endfor %}
     </tbody></table>
   </section>

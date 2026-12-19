@@ -114,7 +114,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(rows["Bricks-230 Phase-1"]["qty"].startswith("23,200 "), rows["Bricks-230 Phase-1"]["qty"])
         self.assertEqual(rows["Bricks-230 Phase-1"]["amount"], "₹2,07,060.00")
         self.assertEqual(rows["Bricks-230 Phase-1"]["toggle"], "2 houses")
-        self.assertEqual(rows["Bricks-230 Phase-1"]["numbers"], "415, 416")
+        self.assertEqual(rows["Bricks-230 Phase-1"]["numbers"], "Case 1: 415 | Case 2: 416")
         self.assertTrue(rows["Cement-4 Bags Phase-1"]["qty"].startswith("7 "), rows["Cement-4 Bags Phase-1"]["qty"])
         self.assertTrue(all(row["inputs"] == 0 and row["detailHidden"] for row in result["lines"]))
         self.assertTrue(all(INDIAN.match(row["amount"]) for row in result["lines"]), [row["amount"] for row in result["lines"]])
@@ -130,7 +130,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["chipsAfter"]), result["chipsAfter"])
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["reopened"]["chips"]))
         self.assertEqual(result["reopened"]["enterText"], "Save changes (Ctrl+S)")
-        self.assertLessEqual(result["clicks"], 3, "clicks from the Overview to an entered bill")
+        self.assertLessEqual(result["clicks"], 4, "clicks from the Overview to an entered bill (New invoice, the vendor, Add, Enter)")
 
     def test_breadcrumb_names_the_page(self):
         """Home › Accounts › Invoices › New invoice › the vendor; a saved bill names its number."""

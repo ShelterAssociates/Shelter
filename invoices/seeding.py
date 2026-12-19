@@ -79,6 +79,20 @@ COUNT_WORDS = (
 )
 
 
+PHASE_TEXT = re.compile(r"\s*\bphase\s*-?\s*\d\b", re.I)
+SIZE_TEXT = re.compile(r"-\s*(\d+\s*(?:kg|g|ml|ltr|l))$", re.I)
+COUNT_TEXT = re.compile(r"-\s*(?:\d{2,}|\d+\s*bags?)$", re.I)
+
+
+def tidy_name(name):
+    """The old screen's material name without the phase and the Case 1 count: Bricks-230 Phase-1 -> Bricks."""
+    tidy = PHASE_TEXT.sub("", name or "").strip()
+    tidy = SIZE_TEXT.sub(r" (\1)", tidy)
+    tidy = COUNT_TEXT.sub("", tidy)
+    tidy = re.sub(r"\s*/\s*", "/", tidy)
+    return " ".join(tidy.split()) or (name or "").strip()
+
+
 def months_before(day, months):
     return day - relativedelta(months=months)
 

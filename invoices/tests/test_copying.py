@@ -35,7 +35,7 @@ class CopyTests(CopyCase):
         self.copy()
         bill = Invoice.objects.get(old_id=OldInvoice.objects.get(invoice_number="K3").pk)
         self.assertEqual((bill.source, bill.status, bill.bill_number), ("copied", "entered", "K3"))
-        bricks = bill.lines.get(material__name="Bricks-230 Phase-1")
+        bricks = bill.lines.get(material__name="Bricks")
         self.assertEqual((bricks.quantity, bricks.rate, bricks.gst_percent, bricks.taxable, bricks.gst),
                          (D("300.000"), D("8.5000"), D("5.00"), D("2550.00"), D("127.50")))
         self.assertEqual(sorted(bill.old_figures), ["final_total", "lines", "roundoff", "total"])

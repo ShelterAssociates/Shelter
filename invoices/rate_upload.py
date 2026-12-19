@@ -155,7 +155,8 @@ def plan_row(vendor, row, today):
     matches = Material.objects.filter(name__iexact=name, is_active=True)
     if phase:
         matches = matches.filter(phase=phase)
-    matches = list(matches)
+    matches = list(matches) or list(Material.objects.filter(old_material__name__iexact=name, is_active=True)
+                                     .filter(**({"phase": phase} if phase else {})))
     if len(matches) > 1:
         raise bills.Refused(400, "Two materials are named {}: give the phase".format(name))
     material, new = (matches[0] if matches else None), None
