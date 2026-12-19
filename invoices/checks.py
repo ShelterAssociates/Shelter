@@ -10,7 +10,7 @@ from mastersheet.sheet.challans import PHASE_NAMES
 Remark = namedtuple("Remark", "code kind text where")
 STOP, REASON, HOLD, REMARK = "stop", "reason", "hold", "remark"
 KINDS = dict({"A{}".format(number): STOP for number in range(1, 26)}, A13=HOLD, A19=REASON, A22=REMARK, A23=REMARK,
-             A24=REMARK, A26=REMARK)
+             A24=REMARK, A26=REMARK, A27=REMARK)
 VERIFIED_STATES = ("verified", "exception")
 OUTSIDE_LINES = ("A7", "A8", "A10", "A11")
 

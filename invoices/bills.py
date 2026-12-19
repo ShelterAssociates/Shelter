@@ -182,7 +182,9 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
     picture = pictures[city.id]
     card = picture.card(vendor, compose.kept_materials(invoice))
     typed, kept = typed_quantities(data, picture, groups)
-    lines = compose.lines(vendor, groups, day, invoice, picture, typed)
+    mode = switch.mode_for(city)
+    practice = False if real else (invoice.is_practice if invoice is not None and invoice.pk else mode == TRIAL)
+    lines = compose.lines(vendor, groups, day, invoice, picture, typed, practice)
     picks = data.get("sponsor_projects") or {}
     for line in lines:
         for house in line["houses"]:
@@ -191,18 +193,18 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
             if choice:
                 house["sponsor_project"] = choice[0]
     figures = money.bill([line["figures"] for line in lines], transport, loading, total)
-    mode = switch.mode_for(city)
-    practice = False if real else (invoice.is_practice if invoice is not None and invoice.pk else mode == TRIAL)
+    slum_ids = {group["slum_id"] for group in groups}
     draft = {
         "vendor": vendor, "city": city, "bill_number": number, "bill_key": bill_key(number), "bill_date": day,
         "bill_total": total, "transport": transport, "loading": loading, "groups": groups, "lines": lines, "card": card,
         "figures": figures, "invoice": invoice, "today": today, "practice": practice, "mode": mode,
-        "held": held_remarks(groups, card, vendor, invoice, picture.billed({g["slum_id"] for g in groups}, invoice)),
+        "held": held_remarks(groups, card, vendor, invoice, picture.billed(slum_ids, invoice, practice)),
         "allocations": allocations({group["slum_id"] for group in groups}),
         "reasons": {str(code): str(text).strip() for code, text in (data.get("reasons") or {}).items()},
         "typed": kept,
     }
-    draft["remarks"] = checks.remarks(draft) + typed_remarks(typed, groups, lines)
+    draft["remarks"] = checks.remarks(draft) + typed_remarks(typed, groups, lines) + (
+        old_screen_remarks(lines, picture.billed(slum_ids, invoice, only_copied=True)) if practice else [])
     if not number:
         draft["remarks"].insert(0, checks.remark("A20", "Type the bill number printed on the paper"))
     return draft
@@ -240,6 +242,18 @@ def typed_quantities(data, picture, groups):
         found[(parts[0], material_id)] = (quantity, reason)
         kept["{}:{}".format(parts[0], material_id)] = {"quantity": money.plain(quantity), "reason": reason}
     return found, kept
+
+
+def old_screen_remarks(lines, copied):
+    """A27 on a trial bill: houses also on a bill of the old screen (compare the two; the trial bill cannot be made real)."""
+    found = {}
+    for line in lines:
+        for house in line["houses"]:
+            key = (line["slum_id"], house_key(house["number"]), line["material"].id, line["phase"])
+            if key in copied:
+                found.setdefault(copied[key][0], []).append(house["number"])
+    return [checks.remark("A27", "Houses {} are also on old-screen bill {}".format(
+        ", ".join(sorted(set(numbers), key=money.house_order)), number)) for number, numbers in sorted(found.items())]
 
 
 def typed_remarks(typed, groups, lines):
