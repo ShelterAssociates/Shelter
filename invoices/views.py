@@ -109,55 +109,55 @@ RATE_DONE = {"add": "Rate added.", "change": "New rate saved; the earlier one st
 
 @accounts_required
 def rates_page(request, vendor_id=None):
-    """Vendor rates: per material the version in use, its change from the version before, every version, and actions to
-    add a material, change a rate, use an earlier version again or stop supplying."""
-    from invoices import rates, setup
-    from invoices.models import Material, Vendor
+    """Old address of the rates: the vendor's Rates tab (or the vendor list)."""
+    if vendor_id is None:
+        return redirect(reverse("invoices:vendors"))
+    return vendor_page(request, vendor_id, default_tab="rates")
 
-    vendors = Vendor.objects.filter(city__in=cities_for(request.user)).order_by("-is_active", "name")
-    vendor = get_object_or_404(vendors, pk=vendor_id) if vendor_id else None
-    if vendor is not None and request.method == "POST" and request.POST.get("action", "").startswith("upload"):
-        return rates_upload(request, vendor)
-    if vendor is not None and request.method == "POST":
-        action = request.POST.get("action", "add")
-        try:
-            if action == "stop":
-                material = get_object_or_404(Material, pk=as_id(request.POST.get("material")) or 0)
-                setup.stop_rate(request.user, vendor, material, request.POST)
-            elif action == "reuse":
-                setup.reuse_rate(request.user, vendor, request.POST)
-            else:
-                rates.add_rate(request.user, vendor, request.POST)
-            messages.success(request, RATE_DONE.get(action, RATE_DONE["add"]))
-            return redirect(reverse("invoices:rates_vendor", args=[vendor.pk]))
-        except bills.Refused as problem:
-            messages.error(request, problem.message)
-    context = tab_context(request, "rates")
-    if vendor is not None:
-        context.update(vendor_city(vendor))
+
+def rates_post(request, vendor):
+    """Add a material, change a rate, use an earlier version again, stop supplying: then back to the Rates tab."""
+    from invoices import rates, setup
+    from invoices.models import Material
+
+    action = request.POST.get("action", "add")
+    try:
+        if action == "stop":
+            material = get_object_or_404(Material, pk=as_id(request.POST.get("material")) or 0)
+            setup.stop_rate(request.user, vendor, material, request.POST)
+        elif action == "reuse":
+            setup.reuse_rate(request.user, vendor, request.POST)
+        else:
+            rates.add_rate(request.user, vendor, request.POST)
+        messages.success(request, RATE_DONE.get(action, RATE_DONE["add"]))
+    except bills.Refused as problem:
+        messages.error(request, problem.message)
+    return redirect(reverse("invoices:rates_vendor", args=[vendor.pk]))
+
+
+def rates_context(request, vendor):
+    from invoices import rates
+    from invoices.models import Material
+
     today = datetime.date.today()
-    items = rates.versions(vendor, today) if vendor else []
+    items = rates.versions(vendor, today)
     in_use = [item for item in items if item["state"] == "in_use"]
     taken = {item["material"].pk for item in in_use}
-    context.update({
-        "vendors": vendors, "vendor": vendor, "in_use": in_use,
-        "stopped": [item for item in items if item["state"] == "stopped"],
+    found = {
+        "in_use": in_use, "stopped": [item for item in items if item["state"] == "stopped"],
         "later": [item for item in items if item["later"]],
         "new_materials": Material.objects.filter(is_active=True).exclude(pk__in=taken).order_by("phase", "display_order", "name"),
-        "today": today, "gst_rates": GST_RATES, "welcome": vendor is not None and request.GET.get("added") == "1",
-    })
-    if vendor is not None and request.session.get(UPLOAD_KEY.format(vendor.pk)):
+        "today": today, "gst_rates": GST_RATES, "welcome": request.GET.get("added") == "1",
+    }
+    if request.session.get(UPLOAD_KEY.format(vendor.pk)):
         from invoices import rate_upload
 
         kept = request.session[UPLOAD_KEY.format(vendor.pk)]
         plan = rate_upload.check(vendor, kept["rows"], today)
-        context["upload"] = {"name": kept["name"], "plan": plan, "problems": sum(1 for entry in plan if entry["problem"]),
-                             "saving": sum(1 for entry in plan if not entry["problem"] and entry["action"] != "same"),
-                             "same": sum(1 for entry in plan if entry["action"] == "same")}
-    if vendor is not None:
-        context["crumbs"] = trail(("Vendors and rates", reverse("invoices:vendors")), ("Vendor rates", reverse("invoices:rates")),
-                                  (vendor.name, ""))
-    return render(request, "invoices/rates.html", context)
+        found["upload"] = {"name": kept["name"], "plan": plan, "problems": sum(1 for entry in plan if entry["problem"]),
+                           "saving": sum(1 for entry in plan if not entry["problem"] and entry["action"] != "same"),
+                           "same": sum(1 for entry in plan if entry["action"] == "same")}
+    return found
 
 
 def vendor_city(vendor):
@@ -257,7 +257,7 @@ def kits_page(request, city_id=None):
 
 @accounts_required
 def vendors_page(request):
-    """The chosen city's vendors, a new vendor, and the AVNI vendor names not matched yet."""
+    """The chosen city's vendors; + Add vendor; the AVNI vendor names not matched yet."""
     from django.db.models import Count, Max
 
     from invoices import setup
@@ -275,24 +275,33 @@ def vendors_page(request):
             context["typed"] = request.POST
     if city is not None:
         context["vendors"] = Vendor.objects.filter(city=city).annotate(
-            names=Count("avni_names", distinct=True), last_bill=Max("bills__bill_date")).order_by("-is_active", "name")
+            names=Count("avni_names", distinct=True), rates_count=Count("rates", distinct=True),
+            last_bill=Max("bills__bill_date")).order_by("-is_active", "name")
         context["waiting_names"] = setup.avni_names_waiting(city)
     context["gst_modes"] = GST_MODES
     return render(request, "invoices/vendors.html", context)
 
 
+VENDOR_TABS = (("rates", "Rates"), ("details", "Details"), ("names", "AVNI names"), ("bills", "Bills"), ("history", "History"))
+
+
 @accounts_required
-def vendor_page(request, pk):
-    """One vendor: details, on or off, the AVNI names that stand for it, its current rates and its history."""
+def vendor_page(request, pk, default_tab="rates"):
+    """Everything about one vendor, in tabs: its rates (versions, Excel, add a material), details and on/off, the AVNI
+    names that stand for it, its bills, and the history of changes."""
     from invoices import setup
-    from invoices.compose import rate_card
     from invoices.models import GST_MODES, AvniVendorName, SetupChange, Vendor
 
     vendor = get_object_or_404(Vendor.objects.select_related("city"), pk=pk)
     if not bills.can_bill(request.user, vendor.city):
         return HttpResponseForbidden("You do not keep vendors of this city.")
     if request.method == "POST":
-        action = request.POST.get("action")
+        action = request.POST.get("action", "")
+        if action.startswith("upload"):
+            return rates_upload(request, vendor)
+        if action in ("add", "change", "reuse", "stop", ""):
+            return rates_post(request, vendor)
+        tab = "names" if action in ("map", "unmap") else "details"
         try:
             if action == "map":
                 setup.map_name(request.user, vendor, request.POST.get("avni_name"))
@@ -304,21 +313,27 @@ def vendor_page(request, pk):
             else:
                 setup.change_vendor(request.user, vendor, request.POST)
                 messages.success(request, "{} saved.".format(vendor.name))
-            return redirect(reverse("invoices:vendor", args=[vendor.pk]))
         except bills.Refused as problem:
             messages.error(request, problem.message)
-            vendor.refresh_from_db()
+        return redirect(reverse("invoices:vendor", args=[vendor.pk]) + "?tab=" + tab)
+    tab = request.GET.get("tab") or default_tab
+    if tab not in dict(VENDOR_TABS):
+        tab = default_tab
     context = tab_context(request, "vendors")
     context.update(vendor_city(vendor))
-    names = AvniVendorName.objects.filter(vendor=vendor).order_by("avni_name")
-    context.update({
-        "vendor": vendor, "gst_modes": GST_MODES, "names": names, "waiting_names": setup.avni_names_waiting(vendor.city),
-        "current": sorted(rate_card(vendor, datetime.date.today()).values(), key=lambda row: (
-            row.material.phase, row.material.display_order, row.material.name)),
-        "history": SetupChange.objects.filter(kind__in=("vendor", "rate"), object_id=vendor.pk).select_related("user")[:100],
-        "title": vendor.name,
-        "crumbs": trail(("Vendors and rates", reverse("invoices:vendors") + "?city={}".format(vendor.city_id)), (vendor.name, "")),
-    })
+    context.update({"vendor": vendor, "tab": tab, "vendor_tabs": VENDOR_TABS, "title": vendor.name,
+                    "crumbs": trail(("Vendors", reverse("invoices:vendors") + "?city={}".format(vendor.city_id)), (vendor.name, ""))})
+    if tab == "rates":
+        context.update(rates_context(request, vendor))
+    elif tab == "details":
+        context["gst_modes"] = GST_MODES
+    elif tab == "names":
+        context.update(names=AvniVendorName.objects.filter(vendor=vendor).order_by("avni_name"),
+                       waiting_names=setup.avni_names_waiting(vendor.city))
+    elif tab == "bills":
+        context["vendor_bills"] = vendor.bills.order_by("-bill_date", "-id")[:100]
+    else:
+        context["history"] = SetupChange.objects.filter(kind__in=("vendor", "rate"), object_id=vendor.pk).select_related("user")[:200]
     return render(request, "invoices/vendor.html", context)
 
 
@@ -330,6 +345,14 @@ def materials_page(request, pk=None):
     from mastersheet.models import UNITS
 
     material = get_object_or_404(Material, pk=pk) if pk else None
+    if request.method == "POST" and request.POST.get("action") in ("switch_on", "switch_off"):
+        try:
+            count = setup.switch_materials(request.user, request.POST.getlist("material"), request.POST["action"] == "switch_on")
+            messages.success(request, "{} material{} switched {}.".format(count, "" if count == 1 else "s",
+                                                                          "on" if request.POST["action"] == "switch_on" else "off"))
+        except bills.Refused as problem:
+            messages.error(request, problem.message)
+        return redirect(reverse("invoices:materials"))
     if request.method == "POST":
         try:
             if material is None:
@@ -354,13 +377,12 @@ def materials_page(request, pk=None):
                     "questions": setup.count_questions(), "chosen_count": counts.get(material.pk, "") if material else "",
                     "history": SetupChange.objects.filter(kind__in=("material", "count")).select_related("user")[:50]})
     if material is not None:
-        context["crumbs"] = trail(("Vendors and rates", reverse("invoices:vendors")), ("Materials", reverse("invoices:materials")),
-                                  (material.name, ""))
+        context["crumbs"] = trail(("Materials and kits", reverse("invoices:materials")), (material.name, ""))
     return render(request, "invoices/materials.html", context)
 
 
 TABS = (("dashboard", "Overview"), ("bills", "All bills"), ("to_bill", "Houses to bill"), ("requests", "Requests"),
-        ("vendors", "Vendors and rates"), ("downloads", "Downloads"))
+        ("vendors", "Vendors"), ("materials", "Materials and kits"))
 
 
 DEFAULT_CITY = "pune"
@@ -389,8 +411,9 @@ def chosen_month(request, today):
 
 
 TITLES = {"dashboard": "Invoices overview", "bills": "All bills", "to_bill": "Houses to bill", "requests": "Requests",
-          "vendors": "Vendors and rates", "materials": "Materials", "rates": "Vendor rates", "kits": "Kits",
+          "vendors": "Vendors", "materials": "Materials and kits", "rates": "Vendor rates", "kits": "Kits",
           "downloads": "Downloads", "": "New invoice"}
+SUB_PAGES = {"kits": "materials", "rates": "vendors", "downloads": "dashboard"}
 
 
 def trail(*parts):
@@ -403,8 +426,13 @@ def tab_context(request, active):
     title = TITLES.get(active, "Invoices")
     from invoices import switch
 
-    return {"tabs": TABS, "active": active, "cities": cities, "city": city, "title": title, "mode_banner": switch.banner(city),
-            "crumbs": trail((title, "")) if active != "dashboard" else [("Invoices overview", "")]}
+    crumbs = trail((title, "")) if active != "dashboard" else [("Invoices overview", "")]
+    if active in SUB_PAGES:
+        parent = SUB_PAGES[active]
+        crumbs = trail((TITLES[parent], reverse("invoices:" + parent)), (title, ""))
+    tabs = [(key, label, reverse("invoices:" + key)) for key, label in TABS]
+    return {"tabs": tabs, "active": SUB_PAGES.get(active, active), "cities": cities, "city": city, "title": title,
+            "mode_banner": switch.banner(city), "crumbs": crumbs}
 
 
 @accounts_required
@@ -419,7 +447,12 @@ def dashboard_page(request):
     month = chosen_month(request, today)
     from invoices.downloads import KINDS
 
-    context.update(month=month, months=[today.replace(day=1) - relativedelta(months=back) for back in range(12)], kinds=KINDS)
+    from invoices.dashboard import financial_year_start
+
+    first = financial_year_start(today).year
+    context.update(month=month, months=[today.replace(day=1) - relativedelta(months=back) for back in range(12)], kinds=KINDS,
+                   years=["{}-{:02d}".format(year, (year + 1) % 100) for year in range(first - 1, max(first - 7, 2017), -1)],
+                   year=request.GET.get("fy", "")[:7])
     if context["city"] is not None:
         context["figures"] = dashboard.figures(request.user, context["city"], month, today)
         from invoices import desk

@@ -184,18 +184,34 @@ The mastersheet reads invoice numbers and amounts from the old tables until the 
 `INVOICES_READ_NEW=1` is set on the server (after the first full copy). Then it reads entered and paid bills from
 the new tables (`invoices/billed.py`); the old overview keeps reading the old tables.
 
-## Vendors and rates
+## Vendors, materials and kits
 
-Tab **Vendors and rates** (Accounts users for their cities; superusers for all). Every change is kept in
-`SetupChange` and shown on the vendor's page or under Materials.
+Tabs **Vendors** and **Materials and kits** (Accounts users for their cities; superusers for all). Every change is kept
+in `SetupChange`.
 
-| Page | What it does |
+**Vendors** lists the city's vendors (GST number, GST setting, number of rates, AVNI names, last bill, on or off) with a
+search and **+ Add vendor**. AVNI vendor names not matched to any vendor sit behind one line at the bottom. Clicking a
+vendor opens everything about it, in tabs:
+
+| Tab | What it does |
 |---|---|
-| Vendors | The city's vendors with their GST number, GST setting, AVNI names and last bill; search; **Add a vendor** (then its Vendor rates open with a popup offering the Excel upload); the AVNI vendor names the field team picks that stand for no vendor yet |
-| Vendor (one) | Change name, GST number, GST setting, phone, email; **switch on or off** (a switched-off vendor gets no new bills and shows as *Switched off* on New invoice; its bills stay); match or take off AVNI names (only names AVNI uses in the vendor's city); current rates; history. *No GST added* is refused while current rates carry GST |
-| Materials | Every material with phase, unit, order on the bill, where its quantity comes from (an AVNI count question, else the kit) and the vendors with a rate; **Add a material** (any Accounts user); edit, change the AVNI count question or switch off (materials are shared by every city: an administrator, or an Accounts user not limited to some cities). The phase of a material with rates, kits or bills stays. A bill already saved keeps a material switched off later |
-| Vendor rates | Pick a vendor (search on the left). **Rates in use today**: one row per material with the rate in use, its **version** (v1, v2… by start day), GST, since when, and the change from the version before (▲ up, ▼ down, highlighted at 10 % or more). Per material: **Change rate** (rate before GST, or the price with GST; the figure with GST shows as you type; saved as the next version from a day), **Versions** (every version with who set it; **Use vN again** from a day adds a new version marked *same as vN*), **Stop** (from today or later; bills already saved keep it). **+ Add a material** for one material the vendor does not supply yet. **Excel upload** for many at once: *Download the format* gives the vendor's rates in use, a Read me and a sheet of every material; columns Material, Phase, Unit (for a new material), Rate before GST or Price with GST, GST %, From (blank = today). *Upload and check* lists every row with what it would do (new material, first rate, new version with its % change, no change, or the problem); *Save* writes them all in one go, and a file with any problem saves nothing. Only `.xlsx`, at most 500 rows. *Coming later* lists versions whose start day is still to come; *Stopped* lists stopped materials with **Start again** (the last version). Versions are never changed or deleted, so old bills keep their rates |
-| Kits | Quantity per house of the items AVNI does not count, per city, kit type A–D and phase |
+| Rates | The rates in use today: one row per material with its **version** (v1, v2… by start day), GST, since when and the change from the version before (▲ up, ▼ down, highlighted at 10 % or more). Per material **Change rate** (rate before GST, or the price with GST; saved as the next version from a day), **Versions** (every version; **Use vN again** from a day adds a version marked *same as vN*), **Stop** (from today or later; bills already saved keep it). **Download Excel** / **Upload Excel** for many materials at once (columns Material, Phase, Unit for a new material, Rate before GST or Price with GST, GST %, From; every row is shown before saving, a file with any problem saves nothing; only `.xlsx`, at most 500 rows). **+ Add a material** for one. *Coming later* and *Stopped* below. A new vendor opens here with a popup offering the Excel. |
+| Details | Name, GST number, GST setting, phone, email, **on/off** (a switched-off vendor gets no new bills and shows as *Switched off* on New invoice; its bills stay). *No GST added* is refused while current rates carry GST |
+| AVNI names | The names AVNI uses for this vendor; match one AVNI uses in the city, or take one off |
+| Bills | The vendor's latest 100 bills |
+| History | Every change made to the vendor, its names and its rates |
+
+**Materials and kits** lists every material (phase, unit, order on the bill, where its quantity comes from, the vendors
+with a rate) with a search, tick boxes and **Switch on** / **Switch off** for the ticked ones, **+ Add a material**, and
+**Kits per city** (quantity per house of the items AVNI does not count, per city, kit type A–D and phase). Materials are
+shared by every city: switching, editing and AVNI count questions are for an administrator, or an Accounts user not
+limited to some cities. The phase of a material with rates, kits or bills stays; a bill already saved keeps a material
+switched off later.
+
+The deploy step **invoices-materials-in-use** (`seed_invoices --materials-in-use`) switches on the materials of the old
+screen's bills of the last 12 months, after the copy brought them in switched off.
+
+The **Overview** has every Excel download, with a choice of financial year.
 
 ### How a bill picks its items
 
@@ -239,8 +255,9 @@ rate only to the vendor who supplies it, or stop it for the other.
    **invoices-vendors** (every city's vendors from the old screen, with the AVNI vendor names that match exactly),
    **invoices-copy** (the old screen's bills). The new page then starts on trial: the old screen stays the real one
    and the morning job copies its new bills every day.
-3. On Vendors and rates: switch vendors on or off, match the AVNI names left, switch on the copied materials still
-   bought (or add materials), upload each vendor's rates in Excel, add the kits per city.
+3. Deploy menu: **invoices-materials-in-use** (switches on the materials bought in the last 12 months). On Vendors:
+   switch vendors on or off, match the AVNI names left, upload each vendor's rates in Excel. On Materials and kits:
+   switch on or add any other material, add the kits per city.
 4. Put the Accounts users in the city groups and in the Accounts level group of Data verification (Admin →
    Verification → Levels) so *Check now* works for them; add their address as To on `invoices_accounts_daily`.
 5. `deploy/MORNING_DIGEST.sh` runs `invoices_copy`, `invoices_daily` and on Mondays `invoices_weekly`;

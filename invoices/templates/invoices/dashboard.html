@@ -45,9 +45,12 @@
       </tbody></table>
     </section>
     <section class="inv-card">
-      <h2>Download Excel</h2>
+      <div class="vd-list-head"><h2>Download Excel</h2>
+        <form method="get" class="inv-inline"><input type="hidden" name="city" value="{{ city.id }}"><input type="hidden" name="month" value="{{ month|date:'Y-m' }}">
+          <label class="inv-sr" for="inv-fy">Financial year</label>
+          <select id="inv-fy" name="fy" class="inv-select" data-autosubmit><option value="">This financial year</option>{% for item in years %}<option value="{{ item }}"{% if item == year %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></form></div>
       <ul class="inv-list">
-        {% for key, label, text in kinds %}<li><span class="inv-dot"></span><span>{{ label }}<br><span class="inv-muted">{{ text }}</span></span><a href="{% url 'invoices:download' key %}?city={{ city.id }}">Download</a></li>{% endfor %}
+        {% for key, label, text in kinds %}<li><span class="inv-dot"></span><span>{{ label }}<br><span class="inv-muted">{{ text }}</span></span><a href="{% url 'invoices:download' key %}?city={{ city.id }}{% if year %}&amp;fy={{ year|urlencode }}{% endif %}">Download</a></li>{% endfor %}
         <li><span class="inv-dot inv-dot--yellow"></span><span>Old overview and download (archive)<br><span class="inv-muted">Bills typed in the old screen, as before</span></span><a href="{% url 'accounts_home' %}">Open</a></li>
       </ul>
     </section>

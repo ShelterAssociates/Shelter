@@ -161,6 +161,16 @@
       "pick_when_new": true
     },
     {
+      "id": "invoices-materials-in-use",
+      "label": "Invoices: switch on the materials bought in the last 12 months (from the old screen's bills)",
+      "args": [
+        "seed_invoices",
+        "--materials-in-use"
+      ],
+      "when": "After invoices-copy, once. Safe to run again: only switches on, never off. The list of materials switched on is in the deploy log.",
+      "pick_when_new": true
+    },
+    {
       "id": "invoices-seed-proposal",
       "label": "Invoices: write the setup workbook (vendors per city, GST setting, AVNI vendor name matches) to /tmp/invoices-seed-proposal.xlsx",
       "args": [

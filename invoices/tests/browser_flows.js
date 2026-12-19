@@ -545,7 +545,7 @@ const flows = {
     await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
     out.pages.overview = await count();
     await page.goto(cfg.base + "/invoices/rates/" + cfg.vendor + "/");
-    out.pages.rates = Object.assign(await count(), { title: (await page.textContent(".rt-head h2")).includes(cfg.markup) });
+    out.pages.rates = Object.assign(await count(), { title: (await page.textContent(".vd-title h2")).includes(cfg.markup) });
     await shot(page, "rates");
     await page.goto(cfg.base + "/invoices/to-bill/?city=" + cfg.city);
     out.pages.toBill = await count();
@@ -572,7 +572,7 @@ const flows = {
     await page.waitForSelector(".inv-table");
     out.toBill = await page.$$eval(".inv-table tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
     await shot(page, "to-bill");
-    await page.click(".inv-tabs a:has-text('Downloads')");
+    await page.goto(cfg.base + "/invoices/downloads/?city=" + cfg.city);
     await page.waitForSelector(".inv-downloads");
     await shot(page, "downloads");
     const statuses = {};
@@ -602,12 +602,11 @@ const flows = {
     out.afterAccept = { notes: await page.$$eval(".messagelist li", (n) => n.map((p) => p.textContent.trim())),
       acceptLeft: await page.$$eval("button", (n) => n.filter((b) => /Accept AVNI/.test(b.textContent)).length) };
     await shot(page, "requests-after");
-    await page.click(".inv-tabs a:has-text('Vendors and rates')");
-    await page.waitForSelector(".inv-subtabs");
-    out.vendorsPage = squash(await page.textContent(".inv-setup h2"));
-    await page.click(".inv-subtabs a:has-text('Vendor rates')");
-    await page.waitForSelector(".inv-pick");
-    await page.click(".inv-pick a[href$='/rates/" + cfg.vendor + "/']");
+    await page.click(".inv-tabs a:has-text('Vendors')");
+    await page.waitForSelector(".vd-list-head");
+    out.vendorsPage = squash(await page.textContent(".vd-list-head h2"));
+    await page.click("#inv-vendor-rows a[href$='/vendors/" + cfg.vendor + "/']");
+    await page.waitForSelector(".vd-tabs");
     await page.waitForSelector(".rt-item");
     const panel = "#rt-change-" + cfg.cement;
     await page.click("[data-toggle='" + panel + "']");
@@ -628,7 +627,8 @@ const flows = {
     out.rateSaved = await page.$$eval(".messagelist li", (n) => n.map((p) => p.textContent.trim()));
     out.rateRows = await page.$$eval(".rt-item .rt-row", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
     await shot(page, "rates");
-    await page.click(".inv-subtabs a:has-text('Kits')");
+    await page.click(".inv-tabs a:has-text('Materials and kits')");
+    await page.click("a:has-text('Kits per city')");
     await page.waitForSelector(".inv-pick");
     await page.click(".inv-pick a[href$='/kits/" + cfg.city + "/']");
     await page.waitForSelector("select[name=kit_type]");
@@ -674,28 +674,30 @@ const flows = {
   /* Vendors and rates: add a vendor, switch it off, add a material, give it a rate, stop it. */
   async setup(page) {
     await page.goto(cfg.base + "/invoices/vendors/?city=" + cfg.city);
-    out.vendorsTitle = squash(await page.textContent(".inv-setup h2"));
-    await page.fill("input[name=name]", "Om Traders");
-    await page.fill("input[name=gstin]", "27AGQPD9105P1ZT");
-    await click(page, "button:has-text('Add vendor')");
+    out.vendorsTitle = squash(await page.textContent(".vd-list-head h2"));
+    await click(page, "button:has-text('+ Add vendor')");
+    await page.fill("#vd-add input[name=name]", "Om Traders");
+    await page.fill("#vd-add input[name=gstin]", "27AGQPD9105P1ZT");
+    await click(page, "#vd-add button:has-text('Add vendor')");
     await page.waitForSelector(".inv-popup");
     out.landedOn = page.url().replace(cfg.base, "");
     await click(page, "[data-close-popup]");
     const vendorId = out.landedOn.match(/rates\/(\d+)\//)[1];
-    await page.goto(cfg.base + "/invoices/vendors/" + vendorId + "/");
+    await page.goto(cfg.base + "/invoices/vendors/" + vendorId + "/?tab=details");
     await page.waitForSelector("text=On: new bills can be entered");
     out.vendorUrl = page.url().replace(cfg.base, "");
     await page.uncheck("input[name=is_active]");
     await click(page, ".inv-form-grid button:has-text('Save')");
     await page.waitForLoadState();
-    out.state = squash(await page.textContent(".inv-card-head .inv-state"));
+    out.state = squash(await page.textContent(".vd-title .inv-state"));
     await shot(page, "vendor", true);
     await page.goto(cfg.base + "/invoices/materials/");
-    await page.fill("input[name=name]", "Door frame");
-    await page.selectOption("select[name=phase]", "p3");
-    await click(page, "button:has-text('Add material')");
+    await click(page, "button:has-text('+ Add a material')");
+    await page.fill("#mt-add input[name=name]", "Door frame");
+    await page.selectOption("#mt-add select[name=phase]", "p3");
+    await click(page, "#mt-add button:has-text('Add material')");
     await page.waitForLoadState();
-    out.material = await page.$$eval("#inv-material-rows tr td:first-child", (n) => n.map((c) => c.textContent.trim()).filter((t) => t.startsWith("Door frame")));
+    out.material = await page.$$eval("#inv-material-rows tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()).filter((t) => t.startsWith("Door frame")));
     await shot(page, "materials", true);
     await page.goto(cfg.base + "/invoices/rates/" + cfg.vendor + "/");
     out.ratesToday = await page.$$eval(".rt-item", (n) => n.length);

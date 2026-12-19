@@ -1,41 +1,25 @@
-{% extends "invoices/base.html" %}
 {% load invoice_money %}
-{% block title %}Vendor rates{% endblock %}
-{% block page %}
-{% include "invoices/partials/head.html" %}
-{% include "invoices/partials/setup_tabs.html" with sub="rates" %}
-<div class="rt">
-  <aside class="inv-card rt-vendors" aria-label="Vendors">
-    <input type="search" class="inv-input" data-filter="#rt-vendor-list" data-filter-empty="#rt-vendor-none" maxlength="100" placeholder="Find a vendor" aria-label="Find a vendor">
-    <nav class="inv-pick" id="rt-vendor-list">{% for item in vendors %}<a href="{% url 'invoices:rates_vendor' item.pk %}"{% if item == vendor %} class="is-active" aria-current="page"{% endif %}>{{ item.name }}<span>{{ item.city }}{% if not item.is_active %}, switched off{% endif %}</span></a>{% empty %}<p class="inv-muted">No vendors in your cities.</p>{% endfor %}</nav>
-    <p class="inv-muted" id="rt-vendor-none" hidden>No vendor matches.</p>
-  </aside>
-  <div class="rt-main">
-  {% if not vendor %}
-    <section class="inv-card rt-start"><h2>Pick a vendor</h2><p class="inv-muted">Choose a vendor on the left to see the rates in use, change one, or add a material it supplies.</p></section>
-  {% else %}
-    <header class="rt-head">
-      <div><h2>{{ vendor.name }}</h2><p>{{ vendor.city }} · {{ vendor.get_gst_mode_display }}{% if not vendor.is_active %} · switched off{% endif %}</p></div>
-      <div class="rt-tools">
-        <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}">Download Excel</a>
-        {% include "invoices/partials/rate_upload.html" with upload_id="rt-file" %}
-        <button type="button" class="inv-btn inv-btn--primary" data-toggle="#rt-add" aria-controls="rt-add" aria-expanded="false">+ Add a material</button>
-      </div>
-    </header>
-    <div class="rt-hint">
-      <span>Many materials? Download the Excel, fill one row per material, upload it. You see every row before anything is saved.</span>
-      <details><summary>What goes in the file?</summary>
-        <table class="rt-columns"><tbody>
-          <tr><th>Material</th><td>The name as in the sheet Materials of the file. A new name is added as a new material.</td></tr>
-          <tr><th>Phase</th><td>Phase 1, Phase 2, Septic tank or Phase 3</td></tr>
-          <tr><th>Unit</th><td>Nos, Bags or Tempo/Piago. Only for a new material.</td></tr>
-          <tr><th>Rate before GST</th><td>Or fill Price with GST instead (one of the two)</td></tr>
-          <tr><th>GST %</th><td>0, 5, 12, 18, 28… (0 when the vendor adds no GST)</td></tr>
-          <tr><th>From</th><td>The day the rate starts, DD-MM-YYYY. Blank: today.</td></tr>
-        </tbody></table>
-      </details>
-    </div>
-
+<div class="vd-bar">
+  <div class="rt-hint">
+    <span>Many materials? Download the Excel, fill one row per material, upload it. You see every row before anything is saved.</span>
+    <details><summary>What goes in the file?</summary>
+      <table class="rt-columns"><tbody>
+        <tr><th>Material</th><td>The name as in the sheet Materials of the file. A new name is added as a new material.</td></tr>
+        <tr><th>Phase</th><td>Phase 1, Phase 2, Septic tank or Phase 3</td></tr>
+        <tr><th>Unit</th><td>Nos, Bags or Tempo/Piago. Only for a new material.</td></tr>
+        <tr><th>Rate before GST</th><td>Or fill Price with GST instead (one of the two)</td></tr>
+        <tr><th>GST %</th><td>0, 5, 12, 18, 28… (0 when the vendor adds no GST)</td></tr>
+        <tr><th>From</th><td>The day the rate starts, DD-MM-YYYY. Blank: today.</td></tr>
+      </tbody></table>
+    </details>
+  </div>
+  <div class="rt-tools">
+    <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}">Download Excel</a>
+    {% include "invoices/partials/rate_upload.html" with upload_id="rt-file" %}
+    <button type="button" class="inv-btn inv-btn--primary" data-toggle="#rt-add" aria-controls="rt-add" aria-expanded="false">+ Add a material</button>
+  </div>
+</div>
+<div class="rt-main">
     {% if upload %}
     <section class="inv-card rt-check" id="rt-check">
       <div class="rt-title"><h3>Check before saving: {{ upload.name }}</h3>
@@ -135,8 +119,6 @@
       {% endwith %}{% endfor %}
     </section>
     {% endif %}
-  {% endif %}
-  </div>
 </div>
 {% if welcome %}
 <div class="inv-popup" role="dialog" aria-modal="true" aria-labelledby="rt-welcome-title">
@@ -151,4 +133,3 @@
   </div>
 </div>
 {% endif %}
-{% endblock %}

@@ -7,6 +7,7 @@ import re
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from invoices import bills
@@ -292,3 +293,42 @@ def money_text(value):
     from invoices.money import rupees
 
     return rupees(value, 2)
+
+
+def switch_materials(user, ids, on):
+    """Switch several materials on or off at once (materials are shared by every city); the number changed."""
+    from invoices.access import as_id
+
+    if not every_city(user):
+        raise bills.Refused(403, "Materials are shared by every city: ask an administrator to switch them")
+    wanted = [pk for pk in (as_id(value) for value in ids) if pk]
+    if not wanted:
+        raise bills.Refused(400, "Tick the materials first")
+    changed = 0
+    with transaction.atomic():
+        for material in Material.objects.select_for_update().filter(pk__in=wanted).exclude(is_active=on):
+            material.is_active = on
+            material.save(update_fields=["is_active"])
+            log(user, "material", material, {"is_active": not on}, {"is_active": on})
+            changed += 1
+    return changed
+
+
+def materials_in_use(user, today, months=12):
+    """Switch on the materials of old-screen bills dated in the last months (and any with a vendor rate); the names."""
+    from dateutil.relativedelta import relativedelta
+
+    from mastersheet.models import InvoiceItems
+
+    since = today - relativedelta(months=months)
+    used = set(InvoiceItems.objects.filter(invoice__invoice_date__gte=since).values_list("material_type_id", flat=True))
+    rows = Material.objects.filter(is_active=False).filter(
+        Q(old_material_id__in=used) | Q(pk__in=VendorRate.objects.values("material_id")))
+    names = []
+    with transaction.atomic():
+        for material in rows:
+            material.is_active = True
+            material.save(update_fields=["is_active"])
+            log(user, "material", material, {"is_active": False}, {"is_active": True})
+            names.append(material.name)
+    return sorted(names)
