@@ -526,6 +526,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         result = self.drive("setup")
         self.clean(result)
         self.assertEqual(result["vendorsTitle"], "Vendors of Navi Mumbai")
+        self.assertRegex(result["landedOn"], r"^/invoices/rates/\d+/\?added=1$")
         self.assertEqual(result["state"], "Switched off")
         self.assertFalse(Vendor.objects.get(name="Om Traders").is_active)
         self.assertEqual(len(result["material"]), 1)

@@ -678,6 +678,11 @@ const flows = {
     await page.fill("input[name=name]", "Om Traders");
     await page.fill("input[name=gstin]", "27AGQPD9105P1ZT");
     await click(page, "button:has-text('Add vendor')");
+    await page.waitForSelector(".inv-popup");
+    out.landedOn = page.url().replace(cfg.base, "");
+    await click(page, "[data-close-popup]");
+    const vendorId = out.landedOn.match(/rates\/(\d+)\//)[1];
+    await page.goto(cfg.base + "/invoices/vendors/" + vendorId + "/");
     await page.waitForSelector("text=On: new bills can be entered");
     out.vendorUrl = page.url().replace(cfg.base, "");
     await page.uncheck("input[name=is_active]");
@@ -698,7 +703,8 @@ const flows = {
     await click(page, ".rt-item .rt-actions button:has-text('Stop')");
     await Promise.all([page.waitForNavigation(), page.click(".rt-panel:not([hidden]) button:has-text('Stop ')")]);
     out.ratesAfterStop = await page.$$eval("section:first-of-type .rt-item, .rt-main > section:nth-of-type(2) .rt-item", (n) => n.length);
-    out.inUseTitle = squash(await page.textContent(".rt-main > section:nth-of-type(2) h3"));
+    out.inUseTitle = (await page.$$eval(".rt-main h3", (n) => n.map((h) => h.textContent.replace(/\s+/g, " ").trim())))
+      .find((text) => text.startsWith("Rates in use today"));
     out.stoppedTitle = squash(await page.textContent(".rt-main section:last-of-type h3"));
     await click(page, ".rt-item .rt-actions button:has-text('Versions')");
     out.versions = await page.$$eval(".rt-panel:not([hidden]) .rt-versions tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));

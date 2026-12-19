@@ -140,3 +140,12 @@ class PageTests(DashboardCase):
                             "Old overview and download (archive)")
         self.assertContains(self.client.get(reverse("invoices:new"), {"city": self.city.id}),
                             "Which vendor's bill is on your desk?")
+
+
+class CacheKeyTests(DashboardCase):
+    def test_the_cards_key_is_safe_for_every_cache_backend(self):
+        from django.core.cache.backends.base import memcache_key_warnings
+        self.enter()
+        key = desk.stamp(self.city, TODAY)
+        self.assertEqual(list(memcache_key_warnings(key)), [])
+        self.assertLessEqual(len(key), 100)
