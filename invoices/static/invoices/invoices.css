@@ -522,3 +522,5 @@
 .mt-bulk { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .mt-pick { width: 32px; }
 #mt-add { margin-bottom: 14px; }
+.ws-noqty { color: #9a3b2f; font-weight: 700; }
+.ws-noqty-row td { padding: 6px 16px 10px; color: #9a3b2f; font-size: 13px; background: #f6e9e7; }

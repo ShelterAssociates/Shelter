@@ -38,10 +38,10 @@ archive until it is switched off.
 1. **New invoice → pick the city on the left → the vendor's card → Enter this vendor's bill.** The bill page
    has the vendor's challans on the left (On this bill, Ready to add, Check before adding) and the bill on the
    right (Bill details, Items, Before you enter, Match the paper).
-2. The worksheet opens with every **ready** challan of the vendor ticked (*1. Challans on this bill*). The to-do
-   line at the top says what is left. Untick a challan that is not on this paper. Challans that are not ready are in
-   *Waiting for checks*, one row each with what they wait for in a few words (challan check, house lines,
-   agreements, …; hover the row for every reason).
+2. A new bill starts empty. The vendor's checked challans are listed under *Ready to add*: click **Add** on each one
+   written on this paper (**Remove** takes one off). Challans that are not ready are under *Check before adding*, one
+   row each with what they wait for in a few words (challan check, house lines, agreements, rates, …; hover the row for
+   every reason).
 3. Type the **bill number**, check the **date** (it starts at today; type the paper's date as DD-MM-YYYY),
    type **transport / loading** if the paper has them and the **total printed on the paper**.
 4. **Enter the bill** (Ctrl+S). A draft is saved by itself 5 seconds after the last change.
@@ -224,7 +224,15 @@ The **Overview** has every Excel download, with a choice of financial year.
    rate yet for that phase is listed under *Check before adding* as "Needs rates for Phase N", with **Add rates**; the
    vendor's card on New invoice says "N challans need rates".
 4. Each house's quantity is the AVNI count when the material has an AVNI count question, else the city's kit for the
-   house's type (A–D) and phase. No count and no kit stops the bill (A14).
+   house's type (A–D) and phase. No count and no kit stops the bill (A14): the challan waits under *Check before
+   adding* ("Needs a quantity"), and on the bill the line says **No quantity** for those houses with what to do,
+   never 0.
+
+Which AVNI count question fills which material ("Number of bricks given" → Bricks-230 Phase-1) is linked by the system
+itself: every morning (step `link_counts` of the job `invoices_copy`), and whenever a material is added or switched on,
+every count question not linked yet is matched by name (the same rules as the setup workbook; among several matches the
+one with vendor rates, then the most billed lately). A link made by hand on Materials is kept. The deploy step
+**invoices-avni-counts** does the same at once.
 
 ### Changing a kit quantity on a bill
 

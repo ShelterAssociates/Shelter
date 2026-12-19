@@ -17,7 +17,7 @@
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   var state = { id: null, version: 0, status: "draft", groups: [], reasons: {}, picks: {}, dirty: false, saving: false,
-                ready: null, preview: null, asked: [], seq: { ready: 0, preview: 0, dialog: 0, toilet: 0 }, fresh: true,
+                ready: null, preview: null, asked: [], seq: { ready: 0, preview: 0, dialog: 0, toilet: 0 },
                 edits: 0, queued: false, dateTouched: false, practice: false, canReal: false,
                 quantities: {}, pending: {}, editing: false, leftOut: {} };
   var previewTimer = null, saveTimer = null;
@@ -257,18 +257,13 @@
     return state.groups.some(function (item) { return item.challan && group.challan && item.challan === group.challan.uuid; });
   }
 
-  function loadReady(first) {
+  function loadReady() {
     var seq = ++state.seq.ready;
     var url = URLS.ready + "?city=" + encodeURIComponent(DATA.city) + "&vendor=" + encodeURIComponent(DATA.vendor) +
       (state.id ? "&id=" + encodeURIComponent(state.id) : "");
     return api("GET", url).then(function (data) {
       if (seq !== state.seq.ready) { return; }
       state.ready = data.groups;
-      if (first && !state.id && !state.groups.length) {
-        state.groups = data.groups.filter(function (group) { return group.state === "ready"; })
-          .map(function (group) { return { challan: group.challan.uuid }; });
-        state.fresh = state.groups.length > 0;
-      }
       drawChips();
       preview();
     }, function (error) {
@@ -286,6 +281,10 @@
       changed();
     });
     return drop;
+  }
+
+  function missingCount(line) {
+    return line.houses.filter(function (house) { return house.quantity === null; }).length;
   }
 
   function houseList(houses) {
@@ -322,7 +321,6 @@
       var remove = el("button", { type: "button", className: "ws-link", text: "Remove", disabled: locked() });
       remove.addEventListener("click", function () {
         state.groups = state.groups.filter(function (item) { return item.challan !== group.challan.uuid; });
-        state.fresh = false;
         drawChips();
         changed();
       });
@@ -337,15 +335,14 @@
         el("span", { text: item.challan ? "No longer waiting to be billed for this vendor" :
           (slum ? slum[1] : "slum") + ", " + item.phase + ", " + item.houses.length + " houses" })]), dropButton(item)]));
     });
-    if (mine.children.length === 1) { mine.appendChild(el("p", { className: "ws-muted", text: "Nothing yet. Add a challan below." })); }
+    if (mine.children.length === 1) { mine.appendChild(el("p", { className: "ws-muted", text: "Nothing yet. Add the challans written on this paper from Ready to add below." })); }
     if (ready.length) {
       var readyBox = section("Ready to add (" + ready.length + ")", "Checked. Add the ones written on this bill.");
       ready.forEach(function (group) {
         var add = el("button", { type: "button", className: "ws-btn ws-btn--small ws-btn--primary", text: "Add", disabled: locked() });
         add.addEventListener("click", function () {
           state.groups.push({ challan: group.challan.uuid });
-          state.fresh = false;
-          drawChips();
+            drawChips();
           changed();
         });
         readyBox.appendChild(el("div", { className: "ws-challan" }, [el("div", {}, [el("strong", { text: "Challan " + group.challan.number }),
@@ -508,11 +505,20 @@
         el("td", {}, [el("strong", { text: line.material.name }), el("small", {
           text: (line.challan_number ? "Challan " + line.challan_number : "Toilet data") + ", " + line.phase_name })]),
         el("td", {}, [toggle, el("span", { className: "ws-houses-list", text: houseList(line.houses) })]),
-        el("td", { className: "num" }, [count(line.quantity) + " " + line.material.unit]),
+        el("td", { className: "num" }, missingCount(line) ? [el("span", { className: "ws-noqty", text: "No quantity" }),
+          el("small", { text: missingCount(line) + " of " + line.houses.length + " house" + (line.houses.length === 1 ? "" : "s") })]
+          : [count(line.quantity) + " " + line.material.unit]),
         el("td", { className: "num", title: line.rate_source }, [rupees(line.rate, 4)]),
         el("td", { className: "num" }, [line.gst_percent + "%", el("small", { text: rupees(line.figures.gst) })]),
         el("td", { className: "num" }, [el("strong", { text: rupees(line.figures.line_total) })])
       ]));
+      if (missingCount(line)) {
+        body.appendChild(el("tr", { className: "ws-noqty-row" }, [el("td", { colspan: "6" }, [
+          el("span", { text: "No quantity for house" + (missingCount(line) === 1 ? " " : "s ") + houseList(line.houses.filter(function (house) {
+            return house.quantity === null; })) + ". " + (line.editable ?
+            "This item comes from the kit: add the kit for this house's type under Materials and kits, or type it with Edit quantities." :
+            "AVNI has no count for this item and house: the data team fills it in the tracking form.") })])]));
+      }
       body.appendChild(detail);
       table.appendChild(body);
     });
@@ -688,7 +694,7 @@
     var off = state.preview ? state.preview.figures.round_off : null;
     var steps = [
       [state.groups.length > 0, state.groups.length ? state.groups.length + " challan" + (state.groups.length === 1 ? "" : "s") + " on the bill" :
-        "Add the challans written on the bill", state.fresh ? "Every ready challan was added: remove any that is not on this paper." : ""],
+        "Add the challans written on the bill", state.groups.length ? "" : "Click Add on each ready challan written on this paper."],
       [!!byId("inv-number").value.trim(), "Bill number typed"],
       [!!isoDay(byId("inv-date").value), "Bill date", state.dateTouched || state.id ? "" : "Today: change it if the paper says another day."],
       [!!byId("inv-total").value.trim(), "Total on the paper typed"],
@@ -900,7 +906,7 @@
             state.groups.push({ challan: challan.uuid });
             changed();
           }
-          loadReady(false);
+          loadReady();
         }, function (error) {
           refresh();
           var old = right.querySelector(".inv-modal-error");
@@ -1029,7 +1035,7 @@
       stored(data.invoice, edits);
       say(finish ? (data.invoice.status === "entered" ? "Bill entered." : "Saved.") : "");
       drawRemarks(data.remarks);
-      loadReady(false);
+      loadReady();
       if (state.queued) { state.queued = false; return save(true); }
       if (state.dirty && state.status === "draft") { saveTimer = setTimeout(autosave, QUIET); }
     }, function (error) {
@@ -1164,7 +1170,7 @@
     fillSlums();
     var invoice = DATA.invoice;
     if (invoice) {
-      state.id = invoice.id; state.version = invoice.version; state.status = invoice.status; state.fresh = false;
+      state.id = invoice.id; state.version = invoice.version; state.status = invoice.status;
       state.groups = invoice.groups; state.reasons = invoice.reasons || {}; state.picks = invoice.sponsor_projects || {};
       state.quantities = invoice.quantities || {};
       byId("inv-number").value = invoice.bill_number;
@@ -1178,7 +1184,7 @@
       byId("inv-saved").textContent = invoice.is_practice ? "Trial" : invoice.status_name;
     }
     applyLock();
-    loadReady(true);
+    loadReady();
     ["inv-number", "inv-date", "inv-total", "inv-transport", "inv-loading"].forEach(function (id) { byId(id).addEventListener("input", changed); });
     byId("inv-date").addEventListener("input", function () {
       state.dateTouched = true;

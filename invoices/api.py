@@ -54,7 +54,8 @@ def waiting_papers(group, ids):
 WAITS_FOR = (("A3", "challan check", "challan check"), ("A4", "house line on the challan", "{} house lines on the challan"),
              ("A5", "agreement", "{} agreements"), ("A6", "toilet data of 1 house", "toilet data of {} houses"),
              ("A2", "challan missing", "{} challans missing"), ("A9", "toilet data date", "{} toilet data dates"),
-             ("A8", "house not in AVNI", "{} houses not in AVNI"), ("A11", "AVNI name not matched", "{} AVNI names not matched"))
+             ("A8", "house not in AVNI", "{} houses not in AVNI"), ("A11", "AVNI name not matched", "{} AVNI names not matched"),
+             ("A14", "a quantity (AVNI count or kit)", "{} quantities (AVNI count or kit)"))
 
 
 def waits_for(codes):

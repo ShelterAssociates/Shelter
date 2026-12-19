@@ -180,8 +180,8 @@ JOBS = [
      "steps": ["accounts_answers", "release_drafts"]},
     {"key": "invoices_weekly", "display_name": "Invoices: bills waiting for checks (data team, Mondays)", "expected_times": "",
      "max_runtime_minutes": 30, "steps": ["data_pending"]},
-    {"key": "invoices_copy", "display_name": "Invoices: copy of old-screen bills", "expected_times": "", "max_runtime_minutes": 30,
-     "steps": ["copy_old_invoices"]},
+    {"key": "invoices_copy", "display_name": "Invoices: copy of old-screen bills, AVNI counts linked", "expected_times": "", "max_runtime_minutes": 30,
+     "steps": ["copy_old_invoices", "link_counts"]},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,

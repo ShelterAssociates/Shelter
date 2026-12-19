@@ -27,11 +27,15 @@ class Command(BaseCommand):
         parser.add_argument("--materials-in-use", action="store_true",
                             help="Switch on the materials of old-screen bills of the last --months months (default 12)")
         parser.add_argument("--months", type=int, default=12)
+        parser.add_argument("--counts-now", action="store_true",
+                            help="Link each AVNI count question to the material it counts (matched by name); links made are kept")
         parser.add_argument("--vendors-now", action="store_true",
                             help="Propose and load the vendors (and AVNI vendor names matched exactly) in one go, with no "
                                  "workbook to check; recorded under --user or the first administrator")
 
     def handle(self, *args, **options):
+        if options["counts_now"]:
+            return self.counts_now(options["user"])
         if options["materials_in_use"]:
             return self.materials_in_use(options["user"], options["months"])
         if options["vendors_now"]:
@@ -65,6 +69,21 @@ class Command(BaseCommand):
                 self.stdout.write("{}: {} rows added".format(name, value))
         if not apply:
             self.stdout.write("Dry run: nothing written. Add --apply to write.")
+
+    def admin_or(self, username):
+        user = User.objects.filter(username=username).first() if username else User.objects.filter(
+            is_superuser=True, is_active=True).order_by("id").first()
+        if user is None:
+            raise CommandError("No active administrator to record the change under; give --user.")
+        return user
+
+    def counts_now(self, username):
+        from invoices import setup
+
+        made = setup.counts_from_avni(self.admin_or(username), datetime.date.today())
+        for question, name in made:
+            self.stdout.write("linked: {} -> {}".format(question, name))
+        self.stdout.write("AVNI count questions linked: {}.".format(len(made)))
 
     def materials_in_use(self, username, months):
         from invoices import setup

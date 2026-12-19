@@ -94,7 +94,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
     # 1 -------------------------------------------------------------------------------------------------------------
 
     def test_normal_bill(self):
-        """Overview → + New invoice → Krupa's card → bill page: challan 123 already on the bill, ₹ with Indian commas,
+        """Overview → + New invoice → Krupa's card → bill page: nothing on the bill until challan 123 is added, ₹ with Indian commas,
         rate ₹8.50, quantities with units; bill number and total typed; the difference says it matches; Ctrl+S enters it at
         /invoices/<id>/ and the challan stays on the bill."""
         Answer.objects.filter(record__external_id="tr-hh-1", question__name="Number of bricks given").update(value_number=23000)
@@ -104,6 +104,10 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertEqual(result["desk"]["heading"], "Which vendor's bill is on your desk?")
         self.assertIn(str(self.city), result["desk"]["cities"])
         self.assertIn("Ready to bill", result["desk"]["cards"][0])
+        self.assertFalse(any(row["onBill"] for row in result["chipsBeforeAdd"]), result["chipsBeforeAdd"])
+        self.assertTrue(any(not row["onBill"] and "Challan 123" in row["text"] for row in result["chipsBeforeAdd"]), result["chipsBeforeAdd"])
+        self.assertTrue(any(state == "todo" and "Click Add on each ready challan" in text for state, text in result["todoBeforeAdd"]),
+                        result["todoBeforeAdd"])
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["chipsAtStart"]), result["chipsAtStart"])
         rows = {row["material"]: row for row in result["lines"]}
         self.assertEqual(rows["Bricks-230 Phase-1"]["rate"], "₹8.50")

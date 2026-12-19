@@ -81,22 +81,36 @@ def copy(recorder, params=None):
 
     from invoices import copying, switch
 
-    with recorder.step("copy_old_invoices", loggers=LOGGERS) as step:
-        if not step.disabled and not switch.any_city_in((1, 2)):
-            reporting.note(skipped="no city in practice or both-live stage")
-        elif not step.disabled:
-            admin = User.objects.filter(is_superuser=True, is_active=True).order_by("id").first()
-            if admin is None:
-                raise RuntimeError("No active superuser to record the copied bills under")
-            report = copying.copy_all(admin, apply=True, today=datetime.date.today())
-            reporting.note(copied=len(report.copied), updated=len(report.updated), conflicts=len(report.conflicts),
-                           failed=len(report.failed), no_challan=len(report.no_challan),
-                           deleted_in_old=len(report.deleted_in_old))
-            for line in copying.summary_lines(report):
-                logger.info(line)
-            problems = [("failed", item) for item in report.failed] + [("conflict", item) for item in report.conflicts] + [
-                ("deleted", item) for item in report.deleted_in_old]
-            if copy_problems_changed(problems):
-                raise RuntimeError("Copy of old bills: {} not copied, {} changed in both screens, {} deleted in the old "
-                                   "screen (still held here)".format(len(report.failed), len(report.conflicts),
-                                                                     len(report.deleted_in_old)))
+    problem = None
+    try:
+        with recorder.step("copy_old_invoices", loggers=LOGGERS) as step:
+            if not step.disabled and not switch.any_city_in((1, 2)):
+                reporting.note(skipped="no city in practice or both-live stage")
+            elif not step.disabled:
+                admin = User.objects.filter(is_superuser=True, is_active=True).order_by("id").first()
+                if admin is None:
+                    raise RuntimeError("No active superuser to record the copied bills under")
+                report = copying.copy_all(admin, apply=True, today=datetime.date.today())
+                reporting.note(copied=len(report.copied), updated=len(report.updated), conflicts=len(report.conflicts),
+                               failed=len(report.failed), no_challan=len(report.no_challan),
+                               deleted_in_old=len(report.deleted_in_old))
+                for line in copying.summary_lines(report):
+                    logger.info(line)
+                problems = [("failed", item) for item in report.failed] + [("conflict", item) for item in report.conflicts] + [
+                    ("deleted", item) for item in report.deleted_in_old]
+                if copy_problems_changed(problems):
+                    raise RuntimeError("Copy of old bills: {} not copied, {} changed in both screens, {} deleted in the old "
+                                       "screen (still held here)".format(len(report.failed), len(report.conflicts),
+                                                                         len(report.deleted_in_old)))
+    except Exception as exc:
+        problem = exc
+    with recorder.step("link_counts", loggers=LOGGERS) as step:
+        if not step.disabled:
+            from invoices import setup
+
+            made = setup.counts_from_avni(None, datetime.date.today())
+            reporting.note(linked=len(made))
+            for question, name in made:
+                logger.info("AVNI count %s now gives the quantity of %s", question, name)
+    if problem is not None:
+        raise problem
