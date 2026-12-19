@@ -43,7 +43,7 @@ async function lines(page) {
   return page.$$eval("#inv-lines table.ws-table tbody", (bodies) => bodies.map((body) => {
     const row = body.rows[0];
     return { material: row.children[0].querySelector("strong").textContent, toggle: row.children[1].querySelector(".ws-link").textContent.trim(),
-      numbers: (row.children[1].querySelector(".ws-houses-list") || { textContent: "" }).textContent.trim(),
+      numbers: Array.from(row.children[1].querySelectorAll(".ws-houses-list")).map((item) => item.textContent.trim()).join(" | "),
       houses: [...body.querySelectorAll(".inv-house")].map((b) => b.textContent), qty: row.children[2].textContent.trim(),
       rate: row.children[3].textContent.trim(), gst: row.children[4].textContent.trim(), amount: row.children[5].textContent.trim(),
       inputs: body.querySelectorAll("input").length, detailHidden: body.querySelector(".ws-houses-row").hidden };

@@ -203,10 +203,22 @@ vendor opens everything about it, in tabs:
 
 **Materials and kits** lists every material (phase, unit, order on the bill, where its quantity comes from, the vendors
 with a rate) with a search, tick boxes and **Switch on** / **Switch off** for the ticked ones, **+ Add a material**, and
-**Kits per city** (quantity per house of the items AVNI does not count, per city, kit type A–D and phase). Materials are
+**Kits per city** (quantity per house of the items AVNI does not count, per city, case and phase). Materials are
 shared by every city: switching, editing and AVNI count questions are for an administrator, or an Accounts user not
 limited to some cities. The phase of a material with rates, kits or bills stays; a bill already saved keeps a material
 switched off later.
+
+Material names are the name only. The old screen's names carried the phase and the Case 1 figure (Bricks-230 Phase-1,
+Cement-4 Bags Phase-1); the deploy step **invoices-tidy-names** (`seed_invoices --tidy-names`) drops both, keeping sizes
+(White Cement (1 kg), Pan (16"X20")). Materials copied from the old screen later get the tidy name at once. When two
+materials end up with one name in a phase, the one in use keeps it and a switched-off one becomes "Name (old)". The old
+screen keeps its own names, and a rate Excel that still has an old name finds the material. Each rename is in the
+material's History.
+
+**Cases.** AVNI's "Type of material support provided" (Type A–D) is the case of the house: Case 1 (Type A, 3 walls and
+1 door wall), Case 2 (Type B, 2 walls and 1 door wall), Case 3 (Type C, 1 wall and 1 door wall), Case 4 (Type D, door
+wall only). On a bill, each Phase 1 item lists its houses by case (Case 1: 415 · Case 2: 849), and a house's tooltip
+names its case. Kits are entered per case.
 
 The deploy step **invoices-materials-in-use** (`seed_invoices --materials-in-use`) switches on the materials of the old
 screen's bills of the last 12 months, after the copy brought them in switched off.

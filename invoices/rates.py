@@ -66,7 +66,7 @@ def add_kit(user, city, values):
         raise bills.Refused(403, "You do not keep kits for this city")
     kit_type, phase = str(values.get("kit_type") or ""), str(values.get("phase") or "")
     if kit_type not in ("A", "B", "C", "D") or phase not in ("p1", "p2", "st", "p3"):
-        raise bills.Refused(400, "Pick a kit type and a phase")
+        raise bills.Refused(400, "Pick a case and a phase")
     material = material_of(values)
     if material is None or material.phase != phase:
         raise bills.Refused(400, "Pick a material of this phase")

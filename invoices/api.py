@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from invoices import bills, compose, money, requests, sources, suggest
 from invoices.access import accounts_required, as_id, body, city_of
-from invoices.models import Invoice, Vendor
+from invoices.models import CASES, Invoice, Vendor
 from master.models import Slum
 from mastersheet.sheet.challans import PHASE_NAMES
 
@@ -92,6 +92,18 @@ def figures_json(figures):
     return {key: amount(getattr(figures, key)) for key in figures._fields if key != "quantity"}
 
 
+def cases(houses, phase):
+    """Phase 1 houses grouped by the case of their material support (Type A-D in AVNI): [["Case 1", ["415"]], ...]."""
+    if phase != "p1" or not any(house["kit_type"] for house in houses):
+        return []
+    grouped = {}
+    for house in houses:
+        grouped.setdefault(CASES.get(house["kit_type"], "Case not set"), []).append(str(house["number"]))
+    order = list(CASES.values()) + ["Case not set"]
+    return [[name, sorted(grouped[name], key=lambda number: (int(number) if number.isdigit() else 10 ** 9, number))]
+            for name in order if name in grouped]
+
+
 def line_json(line):
     figures = line["figures"]
     return {
@@ -103,10 +115,12 @@ def line_json(line):
         "rate_source": line["rate_source"], "gst_percent": requests.plain_number(line["gst_percent"]),
         "quantity": requests.plain_number(figures.quantity), "figures": figures_json(figures),
         "editable": not line.get("counted", True),
+        "cases": cases(line["houses"], line["phase"]),
         "houses": [{
             "uuid": house["uuid"], "number": house["number"],
             "quantity": None if house["quantity"] is None else requests.plain_number(house["quantity"]),
-            "qty_source": house["qty_source"], "kit_type": house["kit_type"], "shifted_from": house["shifted_from"],
+            "qty_source": house["qty_source"], "kit_type": house["kit_type"],
+            "case": CASES.get(house["kit_type"], ""), "shifted_from": house["shifted_from"],
             "sponsor": str(house["sponsor"]) if house["sponsor"] else "", "avni_sponsor": house["avni_sponsor"],
             "sponsor_projects": [{"id": p.id, "name": p.name} for p in house["sponsor_projects"]],
             "sponsor_project": house["sponsor_project"].id if house["sponsor_project"] else None,

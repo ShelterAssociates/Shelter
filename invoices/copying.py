@@ -12,7 +12,7 @@ from django.utils import timezone
 from invoices import bills, money
 from invoices.compose import challan_from
 from invoices.models import Invoice, InvoiceEvent, InvoiceHouse, Material, Vendor, bill_key, house_key
-from invoices.seeding import OLD_PHASES, material_phase
+from invoices.seeding import OLD_PHASES, material_phase, tidy_name
 from mastersheet.models import Invoice as OldInvoice
 from mastersheet.models import household_list, stored_household_number
 
@@ -56,7 +56,7 @@ def material_for(item, report):
     material = Material.objects.filter(old_material=item.material_type).first()
     if material is None:
         material = Material.objects.create(
-            name=item.material_type.name.strip()[:200], unit=item.unit or "3", is_active=False,
+            name=tidy_name(item.material_type.name)[:200], unit=item.unit or "3", is_active=False,
             phase=material_phase(item.material_type.name, Counter([item.phase] if item.phase else [])) or "p1",
             display_order=int(item.material_type.display_order or 0), old_material=item.material_type)
         report.created_materials.append(material.name)

@@ -171,6 +171,16 @@
       "pick_when_new": true
     },
     {
+      "id": "invoices-tidy-names",
+      "label": "Invoices: drop the phase and the Case 1 counts from material names (Bricks-230 Phase-1 -> Bricks, Cement-4 Bags Phase-1 -> Cement)",
+      "args": [
+        "seed_invoices",
+        "--tidy-names"
+      ],
+      "when": "Once. Safe to run again: names already tidy are left alone. The old screen keeps its own names, and an Excel with the old names still finds the material. Each rename is in the deploy log and in the material's History.",
+      "pick_when_new": true
+    },
+    {
       "id": "invoices-avni-counts",
       "label": "Invoices: link each AVNI count question (Number of bricks given, cement bags, sand…) to its material, so bills take the house's count",
       "args": [

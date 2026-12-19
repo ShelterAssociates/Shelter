@@ -21,7 +21,7 @@ class CopiedBillViewTests(CopyCase):
     def test_every_item_and_house_is_shown_read_only(self):
         page = self.client.get(reverse("invoices:invoice", args=[self.bill.pk]))
         self.assertTemplateUsed(page, "invoices/bill_view.html")
-        for text in ("Bricks-230 Phase-1", "Cement-4 Bags Phase-1", "copied from the old screen", "Open in the old screen",
+        for text in ("Bricks", "Cement", "copied from the old screen", "Open in the old screen",
                      "cannot be changed on this page", "Copied from old screen"):
             self.assertContains(page, text)
         self.assertContains(page, "5, 6")

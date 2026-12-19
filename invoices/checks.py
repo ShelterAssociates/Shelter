@@ -4,6 +4,7 @@ from collections import namedtuple
 
 from django.conf import settings
 
+from invoices.models import CASES
 from invoices.money import broken_rules
 from mastersheet.sheet.challans import PHASE_NAMES
 
@@ -148,9 +149,9 @@ def line_remarks(line, vendor):
                 house["number"], name, house["bad_count"]), house=house["uuid"], number=house["number"]))
         elif house["quantity"] is None:
             help = ("ask the data team for the AVNI count" if line.get("counted") else
-                    "add the kit under Vendors and rates, or type the quantity with Edit quantities")
-            found.append(remark("A14", "House {}: no quantity for {} (kit type {}): {}".format(
-                house["number"], name, house["kit_type"] or "not set", help), house=house["uuid"], number=house["number"],
+                    "add the kit under Materials and kits, or type the quantity with Edit quantities")
+            found.append(remark("A14", "House {}: no quantity for {} ({}): {}".format(
+                house["number"], name, CASES.get(house["kit_type"], "case not set"), help), house=house["uuid"], number=house["number"],
                 material=line["material"].id))
         elif house["quantity"] <= 0:
             found.append(remark("A17", "House {}: quantity of 0 for {}".format(house["number"], name), house=house["uuid"], number=house["number"]))

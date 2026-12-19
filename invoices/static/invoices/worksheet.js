@@ -443,7 +443,7 @@
   function houseButton(line, house) {
     var asked = state.asked.indexOf(house.uuid) >= 0;
     var text = house.number + " (" + (house.quantity === null ? "?" : house.quantity) + (house.qty_source === "typed" ? "*" : "") + ")";
-    var source = house.qty_source === "avni" ? "AVNI count" : (house.qty_source === "kit" ? "kit type " + house.kit_type :
+    var source = house.qty_source === "avni" ? "AVNI count" + (house.case ? ", " + house.case : "") : (house.qty_source === "kit" ? (house.case || "case not set") + " kit" :
       (house.qty_source === "typed" ? "changed on this bill from " + (house.kit_quantity === null ? "no kit" : "kit " + house.kit_quantity) +
         ": " + house.change_reason : "no quantity"));
     var button = el("button", { type: "button", className: "inv-house" + (asked ? " is-asked" : ""), disabled: locked(),
@@ -504,7 +504,10 @@
       body.appendChild(el("tr", {}, [
         el("td", {}, [el("strong", { text: line.material.name }), el("small", {
           text: (line.challan_number ? "Challan " + line.challan_number : "Toilet data") + ", " + line.phase_name })]),
-        el("td", {}, [toggle, el("span", { className: "ws-houses-list", text: houseList(line.houses) })]),
+        el("td", {}, [toggle].concat(line.cases && line.cases.length ? line.cases.map(function (item) {
+          return el("span", { className: "ws-houses-list", text: item[0] + ": " + houseList(item[1].map(function (number) {
+            return { number: number }; })) });
+        }) : [el("span", { className: "ws-houses-list", text: houseList(line.houses) })])),
         el("td", { className: "num" }, missingCount(line) ? [el("span", { className: "ws-noqty", text: "No quantity" }),
           el("small", { text: missingCount(line) + " of " + line.houses.length + " house" + (line.houses.length === 1 ? "" : "s") })]
           : [count(line.quantity) + " " + line.material.unit]),
@@ -516,7 +519,7 @@
         body.appendChild(el("tr", { className: "ws-noqty-row" }, [el("td", { colspan: "6" }, [
           el("span", { text: "No quantity for house" + (missingCount(line) === 1 ? " " : "s ") + houseList(line.houses.filter(function (house) {
             return house.quantity === null; })) + ". " + (line.editable ?
-            "This item comes from the kit: add the kit for this house's type under Materials and kits, or type it with Edit quantities." :
+            "This item comes from the kit: add the kit for this house's case under Materials and kits, or type it with Edit quantities." :
             "AVNI has no count for this item and house: the data team fills it in the tracking form.") })])]));
       }
       body.appendChild(detail);

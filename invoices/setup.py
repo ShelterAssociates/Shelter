@@ -317,6 +317,32 @@ def switch_materials(user, ids, on):
     return changed
 
 
+def tidy_material_names(user):
+    """Drop the phase and Case 1 counts from material names; a switched-off twin of a kept name becomes "(old)". The renames."""
+    from invoices import seeding
+
+    linked = set(AvniCount.objects.values_list("material_id", flat=True))
+    rated = set(VendorRate.objects.values_list("material_id", flat=True))
+    materials = sorted(Material.objects.all(), key=lambda material: (
+        not material.is_active, material.pk not in linked, material.pk not in rated, material.pk))
+    taken, renamed = set(), []
+    with transaction.atomic():
+        for material in materials:
+            tidy = seeding.tidy_name(material.name)
+            key = (material.phase, tidy.lower())
+            if key in taken:
+                if material.is_active:
+                    continue
+                tidy = tidy + " (old)"
+            taken.add(key)
+            if tidy != material.name:
+                log(user, "material", material, {"name": material.name}, {"name": tidy})
+                renamed.append((material.name, tidy))
+                material.name = tidy
+                material.save(update_fields=["name"])
+    return renamed
+
+
 def materials_in_use(user, today, months=12):
     """Switch on the materials of old-screen bills dated in the last months (and any with a vendor rate); the names."""
     from dateutil.relativedelta import relativedelta
