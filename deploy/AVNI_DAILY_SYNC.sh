@@ -54,5 +54,6 @@ trap 'echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - FAILED at line $LINENO runnin
 echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync starting =========="
 "$VENV_DIR/bin/python" manage.py run_job avni_daily_sync --trigger cron
 echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync finished =========="
+"$VENV_DIR/bin/python" manage.py close_change_requests || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - close_change_requests failed"
 
 sudo bash /srv/Shelter/deploy/auto_ssl_renew.sh

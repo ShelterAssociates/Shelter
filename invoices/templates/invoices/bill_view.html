@@ -1,0 +1,58 @@
+{% extends "invoices/base.html" %}
+{% load invoice_money %}
+{% block title %}Bill {{ invoice.bill_number }} · {{ vendor.name }}{% endblock %}
+{% block page %}
+<div class="ws bv">
+<header class="ws-head">
+  <div class="ws-head-title">
+    <a class="ws-back" href="{% url 'invoices:bills' %}?city={{ city.id }}">‹ All bills</a>
+    <h2>{{ vendor.name }} <span class="ws-kind ws-kind--existing">Bill {{ invoice.bill_number }}, {% if invoice.status == "paid" %}paid{% else %}{{ invoice.get_status_display|lower }}{% endif %}</span></h2>
+    <p>{% if vendor.gstin %}GSTIN {{ vendor.gstin }}, {% endif %}{{ vendor.get_gst_mode_display }}, dated {{ invoice.bill_date|date:"d-M-Y" }}, copied from the old screen</p>
+  </div>
+  <div class="ws-head-actions">
+    {% if old_link %}<a class="ws-btn" href="{{ old_link }}" target="_blank" rel="noopener">Open in the old screen</a>{% endif %}
+    {% if can_pay %}<form method="post" action="{% url 'invoices:bill_paid' invoice.pk %}" class="inv-inline">{% csrf_token %}<button class="ws-btn ws-btn--primary" data-confirm="Mark bill {{ invoice.bill_number }} paid? A paid bill is locked.">Mark paid</button></form>{% endif %}
+  </div>
+</header>
+<p class="ws-banner bv-note">This bill was entered in the old screen and copied here. It is shown as entered there and cannot be changed on this page.{% if closed %} The old screen is read-only for {{ city }}: it can be looked up only.{% else %} To change it, change it in the old screen; the change is copied here the next morning.{% endif %}</p>
+
+<div class="bv-figures">
+  <div><span>Total on the bill</span><strong>{{ invoice.bill_total|rupees }}</strong></div>
+  <div><span>Material</span><strong>{{ invoice.subtotal|rupees }}</strong></div>
+  <div><span>GST</span><strong>{{ invoice.gst_total|rupees }}</strong></div>
+  <div><span>Transport and loading</span><strong>{{ charges|rupees }}</strong></div>
+  <div><span>Round-off</span><strong>{% if invoice.round_off is not None %}{{ invoice.round_off|rupees }}{% else %}—{% endif %}</strong></div>
+  <div><span>Houses</span><strong>{{ house_count }}</strong></div>
+  <div><span>State</span><strong>{% if invoice.status == "paid" %}Paid{% if invoice.paid_on %} {{ invoice.paid_on|date:"d-M-Y" }}{% endif %}{% else %}{{ invoice.get_status_display }}{% endif %}</strong></div>
+</div>
+{% if old_differs %}<p class="inv-muted bv-diff">The old screen's lines add up to {{ old_total|rupees }}; worked out again from rate × quantity they come to {{ lines_total|rupees }}. The difference is in the round-off.</p>{% endif %}
+
+<section class="inv-card bv-items">
+  <h3>Items</h3>
+  {% for group in groups %}
+  <h4 class="bv-group">{{ group.slum }} · {{ group.phase }}</h4>
+  <table class="inv-table bv-table"><thead><tr><th>Item</th><th>Challan</th><th>Houses</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST</th><th class="num">Amount</th></tr></thead>
+  {% for item in group.lines %}{% with line=item.line %}
+  <tbody>
+    <tr><td><strong>{{ line.material.name }}</strong></td><td>{{ line.challan_number|default:"—" }}{% if line.challan_date %}<br><span class="inv-muted">{{ line.challan_date|date:"d-M-Y" }}</span>{% endif %}</td>
+      <td><button type="button" class="ws-link" data-toggle="#bv-houses-{{ line.pk }}" aria-expanded="false">{{ item.houses|length }} house{{ item.houses|length|pluralize }}</button><br>
+        <span class="inv-muted bv-numbers">{% for house in item.houses|slice:":12" %}{{ house.household_number }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if item.houses|length > 12 %} and {{ item.houses|length|add:"-12" }} more{% endif %}</span></td>
+      <td class="num">{{ line.quantity|floatformat:"-3" }} {{ line.material.get_unit_display }}</td><td class="num">{{ line.rate|rate }}</td>
+      <td class="num">{{ line.gst_percent|floatformat:"-2" }}%<br><span class="inv-muted">{{ line.gst|rupees }}</span></td><td class="num"><strong>{{ line.line_total|rupees }}</strong></td></tr>
+    <tr id="bv-houses-{{ line.pk }}" hidden><td colspan="7">
+      <table class="inv-table bv-houses"><thead><tr><th>House</th><th class="num">Qty</th><th class="num">Share of the item</th><th class="num">Transport and round-off</th><th>Sponsor project</th><th></th></tr></thead><tbody>
+      {% for house in item.houses %}<tr><td>{{ house.household_number }}</td><td class="num">{{ house.quantity|floatformat:"-3" }}</td><td class="num">{{ house.share|rupees }}</td><td class="num">{{ house.charges_share|rupees }}</td>
+        <td>{{ house.sponsor_project.name|default:"—" }}</td><td class="inv-muted">{{ house.repeat_reason }}</td></tr>{% endfor %}
+      </tbody></table></td></tr>
+  </tbody>
+  {% endwith %}{% endfor %}
+  </table>
+  {% empty %}<p class="inv-muted">This bill has no items: its house numbers could not be read in the old screen. Open it in the old screen to see what was typed.</p>{% endfor %}
+</section>
+
+<section class="inv-card">
+  <h3>History</h3>
+  <ul class="inv-plain-list inv-history">{% for event in events %}<li><strong>{{ event.get_kind_display }}</strong>{% if event.comment %}: {{ event.comment }}{% endif %}<br><span class="inv-muted">{% if event.user %}{{ event.user.get_full_name|default:event.user.username }}{% else %}System{% endif %}, {{ event.at|date:"d-M-Y H:i" }}</span></li>{% empty %}<li class="inv-muted">Nothing yet.</li>{% endfor %}</ul>
+</section>
+</div>
+{% endblock %}

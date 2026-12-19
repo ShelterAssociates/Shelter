@@ -1,0 +1,13 @@
+{% extends "verification/email/base.html" %}
+{% block title %}Invoices: answers from the data team{% endblock %}
+{% block body %}
+<p>Hello, the data team answered {{ answered|length }} of your request{{ answered|length|pluralize }}. A bill held by a request can be marked paid once all its requests are answered; for a rejected one, open Requests and accept AVNI as it is, or cancel the bill and take it up with the vendor.
+<a href="{{ link }}"><strong>Open Requests</strong></a></p>
+{% for city in cities %}
+<h3>{{ city.city }}</h3>
+<table class="data">
+  <tr><th>House</th><th>What</th><th>Bill</th><th>Answer</th></tr>
+  {% for row in city.answered %}<tr><td>{{ row.slum }} · {{ row.house }}</td><td>{{ row.what }}{% if row.material %} · {{ row.material }}{% endif %}<br><span class="muted">asked {{ row.asked|default:"—" }}, AVNI {{ row.current|default:"—" }}</span></td><td>{{ row.bill }}</td><td><strong>{{ row.status }}</strong>{% if row.answer %}<br>{{ row.answer }}{% endif %}</td></tr>{% endfor %}
+</table>
+{% endfor %}
+{% endblock %}

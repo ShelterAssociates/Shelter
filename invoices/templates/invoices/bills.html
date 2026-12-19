@@ -1,0 +1,33 @@
+{% extends "invoices/base.html" %}
+{% load invoice_money %}
+{% block title %}All bills{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% if city %}
+<form method="get" class="inv-filters">
+  <input type="hidden" name="city" value="{{ city.id }}">
+  <label>Status <select name="status" class="inv-select" data-autosubmit><option value="">All</option><option value="counted"{% if query.status == "counted" %} selected{% endif %}>Entered and paid</option>{% for key, label in statuses %}<option value="{{ key }}"{% if query.status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}<option value="practice"{% if query.status == "practice" %} selected{% endif %}>Trial</option></select></label>
+  <label>Vendor <select name="vendor" class="inv-select" data-autosubmit><option value="">All</option>{% for item in vendors %}<option value="{{ item.id }}"{% if query.vendor == item.id|stringformat:"s" %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+  <label>Month <input type="month" name="month" class="inv-input" value="{{ query.month }}"></label>
+  <label>Search <input type="search" name="q" class="inv-input inv-input--wide" value="{{ query.q }}" maxlength="100" placeholder="Bill no., vendor, slum, challan or house no."></label>
+  <button class="inv-btn">Show</button>
+  {% if filtered %}<a class="inv-clear" href="?city={{ city.id }}&amp;status=">Clear filters</a>{% endif %}
+</form>
+{% if query.status == "practice" and trial_count and user.is_superuser %}
+<form method="post" action="{% url 'invoices:delete_trials' %}" class="inv-inline inv-danger-row">{% csrf_token %}
+  <input type="hidden" name="city" value="{{ city.id }}">
+  <span>{{ trial_count }} trial bill{{ trial_count|pluralize }} of {{ city }}. They count nowhere; delete them when the trial is over.</span>
+  <button class="inv-btn" data-confirm="Delete all {{ trial_count }} trial bill{{ trial_count|pluralize }} of {{ city }}? Their lines and history go; one line per bill stays in Admin, Deleted trial bills.">Delete all {{ trial_count }} trial bill{{ trial_count|pluralize }}</button>
+</form>
+{% endif %}
+<section class="inv-card inv-table-wrap">
+  <table class="inv-table"><thead><tr><th>Bill no.</th><th>Date</th><th>Vendor</th><th class="num">Total on bill</th><th>Status</th><th></th></tr></thead><tbody>
+  {% for bill in page %}<tr><td>{{ bill.bill_number }}</td><td>{{ bill.bill_date|date:"d-M-Y" }}</td><td>{{ bill.vendor.name }}</td><td class="num">{% if bill.bill_total is not None %}{{ bill.bill_total|rupees }}{% else %}—{% endif %}</td>
+    <td>{% if bill.is_practice %}<span class="inv-state inv-state--trial">Trial</span>{% else %}<span class="inv-state inv-state--{{ bill.status }}">{{ bill.get_status_display }}</span>{% endif %}{% if bill.source == "copied" %} <span class="inv-muted">from old screen</span>{% endif %}</td>
+    <td><a href="{% url 'invoices:invoice' bill.pk %}">Open</a></td></tr>
+  {% empty %}<tr><td colspan="6" class="inv-muted">No bill matches.</td></tr>{% endfor %}
+  </tbody></table>
+  {% if page.paginator.num_pages > 1 %}<nav class="inv-pages" aria-label="Pages">{% if page.has_previous %}<a href="?{% for key, value in query.items %}{% if key != 'page' %}{{ key|urlencode }}={{ value|urlencode }}&amp;{% endif %}{% endfor %}page={{ page.previous_page_number }}">‹ Newer</a>{% endif %}<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?{% for key, value in query.items %}{% if key != 'page' %}{{ key|urlencode }}={{ value|urlencode }}&amp;{% endif %}{% endfor %}page={{ page.next_page_number }}">Older ›</a>{% endif %}</nav>{% endif %}
+</section>
+{% else %}<p class="inv-note">You do not cover any city yet.</p>{% endif %}
+{% endblock %}

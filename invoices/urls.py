@@ -1,0 +1,45 @@
+from django.conf.urls import url
+
+from invoices import api, views
+
+app_name = "invoices"
+
+urlpatterns = [
+    url(r"^$", views.dashboard_page, name="dashboard"),
+    url(r"^new/$", views.desk_page, name="new"),
+    url(r"^new/(?P<vendor_id>\d+)/$", views.worksheet_page, name="worksheet"),
+    url(r"^(?P<pk>\d+)/$", views.invoice_page, name="invoice"),
+    url(r"^bills/$", views.bills_page, name="bills"),
+    url(r"^bills/delete-trial/$", views.delete_trials, name="delete_trials"),
+    url(r"^(?P<pk>\d+)/paid/$", views.bill_paid, name="bill_paid"),
+    url(r"^to-bill/$", views.to_bill_page, name="to_bill"),
+    url(r"^downloads/$", views.downloads_page, name="downloads"),
+    url(r"^downloads/(?P<kind>[a-z_]+)\.xlsx$", views.download, name="download"),
+    url(r"^requests/(?P<pk>\d+)/answer/$", views.answer_request, name="answer_request"),
+    url(r"^api/vendors\.json$", api.vendors_json, name="vendors_json"),
+    url(r"^api/ready\.json$", api.ready_json, name="ready_json"),
+    url(r"^api/toilet\.json$", api.toilet_json, name="toilet_json"),
+    url(r"^api/preview\.json$", api.preview_json, name="preview_json"),
+    url(r"^api/save\.json$", api.save_json, name="save_json"),
+    url(r"^api/(?P<pk>\d+)/paid\.json$", api.paid_json, name="paid_json"),
+    url(r"^api/(?P<pk>\d+)/unpaid\.json$", api.unpaid_json, name="unpaid_json"),
+    url(r"^api/(?P<pk>\d+)/cancel\.json$", api.cancel_json, name="cancel_json"),
+    url(r"^api/(?P<pk>\d+)/discard\.json$", api.discard_json, name="discard_json"),
+    url(r"^api/(?P<pk>\d+)/real\.json$", api.real_json, name="real_json"),
+    url(r"^api/(?P<pk>\d+)/delete\.json$", api.delete_json, name="delete_json"),
+    url(r"^api/(?P<pk>\d+)/history\.json$", api.history_json, name="history_json"),
+    url(r"^api/request\.json$", api.request_json, name="request_json"),
+    url(r"^api/check-request\.json$", api.check_request_json, name="check_request_json"),
+    url(r"^api/request/(?P<pk>\d+)/(?P<action>withdraw|accept)\.json$", api.request_action_json, name="request_action_json"),
+    url(r"^requests/$", views.requests_page, name="requests"),
+    url(r"^requests/(?P<pk>\d+)/(?P<action>withdraw|accept)/$", views.request_action, name="request_action"),
+    url(r"^rates/$", views.rates_page, name="rates"),
+    url(r"^rates/(?P<vendor_id>\d+)/$", views.rates_page, name="rates_vendor"),
+    url(r"^rates/(?P<vendor_id>\d+)/format\.xlsx$", views.rates_format, name="rates_format"),
+    url(r"^vendors/$", views.vendors_page, name="vendors"),
+    url(r"^vendors/(?P<pk>\d+)/$", views.vendor_page, name="vendor"),
+    url(r"^materials/$", views.materials_page, name="materials"),
+    url(r"^materials/(?P<pk>\d+)/$", views.materials_page, name="material"),
+    url(r"^kits/$", views.kits_page, name="kits"),
+    url(r"^kits/(?P<city_id>\d+)/$", views.kits_page, name="kits_city"),
+]

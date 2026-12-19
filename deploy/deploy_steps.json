@@ -131,6 +131,68 @@
       ],
       "when": "Once, after notification-config, when the daily team emails start. Cities with no team contact stay off and are named; add the contact in admin and run it again. Safe to run again: it only switches on.",
       "pick_when_new": true
+    },
+    {
+      "id": "menu-seed",
+      "label": "Side menu: add a Menu items row in Admin for every menu item (badges, names, places as in code)",
+      "args": [
+        "seed_menu"
+      ],
+      "when": "After migrate of navigation. Safe on every deploy: adds rows for new menu items, never changes a row that is there.",
+      "pick_when_new": true
+    },
+    {
+      "id": "invoices-quantity-reasons",
+      "label": "Invoices: add the reasons offered when a kit quantity is changed on a bill (Admin → Invoices → Quantity reasons)",
+      "args": [
+        "seed_quantity_reasons"
+      ],
+      "when": "After migrate of invoices. Safe on every deploy: adds missing default reasons, never changes one that is there.",
+      "pick_when_new": true
+    },
+    {
+      "id": "invoices-vendors",
+      "label": "Invoices: load the vendors of every city from the old screen, with the AVNI vendor names that match them exactly",
+      "args": [
+        "seed_invoices",
+        "--vendors-now"
+      ],
+      "when": "Once, on the first deploy of invoices, after migrate and before invoices-copy. No workbook to check: vendors, their GST setting and on/off are then kept on Invoices → Vendors and rates. Running it again resets vendors changed there to the old screen's values.",
+      "pick_when_new": true
+    },
+    {
+      "id": "invoices-seed-proposal",
+      "label": "Invoices: write the setup workbook (vendors per city, GST setting, AVNI vendor name matches) to /tmp/invoices-seed-proposal.xlsx",
+      "args": [
+        "seed_invoices",
+        "--propose",
+        "/tmp/invoices-seed-proposal.xlsx"
+      ],
+      "when": "On the first deploy of invoices, after migrate. Writes a file only; check the Vendors and AVNI vendors sheets, then load them by hand with seed_invoices --load <file> --user <name> --vendors-only --apply (docs/invoices.md). Materials, rates and kits are entered on the Vendors and rates pages.",
+      "pick_when_new": true
+    },
+    {
+      "id": "invoices-copy-dry-run",
+      "label": "Invoices: try copying the old-screen bills (writes nothing) and write the replay workbook to /tmp/invoices-copy-report.xlsx",
+      "args": [
+        "copy_old_invoices",
+        "--report",
+        "/tmp/invoices-copy-report.xlsx"
+      ],
+      "when": "On the first deploy of invoices, after migrate and after the vendors are loaded. Changes nothing; read the workbook before the real copy.",
+      "pick_when_new": true
+    },
+    {
+      "id": "invoices-copy",
+      "label": "Invoices: copy the old-screen bills into the new tables (keeps bills changed in the new page)",
+      "args": [
+        "copy_old_invoices",
+        "--apply",
+        "--report",
+        "/tmp/invoices-copy-applied.xlsx"
+      ],
+      "when": "After invoices-vendors (first deploy), or after the dry run's workbook was checked. Safe to repeat: copies only new or changed old bills. While a city is on trial or both live, the job invoices_copy repeats it every morning.",
+      "pick_when_new": false
     }
   ]
 }

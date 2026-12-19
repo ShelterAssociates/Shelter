@@ -1,0 +1,29 @@
+{% extends "invoices/base.html" %}
+{% block title %}Requests{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+<p class="inv-muted">Values filled in from AVNI cannot be changed on a bill. When one is wrong, the bill page sends a request to the data team; they correct AVNI or say why it is right. A bill with an open request can be entered but not marked paid.</p>
+<section class="inv-card inv-table-wrap">
+  <h2>Open ({{ open|length }})</h2>
+  <table class="inv-table"><thead><tr><th>House</th><th>What</th><th>AVNI says</th><th>Asked for</th><th>Bill</th><th>State</th><th>Waiting</th><th></th></tr></thead><tbody>
+  {% for change in open %}<tr><td>{{ change.slum.name }} · {{ change.household_number }}</td><td>{{ change.get_what_display }}{% if change.material %} · {{ change.material.name }}{% endif %}{% if change.note %}<br><span class="inv-muted">{{ change.note }}</span>{% endif %}</td>
+    <td>{{ change.current_value|default:"—" }}</td><td>{{ change.asked_value|default:"—" }}</td>
+    <td>{% if change.invoice %}<a href="{% url 'invoices:invoice' change.invoice.pk %}">{{ change.invoice.bill_number }}</a>{% endif %}</td>
+    <td>{% if change.status == "corrected" %}<span class="inv-state inv-state--ready">Corrected in AVNI, waiting for the sync</span>{% else %}<span class="inv-state inv-state--waiting">With the data team</span>{% endif %}</td>
+    <td>{{ change.asked_on|timesince }}</td>
+    <td><form method="post" action="{% url 'invoices:request_action' change.pk 'withdraw' %}" class="inv-inline">{% csrf_token %}<input class="inv-input" name="reason" placeholder="Why (optional)" maxlength="1000" aria-label="Why withdraw"><button class="inv-btn" data-confirm="Withdraw this request? The data team will no longer see it.">Withdraw</button></form></td></tr>
+  {% empty %}<tr><td colspan="8" class="inv-muted">Nothing is open.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section class="inv-card inv-table-wrap">
+  <h2>Answered in the last 60 days</h2>
+  <table class="inv-table"><thead><tr><th>House</th><th>What</th><th>Answer</th><th>By</th><th>Bill</th><th></th></tr></thead><tbody>
+  {% for change in answered %}<tr><td>{{ change.slum.name }} · {{ change.household_number }}</td><td>{{ change.get_what_display }}{% if change.material %} · {{ change.material.name }}{% endif %}</td>
+    <td>{{ change.get_status_display }}{% if change.answer_note %}: {{ change.answer_note }}{% endif %}</td>
+    <td>{% if change.answered_by %}{{ change.answered_by.get_full_name|default:change.answered_by.username }}{% else %}—{% endif %}</td>
+    <td>{% if change.invoice %}<a href="{% url 'invoices:invoice' change.invoice.pk %}">{{ change.invoice.bill_number }}</a>{% endif %}</td>
+    <td>{% if change.status == "rejected" %}<form method="post" action="{% url 'invoices:request_action' change.pk 'accept' %}" class="inv-inline">{% csrf_token %}<button class="inv-btn inv-btn--primary" data-confirm="Accept what AVNI says? The bill is then billed as AVNI has it.">Accept AVNI as it is</button></form>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="6" class="inv-muted">Nothing answered lately.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endblock %}

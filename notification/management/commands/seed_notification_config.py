@@ -174,6 +174,14 @@ JOBS = [
      "steps": ["new_to_check", "team_corrections"]},
     {"key": "verification_weekly", "display_name": "Data verification: weekly overview", "expected_times": "",
      "max_runtime_minutes": 30, "steps": ["checker_status"]},
+    # Invoices: Accounts' answers and old drafts released (Mon-Fri), the data team's Monday list, the daily copy of old bills.
+    {"key": "invoices_daily", "display_name": "Invoices: answers to Accounts, old drafts released (Mon-Fri)",
+     "expected_times": "09:00", "expected_days": "mon,tue,wed,thu,fri", "max_runtime_minutes": 30,
+     "steps": ["accounts_answers", "release_drafts"]},
+    {"key": "invoices_weekly", "display_name": "Invoices: bills waiting for checks (data team, Mondays)", "expected_times": "",
+     "max_runtime_minutes": 30, "steps": ["data_pending"]},
+    {"key": "invoices_copy", "display_name": "Invoices: copy of old-screen bills", "expected_times": "", "max_runtime_minutes": 30,
+     "steps": ["copy_old_invoices"]},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,
@@ -199,6 +207,30 @@ def enforce_flags(job, spec):
     return bool(changed)
 
 
+def invoices_purposes():
+    """Invoices emails. Accounts' email has no To until someone of Accounts is added as a contact in admin."""
+    from invoices.mail import ACCOUNTS, WEEKLY
+
+    return [{
+        "key": WEEKLY,
+        "display_name": "Invoices: bills waiting for checks (data team)",
+        "description": "Mondays, 9 AM (run by deploy/MORNING_DIGEST.sh): per city, the challans, houses on challans and "
+                       "agreements still to check that hold vendor bills, Accounts' open change requests and priority "
+                       "checks, and material given with no challan; with an Excel of every pending paper.",
+        "to": ["data"],
+        "cc": ["dhana", "developer"],
+        "is_active": True,
+    }, {
+        "key": ACCOUNTS,
+        "display_name": "Invoices: answers from the data team (Accounts)",
+        "description": "Monday to Friday, 9 AM, only when the data team answered a change request since the last email. "
+                       "Add the Accounts people as To.",
+        "to": [],
+        "cc": ["developer"],
+        "is_active": True,
+    }]
+
+
 class Command(BaseCommand):
     help = "Seed email contacts, purposes and job definitions."
 
@@ -213,7 +245,7 @@ class Command(BaseCommand):
                 "created" if created else "kept", contact.email
             ))
 
-        for spec in PURPOSES + duplicate_purposes() + verification_purposes():
+        for spec in PURPOSES + duplicate_purposes() + verification_purposes() + invoices_purposes():
             purpose, created = EmailPurpose.objects.get_or_create(
                 key=spec["key"],
                 defaults={

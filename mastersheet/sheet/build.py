@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict
 from collections import defaultdict
 
+from django.conf import settings
 from django.core.cache import caches
 from django.db.models import Max
 from django.utils import timezone
@@ -421,7 +422,7 @@ def build(slum_id):
             counts[key] += 1
     groups = columns.sheet_groups(
         activity_names,
-        [str(name) for name in MaterialType.objects.filter(display_flag=True).order_by("display_order").values_list("name", flat=True)],
+        material_names(),
         sorted(visit_types),
     )
     keys = [col["data"] for group in groups for col in group["columns"]]
@@ -442,3 +443,11 @@ def build(slum_id):
         "built": datetime.datetime.now().strftime("%d %b %Y, %H:%M"),
         "monitoring_from": required_from.isoformat(),
     }
+
+
+def material_names():
+    if settings.INVOICES_READ_NEW:
+        from invoices import billed
+
+        return billed.material_names()
+    return [str(name) for name in MaterialType.objects.filter(display_flag=True).order_by("display_order").values_list("name", flat=True)]

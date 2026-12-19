@@ -1,0 +1,630 @@
+"""The only writer of bills: build a draft on the server, save it, mark it paid, cancel it; every step logged."""
+
+import datetime
+import re
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.mail import send_mail
+from django.db import IntegrityError, models, transaction
+from django.utils import timezone
+
+from invoices import checks, compose, money, switch
+from invoices.models import (OFF, TRIAL, ChangeRequest, CheckRequest, DeletedTrialBill, Invoice, InvoiceEvent, InvoiceHouse,
+                             InvoiceLine, Vendor, bill_key, house_key, plain)
+from master.models import Slum
+from sponsor.models import SponsorProjectDetails
+from survey.models import Record
+from verification.permissions import city_ids
+
+AMOUNT = re.compile(r"^\d{1,12}(\.\d{1,2})?$")
+MIN_REASON = 5
+MIN_CANCEL_REASON = 10
+
+
+class Unchanged(Exception):
+    """A save that would write exactly what is stored: rolled back, nothing written."""
+
+
+class Refused(Exception):
+    def __init__(self, status, message, remarks=()):
+        super().__init__(message)
+        self.status, self.message, self.remarks = status, message, list(remarks)
+
+
+def alert_developer(subject, body):
+    """An email at once, for what only a bug can cause."""
+    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, settings.INVOICES_ALERT_TO, fail_silently=True)
+
+
+def bill_city(invoice):
+    """The city of the bill's houses (its lines' slums); the vendor's city for a bill without lines."""
+    line = invoice.lines.select_related("slum__electoral_ward__administrative_ward__city").first() if invoice.pk else None
+    return line.slum.electoral_ward.administrative_ward.city if line else invoice.vendor.city
+
+
+def withdraw_requests(invoice, user, why):
+    from invoices.models import ChangeRequestEvent
+
+    for request in invoice.change_requests.filter(status__in=("open", "corrected")):
+        request.status, request.answered_by, request.answered_on, request.answer_note = "withdrawn", user, timezone.now(), why
+        request.save()
+        ChangeRequestEvent.objects.create(request=request, kind="withdrawn", user=user, comment=why)
+
+
+def can_bill(user, city):
+    if user.is_superuser:
+        return True
+    if not user.groups.filter(name="Account").exists():
+        return False
+    allowed = city_ids(user)
+    return allowed is None or city.id in allowed
+
+
+def amount(value, name, required=True):
+    text = str(value if value is not None else "").strip().replace(",", "")
+    if not text:
+        if required:
+            raise Refused(400, "{} is needed".format(name))
+        return None
+    if not AMOUNT.match(text):
+        raise Refused(400, "{} must be an amount in rupees with at most 2 decimals".format(name))
+    return Decimal(text)
+
+
+def bill_day(value):
+    try:
+        return datetime.datetime.strptime(str(value or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise Refused(400, "Bill date must be a date")
+
+
+def allocations(slum_ids):
+    """{slum id: {house number: [(project, sponsor id)]}} from SponsorProjectDetails."""
+    found = {}
+    for details in SponsorProjectDetails.objects.filter(slum_id__in=list(slum_ids)).select_related("sponsor_project"):
+        for number in details.household_code or []:
+            found.setdefault(details.slum_id, {}).setdefault(house_key(number), []).append(
+                (details.sponsor_project, details.sponsor_id))
+    return found
+
+
+def picture_for(pictures, city, day, user):
+    """One Picture per city of the bill, made only for a city the user bills for."""
+    if city.id not in pictures:
+        if not can_bill(user, city):
+            raise Refused(403, "You do not bill for this city")
+        pictures[city.id] = compose.Picture(city, day)
+    return pictures[city.id]
+
+
+def held_remarks(groups, card, vendor, invoice, held):
+    """A1: houses left out because another bill already holds them for a material."""
+    found = []
+    for group in groups:
+        for entry in group["houses"].values():
+            house = entry["facts"]
+            if not checks.billable(entry, group["phase"], vendor):
+                continue
+            for material in card:
+                key = (group["slum_id"], house_key(house["number"]), material.id, group["phase"])
+                if material.phase != group["phase"] or key not in held:
+                    continue
+                number, vendor_name = held[key]
+                found.append(checks.remark("A1", "House {} is already billed for {} on bill {} ({})".format(
+                    house["number"], material.name, number, vendor_name), checks.REMARK, house=entry["uuid"],
+                    material=material.id))
+    return found
+
+
+def build(data, user, invoice=None, today=None, require_number=True, real=False):
+    """The draft bill for what the page sent: only the paper's fields and the chosen groups are taken from it."""
+    today = today or datetime.date.today()
+    if invoice is not None and invoice.pk and not can_bill(user, bill_city(invoice)):
+        raise Refused(403, "You do not bill for this city")
+    from invoices.access import as_id
+
+    vendor_id = as_id(data.get("vendor"))
+    vendor = Vendor.objects.filter(pk=vendor_id).first() if vendor_id else None
+    if vendor is None:
+        raise Refused(400, "Pick a vendor")
+    if not vendor.is_active and (invoice is None or not invoice.pk):
+        raise Refused(409, "{} is switched off. Switch it on in Vendors and rates to bill it.".format(vendor.name))
+    for name in ("reasons", "sponsor_projects"):
+        if not isinstance(data.get(name) or {}, dict):
+            raise Refused(400, "The page sent something unreadable; reload it")
+    number = " ".join(plain(data.get("bill_number") or "").split())
+    if (require_number and not number) or len(number) > 100:
+        raise Refused(400, "Type the bill number (at most 100 characters)")
+    day = bill_day(data.get("bill_date"))
+    transport, loading = amount(data.get("transport") or "0", "Transport"), amount(data.get("loading") or "0", "Loading")
+    total = amount(data.get("bill_total"), "Total on the bill", required=False)
+    chosen = data.get("groups") or []
+    if not isinstance(chosen, list) or not chosen or len(chosen) > 100:
+        raise Refused(400, "Pick at least one challan")
+    cities, groups, pictures, picked = set(), [], {}, set()
+    for item in chosen:
+        if not isinstance(item, dict):
+            raise Refused(400, "Unknown group")
+        if item.get("challan") and str(item["challan"]) in picked:
+            continue
+        if item.get("challan"):
+            picked.add(str(item["challan"]))
+            slum_id = Record.objects.filter(external_id=str(item["challan"]), kind="subject",
+                                                    is_voided=False).values_list("slum_id", flat=True).first()
+            slum = Slum.objects.filter(pk=slum_id).select_related("electoral_ward__administrative_ward__city").first()
+            if slum is None:
+                raise Refused(400, "Challan not found in the synced copy")
+            city = slum.electoral_ward.administrative_ward.city
+            picture = picture_for(pictures, city, day, user)
+            group = compose.challan_group(city, str(item["challan"]), picture=picture)
+            if group is None:
+                raise Refused(400, "Challan not found in the synced copy")
+        else:
+            slum_id = as_id(item.get("slum"))
+            slum = Slum.objects.filter(pk=slum_id).select_related(
+                "electoral_ward__administrative_ward__city").first() if slum_id else None
+            houses = item.get("houses")
+            if slum is None or item.get("phase") not in ("p1", "p2", "st", "p3") or not isinstance(houses, list) or not houses:
+                raise Refused(400, "Pick a slum, a phase and houses")
+            city = slum.electoral_ward.administrative_ward.city
+            picture = picture_for(pictures, city, day, user)
+            group = compose.toilet_group(city, vendor, slum, item["phase"], day, [str(uuid) for uuid in houses], picture)
+        cities.add(city)
+        groups.append(group)
+    if len(cities) != 1:
+        raise Refused(400, "A bill covers one city")
+    city = cities.pop()
+    if vendor.city_id != city.id:
+        raise Refused(400, "{} is a vendor of {}; pick a vendor of {}".format(vendor.name, vendor.city, city))
+    if invoice is not None and invoice.pk and invoice.vendor_id != vendor.id and invoice.lines.exists():
+        raise Refused(400, "The vendor of a saved bill does not change; cancel it and start a new one")
+    picture = pictures[city.id]
+    card = picture.card(vendor, compose.kept_materials(invoice))
+    typed, kept = typed_quantities(data, picture, groups)
+    lines = compose.lines(vendor, groups, day, invoice, picture, typed)
+    picks = data.get("sponsor_projects") or {}
+    for line in lines:
+        for house in line["houses"]:
+            wanted = str(picks.get(house["uuid"], ""))
+            choice = [project for project in house["sponsor_projects"] if str(project.id) == wanted]
+            if choice:
+                house["sponsor_project"] = choice[0]
+    figures = money.bill([line["figures"] for line in lines], transport, loading, total)
+    mode = switch.mode_for(city)
+    practice = False if real else (invoice.is_practice if invoice is not None and invoice.pk else mode == TRIAL)
+    draft = {
+        "vendor": vendor, "city": city, "bill_number": number, "bill_key": bill_key(number), "bill_date": day,
+        "bill_total": total, "transport": transport, "loading": loading, "groups": groups, "lines": lines, "card": card,
+        "figures": figures, "invoice": invoice, "today": today, "practice": practice, "mode": mode,
+        "held": held_remarks(groups, card, vendor, invoice, picture.billed({g["slum_id"] for g in groups}, invoice)),
+        "allocations": allocations({group["slum_id"] for group in groups}),
+        "reasons": {str(code): str(text).strip() for code, text in (data.get("reasons") or {}).items()},
+        "typed": kept,
+    }
+    draft["remarks"] = checks.remarks(draft) + typed_remarks(typed, groups, lines)
+    if not number:
+        draft["remarks"].insert(0, checks.remark("A20", "Type the bill number printed on the paper"))
+    return draft
+
+
+MAX_TYPED = 3000
+
+
+def typed_quantities(data, picture, groups):
+    """({(house uuid, material id): (quantity, reason)}, the same as stored on the bill) for the kit quantities the page
+    changed; only for houses of the chosen groups and materials AVNI does not count."""
+    from invoices.access import as_id
+    from invoices.rates import QUANTITY_STEP, number
+
+    raw = data.get("quantities") or {}
+    if not isinstance(raw, dict) or len(raw) > MAX_TYPED:
+        raise Refused(400, "The page sent something unreadable; reload it")
+    houses = {entry["uuid"] for group in groups for entry in group["houses"].values()}
+    found, kept = {}, {}
+    for key, value in raw.items():
+        parts = str(key).split(":")
+        material_id = as_id(parts[1]) if len(parts) == 2 else None
+        if material_id is None or not isinstance(value, dict):
+            raise Refused(400, "The page sent something unreadable; reload it")
+        if parts[0] not in houses:
+            continue
+        if material_id in picture.counted:
+            raise Refused(400, "AVNI counts this material: ask the data team to correct the count instead")
+        quantity = number(value.get("quantity"), "Quantity", digits=6)
+        if quantity != quantity.quantize(QUANTITY_STEP):
+            raise Refused(400, "A quantity has at most 3 decimals")
+        reason = " ".join(plain(value.get("reason") or "").split())
+        if len(reason) < MIN_REASON or len(reason) > 200:
+            raise Refused(400, "Give the reason for every changed quantity")
+        found[(parts[0], material_id)] = (quantity, reason)
+        kept["{}:{}".format(parts[0], material_id)] = {"quantity": money.plain(quantity), "reason": reason}
+    return found, kept
+
+
+def typed_remarks(typed, groups, lines):
+    """A26 for every kit quantity changed on the bill, and for every house left out of an item with 0."""
+    from invoices.models import Material
+
+    numbers = {entry["uuid"]: entry["number"] for group in groups for entry in group["houses"].values()}
+    names = {material.id: material.name for material in Material.objects.filter(pk__in={key[1] for key in typed})}
+    shown, found = set(), []
+    for line in lines:
+        for house in line["houses"]:
+            if house["qty_source"] == "typed":
+                shown.add((house["uuid"], line["material"].id))
+                kit = "kit {}".format(money.plain(house["kit_quantity"])) if house["kit_quantity"] is not None else "no kit"
+                found.append(checks.remark("A26", "House {}: {} changed from {} to {} ({})".format(
+                    house["number"], line["material"].name, kit, money.plain(house["quantity"]), house["change_reason"]),
+                    house=house["uuid"], number=house["number"], material=line["material"].id))
+    for (uuid, material_id), (quantity, reason) in sorted(typed.items()):
+        if quantity == 0 and (uuid, material_id) not in shown and material_id in names:
+            found.append(checks.remark("A26", "House {}: {} left out of this bill ({})".format(
+                numbers.get(uuid, "?"), names[material_id], reason), house=uuid, number=numbers.get(uuid, ""), material=material_id))
+    return found
+
+
+def money_text(value):
+    return None if value is None else str(money.round2(value))
+
+
+def summary(invoice):
+    """What an event keeps of a bill: status, totals and the houses of each line."""
+    if invoice is None or not invoice.pk:
+        return {}
+    return {
+        "status": invoice.status, "bill_number": invoice.bill_number, "bill_date": str(invoice.bill_date),
+        "bill_total": money_text(invoice.bill_total), "system_total": money_text(invoice.system_total),
+        "round_off": money_text(invoice.round_off), "transport": money_text(invoice.transport),
+        "loading": money_text(invoice.loading), "reasons": invoice.reasons,
+        "practice": invoice.is_practice,
+        "lines": [{"material": line.material.name, "slum": line.slum_id, "phase": line.phase, "rate": str(line.rate),
+                   "gst_percent": str(line.gst_percent), "line_total": str(line.line_total),
+                   "houses": [[house.household_number, str(house.quantity)] + ([house.change_reason] if house.change_reason else [])
+                              for house in line.houses.all()]}
+                  for line in invoice.lines.select_related("material").prefetch_related("houses")],
+    }
+
+
+def missing_reasons(draft):
+    return [remark for remark in draft["remarks"]
+            if remark.kind == checks.REASON and len(draft["reasons"].get(remark.code, "")) < MIN_REASON]
+
+
+def locked(invoice):
+    fresh = Invoice.objects.select_for_update().filter(pk=invoice.pk).first()
+    if fresh is None:
+        raise Refused(404, "This bill was deleted meanwhile")
+    if fresh.status in ("paid", "cancelled"):
+        raise Refused(409, "This bill is {} and locked".format(fresh.get_status_display().lower()))
+    return fresh
+
+
+SMALL_ROUND_OFF = Decimal("1")
+
+
+def house_key_of(line, number):
+    return "{}@{}".format(number, line["slum_id"])
+
+
+def house_shares(line):
+    """{house number: share of the line total} by quantity."""
+    counted = [house for house in line["houses"] if house["quantity"] is not None]
+    if not counted or not sum(house["quantity"] for house in counted):
+        return {house["number"]: money.ZERO for house in counted}
+    return money.split(line["figures"].line_total, {house["number"]: house["quantity"] for house in counted})
+
+
+def charges_shares(draft, line_shares):
+    """{house: share of transport, loading and round-off}. Transport, loading and a round-off up to ₹1 go equally over
+    the houses; a bigger difference accepted with a reason goes by each house's value, so no house goes below zero."""
+    value = {}
+    for line, shares in zip(draft["lines"], line_shares):
+        for number, share in shares.items():
+            key = house_key_of(line, number)
+            value[key] = value.get(key, money.ZERO) + share
+        for house in line["houses"]:
+            value.setdefault(house_key_of(line, house["number"]), money.ZERO)
+    if not value:
+        return {}
+    figures = draft["figures"]
+    round_off = figures.round_off or money.ZERO
+    small = round_off if abs(round_off) <= SMALL_ROUND_OFF else money.ZERO
+    equal = money.split(figures.transport + figures.loading + small, {key: 1 for key in value})
+    large = round_off - small
+    if not large:
+        return equal
+    weights = value if sum(value.values()) > 0 else {key: 1 for key in value}
+    by_value = money.split(large, weights)
+    return {key: equal[key] + by_value[key] for key in value}
+
+
+def write_lines(invoice, draft, active):
+    """Replace the bill's lines and houses; shares split exactly. Returns the money problems (A25)."""
+    linked = list(ChangeRequest.objects.filter(invoice=invoice, house__isnull=False).values_list(
+        "id", "house__slum_id", "house__household_key", "house__material_id"))
+    ChangeRequest.objects.filter(invoice=invoice, house__isnull=False).update(house=None)
+    InvoiceHouse.objects.filter(line__invoice=invoice).delete()
+    InvoiceLine.objects.filter(invoice=invoice).delete()
+    line_shares = [house_shares(line) for line in draft["lines"]]
+    charges = charges_shares(draft, line_shares)
+    given = set()
+    for line in draft["lines"]:
+        figures = line["figures"]
+        challan = line["challan"] or {}
+        stored = InvoiceLine.objects.create(
+            invoice=invoice, material=line["material"], slum_id=line["slum_id"], phase=line["phase"], source=line["source"],
+            challan_uuid=challan.get("uuid", ""), challan_number=challan.get("number", "")[:100],
+            challan_date=challan.get("day"), rate=line["rate"], rate_source=line["rate_source"],
+            gst_percent=line["gst_percent"], quantity=figures.quantity, taxable=figures.taxable, cgst=figures.cgst,
+            sgst=figures.sgst, gst=figures.gst, line_total=figures.line_total)
+        shares = line_shares[draft["lines"].index(line)]
+        rows = []
+        for house in line["houses"]:
+            key = house_key_of(line, house["number"])
+            rows.append(InvoiceHouse(
+                line=stored, slum_id=line["slum_id"], household_number=house["number"], household_uuid=house["uuid"],
+                material=line["material"], phase=line["phase"], quantity=house["quantity"] or 0,
+                qty_source=house["qty_source"] or "typed", kit_type=house["kit_type"], avni_vendors=house["avni_vendors"],
+                shifted_from=house["shifted_from"], sponsor=house["sponsor"], sponsor_project=house["sponsor_project"],
+                avni_sponsor_name=house["avni_sponsor"][:200],
+                verified_at_save={"problems": [p.code for p in house["problems"]], "eligible": house["eligible"]},
+                share=shares.get(house["number"], money.ZERO),
+                charges_share=charges.get(key, money.ZERO) if key not in given else money.ZERO, is_active=active,
+                repeat_reason=house.get("repeat_reason", ""), kit_quantity=house.get("kit_quantity"),
+                change_reason=house.get("change_reason", "")))
+            given.add(key)
+        InvoiceHouse.objects.bulk_create(rows)
+    if linked:
+        houses = {(house.slum_id, house.household_key, house.material_id): house.id
+                  for house in InvoiceHouse.objects.filter(line__invoice=invoice)}
+        for request_id, slum_id, key, material_id in linked:
+            if (slum_id, key, material_id) in houses:
+                ChangeRequest.objects.filter(pk=request_id).update(house_id=houses[(slum_id, key, material_id)])
+    return checks.money_problems(draft["figures"], [line["figures"] for line in draft["lines"]], line_shares, charges,
+                                 has_houses=bool(given))
+
+
+def save(data, user, invoice=None, finish=False, today=None, real=False):
+    """Save the bill as a draft (finish False) or enter it (finish True, no stop and every reason given).
+    Trial or real is decided at the first save; real=True turns a trial bill into a real, entered one."""
+    try:
+        with transaction.atomic():
+            if invoice is not None:
+                invoice = locked(invoice)
+                if str(data.get("version")) != str(invoice.version):
+                    raise Refused(409, "{} changed this bill at {}. Reload it.".format(
+                        invoice.modified_by.get_full_name() or invoice.modified_by.username,
+                        timezone.localtime(invoice.modified_on).strftime("%H:%M")))
+            if invoice is not None and invoice.source == "copied":
+                raise Refused(409, "This bill was copied from the old screen; change it there")
+            if real and (invoice is None or not invoice.is_practice):
+                raise Refused(409, "This bill is already a real bill")
+            if invoice is not None and invoice.status == "entered" or real:
+                finish = True
+            draft = build(data, user, invoice, today, real=real)
+            if draft["mode"] == OFF:
+                raise Refused(409, "Bills of {} are entered in the old screen for now: the new page is off.".format(draft["city"]))
+            if real and not switch.can_make_real(draft["mode"]):
+                raise Refused(409, "Bills of {} are still entered for real in the old screen; this bill stays a trial "
+                                   "bill until the switch says Both live or New only.".format(draft["city"]))
+            stops = [remark for remark in draft["remarks"] if remark.kind == checks.STOP and remark.code != "A18"]
+            if finish:
+                blockers = [r for r in draft["remarks"] if r.kind == checks.STOP] + missing_reasons(draft)
+                if real:
+                    blockers += dropped_houses(invoice, draft)
+                if blockers:
+                    raise Refused(409, real_refusal(blockers) if real else "The bill cannot be entered yet", blockers)
+            elif not draft["lines"] and stops:
+                raise Refused(409, "Nothing to save yet", stops)
+            before = summary(invoice)
+            now = timezone.now()
+            new = invoice is None
+            invoice = invoice or Invoice(created_by=user, created_on=now)
+            figures = draft["figures"]
+            invoice.vendor, invoice.bill_number, invoice.bill_date = draft["vendor"], draft["bill_number"], draft["bill_date"]
+            invoice.bill_total, invoice.transport, invoice.loading = draft["bill_total"], draft["transport"], draft["loading"]
+            invoice.subtotal, invoice.gst_total, invoice.system_total = figures.subtotal, figures.gst_total, figures.system_total
+            invoice.round_off = figures.round_off
+            invoice.typed_quantities = draft["typed"]
+            invoice.is_practice = draft["practice"]
+            invoice.status = "entered" if finish else "draft"
+            invoice.reasons = {remark.code: draft["reasons"][remark.code] for remark in draft["remarks"]
+                               if remark.kind == checks.REASON and remark.code in draft["reasons"]}
+            invoice.modified_by, invoice.modified_on = user, now
+            invoice.version = (invoice.version or 0) + (0 if new else 1)
+            invoice.save()
+            problems = write_lines(invoice, draft, active=not draft["practice"])
+            if problems:
+                alert_developer("Invoices: money rule broken on bill {}".format(invoice.bill_number),
+                                "{}\n{}".format(problems[0].text, summary(invoice)))
+                raise Refused(409, problems[0].text, problems)
+            if not new and summary(invoice) == before:
+                raise Unchanged()
+            kind = "made_real" if real else "practice" if draft["practice"] else ("created" if new else "changed")
+            InvoiceEvent.objects.create(invoice=invoice, kind=kind, user=user, at=now, before=before, after=summary(invoice))
+            return invoice, draft["remarks"]
+    except Unchanged:
+        invoice.refresh_from_db()
+        return invoice, draft["remarks"]
+    except IntegrityError:
+        raise Refused(409, "A house or the bill number was just taken by another bill. Reload and look again.")
+
+
+def copied_locked(invoice):
+    """A bill copied from the old screen is changed there, until the old screen is read-only for its city."""
+    return invoice.source == "copied" and not switch.old_screen_closed(invoice.vendor.city_id)
+
+
+def mark_paid(invoice, user):
+    with transaction.atomic():
+        invoice = locked(invoice)
+        if copied_locked(invoice):
+            raise Refused(409, "This bill was copied from the old screen; mark it paid there")
+        if invoice.status != "entered" or invoice.is_practice:
+            raise Refused(409, "Only an entered bill can be marked paid")
+        if not can_bill(user, bill_city(invoice)):
+            raise Refused(403, "You do not bill for this city")
+        if invoice.change_requests.filter(status__in=("open", "corrected")).exists():
+            raise Refused(409, "Change requests on this bill are still open with the data team")
+        before = summary(invoice)
+        invoice.status, invoice.paid_on, invoice.paid_by = "paid", timezone.now(), user
+        invoice.modified_on = timezone.now()
+        invoice.version += 1
+        invoice.save()
+        InvoiceEvent.objects.create(invoice=invoice, kind="paid", user=user, before=before, after=summary(invoice))
+        return invoice
+
+
+def take_out_of_paid(invoice, user, reason):
+    if not user.is_superuser:
+        raise Refused(403, "Only an administrator takes a bill out of paid")
+    if len((reason or "").strip()) < MIN_CANCEL_REASON:
+        raise Refused(400, "Write why (at least {} characters)".format(MIN_CANCEL_REASON))
+    with transaction.atomic():
+        invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        if invoice.status != "paid":
+            raise Refused(409, "This bill is not paid")
+        before = summary(invoice)
+        invoice.status, invoice.paid_on, invoice.paid_by = "entered", None, None
+        invoice.modified_on = timezone.now()
+        invoice.version += 1
+        invoice.save()
+        InvoiceEvent.objects.create(invoice=invoice, kind="unpaid", user=user, before=before, after=summary(invoice),
+                                    comment=reason.strip())
+        return invoice
+
+
+def cancel(invoice, user, reason):
+    if len((reason or "").strip()) < MIN_CANCEL_REASON:
+        raise Refused(400, "Write why (at least {} characters)".format(MIN_CANCEL_REASON))
+    with transaction.atomic():
+        invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        if invoice.status == "cancelled":
+            raise Refused(409, "This bill is already cancelled")
+        if copied_locked(invoice):
+            raise Refused(409, "This bill was copied from the old screen; cancel it there")
+        if invoice.status == "paid" and not user.is_superuser:
+            raise Refused(403, "Only an administrator cancels a paid bill")
+        if not can_bill(user, bill_city(invoice)):
+            raise Refused(403, "You do not bill for this city")
+        before = summary(invoice)
+        withdraw_requests(invoice, user, "The bill was cancelled")
+        if invoice.status != "paid":
+            InvoiceHouse.objects.filter(line__invoice=invoice).update(is_active=False)
+        invoice.status, invoice.cancelled_on, invoice.cancelled_by = "cancelled", timezone.now(), user
+        invoice.cancel_reason = reason.strip()
+        invoice.modified_on = timezone.now()
+        invoice.version += 1
+        invoice.save()
+        InvoiceEvent.objects.create(invoice=invoice, kind="cancelled", user=user, before=before, after=summary(invoice),
+                                    comment=reason.strip())
+        return invoice
+
+
+def discard_draft(invoice, user):
+    """A draft never counted: its lines go, the bill row stays as cancelled."""
+    with transaction.atomic():
+        invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        if invoice.status != "draft":
+            raise Refused(409, "Only a draft can be discarded")
+        before = summary(invoice)
+        withdraw_requests(invoice, user, "The draft was discarded")
+        invoice.change_requests.filter(house__isnull=False).update(house=None)
+        InvoiceHouse.objects.filter(line__invoice=invoice).delete()
+        InvoiceLine.objects.filter(invoice=invoice).delete()
+        invoice.status, invoice.cancelled_on, invoice.cancelled_by = "cancelled", timezone.now(), user
+        invoice.cancel_reason = "Draft discarded"
+        invoice.modified_on = timezone.now()
+        invoice.version += 1
+        invoice.save()
+        InvoiceEvent.objects.create(invoice=invoice, kind="cancelled", user=user, before=before, after={},
+                                    comment="Draft discarded")
+        return invoice
+
+
+def dropped_houses(invoice, draft):
+    """A1 remarks for every house on the trial bill that the rebuilt real bill leaves out, with the reason when known."""
+    stored = {(house.slum_id, house.household_key, house.material_id, house.phase): house
+              for house in InvoiceHouse.objects.filter(line__invoice=invoice).select_related("material")}
+    rebuilt = {(line["slum_id"], house_key(house["number"]), line["material"].id, line["phase"])
+               for line in draft["lines"] for house in line["houses"]}
+    why = {(remark.where.get("house"), remark.where.get("material")): remark.text for remark in draft["remarks"]
+           if remark.code == "A1"}
+    found = []
+    for key, house in sorted(stored.items(), key=lambda pair: (money.house_order(pair[1].household_number), pair[1].material.name)):
+        if key not in rebuilt:
+            reason = why.get((house.household_uuid, house.material_id)) or "AVNI, the vendor's rates or the material changed since"
+            found.append(checks.remark("A1", "House {}: {} would be left out ({})".format(
+                house.household_number, house.material.name, reason), checks.STOP, house=house.household_uuid,
+                number=house.household_number, material=house.material_id))
+    return found
+
+
+def real_refusal(blockers):
+    if any(remark.code == "A20" for remark in blockers):
+        return "This bill is already entered for real (for example in the old screen and copied in). Delete this trial bill instead."
+    return "This trial bill cannot be made real yet"
+
+
+def stored_groups(invoice):
+    """The groups and sponsor project picks of a saved bill, as the page sends them."""
+    groups, toilet = [], {}
+    lines = list(invoice.lines.prefetch_related("houses"))
+    for line in lines:
+        if line.source == "challan" and line.challan_uuid and {"challan": line.challan_uuid} not in groups:
+            groups.append({"challan": line.challan_uuid})
+        elif line.source == "toilet":
+            toilet.setdefault((line.slum_id, line.phase), set()).update(house.household_uuid for house in line.houses.all())
+    groups += [{"slum": slum, "phase": phase, "houses": sorted(uuids)} for (slum, phase), uuids in toilet.items()]
+    picks = {house.household_uuid: house.sponsor_project_id for line in lines for house in line.houses.all()
+             if house.sponsor_project_id}
+    return groups, picks
+
+
+def make_real(invoice, user, today=None):
+    """A trial bill becomes a real, entered bill when every check of a real bill passes; else nothing changes."""
+    groups, picks = stored_groups(invoice)
+    data = {"vendor": invoice.vendor_id, "bill_number": invoice.bill_number, "bill_date": invoice.bill_date.isoformat(),
+            "bill_total": money_text(invoice.bill_total) or "", "transport": money_text(invoice.transport) or "0",
+            "loading": money_text(invoice.loading) or "0", "groups": groups, "reasons": invoice.reasons or {},
+            "sponsor_projects": {key: str(value) for key, value in picks.items()}, "version": invoice.version,
+            "quantities": invoice.typed_quantities or {}}
+    return save(data, user, invoice, finish=True, today=today, real=True)
+
+
+def delete_trial(invoice, user, now=None):
+    """Deletes a trial bill with its lines, houses and history; one line is kept in DeletedTrialBill."""
+    with transaction.atomic():
+        found = Invoice.objects.select_for_update(of=("self",)).select_related("vendor").filter(pk=invoice.pk).first()
+        if found is None:
+            raise Refused(404, "This bill was deleted meanwhile")
+        invoice = found
+        if not invoice.is_practice:
+            raise Refused(409, "Only a trial bill can be deleted; cancel a real bill instead")
+        city = bill_city(invoice)
+        if not can_bill(user, city):
+            raise Refused(403, "You do not bill for this city")
+        houses = InvoiceHouse.objects.filter(line__invoice=invoice)
+        DeletedTrialBill.objects.create(
+            city=city, vendor_name=invoice.vendor.name, bill_number=invoice.bill_number, bill_date=invoice.bill_date,
+            bill_total=invoice.bill_total, houses=houses.values("slum_id", "household_key").distinct().count(),
+            summary=summary(invoice), user=user, at=now or timezone.now())
+        ChangeRequest.objects.filter(invoice=invoice).update(invoice=None, house=None)
+        CheckRequest.objects.filter(invoice=invoice).update(invoice=None)
+        houses.delete()
+        InvoiceLine.objects.filter(invoice=invoice).delete()
+        models.QuerySet(InvoiceEvent).filter(invoice=invoice).delete()
+        Invoice.objects.filter(pk=invoice.pk).delete()
+
+
+def delete_all_trial(city, user):
+    """Every trial bill of the city (superusers only); the number deleted."""
+    from invoices.dashboard import in_city
+
+    if not user.is_superuser:
+        raise Refused(403, "Only an administrator deletes all trial bills at once")
+    found = list(in_city(Invoice.objects.filter(is_practice=True), city))
+    for invoice in found:
+        delete_trial(invoice, user)
+    return len(found)

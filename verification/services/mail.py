@@ -1,6 +1,7 @@
 """The data verification emails: the checkers' lists and the city teams' corrections (Monday to Friday), the overview (Mondays)."""
 
 import io
+import logging
 import re
 from collections import Counter, OrderedDict, defaultdict
 from datetime import timedelta
@@ -190,6 +191,11 @@ def daily_mails(since, test_to=None):
                 lines = daily_lines(fresh, step)
                 audience["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
                                              "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
+        section = accounts_section(city_id, since)
+        if section:
+            chain = steps.chain(CHALLAN, city_id, cache)
+            people = tuple(without(addresses_of(chain[0], city_id), [])) if chain else ()
+            audiences.setdefault(people, {"sections": [], "waiting": 0, "late": 0})["accounts"] = section
         summary = challan_summary(city_id, cache) if audiences else []
         for people, audience in audiences.items():
             to, cc = (list(people), []) if people else to_and_cc(DAILY, [])
@@ -199,9 +205,25 @@ def daily_mails(since, test_to=None):
     return mails
 
 
+def accounts_section(city_id, since):
+    """Requests from Accounts for the data team (invoices); none before the invoices tables exist."""
+    from django.db import transaction
+
+    from invoices.mail import data_section
+
+    try:
+        with transaction.atomic():
+            return data_section(city_id, since)
+    except Exception:  # noqa: BLE001 - the checkers' list still goes out without this section
+        logging.getLogger(__name__).exception("Requests from Accounts not added to the daily email")
+        return None
+
+
 def send_daily(to, cc, context, test_to=None):
-    subject = "Data verification, {}: {} waiting for you{}".format(
-        context["city"], context["waiting"], ", {} new".format(context["new"]) if context["new"] else "")
+    asked = context.get("accounts")
+    subject = "Data verification, {}: {} waiting for you{}{}".format(
+        context["city"], context["waiting"], ", {} new".format(context["new"]) if context["new"] else "",
+        ", {} request{} from Accounts".format(asked["open"], "" if asked["open"] == 1 else "s") if asked and asked["open"] else "")
     deliver(to, cc, subject, "verification/email/daily.html", context, test_to)
 
 

@@ -1,5 +1,5 @@
 {% extends 'admin/base.html' %}
-{% load i18n static custom_tags avni_console_tags design_studio_tags %}
+{% load i18n static custom_tags avni_console_tags design_studio_tags side_menu %}
 
 {% block title %}{{ site_title|default:'Shelter Associates' }}{% endblock %}
 
@@ -13,83 +13,7 @@
       </a>
 
       <nav class="side-scroll">
-        {% if user.is_staff %}
-          <a class="side-item" href="{% url 'master:index' %}" data-exact title="Dashboard"><svg class="side-icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg><span class="side-text">Dashboard</span></a>
-        {% endif %}
-
-        <div class="side-label"><span>Admin</span></div>
-        <a class="side-item" href="/accounts/" title="Database administration"><svg class="side-icon" aria-hidden="true"><use href="#icon-database"></use></svg><span class="side-text">Database administration</span></a>
-        {% if perms.master.view_rapid_slum_appraisal %}
-          <a class="side-item" href="/admin/sluminformation/rim/display/" title="RIM additional info"><svg class="side-icon" aria-hidden="true"><use href="#icon-file-text"></use></svg><span class="side-text">RIM additional info</span></a>
-        {% endif %}
-        {% if perms.component.can_upload_KML %}
-          <a class="side-item" href="/component/" title="Upload KML"><svg class="side-icon" aria-hidden="true"><use href="#icon-map"></use></svg><span class="side-text">Upload KML</span></a>
-        {% endif %}
-        {% if user.is_superuser %}
-          <a class="side-item" href="/slum-versions/" title="Slum data versions"><svg class="side-icon" aria-hidden="true"><use href="#icon-layers"></use></svg><span class="side-text">Slum data versions</span></a>
-        {% endif %}
-
-        {% if perms.mastersheet.can_view_mastersheet or user.is_superuser or request.user|has_group:"GIS" or request.user|has_group:"Team Leader" %}
-          <div class="side-label"><span>Analytics</span></div>
-          {% if perms.mastersheet.can_view_mastersheet %}
-            <a class="side-item" href="/mastersheet/show/mastersheet/" title="Progress tracking"><svg class="side-icon" aria-hidden="true"><use href="#icon-table"></use></svg><span class="side-text">Progress tracking</span></a>
-            <a class="side-item" href="/mastersheet/show/summery/" title="Summary view"><svg class="side-icon" aria-hidden="true"><use href="#icon-list"></use></svg><span class="side-text">Summary view</span></a>
-            <a class="side-item" href="/mastersheet/report/" title="Mastersheet reports"><svg class="side-icon" aria-hidden="true"><use href="#icon-pie-chart"></use></svg><span class="side-text">Mastersheet reports</span></a>
-          {% endif %}
-          {% if user.is_superuser or request.user|has_group:"GIS" or request.user|has_group:"Team Leader" %}
-            <a class="side-item" href="{% url 'rim_data_download' %}" title="RIM data download"><svg class="side-icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="side-text">RIM data download</span></a>
-          {% endif %}
-        {% endif %}
-
-        {% if request.user|has_group:"Account" or user.is_superuser %}
-          <div class="side-label"><span>Accounts</span></div>
-          <a class="side-item" href="/mastersheet/accounts/" title="Invoices: overview and reports"><svg class="side-icon" aria-hidden="true"><use href="#icon-credit-card"></use></svg><span class="side-text">Invoices overview</span></a>
-          <a class="side-item" href="/accounts/mastersheet/invoice/add/" target="_blank" rel="noopener" title="Add invoice"><svg class="side-icon" aria-hidden="true"><use href="#icon-file-plus"></use></svg><span class="side-text">Add invoice</span></a>
-        {% endif %}
-
-        {% if user.is_staff %}
-          <div class="side-label"><span>Reports</span></div>
-          <a class="side-item" href="/reports" title="Reports"><svg class="side-icon" aria-hidden="true"><use href="#icon-file-chart"></use></svg><span class="side-text">Reports</span><span class="new-badge">New</span></a>
-          <a class="side-item" href="/graphs/factsheet_data" title="City-wise factsheet data"><svg class="side-icon" aria-hidden="true"><use href="#icon-building"></use></svg><span class="side-text">City-wise factsheet data</span></a>
-
-          <div class="side-label"><span>Tools</span></div>
-          <a class="side-item" href="/helpers/digipin_generate/" title="Generate Digipin"><svg class="side-icon" aria-hidden="true"><use href="#icon-map-pin"></use></svg><span class="side-text">Generate Digipin</span></a>
-          {% if user|can_use_design_studio %}
-            <a class="side-item" href="{% url 'design_studio:home' %}" title="Design Studio"><svg class="side-icon" aria-hidden="true"><use href="#icon-pen"></use></svg><span class="side-text">Design Studio</span><span class="new-badge">New</span></a>
-          {% endif %}
-          {% if perms.mastersheet.can_view_mastersheet %}
-            <a class="side-item" href="{% url 'photos:photo_index' %}" title="Household photos"><svg class="side-icon" aria-hidden="true"><use href="#icon-image"></use></svg><span class="side-text">Household photos</span><span class="new-badge">New</span></a>
-            <a class="side-item" href="{% url 'verification:workbench' %}" title="Data verification"><svg class="side-icon" aria-hidden="true"><use href="#icon-check"></use></svg><span class="side-text">Data verification</span><span class="new-badge">New</span></a>
-            {% if user|can_use_avni_console %}
-              <a class="side-item" href="{% url 'avni_console:index' %}" title="AVNI sync console"><svg class="side-icon" aria-hidden="true"><use href="#icon-refresh"></use></svg><span class="side-text">AVNI sync console</span><span class="new-badge">New</span></a>
-            {% endif %}
-          {% endif %}
-        {% endif %}
-
-        {% if user.is_staff or perms.master.view_survey or perms.mastersheet.can_view_mastersheet or perms.mastersheet.can_view_mastersheet_report %}
-          <button type="button" class="side-toggle" id="side-archived-toggle" aria-expanded="false" aria-controls="side-archived">
-            <svg class="side-icon" aria-hidden="true"><use href="#icon-archive"></use></svg><span>Archived</span>
-            <svg class="side-icon side-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-          </button>
-          <div class="side-archived" id="side-archived" data-group="Archived" hidden>
-            {% if perms.master.view_survey %}
-              <a class="side-item" href="/admin/surveymapping/" title="Survey mapping"><svg class="side-icon" aria-hidden="true"><use href="#icon-clipboard"></use></svg><span class="side-text">Survey mapping</span></a>
-            {% endif %}
-            {% if perms.mastersheet.can_view_mastersheet or perms.mastersheet.can_view_mastersheet_report %}
-              <a class="side-item" href="/graphs/type/toilet_construction/" title="Toilet construction"><svg class="side-icon" aria-hidden="true"><use href="#icon-bar-chart"></use></svg><span class="side-text">Toilet construction</span></a>
-              <a class="side-item" href="/graphs/type/community_mobilization/" title="Community mobilization"><svg class="side-icon" aria-hidden="true"><use href="#icon-users"></use></svg><span class="side-text">Community mobilization</span></a>
-              <a class="side-item" href="/graphs/covid_data" title="Covid data"><svg class="side-icon" aria-hidden="true"><use href="#icon-activity"></use></svg><span class="side-text">Covid data</span></a>
-              <a class="side-item" href="/graphs/member_data" title="Member data"><svg class="side-icon" aria-hidden="true"><use href="#icon-user"></use></svg><span class="side-text">Member data</span></a>
-            {% endif %}
-            {% if perms.mastersheet.can_view_mastersheet %}
-              <a class="side-item" href="/mastersheet/sheet/" title="Mastersheet (new, trial)"><svg class="side-icon" aria-hidden="true"><use href="#icon-table"></use></svg><span class="side-text">Mastersheet (new, trial)</span></a>
-            {% endif %}
-            {% if user.is_staff %}
-              <a class="side-item" href="/admin/report/" title="Factsheet reports (old)"><svg class="side-icon" aria-hidden="true"><use href="#icon-book"></use></svg><span class="side-text">Factsheet reports (old)</span></a>
-              <a class="side-item" href="/helpers/photo-upload/" title="Photo upload"><svg class="side-icon" aria-hidden="true"><use href="#icon-camera"></use></svg><span class="side-text">Photo upload</span></a>
-            {% endif %}
-          </div>
-        {% endif %}
+        {% side_menu %}
       </nav>
     </aside>
 

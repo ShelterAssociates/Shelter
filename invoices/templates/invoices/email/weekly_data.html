@@ -1,0 +1,20 @@
+{% extends "verification/email/base.html" %}
+{% block title %}Bills waiting for checks, {{ day }}{% endblock %}
+{% block body %}
+<p>Hello, these papers still need checking before Accounts can pay the vendors: {{ total }} house{{ total|pluralize }} in all.
+The attached Excel has one row for each paper and request. <a href="{{ link }}"><strong>Open Tasks, From Accounts</strong></a> to see them.</p>
+{% for row in cities %}
+<h3>{{ row.city }}</h3>
+<table class="data">
+  <tr><th>What waits</th><th>Count</th></tr>
+  <tr><td>Challans to check</td><td>{{ row.papers.challan }}</td></tr>
+  <tr><td>Houses on challans to check</td><td>{{ row.papers.challan_house }}</td></tr>
+  <tr><td>Agreements to check</td><td>{{ row.papers.agreement }}</td></tr>
+  <tr><td>Houses held by these checks</td><td>{{ row.houses }}{% if row.oldest %} (oldest challan {{ row.oldest }} day{{ row.oldest|pluralize }}){% endif %}</td></tr>
+  <tr><td>Change requests from Accounts still open</td><td>{{ row.requests.open }}{% if row.requests.open %} (oldest {{ row.requests.oldest }} day{{ row.requests.oldest|pluralize }}){% endif %}</td></tr>
+  <tr><td>Answered last week</td><td>{{ row.requests.done }} corrected, {{ row.requests.rejected }} rejected</td></tr>
+  <tr><td>Papers Accounts asked you to check first</td><td>{{ row.checks }}</td></tr>
+  <tr><td>Material given, no challan in AVNI</td><td>{{ row.no_challan }}</td></tr>
+</table>
+{% endfor %}
+{% endblock %}

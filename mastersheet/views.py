@@ -2001,9 +2001,14 @@ def ProcessShortView(request, slum_details=0):
         slum_funder = SponsorProjectDetails.objects.filter(
             slum=slum_code[0][0]
         ).exclude(sponsor__id=10)
-        invoice_data = InvoiceItems.objects.filter(slum_id=slum_code[0][0]).values_list(
-            "phase", "household_numbers"
-        )
+        if settings.INVOICES_READ_NEW:
+            from invoices import billed
+
+            invoice_data = billed.phase_households(slum_code[0][0])
+        else:
+            invoice_data = InvoiceItems.objects.filter(slum_id=slum_code[0][0]).values_list(
+                "phase", "household_numbers"
+            )
 
         householdData = HouseholdData.objects.filter(
             slum_id=slum_code[0][0], rhs_data__isnull=False

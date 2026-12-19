@@ -1,0 +1,9 @@
+  <nav class="vf-nav" aria-label="Lists">
+    <a href="?tab=mine"{% if tab == "mine" %} class="is-active"{% endif %}>Waiting for me</a>
+    <a href="?tab=sent_back"{% if tab == "sent_back" %} class="is-active"{% endif %}>Sent back to the team</a>
+    <a href="?tab=done"{% if tab == "done" %} class="is-active"{% endif %}>Done by me</a>
+    <a href="?tab=exceptions"{% if tab == "exceptions" %} class="is-active"{% endif %}>With exception</a>
+    <a href="?tab=gaps"{% if tab == "gaps" %} class="is-active"{% endif %}>Missing</a>
+    <a href="?tab=accounts"{% if tab == "accounts" %} class="is-active"{% endif %}>From Accounts{% if accounts_count %} <span class="vf-count">{{ accounts_count }}</span>{% endif %}</a>
+    <a href="?tab=all"{% if tab == "all" %} class="is-active"{% endif %}>Everything</a>
+  </nav>

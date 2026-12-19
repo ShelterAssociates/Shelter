@@ -144,6 +144,13 @@ users); each tile shows a loader, and a tile that fails offers *Try again*. Noth
 
 **Household file** (`/verification/household/<slum>/<house>/`): what the household still needs before a
 donor, every paper with its photos, what is missing, donor allocations and the full history.
+**Missing and to check** (the yellow button beside the breadcrumb on every Data verification page, with the number
+of households missing papers and of papers to check; `/verification/missing/`): opens on everything missing,
+household by household (each household's missing papers with what the city team must do). Search by city, slum
+name, house and kind of paper. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
+them as exceptions in one go: each is its own decision with the same rules as one at a time (the first level of
+household checks; a reason of 10 characters or more). *To check* lists every paper waiting for a check, each
+with *Open*.
 **Slum page** (`/verification/slum/<id>/`): one row per household: agreement, each phase's challan, factsheet,
 monitoring of Phase 1, Phase 2 and the door (one column each), ready or not; filters for not ready,
 something missing, sent back and *Monitoring not done*; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,

@@ -1,0 +1,20 @@
+{% extends "invoices/base.html" %}
+{% block title %}Downloads{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% if city %}
+<p class="inv-muted">Excel files of {{ city }}. Only entered and paid bills are counted; drafts, trial and cancelled bills are left out.</p>
+<form method="get" class="inv-filters"><input type="hidden" name="city" value="{{ city.id }}">
+  <label>Financial year <select name="fy" class="inv-select" data-autosubmit><option value="">This year so far</option>{% for item in years %}<option value="{{ item }}"{% if item == year %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
+</form>
+<div class="inv-downloads">
+{% for key, label, text in kinds %}<a class="inv-download" href="{% url 'invoices:download' key %}?city={{ city.id }}{% if year %}&amp;fy={{ year|urlencode }}{% endif %}"><strong>{{ label }}</strong><span>{{ text }}</span></a>{% endfor %}
+</div>
+<p class="inv-muted">Unpaid bills and houses not billed are always as of today.</p>
+<section class="inv-card">
+  <h2>Old overview and download (archive)</h2>
+  <p class="inv-muted">The old Invoices overview and its Excel download stay as they were, reading the bills typed in the old screen. They will be switched off later.</p>
+  <a class="inv-btn" href="{% url 'accounts_home' %}">Open the old overview</a>
+</section>
+{% else %}<p class="inv-note">You do not cover any city yet.</p>{% endif %}
+{% endblock %}

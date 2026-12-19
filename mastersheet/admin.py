@@ -14,6 +14,7 @@ from django.utils.html import format_html
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from utils.validators import MAX_AMOUNT, AmountRangeAdminMixin, PlainTextAdminMixin
+from invoices import switch
 
 INVOICE_ITEM_RANGES = {"quantity": (0, 1000000), "rate": (0, MAX_AMOUNT), "tax": (0, 100)}
 INVOICE_RANGES = {
@@ -90,6 +91,15 @@ class InvoiceItemsInline(AmountRangeAdminMixin, admin.TabularInline):
 
     copy_above.allow_tags = True
 
+    def has_add_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.vendor.city_id)) and super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.vendor.city_id)) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.vendor.city_id)) and super().has_delete_permission(request, obj)
+
     def save_formset(self, request, form, formset, change):
         super(InvoiceItemsInline, self).save_formset(
             self, request, form, formset, change
@@ -126,6 +136,35 @@ class InvoiceAdmin(AmountRangeAdminMixin, admin.ModelAdmin):
 
     class Media:
         js = ["js/calculate_total_invoice.js"]
+
+    def has_add_permission(self, request):
+        return not switch.every_city_closed() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.vendor.city_id)) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.vendor.city_id)) and super().has_delete_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if switch.closed_city_ids():
+            actions.pop("delete_selected", None)
+        return actions
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset.exclude(vendor__city_id__in=switch.closed_city_ids()))
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "vendor":
+            kwargs["queryset"] = Vendor.objects.exclude(city_id__in=switch.closed_city_ids())
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        obj = self.get_object(request, object_id)
+        if obj is not None and switch.old_screen_closed(obj.vendor.city_id):
+            messages.info(request, switch.CLOSED_NOTE.format(obj.vendor.city))
+        return super().change_view(request, object_id, form_url, extra_context)
 
     def save_related(self, request, form, formset, change):
         inst = formset[0].save(commit=False)
@@ -200,6 +239,26 @@ class InvoiceItemsAdmin(AmountRangeAdminMixin, admin.ModelAdmin):
         "modified_on",
     )
 
+    def has_change_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.invoice.vendor.city_id)) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.invoice.vendor.city_id)) and super().has_delete_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if switch.closed_city_ids():
+            actions.pop("delete_selected", None)
+        return actions
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset.exclude(invoice__vendor__city_id__in=switch.closed_city_ids()))
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "invoice":
+            kwargs["queryset"] = Invoice.objects.exclude(vendor__city_id__in=switch.closed_city_ids())
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
         obj.invoice.recalculate_totals()
@@ -210,6 +269,18 @@ admin.site.register(InvoiceItems, InvoiceItemsAdmin)
 
 class VendorAdmin(PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ("name", "gst_number", "phone_number", "email_address")
+
+    def has_change_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.city_id)) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj is not None and switch.old_screen_closed(obj.city_id)) and super().has_delete_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if switch.closed_city_ids():
+            actions.pop("delete_selected", None)
+        return actions
     search_fields = ["name", "gst_number", "phone_number", "email_address"]
     ordering = ["name"]
 

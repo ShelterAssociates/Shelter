@@ -6,14 +6,7 @@
 
 {% block content %}
 <div class="ph-page vf-page" data-page="tasks">
-  <nav class="vf-nav" aria-label="Lists">
-    <a href="?tab=mine"{% if tab == "mine" %} class="is-active"{% endif %}>Waiting for me</a>
-    <a href="?tab=sent_back"{% if tab == "sent_back" %} class="is-active"{% endif %}>Sent back to the team</a>
-    <a href="?tab=done"{% if tab == "done" %} class="is-active"{% endif %}>Done by me</a>
-    <a href="?tab=exceptions"{% if tab == "exceptions" %} class="is-active"{% endif %}>With exception</a>
-    <a href="?tab=gaps"{% if tab == "gaps" %} class="is-active"{% endif %}>Missing</a>
-    <a href="?tab=all"{% if tab == "all" %} class="is-active"{% endif %}>Everything</a>
-  </nav>
+  {% include "verification/partials/tasks_nav.html" %}
 
   {% if tab != "gaps" %}
   <nav class="vf-nav vf-nav--small" aria-label="How the list is shown">

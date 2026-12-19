@@ -37,6 +37,7 @@ EVENT_KINDS = (
     ("arrived", "Arrived"),
     ("verified", "Verified"),
     ("verified_exception", "Verified with exception"),
+    ("verified_direct", "Verified directly by Accounts"),
     ("rejected", "Rejected"),
     ("reopened", "Reopened"),
     ("sent_again", "Sent again"),
@@ -48,7 +49,7 @@ EVENT_KINDS = (
     ("unlinked", "Link removed"),
 )
 EVENT_NAMES = dict(EVENT_KINDS)
-PASSES = ("verified", "verified_exception")
+PASSES = ("verified", "verified_exception", "verified_direct")
 
 EXCEPTION_CATEGORIES = (
     ("paper_lost", "Paper lost or damaged"),
