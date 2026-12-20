@@ -157,9 +157,18 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
                 raise Refused(400, "Challan not found in the synced copy")
             city = slum.electoral_ward.administrative_ward.city
             picture = picture_for(pictures, city, day, user)
-            group = compose.challan_group(city, str(item["challan"]), picture=picture)
+            some = item.get("houses")
+            if some is not None:
+                if picture.one_sponsor:
+                    raise Refused(400, "In {} a challan is billed whole (one sponsor per challan)".format(city))
+                if not isinstance(some, list) or not some:
+                    raise Refused(400, "Pick the houses of the challan")
+                some = {str(uuid) for uuid in some}
+            group = compose.challan_group(city, str(item["challan"]), picture=picture, house_uuids=some)
             if group is None:
                 raise Refused(400, "Challan not found in the synced copy")
+            if some is not None and len(group["houses"]) != len(some):
+                raise Refused(400, "A house picked is not on challan {}".format(group["challan"]["number"]))
         else:
             slum_id = as_id(item.get("slum"))
             slum = Slum.objects.filter(pk=slum_id).select_related(
@@ -206,7 +215,7 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
     draft["remarks"] = checks.remarks(draft) + typed_remarks(typed, groups, lines) + (
         old_screen_remarks(lines, picture.billed(slum_ids, invoice, only_copied=True)) if practice else [])
     if not number:
-        draft["remarks"].insert(0, checks.remark("A20", "Type the bill number printed on the paper"))
+        draft["remarks"].insert(0, checks.remark("A20", "Type the bill number written on the vendor's bill"))
     return draft
 
 
@@ -583,13 +592,20 @@ def real_refusal(blockers):
 
 def stored_groups(invoice):
     """The groups and sponsor project picks of a saved bill, as the page sends them."""
-    groups, toilet = [], {}
+    groups, toilet, picked = [], {}, {}
     lines = list(invoice.lines.prefetch_related("houses"))
+    whole = compose.one_sponsor(invoice.vendor.city)
     for line in lines:
-        if line.source == "challan" and line.challan_uuid and {"challan": line.challan_uuid} not in groups:
-            groups.append({"challan": line.challan_uuid})
+        if line.source == "challan" and line.challan_uuid:
+            if line.challan_uuid not in picked:
+                picked[line.challan_uuid] = set()
+                groups.append({"challan": line.challan_uuid})
+            picked[line.challan_uuid].update(house.household_uuid for house in line.houses.all())
         elif line.source == "toilet":
             toilet.setdefault((line.slum_id, line.phase), set()).update(house.household_uuid for house in line.houses.all())
+    if not whole:
+        for group in groups:
+            group["houses"] = sorted(picked[group["challan"]])
     groups += [{"slum": slum, "phase": phase, "houses": sorted(uuids)} for (slum, phase), uuids in toilet.items()]
     picks = {house.household_uuid: house.sponsor_project_id for line in lines for house in line.houses.all()
              if house.sponsor_project_id}

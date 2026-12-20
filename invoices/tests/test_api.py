@@ -130,7 +130,7 @@ class WriteTests(ApiCase):
         saved = self.post("save_json", self.form()).json()["invoice"]
         response = self.client.get(reverse("invoices:invoice", args=[saved["id"]]))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(saved["groups"], [{"challan": "ch-1"}])
+        self.assertEqual(saved["groups"], [{"challan": "ch-1", "houses": ["hh-1", "hh-2"]}])
         self.assertContains(response, 'nonce="')
         self.assertNotContains(response, " onclick=")
 

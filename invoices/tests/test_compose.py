@@ -98,7 +98,7 @@ class GroupTests(BillCase):
         group = {g["challan"]["number"]: g for g in compose.ready(self.city, self.vendor, BILL_DAY)}["123"]
         self.assertEqual(group["state"], "waiting")
         self.assertIn("Challan 123 of 05-Dec-2026 is not verified yet", group["waiting"])
-        self.assertIn("House 416: agreement not verified", group["waiting"])
+        self.assertFalse(any("agreement" in text for text in group["waiting"]), group["waiting"])
 
     def test_challan_with_a_foreign_house_stops_only_that_house(self):
         other = make_slum(self.city, "Sanpada", "SN1")

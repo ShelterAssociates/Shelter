@@ -194,26 +194,31 @@ def in_use(material):
             or KitItem.objects.filter(material=material).exists())
 
 
-def set_count(user, material, question):
-    """The AVNI count question (every city) that gives this material's quantity; blank takes it off."""
-    question = " ".join(str(question or "").split())
-    current = AvniCount.objects.filter(material=material, city=None).first()
-    if not question:
-        if current is not None:
-            log(user, "count", material, {"AVNI count": current.question}, {"AVNI count": ""})
-            current.delete()
-        return
-    if question not in count_questions():
-        raise bills.Refused(400, "Pick an AVNI count question from the list")
-    taken = AvniCount.objects.filter(question=question, city=None).exclude(material=material).select_related("material").first()
-    if taken is not None:
-        raise bills.Refused(409, "{} already gives the quantity of {}".format(question, taken.material))
-    if current is not None and current.question == question:
-        return
-    if current is not None:
-        current.delete()
-    AvniCount.objects.create(question=question, city=None, material=material)
-    log(user, "count", material, {"AVNI count": current.question if current else ""}, {"AVNI count": question})
+def chosen_counts(values):
+    """The ticked AVNI count questions of a material form (one or several)."""
+    found = values.getlist("count_question") if hasattr(values, "getlist") else values.get("count_question")
+    found = found if isinstance(found, (list, tuple)) else [found]
+    return sorted({" ".join(str(question or "").split()) for question in found} - {""})
+
+
+def set_counts(user, material, questions):
+    """The AVNI count questions (every city) that give this material's quantity: ticked ones linked, others taken off."""
+    current = {row.question: row for row in AvniCount.objects.filter(material=material, city=None)}
+    known = set(count_questions())
+    for question in questions:
+        if question not in known:
+            raise bills.Refused(400, "Pick AVNI count questions from the list")
+        taken = AvniCount.objects.filter(question=question, city=None).exclude(material=material).select_related("material").first()
+        if taken is not None:
+            raise bills.Refused(409, "{} already gives the quantity of {}: untick it there first".format(question, taken.material))
+    for question, row in current.items():
+        if question not in questions:
+            log(user, "count", material, {"AVNI count": question}, {"AVNI count": ""})
+            row.delete()
+    for question in questions:
+        if question not in current:
+            AvniCount.objects.create(question=question, city=None, material=material)
+            log(user, "count", material, {"AVNI count": ""}, {"AVNI count": question})
 
 
 def add_material(user, values):
@@ -225,7 +230,7 @@ def add_material(user, values):
     with transaction.atomic():
         material = Material.objects.create(is_active=True, **found)
         log(user, "material", material, {}, found)
-        set_count(user, material, values.get("count_question"))
+        set_counts(user, material, chosen_counts(values))
     counts_from_avni(user, datetime.date.today())
     return material
 
@@ -246,7 +251,7 @@ def change_material(user, material, values):
             setattr(material, field, value)
         material.save()
         log(user, "material", material, before, found)
-        set_count(user, material, values.get("count_question"))
+        set_counts(user, material, chosen_counts(values))
     return material
 
 

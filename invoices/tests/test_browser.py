@@ -18,8 +18,9 @@ from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import override_settings
 from django.urls import reverse
 
-from invoices import bills, requests
+from invoices import bills, money, requests
 from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, KitItem, Vendor, VendorRate
+from invoices.tests.avni_support import DAY
 from invoices.tests.bill_support import BillCase
 from shelter.middleware import SESSION_DEVICE_KEY, SESSION_FINGERPRINT_KEY
 from sponsor.models import Sponsor
@@ -87,6 +88,80 @@ class Browser(StaticLiveServerTestCase, BillCase):
         data["bill_total"] = str(total)
         return bills.save(data, self.accounts, finish=True)[0]
 
+    def test_long_bill(self):
+        """11 challans and 8 items: one closed row per material, the totals the server works out, no sideways scroll."""
+        from invoices.tests.support import add_kit, add_rate, make_material
+        extra = [make_material(name, "p1", "3", 10 + order) for order, name in enumerate(
+            ("Sanala", "Ready-mix Plaster", "Wall putty", "Waterproofing", "Binding wire", "Nails 2 inch"))]
+        for material in extra:
+            add_rate(self.vendor, material, "45.50", "18", DAY(2026, 11, 1), self.admin)
+            for kit_type in "ABCD":
+                add_kit(self.city, kit_type, "p1", material, "2", DAY(2026, 12, 1), self.admin)
+        for number in range(10):
+            houses = []
+            for index in range(3):
+                uuid, house = "lb-{}-{}".format(number, index), str(600 + number * 3 + index)
+                self.household(uuid, house)
+                self.tracking(uuid, bricks=230 - 50 * index, cement=4 - index // 2,
+                              kit=("Type A - 3 walls and 1 door wall", "Type B - 2 walls and 1 door wall", "Type C - 1 wall and 1 door wall")[index])
+                self.paper("agreement", uuid, uuid, number=house)
+                houses.append((uuid, house))
+            challan = "lb-ch-{}".format(number)
+            self.challan(challan, str(500 + number), [uuid for uuid, house in houses], day=DAY(2026, 12, 5))
+            self.paper("challan", challan)
+            for uuid, house in houses:
+                self.paper("challan_house", challan, uuid, number=house)
+        result = self.drive("longbill")
+        self.clean(result)
+        names = [row["name"] for row in result["materials"]]
+        self.assertEqual(len(names), 8, names)
+        self.assertEqual(result["lineCount"], 88)
+        self.assertTrue(all(not row["open"] for row in result["materials"]), result["materials"])
+        self.assertEqual(result["shownOpen"], [11] * 8)
+        self.assertTrue(all(row["challans"] == "Total of 11 challans" for row in result["materials"]), result["materials"])
+        self.assertTrue(all("total of 11 challans" in row["qty"] for row in result["materials"]), result["materials"])
+        self.assertLess(result["itemsHeight"], 800, result["itemsHeight"])
+        groups = [{"challan": "ch-1"}] + [{"challan": "lb-ch-{}".format(number)} for number in range(10)]
+        figures = bills.build(self.form(groups=groups), self.accounts, None, require_number=False)["figures"]
+        self.assertEqual(result["system"], money.rupees(figures.system_total))
+        self.assertLessEqual(result["width"]["scroll"], result["width"]["client"])
+        self.assertLessEqual(result["widthOpen"]["scroll"], result["widthOpen"]["client"])
+
+    def baml_challan(self):
+        self.household("hh-3", "430")
+        self.tracking("hh-3", sponsor="BAML")
+        self.challan("ch-3", "125", ["hh-3"])
+        self.paper("challan", "ch-3")
+        self.paper("challan_house", "ch-3", "hh-3", number="430")
+        self.paper("agreement", "hh-3", "hh-3", number="430")
+
+    def test_one_sponsor_per_bill(self):
+        """Challan 123 is HDFCLife, 125 BAML: adding 123 shows Sponsor: HDFCLife at the top and moves 125 to Other sponsors;
+        removing it brings 125 back."""
+        self.baml_challan()
+        result = self.drive("sponsors", first="Challan 123")
+        self.clean(result)
+        self.assertEqual(len(result["before"]["ready"]), 2, result["before"])
+        self.assertTrue(any("Sponsor: BAML" in row for row in result["before"]["ready"]), result["before"])
+        self.assertEqual(result["after"]["header"], "Sponsor: HDFCLife")
+        self.assertEqual(result["after"]["ready"], [])
+        self.assertTrue(any("Challan 125" in row and "BAML" in row for row in result["after"]["other"]), result["after"])
+        self.assertEqual(len(result["removed"]["ready"]), 2, result["removed"])
+        self.assertEqual(result["removed"]["header"], "")
+
+    def test_houses_of_one_sponsor_from_a_mixed_challan(self):
+        """With mixing allowed, challan 123 (415 HDFCLife, 416 BAML) offers each sponsor's houses; adding BAML's bills 416 only."""
+        from invoices.models import CitySetting
+        CitySetting.objects.filter(city=self.city).update(challan_one_sponsor=False)
+        self.tracking("hh-2", bricks=200, cement=3, kit="Type B - 2 walls and 1 door wall", sponsor="BAML", uuid="tr-hh-2-b",
+                      when=DAY(2026, 12, 6))
+        result = self.drive("sponsors", first="BAML")
+        self.clean(result)
+        self.assertEqual(len(result["before"]["ready"]), 2, result["before"])
+        self.assertEqual(result["after"]["header"], "Sponsor: BAML")
+        self.assertTrue(all(row["numbers"].replace("\u00a0", " ") == "Case 2: 416" for row in result["lines"]), result["lines"])
+        self.assertTrue(any("415" in row and "HDFCLife" in row for row in result["after"]["other"]), result["after"])
+
     def test_look(self):
         """Screenshots of the bill page for a design review."""
         self.clean(self.drive("look"), refusals=("save.json",))
@@ -114,8 +189,16 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(rows["Bricks-230 Phase-1"]["qty"].startswith("23,200 "), rows["Bricks-230 Phase-1"]["qty"])
         self.assertEqual(rows["Bricks-230 Phase-1"]["amount"], "₹2,07,060.00")
         self.assertEqual(rows["Bricks-230 Phase-1"]["toggle"], "2 houses")
-        self.assertEqual(rows["Bricks-230 Phase-1"]["numbers"], "Case 1: 415 | Case 2: 416")
+        self.assertEqual(rows["Bricks-230 Phase-1"]["numbers"].replace("\u00a0", " "), "Case 1: 415 | Case 2: 416")
         self.assertTrue(rows["Cement-4 Bags Phase-1"]["qty"].startswith("7 "), rows["Cement-4 Bags Phase-1"]["qty"])
+        names = [row["name"] for row in result["materials"]]
+        self.assertEqual(len(names), len(set(names)), names)
+        self.assertEqual(sorted(names), sorted(set(row["material"] for row in result["lines"])))
+        self.assertTrue(all(not row["open"] and row["shown"] == 0 for row in result["materials"]), result["materials"])
+        bricks = next(row for row in result["materialsOpen"] if row["name"] == "Bricks-230 Phase-1")
+        self.assertEqual((bricks["open"], bricks["shown"], bricks["amount"], bricks["rate"]), (True, 1, "₹2,07,060.00", "₹8.50"))
+        self.assertTrue(bricks["qty"].startswith("23,200 "), bricks["qty"])
+        self.assertEqual(rows["Bricks-230 Phase-1"]["challan"], "Challan 123")
         self.assertTrue(all(row["inputs"] == 0 and row["detailHidden"] for row in result["lines"]))
         self.assertTrue(all(INDIAN.match(row["amount"]) for row in result["lines"]), [row["amount"] for row in result["lines"]])
         self.assertEqual(result["systemTotal"], "₹2,09,868.40")
@@ -124,6 +207,9 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertIn("is-ok", result["diff"]["className"])
         self.assertTrue(all(state == "done" for state, text in result["todoBeforeEnter"]), result["todoBeforeEnter"])
         self.assertEqual(result["message"], "Bill entered.")
+        popup = result["enteredPopup"]
+        self.assertEqual((popup["title"], popup["back"], popup["stay"]), ("Bill entered", "Go to New invoice", "Stay on this bill"))
+        self.assertIn("is entered: ₹", popup["text"])
         bill = Invoice.objects.get()
         self.assertEqual(bill.status, "entered")
         self.assertTrue(result["url"].endswith("/invoices/{}/".format(bill.id)), result["url"])
@@ -162,7 +248,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["start"]))
         self.assertTrue(any(row["ready"] and "Challan 123" in row["text"] for row in result["afterRemove"]), result["afterRemove"])
         self.assertFalse(any(row["onBill"] and "Challan 123" in row["text"] for row in result["afterRemove"]))
-        self.assertIn("Add a challan from the left", result["itemsAfterRemove"])
+        self.assertIn("Add a challan from the right", result["itemsAfterRemove"])
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["afterAdd"]), result["afterAdd"])
         self.assertEqual(len(result["linesAfterAdd"]), result["linesAtStart"])
         self.assertFalse(result["toggled"]["hidden"])
@@ -222,7 +308,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
             result = self.drive("checknow")
         self.clean(result)
         self.assertIn("Waiting for checks", result["navkarCard"])
-        self.assertTrue(any(row["waiting"] and "Challan 124" in row["text"] and "Needs" in row["text"] for row in result["chipsBefore"]))
+        self.assertTrue(any(row["waiting"] and "Challan 124" in row["text"] and "Cannot be added yet:" in row["text"] for row in result["chipsBefore"]))
         self.assertTrue(result["checkButton"])
         self.assertTrue(result["dialogVisible"], "the Check now dialog is not visible")
         self.assertIn("is-clear", result["blockers"]["className"])
@@ -269,14 +355,15 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(result["closedByEscape"])
         self.assertTrue(result["askButton"])
         self.assertEqual(result["askText"], "Asked")
-        self.assertEqual(result["message"], "The data team will check these first.")
+        self.assertEqual(result["message"], "Asked the data team: they check these first. The challan stays here until they do.")
         self.assertEqual(CheckRequest.objects.count(), 1)
+        self.assertTrue(any("Asked the data team on" in text and text.endswith("Asked") for text in result["afterReload"]),
+                        result["afterReload"])
 
     # 4 -------------------------------------------------------------------------------------------------------------
 
-    def test_request_a_change_blocks_paid(self):
-        """Open the houses, click 415 (230): the dialog; Send flags the house and its line with ⚑; Mark paid is greyed
-        out and says why."""
+    def test_request_a_change(self):
+        """Open the houses, click 415 (230): the dialog; Send flags the house and its line with ⚑."""
         result = self.drive("request")
         self.clean(result, refusals=("paid.json",))
         self.assertEqual(result["entered"], "Bill entered.")
@@ -286,26 +373,27 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertIn("⚑", result["houseAfter"])
         self.assertIn("⚑", result["toggleAfter"])
         self.assertIn("still open with the data team", result["remarksAfter"])
-        self.assertTrue(result["paidDisabled"], "Mark paid stays clickable while requests are open")
-        self.assertIn("still open with the data team", result["paidTitle"])
         self.assertEqual(ChangeRequest.objects.get().asked_value, "200")
         self.assertEqual(Invoice.objects.get().status, "entered")
 
     def test_header_buttons_stay_on_one_row(self):
-        """On an entered bill the header's buttons (History, Cancel bill, Save changes, Mark paid) keep one row at 1366 px."""
+        """On an entered bill the header's buttons (History, Cancel bill, Save changes) keep one row at 1366 px."""
         result = self.drive("request")
         self.assertEqual(result["head"]["rows"], 1, result["head"])
         self.assertLessEqual(result["head"]["right"], 1366)
 
     # 5 -------------------------------------------------------------------------------------------------------------
 
+    def paid_bill(self):
+        bill = self.entered(self.vendor, [{"challan": "ch-1"}], "SK/412")
+        bills.mark_paid(bill, self.accounts)
+        return bill
+
     def test_paid_locks_the_page(self):
-        """Mark paid asks first; then the locked strip shows, every input and button on the bill is disabled, also after
-        a reload; History lists the events."""
-        result = self.drive("paid")
+        """No Mark paid button for now; a bill already paid opens locked: the locked strip shows, every input and button
+        on the bill is disabled, also after a reload; History lists the events."""
+        result = self.drive("paid", bill_id=self.paid_bill().pk)
         self.clean(result)
-        self.assertTrue(result["confirmVisible"])
-        self.assertEqual(result["message"], "Paid: this bill is now locked.")
         for state in (result["after"], result["afterReload"]):
             self.assertTrue(state["locked"])
             self.assertEqual(state["lockedText"], "Paid: this bill is locked.")
@@ -318,13 +406,13 @@ class Browser(StaticLiveServerTestCase, BillCase):
 
     def test_paid_bill_offers_no_cancel_to_an_accountant(self):
         """Only an administrator cancels a paid bill, so an accountant's paid bill shows History only."""
-        result = self.drive("paid")
+        result = self.drive("paid", bill_id=self.paid_bill().pk)
         self.assertEqual(result["after"]["buttons"], ["History"])
         self.assertEqual(result["afterReload"]["buttons"], ["History"])
 
     def test_history_times_are_local(self):
         """History shows India time, the same clock as 'saved HH:MM'."""
-        result = self.drive("paid")
+        result = self.drive("paid", bill_id=self.paid_bill().pk)
         shown = re.findall(r"(\d\d):(\d\d)", result["historyText"])[0]
         now = result["browserNow"].split(":")
         gap = abs((int(shown[0]) * 60 + int(shown[1])) - (int(now[0]) * 60 + int(now[1])))
@@ -420,7 +508,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.vendor.save()
         Sponsor.objects.filter(pk=self.hdfc.pk).update(organization_name="HDFC " + MARKUP)
         named = Concept.objects.create(key="avni-markup-sponsor", name="AVNI " + MARKUP)
-        Answer.objects.filter(record__external_id="tr-hh-2", question__name="Select Sponsor Details").update(
+        Answer.objects.filter(record__external_id__in=["tr-hh-1", "tr-hh-2"], question__name="Select Sponsor Details").update(
             value_text="AVNI " + MARKUP, answer=named)
         result = self.drive("escaping")
         self.clean(result)
@@ -434,9 +522,9 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(result["pages"]["rates"]["title"])
 
     def test_unmapped_sponsor_is_named(self):
-        """House 416's AVNI sponsor is not mapped here: the sponsors box names it, not 'No sponsor in AVNI'."""
+        """The houses' AVNI sponsor is not mapped here: the sponsors box names it, not 'No sponsor in AVNI'."""
         named = Concept.objects.create(key="avni-unknown-sponsor", name="Tata Trusts")
-        Answer.objects.filter(record__external_id="tr-hh-2", question__name="Select Sponsor Details").update(
+        Answer.objects.filter(record__external_id__in=["tr-hh-1", "tr-hh-2"], question__name="Select Sponsor Details").update(
             value_text="Tata Trusts", answer=named)
         result = self.drive("escaping")
         self.assertNotIn("No sponsor in AVNI", result["pages"]["worksheet"]["sponsors"])
@@ -458,12 +546,13 @@ class Browser(StaticLiveServerTestCase, BillCase):
                          ["Overview", "All bills", "Houses to bill", "Requests", "Vendors", "Materials and kits"])
         self.assertEqual(result["vendorsPage"], "Vendors of Navi Mumbai")
         self.assertEqual(result["bills"]["all"], 1)
-        self.assertIn("status=entered", result["bills"]["entered"]["url"])
+        self.assertIn("status=counted", result["bills"]["entered"]["url"])
         self.assertIn("SK/412", result["bills"]["entered"]["rows"][0])
-        self.assertIn("No bill matches", result["bills"]["paid"][0])
+        self.assertIn("No bill matches", result["bills"]["trial"][0])
+        self.assertNotIn("paid", result["bills"]["statusOptions"])
         self.assertIn("SK/412", result["bills"]["search"][0])
         self.assertTrue(any("124" in row and "Navkar" in row for row in result["toBill"]), result["toBill"])
-        self.assertEqual(len(result["downloads"]), 5)
+        self.assertEqual(len(result["downloads"]), 4)
         self.assertEqual(sorted(set(result["downloadStatuses"].values())), [200])
         for entry in result["downloads"]:
             book = openpyxl.load_workbook(entry["file"])
@@ -499,13 +588,12 @@ class Browser(StaticLiveServerTestCase, BillCase):
     # Bill entry switch, vendors and rates, menu -----------------------------------------------------------------
 
     def test_trial_line_and_kind(self):
-        """Switch on trial: the overview and a new bill say the old screen is the real one; the bill says New bill."""
+        """Switch on trial: no trial banner on the overview or the bill; the new bill says New bill, trial."""
         BillEntrySwitch.objects.update_or_create(pk=1, defaults={"mode": TRIAL})
         result = self.drive("trialline")
         self.clean(result)
-        self.assertIn("Trial: the old screen is the real one for Navi Mumbai", result["overview"])
-        self.assertIn("Bills entered here are saved as trial", result["worksheet"])
-        self.assertEqual(result["kind"], "New bill")
+        self.assertEqual((result["overviewBanner"], result["worksheetBanner"]), (0, 0))
+        self.assertEqual(result["kind"], "New bill, trial")
 
     def test_make_real(self):
         """A trial bill, after the switch moves to Both live: the banner offers Make this a real bill; it becomes entered."""
@@ -515,12 +603,12 @@ class Browser(StaticLiveServerTestCase, BillCase):
         result = self.drive("makereal", trial=trial.pk)
         self.clean(result)
         self.assertEqual(result["kindBefore"], "Bill TR/1, trial")
-        self.assertIn("make it real, or delete it", result["banner"])
+        self.assertIn("make this trial bill real, or delete it", result["realTitle"])
         self.assertIn("inv-real", result["buttons"])
         self.assertIn("inv-delete", result["buttons"])
         self.assertNotIn("inv-paid", result["buttons"])
         self.assertEqual(result["kindAfter"], "Bill TR/1, entered")
-        self.assertTrue(result["bannerHidden"])
+        self.assertTrue(result["realHidden"])
         trial.refresh_from_db()
         self.assertFalse(trial.is_practice)
 
@@ -553,6 +641,15 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.clean(result)
         self.assertTrue(result["editVisible"])
         self.assertTrue(any(text.startswith("415") and "kit 1" in text for text in result["inputs"]), result["inputs"])
+        self.assertIn("Type what each house got", result["note"])
+        self.assertIn("cannot be changed on the bill, correct them in AVNI", result["note"])
+        self.assertEqual(result["columns"][0], "House")
+        self.assertTrue(any(name.startswith("Pan") for name in result["columns"]), result["columns"])
+        self.assertTrue(result["cancelVisible"])
+        self.assertEqual(result["stillFocused"], "hh-1:{}".format(self.pan.id))
+        self.assertIn("3", result["totalsAfter"])
+        self.assertTrue(result["changedCell"])
+        self.assertIn("1 change not saved yet", result["summary"])
         self.assertIn("kit 1 → 3", result["dialog"])
         self.assertIn("Choose the reason", result["okWithoutReason"])
         self.assertIn("Bill entered", result["message"])

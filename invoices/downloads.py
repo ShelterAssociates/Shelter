@@ -15,7 +15,6 @@ from invoices.models import ChangeRequest, Invoice, InvoiceEvent, InvoiceHouse, 
 KINDS = (
     ("purchase_register", "Purchase register with GST", "Every line of every bill: rate, taxable, CGST, SGST, total"),
     ("cost_per_house", "Cost per house and sponsor", "What each house cost, with its sponsor and project"),
-    ("unpaid", "Unpaid bills", "Entered and not paid, oldest first, with open requests"),
     ("not_billed", "Houses given, not billed", "Ready and waiting challans of every vendor, house by house"),
     ("audit", "Reasons and changes (audit)", "Every change to every bill, the reasons given, and the requests"),
 )

@@ -37,12 +37,13 @@ async function modalOpen(page) {
 async function modalText(page) { return squash(await page.textContent("#inv-modal-body")); }
 async function waitLines(page) { await page.waitForSelector("#inv-lines table.ws-table", { timeout: 15000 }); await page.waitForTimeout(300); }
 async function waitChips(page) {
-  await page.waitForFunction(() => !document.querySelector("#inv-chips .inv-skeleton"), null, { timeout: 15000 });
+  await page.waitForFunction(() => !document.querySelector("#inv-chips .inv-skeleton") &&
+    !!document.querySelector("#inv-chips .ws-group, #inv-chips .inv-message"), null, { timeout: 15000 });
 }
 async function lines(page) {
-  return page.$$eval("#inv-lines table.ws-table tbody", (bodies) => bodies.map((body) => {
+  return page.$$eval("#inv-lines table.ws-table tbody.ws-line", (bodies) => bodies.map((body) => {
     const row = body.rows[0];
-    return { material: row.children[0].querySelector("strong").textContent, toggle: row.children[1].querySelector(".ws-link").textContent.trim(),
+    return { material: body.dataset.material, challan: row.children[0].querySelector("strong").textContent, toggle: row.children[1].querySelector(".ws-link").textContent.trim(),
       numbers: Array.from(row.children[1].querySelectorAll(".ws-houses-list")).map((item) => item.textContent.trim()).join(" | "),
       houses: [...body.querySelectorAll(".inv-house")].map((b) => b.textContent), qty: row.children[2].textContent.trim(),
       rate: row.children[3].textContent.trim(), gst: row.children[4].textContent.trim(), amount: row.children[5].textContent.trim(),
@@ -66,7 +67,7 @@ async function system(page) {
 }
 async function addReady(page) {
   /* What the accountant does on a new bill: Add each ready challan (nothing is added by itself). */
-  for (let round = 0; round < 10; round += 1) {
+  for (let round = 0; round < 30; round += 1) {
     const before = await page.$$eval("#inv-chips .ws-group--bill .ws-challan", (n) => n.length);
     const add = await page.$("#inv-chips .ws-challan .ws-btn--primary:has-text('Add')");
     if (!add) { return; }
@@ -88,7 +89,20 @@ async function enter(page, offBy) {
   await page.fill("#inv-total", total.toFixed(2));
   await page.waitForTimeout(600);
   await page.keyboard.press("Control+s");
-  return waitMessage(page, DONE);
+  const said = await waitMessage(page, DONE);
+  out.enteredPopup = await closeEntered(page);
+  return said;
+}
+async function closeEntered(page) {
+  /* After a bill is entered a popup offers Back or Stay; the flows stay on the bill. */
+  const shown = await page.waitForFunction(() => !document.getElementById("inv-modal").hidden &&
+    /Bill entered/.test(document.getElementById("inv-modal-title").textContent), null, { timeout: 3000 }).then(() => true, () => false);
+  if (!shown) { return null; }
+  const popup = { title: squash(await page.textContent("#inv-modal-title")), text: squash(await page.textContent("#inv-modal-body")),
+    back: squash(await page.textContent("#inv-modal-ok")), stay: squash(await page.textContent("#inv-modal .inv-modal-actions [data-close]")) };
+  await page.click("#inv-modal .inv-modal-actions [data-close]");
+  await page.waitForTimeout(150);
+  return popup;
 }
 async function colours(page, selector) {
   return page.$eval(selector, (node) => { const style = getComputedStyle(node);
@@ -100,8 +114,21 @@ async function width(page) {
 async function headButtons(page) {
   return page.$$eval(".ws-head-actions button", (n) => n.filter((b) => !b.hidden).map((b) => b.textContent.trim()));
 }
+async function openMaterials(page) {
+  for (const arrow of await page.$$("#inv-lines tbody.ws-mat:not(.is-open) .ws-expand")) { await arrow.click(); }
+}
+async function materials(page) {
+  return page.$$eval("#inv-lines tbody.ws-mat", (bodies) => bodies.map((body) => {
+    const row = body.rows[0];
+    return { name: row.querySelector("strong").textContent, open: body.classList.contains("is-open"),
+      challans: row.children[0].querySelector("small").textContent, houses: row.children[1].textContent.trim(),
+      qty: row.children[2].textContent.trim(), rate: row.children[3].textContent.trim(), amount: row.children[5].textContent.trim(),
+      shown: [...body.parentNode.querySelectorAll("tbody.ws-line")].filter((line) => line.dataset.material === row.querySelector("strong").textContent && !line.hidden).length };
+  }));
+}
 async function openHouses(page, index) {
-  const toggles = await page.$$("#inv-lines table.ws-table tbody tr:first-child .ws-link");
+  await openMaterials(page);
+  const toggles = await page.$$("#inv-lines table.ws-table tbody.ws-line tr:first-child .ws-link");
   await toggles[index || 0].click();
   await page.waitForTimeout(150);
 }
@@ -132,6 +159,50 @@ const flows = {
   },
 
   /* 1. Overview → + New invoice → vendor card → bill page (challan already on the bill) → Ctrl+S */
+  /* A long bill: every ready challan added, one closed row per material, totals as the server's. */
+  async longbill(page) {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
+    await waitChips(page);
+    await addReady(page);
+    await waitLines(page);
+    out.materials = await materials(page);
+    out.lineCount = (await lines(page)).length;
+    out.itemsHeight = await page.$eval("#inv-lines", (box) => Math.round(box.getBoundingClientRect().height));
+    out.system = squash(await page.textContent("#inv-system"));
+    out.amounts = out.materials.map((row) => row.amount);
+    out.width = await width(page);
+    await shot(page, "closed");
+    await openMaterials(page);
+    out.openHeight = await page.$eval("#inv-lines", (box) => Math.round(box.getBoundingClientRect().height));
+    out.shownOpen = (await materials(page)).map((row) => row.shown);
+    out.widthOpen = await width(page);
+    await shot(page, "open");
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(200);
+    out.sourceBox = await page.$eval(".ws-source", (box) => { const r = box.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom) }; });
+    await shot(page, "bottom", false);
+  },
+
+  /* One sponsor per bill: the first challan sets it; other sponsors' challans wait aside until all are removed. */
+  async sponsors(page) {
+    await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
+    await waitChips(page);
+    const panel = async () => ({
+      ready: await page.$$eval("#inv-chips .ws-group--ready .ws-challan", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim())),
+      other: await page.$$eval("#inv-chips .ws-group--other .ws-challan", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim())),
+      header: await page.$eval("#inv-sponsor", (n) => (n.hidden ? "" : n.textContent.trim())) });
+    out.before = await panel();
+    await click(page, "#inv-chips .ws-group--ready .ws-challan:has-text('" + cfg.first + "') button:has-text('Add')");
+    await waitLines(page);
+    out.after = await panel();
+    out.lines = await lines(page);
+    await shot(page, "one-sponsor");
+    await click(page, "#inv-chips .ws-group--bill .ws-challan button:has-text('Remove')");
+    await page.waitForTimeout(600);
+    out.removed = await panel();
+  },
+
   async normal(page) {
     await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
     await shot(page, "overview");
@@ -153,6 +224,9 @@ const flows = {
     out.breadcrumb = await crumb(page);
     out.chipsAtStart = await chips(page);
     out.lines = await lines(page);
+    out.materials = await materials(page);
+    await openMaterials(page);
+    out.materialsOpen = await materials(page);
     out.todoAtStart = await todo(page);
     out.remarksAtStart = await page.$$eval("#inv-remarks .inv-remark", (n) => n.map((r) => [r.className, r.textContent.trim()]));
     out.dateDefault = await page.inputValue("#inv-date");
@@ -168,6 +242,7 @@ const flows = {
     keys += 1;
     await page.keyboard.press("Control+s");
     out.message = await waitMessage(page, /Bill entered|refused|cannot|not|differs/i);
+    out.enteredPopup = await closeEntered(page);
     await page.waitForTimeout(1200);
     out.url = page.url();
     out.chipsAfter = await chips(page);
@@ -194,14 +269,14 @@ const flows = {
     out.afterRemove = await chips(page);
     out.itemsAfterRemove = squash(await page.textContent("#inv-lines"));
     await shot(page, "removed");
-    await click(page, "#inv-chips button:has-text('Add')");
+    await click(page, "#inv-chips .ws-challan button:has-text('Add')");
     await waitLines(page);
     out.afterAdd = await chips(page);
     out.linesAfterAdd = await lines(page);
     await openHouses(page, 0);
     out.toggled = await page.$eval("#inv-lines table.ws-table tbody .ws-houses-row", (row) => ({ hidden: row.hidden,
       houses: [...row.querySelectorAll(".inv-house")].map((b) => b.textContent), visible: row.getBoundingClientRect().height > 0 }));
-    out.expanded = await page.getAttribute("#inv-lines table.ws-table tbody tr:first-child .ws-link", "aria-expanded");
+    out.expanded = await page.getAttribute("#inv-lines table.ws-table tbody.ws-line tr:first-child .ws-link", "aria-expanded");
     await shot(page, "houses", false);
   },
 
@@ -234,6 +309,7 @@ const flows = {
       await clearMessage(page);
       await page.keyboard.press("Control+s");
       out.entered = await waitMessage(page, DONE);
+      out.enteredPopup = await closeEntered(page);
       await page.waitForTimeout(800);
       out.url = page.url();
       await shot(page, "entered");
@@ -332,10 +408,13 @@ const flows = {
       out.askText = squash(await ask.textContent());
       out.askDisabled = await ask.evaluate((b) => b.disabled);
       await shot(page, "asked");
+      await page.reload();
+      await waitChips(page);
+      out.afterReload = await page.$$eval("#inv-chips .ws-challan--wait", (n) => n.map((row) => row.textContent.replace(/\s+/g, " ").trim()));
     }
   },
 
-  /* 4. House button → change-request dialog; Send → ⚑; Mark paid greyed out while open */
+  /* 4. House button → change-request dialog; Send → ⚑ */
   async request(page) {
     out.entered = await enter(page, 0);
     await page.waitForTimeout(800);
@@ -355,10 +434,8 @@ const flows = {
     out.sent = await waitMessage(page, /\S/);
     await page.waitForFunction(() => /⚑/.test(document.getElementById("inv-lines").textContent), null, { timeout: 8000 }).catch(() => null);
     out.houseAfter = await house.textContent();
-    out.toggleAfter = squash(await page.textContent("#inv-lines table.ws-table tbody tr:first-child .ws-link"));
+    out.toggleAfter = squash(await page.textContent("#inv-lines table.ws-table tbody.ws-line tr:first-child .ws-link"));
     out.remarksAfter = squash(await page.textContent("#inv-remarks"));
-    out.paidDisabled = await page.$eval("#inv-paid", (b) => b.disabled);
-    out.paidTitle = await page.$eval("#inv-paid", (b) => b.title);
     await shot(page, "flagged", false);
     out.head = await page.evaluate(() => {
       const tops = [...document.querySelectorAll(".ws-head-actions button")].filter((b) => !b.hidden)
@@ -367,21 +444,14 @@ const flows = {
     });
   },
 
-  /* 5. Mark paid (confirm) → locked; reload stays locked; History lists events */
+  /* 5. A bill paid in the old way (no Mark paid button now) opens locked; reload stays locked; History lists events */
   async paid(page) {
-    out.entered = await enter(page, 0);
-    await page.waitForTimeout(800);
-    await page.click("#inv-paid");
-    out.confirmVisible = await modalOpen(page);
-    out.confirmText = await modalText(page);
-    await shot(page, "confirm", false);
-    await clearMessage(page);
-    await page.click("#inv-modal-ok");
-    out.message = await waitMessage(page, /\S/);
+    await page.goto(cfg.base + "/invoices/" + cfg.bill_id + "/");
+    await waitLines(page);
     await page.waitForTimeout(800);
     const state = async () => ({
       locked: await page.isVisible("#inv-locked"), lockedText: squash(await page.textContent("#inv-locked")),
-      disabled: await page.$$eval("#inv-number, #inv-date, #inv-total, #inv-transport, #inv-loading, #inv-chips button, #inv-lines button.inv-house, #inv-remarks input",
+      disabled: await page.$$eval("#inv-number, #inv-date, #inv-total, #inv-transport, #inv-loading, #inv-chips .ws-challan button, #inv-lines button.inv-house, #inv-remarks input",
         (n) => n.map((x) => (x.id || x.className) + ":" + x.disabled)),
       buttons: await headButtons(page),
       todoHidden: await page.$eval("#inv-todo", (n) => n.hidden) });
@@ -552,6 +622,7 @@ const flows = {
     await page.waitForTimeout(600);
     await page.keyboard.press("Control+s");
     out.entered = await waitMessage(page, DONE);
+    out.enteredPopup = await closeEntered(page);
     await page.waitForTimeout(800);
     await page.goto(cfg.base + "/invoices/bills/?city=" + cfg.city);
     out.pages.bills = Object.assign(await count(), { text: (await page.textContent(".inv-table")).includes(cfg.markup),
@@ -574,10 +645,12 @@ const flows = {
     await page.click(".inv-tabs a:has-text('All bills')");
     await page.waitForSelector(".inv-filters");
     out.bills = { all: await page.$$eval(".inv-table tbody tr", (n) => n.length) };
-    await Promise.all([page.waitForNavigation(), page.selectOption("select[name=status]", "entered")]);
+    await Promise.all([page.waitForNavigation(), page.selectOption("select[name=status]", "counted")]);
     out.bills.entered = { url: page.url(), rows: await page.$$eval(".inv-table tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim())) };
-    await Promise.all([page.waitForNavigation(), page.selectOption("select[name=status]", "paid")]);
-    out.bills.paid = await page.$$eval(".inv-table tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
+    await Promise.all([page.waitForNavigation(), page.selectOption("select[name=source]", "trial")]);
+    out.bills.trial = await page.$$eval(".inv-table tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
+    out.bills.statusOptions = await page.$$eval("select[name=status] option", (n) => n.map((o) => o.value));
+    await Promise.all([page.waitForNavigation(), page.selectOption("select[name=source]", "")]);
     await Promise.all([page.waitForNavigation(), page.selectOption("select[name=status]", "")]);
     await page.fill("input[name=q]", "412");
     await Promise.all([page.waitForNavigation(), page.click(".inv-filters button")]);
@@ -662,10 +735,10 @@ const flows = {
   /* Bill entry switch: the trial line on every page, then a trial bill made real once the switch says Both live. */
   async trialline(page) {
     await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
-    out.overview = squash(await page.textContent(".inv-mode"));
+    out.overviewBanner = await page.$$eval(".inv-mode", (n) => n.length);
     await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
     await waitChips(page);
-    out.worksheet = squash(await page.textContent("#inv-mode"));
+    out.worksheetBanner = await page.$$eval("#inv-mode, #inv-practice", (n) => n.length);
     out.kind = squash(await page.textContent("#inv-kind"));
     await shot(page, "trial-new", false);
   },
@@ -674,7 +747,7 @@ const flows = {
     await page.goto(cfg.base + "/invoices/" + cfg.trial + "/");
     await waitLines(page);
     out.kindBefore = squash(await page.textContent("#inv-kind"));
-    out.banner = squash(await page.textContent("#inv-practice-text"));
+    out.realTitle = await page.getAttribute("#inv-real", "title");
     out.buttons = await page.$$eval(".ws-head-actions button, #inv-real", (n) => n.filter((b) => !b.hidden).map((b) => b.id));
     await shot(page, "trial-bill", false);
     await click(page, "#inv-real");
@@ -682,7 +755,7 @@ const flows = {
     await click(page, "#inv-modal-ok");
     await waitMessage(page, /real, entered/);
     out.kindAfter = squash(await page.textContent("#inv-kind"));
-    out.bannerHidden = await page.$eval("#inv-practice", (n) => n.hidden);
+    out.realHidden = await page.$eval("#inv-real", (n) => n.hidden);
     await shot(page, "made-real", false);
   },
 
@@ -736,12 +809,19 @@ const flows = {
     await waitLines(page);
     out.editVisible = !(await page.$eval("#inv-edit-qty", (b) => b.hidden));
     await click(page, "#inv-edit-qty");
-    await page.waitForSelector(".ws-qty-input");
-    out.inputs = await page.$$eval(".ws-qty", (n) => n.map((q) => q.textContent.replace(/\s+/g, " ").trim()));
+    await page.waitForSelector(".ws-cell-input");
+    out.note = squash(await page.textContent("#ws-edit-note"));
+    out.focused = await page.evaluate(() => document.activeElement && document.activeElement.dataset.key);
+    out.columns = await page.$$eval("#ws-editor-table thead th", (n) => n.map((th) => th.textContent.trim()));
+    out.inputs = await page.$$eval("#ws-editor tr.ws-grid-row", (n) => n.map((q) => q.textContent.replace(/\s+/g, " ").trim()));
+    out.cancelVisible = await page.isVisible("#inv-edit-cancel");
     const key = "hh-1:" + cfg.pan;
-    await page.fill(".ws-qty-input[data-key='" + key + "']", "3");
-    await page.press(".ws-qty-input[data-key='" + key + "']", "Tab");
+    await page.fill(".ws-cell-input[data-key='" + key + "']", "3");
     await page.waitForTimeout(900);
+    out.stillFocused = await page.evaluate(() => document.activeElement && document.activeElement.dataset.key);
+    out.totalsAfter = await page.$$eval("#ws-editor-table tfoot td", (n) => n.map((td) => td.textContent.trim()));
+    out.summary = squash(await page.textContent("#ws-editor-summary"));
+    out.changedCell = await page.$eval(".ws-cell-input[data-key='" + key + "']", (input) => input.parentNode.classList.contains("is-changed"));
     await shot(page, "editing", false);
     await click(page, "#inv-edit-qty");
     await modalOpen(page);
@@ -761,6 +841,7 @@ const flows = {
     await page.waitForTimeout(800);
     await page.keyboard.press("Control+s");
     out.message = await waitMessage(page, /Bill entered|refused|cannot|not|differs/i);
+    out.enteredPopup = await closeEntered(page);
     await page.waitForTimeout(1000);
     await page.reload();
     await waitLines(page);

@@ -113,7 +113,7 @@ class AvniCountAdmin(PlainTextAdminMixin, SuperuserOnly):
 
 @admin.register(CitySetting)
 class CitySettingAdmin(SuperuserOnly):
-    list_display = ("city", "stage", "challan_from", "updated_by", "updated_on")
+    list_display = ("city", "stage", "challan_from", "challan_one_sponsor", "updated_by", "updated_on")
 
     def get_readonly_fields(self, request, obj=None):
         return ("city", "updated_by", "updated_on") if obj else ("updated_by", "updated_on")
@@ -126,7 +126,8 @@ class CitySettingAdmin(SuperuserOnly):
                                              at=timezone.now())
             return
         stored = CitySetting.objects.get(pk=obj.pk)
-        stored.change(request.user, {"stage": obj.stage, "challan_from": obj.challan_from})
+        stored.change(request.user, {"stage": obj.stage, "challan_from": obj.challan_from,
+                                     "challan_one_sponsor": obj.challan_one_sponsor})
 
 
 @admin.register(BillEntrySwitch)

@@ -24,10 +24,10 @@ archive until it is switched off.
 
 | Screen | Address | What it is for |
 |---|---|---|
-| Overview | `/invoices/` | Tiles (billed this month, paid in the month, unpaid as of today, ready to bill, waiting on checks), *For you today*, billed and paid for 6 months, by vendor and by sponsor for the financial year, and every Excel download (plus the old overview). City and month pickers. |
+| Overview | `/invoices/` | Tiles (billed this month, ready to bill, waiting on checks), *For you today*, billed for 6 months, billed by vendor and by sponsor for the financial year, and every Excel download (plus the old overview). City and month pickers. |
 | New invoice (vendor desk) | `/invoices/new/` | "Which vendor's bill is on your desk?": cities on the left, the chosen city's vendor cards on the right: *Ready to bill*, *Waiting for checks* or *Nothing to bill*, with houses ready, challans ready and waiting, the expected amount and the last bill date. |
 | The bill (worksheet) | `/invoices/new/<vendor>/`, `/invoices/<id>/` | One vendor's bill laid out like the paper. See below. |
-| All bills | `/invoices/bills/` | Every bill of the city with filters (status, vendor, month) and a search over bill number, vendor, slum, challan number and house number. The last filters come back on the next visit; *Clear filters* drops them. The search box at the top of every Invoices page searches here. |
+| All bills | `/invoices/bills/` | Every bill of the city, the latest added on top, with filters (status, *From*: this page / trial / old screen, vendor, month) and a search over bill number, vendor, slum, challan number and house number. The last filters come back on the next visit; *Clear filters* drops them. The search box at the top of every Invoices page searches here. |
 | Houses to bill | `/invoices/to-bill/` | Every challan with houses not billed yet, by vendor, with what it waits for and how long. |
 | Requests | `/invoices/requests/` | Accounts' change requests: open ones (Withdraw), answered ones (Accept AVNI as it is after a rejection). |
 | Vendors and rates | `/invoices/vendors/`, `/invoices/materials/`, `/invoices/rates/`, `/invoices/kits/` | Vendors (on or off, details, AVNI names), materials, vendor rates and kits; see *Vendors and rates* below. |
@@ -36,14 +36,26 @@ archive until it is switched off.
 ### Entering a bill
 
 1. **New invoice → pick the city on the left → the vendor's card → Enter this vendor's bill.** The bill page
-   has the vendor's challans on the left (On this bill, Ready to add, Check before adding) and the bill on the
-   right (Bill details, Items, Before you enter, Match the paper).
+   has the bill on the left (Bill details, Items, *Ready to enter?* with its ticks and notes, Totals) and the vendor's challans in a
+   narrower column on the right (On this bill, Ready to add, Check before adding).
 2. A new bill starts empty. The vendor's checked challans are listed under *Ready to add*: click **Add** on each one
-   written on this paper (**Remove** takes one off). Challans that are not ready are under *Check before adding*, one
-   row each with what they wait for in a few words (challan check, house lines, agreements, rates, …; hover the row for
-   every reason).
+   written on this bill (**Remove** takes one off). Challans that are not ready are under *Check before adding*, one
+   row each under *Cannot be added yet* (the section is red): one line per reason with who acts (Check now, or ask the data team; the data
+   team corrects AVNI; add the kit or the rates), and *All reasons* for the full list. After **Ask data team** the row
+   says "Asked the data team on <day>: waiting for them" until they check, also after a reload.
+   The three sections (On this bill, Ready to add, Check before adding) open and close by their header; their
+   challans sit under a guide line. Under the items, *Ready to enter?* lists the ticks still missing ("When every
+   line has a tick, click Enter the bill"); the notes below it are headed *Fix these first* (they stop the bill),
+   *Needs a reason* or *For your information* (the bill can still be entered).
+   **Items** has one row per material with its totals for the bill (houses, quantity, rate, GST, amount), all closed
+   at first. Click a material (or its arrow) to see one row per challan under it, with the houses by case, the
+   quantity, rate, GST and amount of that challan. The material row is the total of its challan rows ("Total of 3 challans",
+   "= 8 + 2 + 4" under the quantity); the challan rows are its parts and are not added again. **Edit quantities**
+   opens every kit item for typing and says that quantities from AVNI cannot be changed here: they are corrected in
+   AVNI and come with the sync. The typed total from the vendor's bill goes in **Vendor bill total** under *Totals*.
+   While a city is on trial, the bill's label says "trial" (New bill, trial); there is no trial banner.
 3. Type the **bill number**, check the **date** (it starts at today; type the paper's date as DD-MM-YYYY),
-   type **transport / loading** if the paper has them and the **total printed on the paper**.
+   type **transport / loading** if the vendor's bill has them and the **Vendor bill total**.
 4. **Enter the bill** (Ctrl+S). A draft is saved by itself 5 seconds after the last change.
 
 What fills itself in, and cannot be changed on the bill:
@@ -68,14 +80,19 @@ value; a rejected one is either accepted on the Requests page or the bill is can
 **A challan is waiting for checks?** Its row says why. **Check now** opens the challan: the photos on the left
 (the first one large; click each other one to see it large), the houses written on the challan on the right; tick
 what the system found as seen, then Verify. A challan verified there is ticked on the bill at once. This passes the challan and the houses on it at every level in
-one decision, recorded as *Verified directly by Accounts*. Agreements stay with the data team. **Ask data team**
+one decision, recorded as *Verified directly by Accounts*. Agreements stay with the data team, but an agreement
+not verified yet does not stop a house from being billed: the challan is what the vendor is paid for, and the bill
+shows a remark naming the agreement still to check. A cancelled agreement still stops the house. **Ask data team**
 puts the papers at the top of the data team's list instead.
 
-**The total differs from the paper by more than ₹1?** A reason is needed; the hints under the remarks suggest the
+**The vendor bill total differs from the system total by more than ₹1?** A reason is needed; the hints under the remarks suggest the
 likely cause (one house's share, another GST slab, transport not typed). Up to ₹1 is round-off.
 
-**Paid** locks the bill. Only a superuser can take it out of paid (with a reason). Cancelling needs a reason;
-the houses of a cancelled unpaid bill can be billed again. A draft nobody touched for 7 days is thrown away by the
+After **Enter the bill** a popup says the bill is entered and offers **Go to New invoice** (the city's vendor cards, to pick the next bill) or **Stay on this bill**.
+
+Marking bills paid is set aside for now: there is no Mark paid button, no paid or unpaid tile, column, filter or
+download. The old screen's Paid box had been ticked for 2 of 271 bills in the last year. A bill already paid (copied
+from the old screen) still opens locked. Cancelling needs a reason; the houses of a cancelled bill can be billed again. A draft nobody touched for 7 days is thrown away by the
 morning job so its houses are free again.
 
 ### Checks
@@ -87,7 +104,8 @@ kept; *holds paid* = can be entered, not paid; *remark* = shown only.
 |---|---|---|
 | A1 | remark (house left out) | Already on another bill for this material and phase |
 | A2 | stops | Material given on or after the challan-from date with no challan |
-| A3, A4, A5 | stops | Challan / house on the challan / agreement not verified |
+| A3, A4 | stops | Challan / house on the challan not verified |
+| A5 | stops / remark | Agreement cancelled (stops); agreement not verified yet (remark only, the house is billed) |
 | A6 | stops | Toilet data does not mark the phase as given, or dates more than 2 days apart |
 | A7, A8 | remark (house left out) | Material shifted away; house not in the synced copy, voided or of another slum |
 | A9 | stops | Toilet-data line for material given on or after the challan-from date |
@@ -100,7 +118,10 @@ kept; *holds paid* = can be entered, not paid; *remark* = shown only.
 | A19 | needs a reason | Total on the bill differs from the system's total by more than ₹1 |
 | A20 | stops | Same vendor and bill number already entered |
 | A21 | stops / needs a reason | Date in the future / before a challan date |
-| A22, A23, A24 | remark | No sponsor in AVNI; no project of the sponsor covers the slum (or pick one); AVNI sponsor differs from the allocation |
+| A28 | stops | One bill is for one sponsor: houses of several AVNI sponsors on one bill |
+| A29 | stops | A challan with houses of several sponsors, while the city keeps one sponsor per challan |
+| A22 | stops | No sponsor picked in AVNI for a house: its challan waits until the data team picks it in the tracking form |
+| A23, A24 | remark | No project of the sponsor covers the slum (or pick one); AVNI sponsor differs from the allocation |
 | A25 | stops, emails the developer | A money rule broken (a bug) |
 
 ### Money
@@ -130,7 +151,6 @@ The files are on the Overview and on the Downloads tab. All counted bills are **
 |---|---|
 | Purchase register with GST | *Lines*: date, bill no., vendor, GSTIN, slum, material, phase, challan, qty, rate, taxable, GST %, CGST, SGST, line total. *Bills*: taxable, CGST, SGST, GST, transport, loading, round-off, total on the bill, status, GSTIN, reason for a difference. |
 | Cost per house and sponsor | Each house's share, its part of transport and round-off, cost, sponsor and project. Old bills whose house numbers could not be read are one row "(not split to houses)". |
-| Unpaid bills | Entered and not paid, oldest first, with open requests (as of today). |
 | Houses given, not billed | Every house of every challan still to bill, with why it waits (as of today). |
 | Reasons and changes (audit) | Every change to every bill with who and when (India time), the reasons typed, the change requests. |
 
@@ -151,8 +171,8 @@ Every job takes `--params '{"test_to": "address"}'` to send to one address only.
 Opening a bill copied from the old screen shows it read only: the totals, every item grouped by slum and phase with its
 challan, quantity, rate, GST and amount, the houses of each item with their quantity, share and sponsor project, the
 old screen's own total when it differs, a link to it in the old screen, and the history. It cannot be saved, cancelled or
-marked paid here while the old screen is open for its city (change it there; the copy brings the change the next
-morning). Once the city is *New only*, it can be marked paid here.
+changed here while the old screen is open for its city (change it there; the copy brings the change the next
+morning).
 
 ## Bill entry switch
 
@@ -240,17 +260,41 @@ The **Overview** has every Excel download, with a choice of financial year.
    adding* ("Needs a quantity"), and on the bill the line says **No quantity** for those houses with what to do,
    never 0.
 
-Which AVNI count question fills which material ("Number of bricks given" → Bricks-230 Phase-1) is linked by the system
+Which AVNI count question fills which material ("Number of bricks given" → Bricks) is linked by the system
 itself: every morning (step `link_counts` of the job `invoices_copy`), and whenever a material is added or switched on,
 every count question not linked yet is matched by name (the same rules as the setup workbook; among several matches the
-one with vendor rates, then the most billed lately). A link made by hand on Materials is kept. The deploy step
+one with vendor rates, then the most billed lately). A link made by hand on Materials is kept. A material can take its
+quantity from several questions (tick each one on its edit form); a question already used by another material is
+refused until it is unticked there. The deploy step
 **invoices-avni-counts** does the same at once.
+
+### One sponsor per bill
+
+A bill holds the houses of one sponsor (the AVNI *Select Sponsor Details* answer). The first challan added sets it:
+the bill's header shows **Sponsor: <name>**, *Ready to add* lists only that sponsor's challans, and challans of other
+sponsors move to the closed section **Other sponsors, not for this bill**. Removing every challan opens them all again.
+A house with no sponsor in AVNI stops its challan (A22).
+
+Admin → Invoices → City settings → **A challan holds houses of one sponsor only** (off by default):
+
+- **On**: a challan is billed whole. A challan whose houses have several sponsors waits (A29) until the data team
+  corrects AVNI.
+- **Off**: a challan with several sponsors is offered once per sponsor ("House 416 (only this sponsor's)"), and only
+  the bill's sponsor's houses can be added from it. A saved bill keeps the houses it took. The challan's other
+  sponsors' houses stay ready for another bill (enter BAML's houses on one bill and HDFC's on the next); a house
+  already on a bill is never offered again.
+
+The server checks the same (A28), so a bill with two sponsors cannot be entered. In the data of December 2026 every
+challan's houses had one sponsor (BAML, or none yet); the old screen kept one sponsor project per bill.
 
 ### Changing a kit quantity on a bill
 
-When a house got more or less than its kit (the paper says 3 pipes, the kit says 2), **Edit quantities** at the top
-of the Items card opens a box per house on every kit item. Type what the house got; 0 leaves the house out of that
-item on this bill. The totals follow as you type. **Done editing** (or saving) first asks why: a reason from the list
+When a house got more or less than its kit (the vendor's bill says 3 pipes, the kit says 2), **Edit quantities** at
+the top of the Items card turns the items into one grid: a row per house (grouped by challan), a column per kit item,
+the kit figure in grey under each box and a Total row. Type what the house got (Enter moves to the next box); 0 leaves
+the house out of that item on this bill. A changed box turns blue, and the bill's totals follow as you type. AVNI items
+are not in the grid; the note above it says they are corrected in AVNI. **Cancel** drops the changes; **Save changes**
+first asks why: a reason from the list
 (Admin → Invoices → Quantity reasons; seeded by the deploy step **invoices-quantity-reasons**) or Other with the
 reason typed.
 

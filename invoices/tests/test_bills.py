@@ -37,12 +37,12 @@ class SaveTests(BillServiceCase):
 
     def test_stops_block_entering_but_not_a_draft(self):
         from verification.models import Item
-        Item.objects.filter(kind="agreement", household_uuid="hh-2").update(status="waiting")
+        Item.objects.filter(kind="challan_house", household_uuid="hh-2").update(status="waiting")
         bill, remarks = bills.save(self.form(), self.accounts, today=TODAY)
         self.assertEqual(bill.status, "draft")
         with self.assertRaises(bills.Refused) as refused:
             bills.save(self.form(bill_total=self.total(), version=1), self.accounts, bill, finish=True, today=TODAY)
-        self.assertIn("A5", [r.code for r in refused.exception.remarks])
+        self.assertIn("A4", [r.code for r in refused.exception.remarks])
 
     def test_reason_needed_for_reason_remarks(self):
         off = str(D(self.total()) + 5)
@@ -274,7 +274,7 @@ class PreviewWithoutNumberTests(BillServiceCase):
     def test_preview_works_before_the_bill_number_is_typed(self):
         draft = bills.build(self.form(bill_number=""), self.accounts, today=TODAY, require_number=False)
         self.assertEqual(len(draft["lines"]), 2)
-        self.assertIn("Type the bill number printed on the paper", [r.text for r in draft["remarks"] if r.kind == "stop"])
+        self.assertIn("Type the bill number written on the vendor's bill", [r.text for r in draft["remarks"] if r.kind == "stop"])
 
     def test_saving_still_needs_the_bill_number(self):
         with self.assertRaises(bills.Refused) as refused:

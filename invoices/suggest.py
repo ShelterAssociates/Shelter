@@ -46,7 +46,7 @@ def difference_hints(draft):
                 hints.append("{} at {}% GST instead of {}% gives the bill's total".format(
                     line["material"].name, slab.normalize(), line["gst_percent"].normalize()))
     if difference > 0 and not draft["transport"] and not draft["loading"]:
-        hints.append("The bill is {} more: is transport or loading on the paper and not typed?".format(
+        hints.append("The bill is {} more: is transport or loading on the vendor's bill and not typed?".format(
             money.rupees(difference)))
     return hints[:MAX_HINTS]
 
