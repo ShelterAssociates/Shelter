@@ -68,8 +68,13 @@ def listed(user, found, show_all=True, narrow=True):
                                   found["challan"])
     if is_data(user):
         for house in houses:
-            if house["unchecked"] and HOUSE_URL.match(house["number"]):
-                house["challan_url"] = reverse("verification:household", args=[house["slum_id"], house["number"]])
+            if not HOUSE_URL.match(house["number"]):
+                continue
+            page = reverse("verification:household", args=[house["slum_id"], house["number"]])
+            if house["unchecked"]:
+                house["challan_url"] = page
+            if any(row["state"] == "waiting" for row in house["phases"]):
+                house["visit_url"] = page + "#papers"
     return houses, ids
 
 
