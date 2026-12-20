@@ -199,7 +199,7 @@ class StatusTests(PullCase):
         row = self.queued()
         body = self.state()
         self.assertEqual(body["state"], "queued")
-        self.assertIn("within about 2 minutes", body["text"])
+        self.assertRegex(body["text"], r"^Queued \d\d:\d\d$")
         JobRequest.objects.filter(pk=row.pk).update(status="running", started_on=timezone.now())
         self.assertEqual(self.state()["state"], "running")
 
@@ -210,14 +210,14 @@ class StatusTests(PullCase):
         body = self.state()
         self.assertEqual(body["state"], "done")
         self.assertEqual(body["new_visits"], 3)
-        self.assertRegex(body["text"], r"^Done \d\d:\d\d: Monitoring Form 3 new, Toilet construction no change$")
+        self.assertRegex(body["text"], r"^Done \d\d:\d\d · Monitoring Form 3 new, Toilet construction no change$")
 
     def test_done_says_what_was_read_for_both_kinds(self):
         run = JobRun.objects.create(job_key=pull.JOB, status="success")
         JobStep.objects.create(run=run, name="build", status="success",
                                extras={"new_visits": 3, "changed_visits": 1, "new_toilet": 0, "changed_toilet": 2})
         self.queued("done", job_run=run, finished_on=timezone.now())
-        self.assertRegex(self.state()["text"], r"^Done \d\d:\d\d: Monitoring Form 3 new and 1 changed, Toilet construction 2 changed$")
+        self.assertRegex(self.state()["text"], r"^Done \d\d:\d\d · Monitoring Form 3 new and 1 changed, Toilet construction 2 changed$")
 
     def test_an_old_finished_request_is_not_shown(self):
         self.queued("done", finished_on=timezone.now() - datetime.timedelta(hours=3))
@@ -419,9 +419,11 @@ class PageTests(PullCase):
             html = self.page(query)
             self.assertIn('id="mo-sync"', html)
             self.assertIn('data-city="{}"'.format(city), html.split('id="mo-sync"')[1][:60])
-            self.assertIn("The sync starts within about 2 minutes; leave this page open.", html)
+            self.assertNotIn("leave this page open.<", html)
             self.assertIn("mo-sync-status", html)
-        self.assertIn("Sync latest from AVNI (all cities)", self.page())
+        everything = self.page()
+        self.assertIn("(all cities)", everything)
+        self.assertIn("Sync from AVNI", everything)
         self.assertNotIn("(all cities)", self.page("?city={}".format(self.city.id)))
 
     def test_a_team_leader_gets_the_button_for_their_cities_and_none_without(self):
@@ -435,7 +437,7 @@ class PageTests(PullCase):
         self.assertIn('id="mo-sync"', self.page(client=mine))
 
     def test_the_header_says_when_it_was_last_synced(self):
-        self.assertIn("No sync from AVNI on record", self.client.get(reverse("monitoring:index")).content.decode())
+        self.assertNotIn("AVNI read:", self.client.get(reverse("monitoring:index")).content.decode())
         run = JobRun.objects.create(job_key="avni_daily_sync", status="success")
         JobStep.objects.create(run=run, name="household_encounters", status="success", finished_on=NOON)
-        self.assertIn("Last synced from AVNI: Monitoring Form 20 Dec 12:00", self.client.get(reverse("monitoring:index")).content.decode())
+        self.assertIn("AVNI read: Monitoring Form 20 Dec 12:00", self.client.get(reverse("monitoring:index")).content.decode())

@@ -78,13 +78,21 @@ def listed(user, found, show_all=True, narrow=True):
     return houses, ids
 
 
+def mails_text(first, second):
+    """'Tue 22 and Wed 23 Dec' (both months when they differ)."""
+    if first.month == second.month:
+        return "{} and {}".format(first.strftime("%a %-d"), second.strftime("%a %-d %b"))
+    return "{} and {}".format(first.strftime("%a %-d %b"), second.strftime("%a %-d %b"))
+
+
 def cycle_facts(cycle):
     off = build.holidays()
     first, second, update = cycles.mail_days(cycle, off)
-    return {"start": cycle.start.isoformat(), "end": cycle.end.isoformat(), "label": cycles.label(cycle),
+    return {"start": cycle.start.isoformat(), "end": cycle.end.isoformat(), "label": cycles.label(cycle), "short": cycles.label(cycle).rsplit(" ", 1)[0] if cycle.start.year == cycle.end.year else cycles.label(cycle),
             "start_text": cycle.start.strftime("%-d %b"), "end_text": cycle.end.strftime("%-d %b"),
             "closing": cycles.closing_day(cycle).strftime("%a %-d %b"), "first": first.strftime("%a %-d %b"),
-            "second": second.strftime("%a %-d %b"), "update": update.strftime("%a %-d %b")}
+            "second": second.strftime("%a %-d %b"), "update": update.strftime("%a %-d %b"),
+            "mails_text": mails_text(first, second)}
 
 
 def built_text(user):
@@ -115,7 +123,7 @@ def index(request):
         "cycle": cycle_facts(found["cycle"]), "found": found, "config": config, "slums": slums,
         "cycles": [{"start": cycle.start.isoformat(), "label": cycles.label(cycle) + (" (running)" if cycle == running else "")}
                    for cycle in cycles.cycles_from(build.floor_day(), today)],
-        "cities": [{"id": city.id, "name": str(city)} for city in cities], "built": built_text(request.user), "synced": pull.synced_text(),
+        "cities": [{"id": city.id, "name": str(city)} for city in cities], "built": built_text(request.user), "synced": pull.synced_text(), "synced_short": pull.synced_short(),
         "can_refresh": True, "can_sync": bool(found["city"]) or bool(covered is None or covered), "all_cities": covered is None, "no_cities": covered is not None and not covered,
         "challan_choices": CHALLAN_CHOICES, "is_data": covered is None,
     }

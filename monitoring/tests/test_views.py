@@ -137,7 +137,7 @@ class PageTests(ListCase):
         path = os.path.join(os.path.dirname(__file__), "..", "static", "monitoring", "monitoring.js")
         script = open(path).read()
         self.assertNotIn("Cycle done", script)
-        self.assertIn("Houses monitored", script)
+        self.assertIn(">Monitored</th>", script)
 
     def test_a_bad_cycle_or_city_value_falls_back(self):
         self.assertEqual(self.client.get(reverse("monitoring:summary_json") + "?cycle=nonsense&city=x").status_code, 200)
@@ -192,6 +192,43 @@ class PageTests(ListCase):
         html = self.client.get(reverse("monitoring:index")).content.decode()
         self.assertIn("21 Nov-5 Dec 2026", html)
         self.assertNotIn("21 Oct", html)
+
+
+class PageLayoutTests(ListCase):
+    def setUp(self):
+        super().setUp()
+        self.client.login(username="data", password="pw")
+        self.sample()
+
+    def leader_user(self):
+        person = User.objects.create_user("lead9", email="l9@x.org", password="pw")
+        person.groups.add(Group.objects.get_or_create(name="Team leader")[0])
+        return person
+
+    def html(self):
+        return self.client.get(reverse("monitoring:index")).content.decode()
+
+    def test_excel_menu_and_help_panel(self):
+        html = self.html()
+        self.assertIn('class="mo-menu"', html)
+        self.assertIn('id="mo-export-remaining"', html)
+        self.assertIn("Everything still to monitor", html)
+        self.assertIn('id="mo-export-view"', html)
+        self.assertIn("Only what is on screen", html)
+        self.assertIn('<details class="mo-help">', html)
+        self.assertIn("How to read this", html)
+
+    def test_kpi_tiles_and_no_permanent_sync_hint(self):
+        html = self.html()
+        for key in ("todo", "done", "carried", "changed"):
+            self.assertIn('id="mo-kpi-{}"'.format(key), html)
+        self.assertNotIn("The sync starts within", html)
+        self.assertNotIn("Go</button>", html)
+
+    def test_unassigned_notice_starts_hidden_until_the_script_finds_cities(self):
+        self.assertIn('id="mo-unassigned" hidden', self.html())
+        TeamCity.objects.create(user=self.leader_user(), city=self.city)
+        self.assertEqual(self.client.get(reverse("monitoring:unassigned_json")).json()["cities"], [])
 
 
 class ModelTests(ListCase):

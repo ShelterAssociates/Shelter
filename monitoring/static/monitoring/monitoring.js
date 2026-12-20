@@ -36,11 +36,15 @@
     });
   }
 
+  function count(number) {
+    return '<span class="' + (number ? "" : "mo-zero") + '">' + number + "</span>";
+  }
+
   function combosText(row) {
     var parts = combos.filter(function (combo) { return row.combos[combo]; }).map(function (combo) {
       return escapeHtml(label(combo)) + "(" + row.combos[combo] + ")";
     });
-    return parts.join(", ") || "none";
+    return parts.join(", ") || '<span class="mo-zero">none</span>';
   }
 
   function phaseLine(phase) {
@@ -71,13 +75,13 @@
     house.phases.forEach(function (phase) { if (phase.remaining && phase.challan_text) { seen[phase.challan_text] = true; } });
     var names = Object.keys(seen);
     var flagged = house.unchecked ? "mo-amber" : "";
-    var button = house.challan_url ? ' <a class="ph-btn mo-check" target="_blank" rel="noopener" href="' +
+    var button = house.challan_url ? ' <a class="ph-btn mo-act" target="_blank" rel="noopener" href="' +
       escapeHtml(house.challan_url).replace(/"/g, "&quot;") + '">Check challan</a>' : "";
     return '<span class="' + flagged + '">' + escapeHtml(names.join(", ")) + "</span>" + button;
   }
 
   function visitButton(house) {
-    return house.visit_url ? ' <a class="ph-btn mo-check" target="_blank" rel="noopener" href="' +
+    return house.visit_url ? ' <a class="ph-btn mo-act" target="_blank" rel="noopener" href="' +
       escapeHtml(house.visit_url).replace(/"/g, "&quot;") + '">Check visit</a>' : "";
   }
 
@@ -90,28 +94,37 @@
       "<td>" + house.phases.map(phaseLine).join("") + "</td><td>" + challan(house) + "</td><td>" + notes(house) + "</td></tr>";
   }
 
+  function skeleton(rows) {
+    var html = '<div class="mo-skel" role="status" aria-label="Loading"><div class="mo-skel-row is-head"></div>';
+    for (var at = 0; at < rows; at += 1) { html += '<div class="mo-skel-row"></div>'; }
+    return html + "</div>";
+  }
+
   function houseTable(houses, withSlum) {
     var head = "<tr><th>House</th>" + (withSlum ? "<th>Slum</th>" : "") + "<th>Status</th><th>Material given</th><th>Challan</th><th>Notes</th></tr>";
     return '<table class="mo-table mo-houses">' + head + houses.map(function (house) { return houseRow(house, withSlum); }).join("") + "</table>";
   }
 
   function slumBlock(slum) {
-    return '<details class="mo-slum"><summary><strong>' + escapeHtml(slum.name) + "</strong> " +
-      slum.remaining + " house" + (slum.remaining === 1 ? "" : "s") + " to monitor, " + slum.monitored + " monitored" +
-      (slum.carried ? ', <span class="mo-red">' + slum.carried + " from earlier cycles</span>" : "") + "</summary>" +
+    var parts = [];
+    if (slum.remaining) { parts.push(slum.remaining + " to monitor"); }
+    if (slum.monitored) { parts.push(slum.monitored + " monitored"); }
+    var summary = '<span class="mo-grey">' + escapeHtml(parts.join(" \u00b7 ")) + "</span>" +
+      (slum.carried ? ' <span class="mo-red">\u00b7 ' + slum.carried + " earlier</span>" : "");
+    return '<details class="mo-slum"><summary><strong>' + escapeHtml(slum.name) + "</strong> " + summary + "</summary>" +
       (slum.houses.length ? houseTable(slum.houses, false) : "") +
-      (slum.monitored_houses.length ? '<h4 class="mo-sub mo-grey">Monitored (' + slum.monitored_houses.length + ") <small>visit done, waiting for check, or accepted without a visit</small></h4>" +
-        houseTable(slum.monitored_houses, false) : "") + "</details>";
+      (slum.monitored_houses.length ? '<h4 class="mo-sub mo-grey" title="Visit done, waiting for check, or accepted without a visit">Monitored (' +
+        slum.monitored_houses.length + ")</h4>" + houseTable(slum.monitored_houses, false) : "") + "</details>";
   }
 
   function showCity(holder, id) {
-    holder.innerHTML = '<p class="mo-empty">Loading</p>';
+    holder.innerHTML = skeleton(3);
     getJson(address(config.city.replace("/0.json", "/" + id + ".json"), {})).then(function (body) {
       var html = "";
       if (body.changed.length) {
-        html += '<h3 class="mo-sub">Date changed (' + body.changed.length + "), also listed under their slum</h3>" + houseTable(body.changed, true);
+        html += '<h3 class="mo-sub" title="Also listed under their slum">Date changed (' + body.changed.length + ")</h3>" + houseTable(body.changed, true);
       }
-      html += body.slums.map(slumBlock).join("") || '<p class="mo-empty">No household to show here.</p>';
+      html += body.slums.map(slumBlock).join("") || '<p class="mo-empty">No house matches these filters.</p>';
       holder.innerHTML = html;
     }).catch(function (error) { holder.textContent = error.message; });
   }
@@ -119,9 +132,10 @@
   function cityRow(row, one) {
     var tr = document.createElement("tr");
     tr.className = "mo-city";
-    tr.innerHTML = "<td><button type=\"button\" class=\"mo-link\">" + escapeHtml(row.name) + "</button></td><td>" + row.slums +
-      "</td><td><strong>" + row.remaining + "</strong></td><td>" + row.monitored + "</td><td>" + combosText(row) + "</td><td class=\"" + (row.carried ? "mo-red" : "") + "\">" +
-      row.carried + "</td><td>" + row.changed + "</td>";
+    tr.innerHTML = "<td><button type=\"button\" class=\"mo-link\">" + escapeHtml(row.name) + "</button></td><td class=\"mo-num\">" + count(row.slums) +
+      "</td><td class=\"mo-num\">" + count(row.remaining) + "</td><td class=\"mo-num\">" + count(row.monitored) +
+      "</td><td>" + combosText(row) + "</td><td class=\"mo-num" + (row.carried ? " mo-red" : "") + "\">" + count(row.carried) +
+      "</td><td class=\"mo-num\">" + count(row.changed) + "</td>";
     var detail = document.createElement("tr");
     var cell = document.createElement("td");
     cell.colSpan = 7;
@@ -134,10 +148,24 @@
     return [tr, detail, one];
   }
 
+  function showTotals(cities) {
+    var total = { todo: 0, done: 0, carried: 0, changed: 0 };
+    var sums = { todo: "remaining", done: "monitored", carried: "carried", changed: "changed" };
+    (cities || []).forEach(function (row) {
+      Object.keys(total).forEach(function (key) { total[key] += row[sums[key]]; });
+    });
+    Object.keys(total).forEach(function (key) {
+      var tile = document.getElementById("mo-kpi-" + key);
+      tile.textContent = cities ? total[key] : "\u2013";
+      tile.className = !cities || !total[key] ? "mo-zero" : (key === "carried" ? "mo-red" : "");
+    });
+  }
+
   function showSummary(body) {
+    showTotals(body.cities);
     var table = document.createElement("table");
     table.className = "mo-table";
-    table.innerHTML = "<tr><th>City</th><th>Slums</th><th>Houses to monitor</th><th>Houses monitored</th><th>By phases still to do</th><th>With phases from earlier cycles</th><th>Date changed</th></tr>";
+    table.innerHTML = '<tr><th>City</th><th class="mo-num">Slums</th><th class="mo-num">To monitor</th><th class="mo-num">Monitored</th><th>Phases still to do</th><th class="mo-num">Earlier</th><th class="mo-num">Changed</th></tr>';
     body.cities.forEach(function (row) {
       var parts = cityRow(row, body.cities.length === 1);
       table.appendChild(parts[0]);
@@ -147,12 +175,12 @@
     box.innerHTML = "";
     var none = body.cities.every(function (row) { return !row.slums; });
     if (config.narrowed && none) { box.innerHTML = '<p class="mo-empty">No household matches these filters.</p>'; return; }
-    if (!body.cities.length) { box.innerHTML = '<p class="mo-empty">No household to show for this cycle.</p>'; return; }
+    if (!body.cities.length) { box.innerHTML = '<p class="mo-empty">Nothing to monitor in this cycle.</p>'; return; }
     box.appendChild(table);
   }
 
   function load() {
-    getJson(address(config.summary, {})).then(showSummary).catch(function (error) { box.textContent = error.message; });
+    getJson(address(config.summary, {})).then(showSummary).catch(function (error) { box.textContent = error.message; showTotals(null); });
   }
 
   document.getElementById("mo-export-remaining").href = address(config.export, { scope: "remaining" });
@@ -181,15 +209,18 @@
   if (sync) {
     var syncLine = document.getElementById("mo-sync-status");
     var syncedLine = document.getElementById("mo-synced");
+    var freshLine = document.getElementById("mo-fresh");
     var watching = false;
     var timer = null;
 
     function syncUrl(base) { return base.replace("/0.json", "/" + sync.dataset.city + ".json"); }
 
     function showSync(body) {
-      syncLine.textContent = body.text || "";
+      var text = body.text || "";
+      syncLine.textContent = body.state === "done" ? text.split(" \u00b7 ")[0] : text;
+      syncLine.title = body.state === "done" ? text : "";
       syncLine.className = "mo-msg" + (body.state === "failed" ? " mo-red" : "");
-      if (body.last_synced) { syncedLine.textContent = "Last synced from AVNI: " + body.last_synced + "."; }
+      if (body.last_synced) { freshLine.title = "AVNI read: " + body.last_synced; }
       var busy = body.state === "queued" || body.state === "running";
       sync.disabled = busy;
       if (busy) { watching = true; }
@@ -225,11 +256,24 @@
     var body = document.getElementById("mo-unassigned-body");
     if (!body || !config.unassigned) { return; }
     getJson(address(config.unassigned, {})).then(function (data) {
-      document.getElementById("mo-unassigned-count").textContent = data.cities.length + " cit" + (data.cities.length === 1 ? "y" : "ies");
+      var notice = document.getElementById("mo-unassigned");
+      var many = data.cities.length;
+      notice.hidden = !many;
+      document.getElementById("mo-unassigned-count").textContent = many + (many === 1 ? " city has" : " cities have") + " no team leader";
       body.innerHTML = data.cities.map(function (row) {
-        return "<p><strong>" + escapeHtml(row.city) + "</strong>: " + row.houses + " house" + (row.houses === 1 ? "" : "s") + " to monitor</p>";
-      }).join("") || '<p class="mo-empty">Every city has a team leader.</p>';
-    }).catch(function (error) { body.textContent = error.message; });
+        return "<div><strong>" + escapeHtml(row.city) + "</strong> " + row.houses + " house" + (row.houses === 1 ? "" : "s") + " to monitor</div>";
+      }).join("");
+    }).catch(function () { return null; });
+  }
+
+  var toggle = document.getElementById("mo-unassigned-toggle");
+  if (toggle) {
+    toggle.addEventListener("click", function () {
+      var list = document.getElementById("mo-unassigned-body");
+      list.hidden = !list.hidden;
+      toggle.textContent = list.hidden ? "Show" : "Hide";
+      toggle.setAttribute("aria-expanded", list.hidden ? "false" : "true");
+    });
   }
 
   load();
