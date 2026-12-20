@@ -134,7 +134,7 @@ class ScopeTests(AccessCase):
         self.assertIn("Second Slum", html)
         self.assertIn("Lokmanya Nagar", html)
         self.assertNotIn("Pune", html)
-        self.assertNotIn("Cities without a team leader", html)
+        self.assertNotIn("mo-unassigned", html)
         self.assertEqual(client.get(reverse("monitoring:index") + "?city={}".format(self.other_city.id)).status_code, 404)
 
     def test_export_scope_for_both_scopes(self):
@@ -171,7 +171,7 @@ class UnassignedTests(AccessCase):
 
     def test_data_page_and_excel_carry_the_section(self):
         html = self.client_of("data").get(reverse("monitoring:index")).content.decode()
-        self.assertIn("Cities without a team leader", html)
+        self.assertIn('id="mo-unassigned" hidden', html)
         sheet = load_workbook(BytesIO(self.client_of("data").get(reverse("monitoring:export") + CYCLE).content))["No team leader"]
         self.assertEqual(sorted(row[0] for row in sheet.iter_rows(min_row=2, values_only=True)), ["Pune", "Thane"])
 

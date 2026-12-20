@@ -219,7 +219,7 @@ def part(new, changed):
 
 def done_text(row):
     extras = build_extras(row)
-    return "Done {}: Monitoring Form {}, Toilet construction {}".format(
+    return "Done {} · Monitoring Form {}, Toilet construction {}".format(
         clock(row.finished_on), part(number(extras, "new_visits"), number(extras, "changed_visits")),
         part(number(extras, "new_toilet"), number(extras, "changed_toilet")))
 
@@ -237,19 +237,25 @@ def status_of(city, now=None):
     """{state: idle|queued|running|done|failed, text, ...} for the newest request of the city (None: all cities)."""
     now = now or timezone.now()
     row = newest_row(city)
-    base = {"state": "idle", "text": "", "last_synced": synced_text()}
+    base = {"state": "idle", "text": "", "last_synced": synced_text(), "last_synced_short": synced_short()}
     if row is None:
         return base
     if row.status == "queued":
-        base.update(state="queued", text="Queued at {}. It starts within about 2 minutes.".format(clock(row.created_on)))
+        base.update(state="queued", text="Queued {}".format(clock(row.created_on)))
     elif row.status == "running":
-        base.update(state="running", text="Running since {}.".format(clock(row.started_on or row.created_on)))
+        base.update(state="running", text="Running {}".format(clock(row.started_on or row.created_on)))
     elif row.finished_on and now - row.finished_on <= datetime.timedelta(minutes=SHOWN_MINUTES):
         if row.status == "done":
             base.update(state="done", new_visits=new_visits(row), text=done_text(row))
         else:
             base.update(state="failed", text="Failed: {}".format(failure_text(row)))
     return base
+
+
+def synced_short():
+    """The older of the two last reads, e.g. '19 Dec 22:12' (empty when nothing was read yet)."""
+    moments = [moment for moment in (last_monitoring(), last_toilet()) if moment]
+    return timezone.localtime(min(moments)).strftime("%-d %b %H:%M") if moments else ""
 
 
 def synced_text():

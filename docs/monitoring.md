@@ -54,10 +54,16 @@ Counts never double. A phase in the combination that comes from an earlier cycle
 
 ## The page
 
-Cycle, city, slum, phase, challan, Show, "from earlier cycles only", "date changed or edited later" and house number are
-filters kept in the address. All cities come first (houses to monitor, houses monitored, by phases still to do, with
-phases from earlier cycles, date changed); a city opens to its slums, a slum to its households. The slum heading says
-"N houses to monitor, M monitored" (houses, not phases).
+The header has the title with one grey line ("6-20 Dec · closes Mon 21 Dec") and a *How to read this* panel (what To
+monitor, Monitored, Earlier cycles and Date changed mean, and the days the team leaders get the mail). On the right are
+a small "Updated 20 Dec 19:04" (hover for the AVNI read times), an *Excel* menu and the *Sync from AVNI* button. Four
+quiet tiles under it add up the cities listed (filters applied): To monitor, Monitored, From earlier cycles, Date
+changed. Data team only: a soft line "3 cities have no team leader" with Show, only when there are such cities.
+
+Cycle, city, slum, phase, challan, Show, "Earlier cycles", "Date changed" and house number are filters kept in the
+address; they apply as soon as they change (Enter in the house number box). The list starts with the cities (To monitor,
+Monitored, Phases still to do, Earlier, Changed); a city opens to its slums, a slum to its households. The slum heading
+reads "Slum name 3 to monitor · 2 monitored · 1 earlier" (houses, not phases).
 
 **Show** has three choices. *Both* (the default) lists the houses still to monitor first, then a grey *Monitored*
 section with the houses of the cycle that have nothing left to do. *Still to monitor* and *Monitored* list one of the
@@ -69,10 +75,10 @@ Every household row has a Status column with one line per phase: "P1 Not monitor
 (the visit's day), "P3 Visit waiting for check", "P1 Accepted without a visit"; "Visit sent back" is red like
 "Not monitored". Households whose date was changed come first, under "Date changed", with "was 8 Dec, now 23 Dec".
 
-Two Excel downloads. *What remains* is the remaining houses only (the whole city or all cities), whatever Show says.
-*This view* has every household the filters show, monitored ones too, with a *Status per phase* column
+Two Excel downloads in the *Excel* menu. *Everything still to monitor* is the remaining houses only (the whole city or
+all cities), whatever the filters and Show say. *Only what is on screen* has every household the filters show, monitored ones too, with a *Status per phase* column
 ("P1 Monitored 12 Dec; P2 Not monitored") and every phase's date under Given on. The cycle mails and their Excel list
-remaining houses only. *Refresh this city* rebuilds the list from the last sync; it
+remaining houses only. *Refresh list* (in the Excel menu, one city only) rebuilds the list from the last sync; it
 makes no AVNI call. A *Challan* filter (Any, Not checked, Checked, No challan, Sent back) keeps the households that
 have a phase in that state (the phases still to monitor; all phases when none is left); the Excel of this view follows
 it, the Excel of what remains does not.
@@ -151,13 +157,13 @@ sends once; a failed send removes the record and the next run tries again.
 ## Sync latest from AVNI
 
 Field visits reach the database with the nightly 22:00 sync. To see a visit or a toilet date filled today, press
-**Sync latest from AVNI** (next to *Refresh this city*). The button shows for one city and for All cities (the data
+**Sync latest from AVNI** (top right). The button shows for one city and for All cities (the data
 team: every city; a team leader: only the cities assigned to them; a leader without cities has no button). The page
-only queues a request; the job queue runner (every 2 minutes) runs registry job `monitoring_sync`, so the page says
-"The sync starts within about 2 minutes; leave this page open." and shows Queued, Running, or
-"Done 18:10: Monitoring Form 3 new, Toilet construction 2 changed" (or "no change"), or Failed with the reason,
-checking every 10 seconds and reloading the list when it is done. The header says when each kind was last read, e.g.
-"Last synced from AVNI: Monitoring Form 20 Dec 12:00, Toilet construction 19 Dec 22:00."
+only queues a request; the job queue runner (every 2 minutes) runs registry job `monitoring_sync`, so the button's tooltip says it
+starts within about 2 minutes and that the page should stay open. Next to the button only a short status shows while a
+sync is active: "Queued 18:09", "Running 18:10", "Done 18:12" (hover: "Monitoring Form 3 new, Toilet construction 2
+changed" or "no change"), or "Failed: reason", checking every 10 seconds and reloading the list when it is done. Hover
+the "Updated" line for when each kind was last read, e.g. "Monitoring Form 20 Dec 12:00, Toilet construction 19 Dec 22:00".
 
 The job is one request with recorded steps: *check*, then the console's `household_encounter_sync` for the encounter
 types Monitoring Form and Toilet Material & Construction Tracking in one pass (the same code the AVNI console uses,
