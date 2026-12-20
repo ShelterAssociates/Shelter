@@ -126,6 +126,7 @@
             <label for="ms-given-from">from</label><input type="date" id="ms-given-from" class="ms-date" title="Material given on or after this day">
             <label for="ms-given-to">to</label><input type="date" id="ms-given-to" class="ms-date" title="Material given on or before this day; empty means up to today">
             <button type="button" class="ms-link" id="ms-monitor-clear" hidden>Clear the monitoring filter</button>
+            <a class="ms-link" href="{% url 'monitoring:index' %}">Monitoring still to do, by billing cycle</a>
           </div>
           <div class="ms-monitor-phases" id="ms-monitor-phases"></div>
         </div>

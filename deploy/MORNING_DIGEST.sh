@@ -1,5 +1,6 @@
 #!/bin/bash
-# 9 AM emails: invoices (Accounts' answers Mon-Fri, the data team's list of checks holding bills on Mondays) and
+# 9 AM emails: monitoring by billing cycle (job monitoring_daily, every day: it rebuilds the list and decides from the
+# cycle and the holidays whether a city gets a mail today), invoices (Accounts' answers Mon-Fri, the data team's list of checks holding bills on Mondays) and
 # data verification Monday to Friday (job verification_daily: the checkers' lists and the city teams'
 # corrections; on Mondays also verification_weekly, the overview), then the summary. Nothing for verification on
 # Saturday and Sunday: Monday's email lists everything since Friday's.
@@ -39,6 +40,8 @@ exec >>"$LOG_FILE" 2>&1
 
 trap 'echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - FAILED at line $LINENO running: $BASH_COMMAND"' ERR
 
+echo "========== $(date "+%Y-%m-%d %H:%M:%S") : monitoring list and cycle mails starting =========="
+"$VENV_DIR/bin/python" manage.py run_job monitoring_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - monitoring_daily failed; the morning digest still runs"
 if [ "$(date +%u)" -le 5 ]; then
 	echo "========== $(date "+%Y-%m-%d %H:%M:%S") : data verification email starting =========="
 	"$VENV_DIR/bin/python" manage.py run_job verification_daily --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - verification_daily failed; the morning digest still runs"

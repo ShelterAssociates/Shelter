@@ -133,6 +133,24 @@
       "pick_when_new": true
     },
     {
+      "id": "monitoring-setup",
+      "label": "Monitoring: set everything up (local copy of verification items, mail purposes and jobs, holidays, side menu, first build of the list)",
+      "args": [
+        "monitoring_setup"
+      ],
+      "when": "Pick once, on the first deploy of monitoring, after migrate of monitoring (navigation need not be migrated). Safe to run again. It runs verification_refresh, seed_notification_config, seed_monitoring_holidays, seed_menu and monitoring_refresh in order, with no AVNI calls. City mails stay off until monitoring-team-emails.",
+      "pick_when_new": true
+    },
+    {
+      "id": "monitoring-team-emails",
+      "label": "Monitoring: switch on each city's cycle mail, where it has a To contact",
+      "args": [
+        "monitoring_team_emails"
+      ],
+      "when": "Once, after monitoring-setup and a test mail (manage.py monitoring_mail --to <address>), when the mails should start. Cities with nobody to send to stay off and are named. Safe to run again: it only switches on.",
+      "pick_when_new": true
+    },
+    {
       "id": "menu-seed",
       "label": "Side menu: add a Menu items row in Admin for every menu item (badges, names, places as in code)",
       "args": [

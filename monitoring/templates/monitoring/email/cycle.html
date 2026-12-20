@@ -1,0 +1,34 @@
+{% extends "verification/email/base.html" %}
+{% block title %}{{ city }}: monitoring{% endblock %}
+{% block footer_link %}Open the monitoring list{% endblock %}
+{% block body %}
+<p>Hello team leaders,<br>{% if kind == "update" %}Here is what changed in the monitoring list for {{ label }} since the mail of {{ since }}.{% else %}This is the list of houses in {{ city }} where material was given in {{ label }} and the monitoring visit is not done yet.{% endif %}</p>
+{% if no_to %}<p class="note">No team leader address is set for {{ city }}, so this mail went to the data team only.</p>{% endif %}
+{% if nothing %}
+<p class="note"><strong>All monitoring is done</strong> for {{ label }}. Nothing is left from earlier cycles.</p>
+{% else %}
+<p class="note"><strong>To do: {{ total }} house{{ total|pluralize }}</strong>{% if carried %} ({{ carried }} with a phase left from an earlier cycle, shown in red){% endif %}</p>
+{% if changed %}
+<h3>Date changed: {{ changed|length }}</h3>
+<table class="data">
+  <tr><th>Slum</th><th>House</th><th>What changed</th></tr>
+  {% for row in changed %}<tr><td>{{ row.slum }}</td><td>{{ row.number }}</td><td>{{ row.text }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% for group in groups %}
+<h3>{{ group.label }}({{ group.total }})</h3>
+<table class="data">
+  <tr><th>Slum</th><th>House numbers</th><th>Houses</th></tr>
+  {% for line in group.slums %}
+  <tr><td>{{ line.slum }}</td><td>{% for number in line.numbers %}{% if number.carried %}<span style="color:#a14a4a;">{{ number.text }}</span>{% else %}{{ number.text }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</td><td>{{ line.numbers|length }}</td></tr>
+  {% endfor %}
+</table>
+{% if group.more %}<p class="muted">and {{ group.more }} more house{{ group.more|pluralize }}{% if group.more_slums %} in {{ group.more_slums }} other slum{{ group.more_slums|pluralize }}{% endif %}: all in the Excel.</p>{% endif %}
+{% endfor %}
+{% if kind == "update" and now_done %}<p>Monitored since that mail: {{ now_done }} house phase{{ now_done|pluralize }}.</p>{% endif %}
+{% if carried %}<p>From earlier cycles, still not monitored: {{ carried }} house{{ carried|pluralize }} (house numbers {{ carried_numbers }}{% if carried > 15 %} and more{% endif %}).</p>{% endif %}
+<p class="gentle"><strong>Please check the attached Excel.</strong> It has every house still to monitor, with the slum, the phases left, the dates and the challan.</p>
+{% endif %}
+<p class="muted">{{ asof }}</p>
+<p class="muted">For any difficulty, contact the data team.</p>
+{% endblock %}

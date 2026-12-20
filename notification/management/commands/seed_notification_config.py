@@ -174,6 +174,11 @@ JOBS = [
      "steps": ["new_to_check", "team_corrections"]},
     {"key": "verification_weekly", "display_name": "Data verification: weekly overview", "expected_times": "",
      "max_runtime_minutes": 30, "steps": ["checker_status"]},
+    # Monitoring by billing cycle: the list is rebuilt, then each city's mail goes on the days the cycle calls for.
+    {"key": "monitoring_daily", "display_name": "Monitoring: list by cycle, mails to the city teams",
+     "expected_times": "09:00", "max_runtime_minutes": 30, "steps": ["build", "mail"]},
+    {"key": "monitoring_sync", "display_name": "Monitoring: Sync latest from AVNI (page button)", "expected_times": "",
+     "max_runtime_minutes": 60, "steps": ["check", "encounters:Monitoring Form", "verification", "build"]},
     # Invoices: Accounts' answers and old drafts released (Mon-Fri), the data team's Monday list, the daily copy of old bills.
     {"key": "invoices_daily", "display_name": "Invoices: answers to Accounts, old drafts released (Mon-Fri)",
      "expected_times": "09:00", "expected_days": "mon,tue,wed,thu,fri", "max_runtime_minutes": 30,
@@ -245,7 +250,7 @@ class Command(BaseCommand):
                 "created" if created else "kept", contact.email
             ))
 
-        for spec in PURPOSES + duplicate_purposes() + verification_purposes() + invoices_purposes():
+        for spec in PURPOSES + duplicate_purposes() + verification_purposes() + invoices_purposes() + monitoring_purposes():
             purpose, created = EmailPurpose.objects.get_or_create(
                 key=spec["key"],
                 defaults={
@@ -338,3 +343,25 @@ def verification_purposes():
         "is_active": True,
     } for city in DUPLICATE_CITIES]
     return checkers + teams
+
+
+def monitoring_purposes():
+    """One monitoring mail purpose per duplicate-mail city, created switched off (monitoring_team_emails switches on
+    the cities that have a To contact). The To contact is the city team contact the duplicate mails use."""
+    from master.models import City
+    from monitoring.services.mail import purpose_key
+
+    found = []
+    for city in City.objects.filter(name__city_name__in=DUPLICATE_CITIES).select_related("name").order_by("name__city_name"):
+        name = str(city)
+        found.append({
+            "key": purpose_key(name),
+            "display_name": "Monitoring by cycle - {}".format(name),
+            "description": "After each billing cycle closes (first and second working day, an update once), 9 AM: the "
+                           "households of {} still to monitor, with an Excel. To the city team contact here (the "
+                           "same one as the duplicate mails); the data team and the developer in CC.".format(name),
+            "to": DUPLICATE_TEAMS.get(name, []),
+            "cc": ["data", "developer"],
+            "is_active": False,
+        })
+    return found

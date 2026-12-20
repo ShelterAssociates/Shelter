@@ -23,6 +23,7 @@
     <a href="?show=gaps"{% if show == "gaps" %} class="is-active"{% endif %}>Something missing</a>
     <a href="?show=rejected"{% if show == "rejected" %} class="is-active"{% endif %}>Sent back</a>
     <a href="?show=monitoring"{% if show == "monitoring" %} class="is-active"{% endif %}>Monitoring not done</a>
+    <a href="{% url 'monitoring:index' %}?slum={{ slum.id }}">Monitoring by billing cycle</a>
   </nav>
   <div class="ph-card"><div class="ac-table-wrap">
     <table class="vf-table">

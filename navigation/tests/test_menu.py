@@ -11,6 +11,7 @@ from navigation.items import ITEMS
 from navigation.models import MenuItem
 
 REFERENCE = os.path.join(os.path.dirname(__file__), "reference_menu.html")
+AFTER_REFERENCE = {"/monitoring/"}
 TRIAL_NOW = {"Invoices: new overview, bills and downloads", "New invoice", "Data verification"}
 
 
@@ -72,6 +73,12 @@ class MenuCase(TestCase):
     def new_menu(self, user):
         return parsed(self.render("{% load side_menu %}{% side_menu %}", user))
 
+    def new_menu_in_reference(self, user):
+        """The menu without items added after the reference was taken."""
+        kept = [entry for entry in self.new_menu(user) if not (entry[0] == "item" and entry[1] in AFTER_REFERENCE)]
+        return [entry for at, entry in enumerate(kept)
+                if not (entry[0] == "label" and (at + 1 == len(kept) or kept[at + 1][0] in ("label", "archived")))]
+
     def user(self, name, groups=(), perms=(), staff=False, superuser=False):
         user = User.objects.create_user(name, is_staff=staff, is_superuser=superuser)
         for group in groups:
@@ -107,12 +114,24 @@ class SameAsBeforeTests(MenuCase):
                       perms=["mastersheet.can_view_mastersheet", "master.view_survey", "component.can_upload_KML"]),
         ]
         for user in users:
-            self.assertEqual(self.new_menu(user), self.expected(user), user.username)
+            self.assertEqual(self.new_menu_in_reference(user), self.expected(user), user.username)
         everything = self.new_menu(users[1])
         self.assertEqual(len([entry for entry in everything if entry[0] == "item"]), len(ITEMS))
         self.assertEqual({entry[2] for entry in everything if entry[0] == "item" and entry[5] == "Trial"}, TRIAL_NOW)
         self.assertEqual(self.new_menu(users[0]), [("label", "Admin"), ("item", "/accounts/", "Database administration",
                                                                        "#icon-database", "Database administration", "", False, False)])
+
+    def test_monitoring_is_for_team_leaders_the_data_group_and_superusers(self):
+        def sees(user):
+            return any(entry[0] == "item" and entry[1] == "/monitoring/" for entry in self.new_menu(user))
+
+        self.assertFalse(sees(self.user("plain")))
+        self.assertTrue(sees(self.user("leader", groups=["Team leader"])))
+        self.assertTrue(sees(self.user("leader2", groups=["Team Leader"])))
+        self.assertTrue(sees(self.user("data", groups=["Data"])))
+        self.assertFalse(sees(self.user("sheet", perms=["mastersheet.can_view_mastersheet"])))
+        self.assertFalse(sees(self.user("acc", groups=["Account"])))
+        self.assertTrue(sees(self.user("super", superuser=True, staff=True)))
 
     def test_the_seed_changes_nothing(self):
         user = self.user("super", superuser=True, staff=True)
