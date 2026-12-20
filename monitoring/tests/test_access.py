@@ -312,3 +312,31 @@ class HouseAddressTests(TestCase):
             self.assertTrue(HOUSE_URL.match(number))
             self.assertTrue(reverse("verification:household", args=[1, number]).endswith("/{}/".format(number)))
         self.assertIsNone(HOUSE_URL.match("12/A"))
+
+class CheckVisitTests(AccessCase):
+    def visits(self, client):
+        body = client.get(reverse("monitoring:city_json", args=[self.city.id]) + CYCLE).json()
+        return {house["number"]: house.get("visit_url") for slum in body["slums"]
+                for house in slum["houses"] + slum["monitored_houses"]}
+
+    def test_data_team_gets_a_link_to_the_visit_waiting_for_check(self):
+        self.put("hh-80", "p1", DAY(2026, 12, 9), number="80", state="waiting", visit_day=DAY(2026, 12, 12))
+        self.put("hh-81", "p1", DAY(2026, 12, 9), number="81", state="ok", visit_day=DAY(2026, 12, 12))
+        self.put("hh-82", "p1", DAY(2026, 12, 9), number="82/A", state="waiting", visit_day=DAY(2026, 12, 12))
+        self.person("root", superuser=True)
+        for name in ("data", "root"):
+            found = self.visits(self.client_of(name))
+            self.assertEqual(found["80"], reverse("verification:household", args=[self.slum.id, "80"]) + "#papers")
+            self.assertIsNone(found["81"])
+            self.assertIsNone(found["82/A"])
+
+    def test_team_leaders_never_get_it(self):
+        self.put("hh-80", "p1", DAY(2026, 12, 9), number="80", state="waiting", visit_day=DAY(2026, 12, 12))
+        client = self.leader("lead", [self.city])
+        self.assertEqual(set(self.visits(client).values()), {None})
+
+    def test_the_script_draws_the_visit_button_only_with_a_link(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "static", "monitoring", "monitoring.js")
+        script = open(path).read()
+        self.assertIn("house.visit_url ?", script)
+        self.assertIn("Check visit", script)

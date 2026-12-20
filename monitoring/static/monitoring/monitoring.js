@@ -76,12 +76,17 @@
     return '<span class="' + flagged + '">' + escapeHtml(names.join(", ")) + "</span>" + button;
   }
 
+  function visitButton(house) {
+    return house.visit_url ? ' <a class="ph-btn mo-check" target="_blank" rel="noopener" href="' +
+      escapeHtml(house.visit_url).replace(/"/g, "&quot;") + '">Check visit</a>' : "";
+  }
+
   function houseRow(house, withSlum) {
     var cls = house.changed ? "mo-row mo-changed" : "mo-row";
     if (!house.combo) { cls += " mo-done"; }
     return '<tr class="' + cls + '"><td>' + escapeHtml(house.number) + "</td>" +
       (withSlum ? "<td>" + escapeHtml(house.slum) + "</td>" : "") +
-      "<td>" + house.phases.map(statusLine).join("") + "</td>" +
+      "<td>" + house.phases.map(statusLine).join("") + visitButton(house) + "</td>" +
       "<td>" + house.phases.map(phaseLine).join("") + "</td><td>" + challan(house) + "</td><td>" + notes(house) + "</td></tr>";
   }
 
