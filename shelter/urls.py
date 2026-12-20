@@ -126,6 +126,8 @@ urlpatterns = (
         url(r"^sanitation-desk/", include("sanitation_desk.urls")),
         # Internal-only: challans, agreements, factsheets and monitoring checked before a donor
         url(r"^verification/", include("verification.urls")),
+        # Internal-only: households to monitor by billing cycle, and the mails about them
+        url(r"^monitoring/", include("monitoring.urls")),
         url(r"^invoices/", include("invoices.urls")),
         url(r"^design-studio/", include("design_studio.urls")),
         # Old Plates address (links in emails already sent): same page under /design-studio/.

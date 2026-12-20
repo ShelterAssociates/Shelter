@@ -1,0 +1,82 @@
+{% extends "admin/base_site.html" %}
+{% load donor_card %}
+{% block title %}Monitoring{% endblock %}
+{% block bodyclass %}ph-body mo-body{% endblock %}
+{% block extrastyle %}{% include "avni_console/partials/styles.html" %}<link rel="stylesheet" href="{% fresh_static "monitoring/monitoring.css" %}">{% endblock %}
+{% block content %}
+<div class="ph-page mo-page" id="mo-page">
+  <div class="mo-head">
+    <div>
+      <h1>Monitoring</h1>
+      <p>Households whose material was given in the cycle, with what is still to monitor (including earlier cycles) and what has been monitored.</p>
+    </div>
+    <div class="mo-fresh">{% if built %}Data as of the last build, {{ built }}.{% else %}Not built yet.{% endif %}
+      <span id="mo-synced">{% if synced %}Last synced from AVNI: {{ synced }}.{% else %}No sync from AVNI on record.{% endif %}</span></div>
+  </div>
+
+  {% if no_cities %}<p class="mo-empty">No cities are assigned to you yet. Ask the data team.</p>{% else %}
+  <form method="get" class="mo-filters" role="search">
+    <label>Cycle
+      <select class="ph-select" name="cycle" data-mo-submit>
+        {% for item in cycles %}<option value="{{ item.start }}"{% if item.start == cycle.start %} selected{% endif %}>{{ item.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>City
+      <select class="ph-select" name="city" data-mo-submit>
+        {% if all_cities %}<option value="">All cities</option>{% endif %}
+        {% for item in cities %}<option value="{{ item.id }}"{% if found.city == item.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if slums %}<label>Slum
+      <select class="ph-select" name="slum" data-mo-submit>
+        <option value="">All slums</option>
+        {% for item in slums %}<option value="{{ item.id }}"{% if found.slum == item.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select>
+    </label>{% endif %}
+    <label>Phase
+      <select class="ph-select" name="phase" data-mo-submit>
+        <option value="">Any</option>
+        <option value="p1"{% if found.phase == "p1" %} selected{% endif %}>Phase 1</option>
+        <option value="p2"{% if found.phase == "p2" %} selected{% endif %}>Phase 2</option>
+        <option value="p3"{% if found.phase == "p3" %} selected{% endif %}>Door (phase 3)</option>
+      </select>
+    </label>
+    <label>Challan
+      <select class="ph-select" name="challan" data-mo-submit>
+        {% for value, name in challan_choices %}<option value="{{ value }}"{% if found.challan == value %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Show
+      <select class="ph-select" name="show" data-mo-submit>
+        <option value="both"{% if found.show == "both" %} selected{% endif %}>Both</option>
+        <option value="todo"{% if found.show == "todo" %} selected{% endif %}>Still to monitor</option>
+        <option value="done"{% if found.show == "done" %} selected{% endif %}>Monitored</option>
+      </select>
+    </label>
+    <label class="mo-check"><input type="checkbox" name="carried" value="1" data-mo-submit{% if found.carried %} checked{% endif %}> From earlier cycles only</label>
+    <label class="mo-check"><input type="checkbox" name="flagged" value="1" data-mo-submit{% if found.flagged %} checked{% endif %}> Date changed or edited later</label>
+    <label>House number<input class="ph-input mo-short" type="search" name="q" value="{{ found.number }}" autocomplete="off"></label>
+    <button class="ph-btn ph-btn--primary">Show</button>
+  </form>
+
+  <p class="mo-cycle">Cycle {{ cycle.label }}: material given {{ cycle.start_text }} to {{ cycle.end_text }}; closes {{ cycle.closing }}; mails go on {{ cycle.first }} and {{ cycle.second }}.</p>
+
+  <div class="mo-actions">
+    <a class="ph-btn" id="mo-export-remaining" href="#">Download Excel of what remains</a>
+    <a class="ph-btn" id="mo-export-view" href="#">Download Excel of this view</a>
+    {% if found.city %}<button type="button" class="ph-btn" id="mo-refresh" data-city="{{ found.city }}">Refresh this city from the latest sync</button>{% endif %}
+    {% if can_sync %}<button type="button" class="ph-btn ph-btn--primary" id="mo-sync" data-city="{{ found.city|default:0 }}">Sync latest from AVNI{% if not found.city %} (all cities){% endif %}</button>{% endif %}
+    <span class="mo-msg" id="mo-msg" role="status"></span>
+  </div>
+  {% if can_sync %}<p class="mo-msg" id="mo-sync-note">The sync starts within about 2 minutes; leave this page open.</p>
+  <p class="mo-msg" id="mo-sync-status" role="status" aria-live="polite"></p>{% endif %}
+
+  <div id="mo-cities" class="mo-cities" aria-live="polite"><p class="mo-empty">Loading</p></div>
+  {% if is_data %}<details class="mo-slum" id="mo-unassigned"><summary><strong>Cities without a team leader</strong> <span id="mo-unassigned-count"></span></summary>
+    <div id="mo-unassigned-body"><p class="mo-empty">Loading</p></div></details>{% endif %}
+  {% endif %}
+</div>
+
+{{ config|json_script:"mo-config" }}
+{% if not no_cities %}<script src="{% fresh_static "monitoring/monitoring.js" %}" defer></script>{% endif %}
+{% endblock %}

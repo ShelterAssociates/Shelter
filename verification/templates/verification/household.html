@@ -71,6 +71,7 @@
 
   <div class="ph-card vf-section"><div class="ph-card-body">
     <div class="vf-head"><h2>Monitoring by phase</h2>
+      <a href="{% url 'monitoring:index' %}?slum={{ slum.id }}&amp;q={{ house|urlencode }}">See this house in Monitoring</a>
       {% if can_link %}<button type="button" class="ph-btn ph-btn--sm" data-vf-link data-slum="{{ slum.id }}" data-household="{{ household_uuid }}" data-house="{{ house }}">Link a monitoring visit</button>{% endif %}</div>
     {% if watched %}
     <table class="vf-table">

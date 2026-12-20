@@ -42,6 +42,11 @@ class Who:
 
         return can_use_design_studio(self.user)
 
+    def monitoring(self):
+        from monitoring.permissions import can_view_monitoring
+
+        return can_view_monitoring(self.user)
+
     def avni_console(self):
         from avni_console.permissions import can_use_console
 
@@ -95,6 +100,8 @@ ITEMS = (
     item("household_photos", "tools", "Household photos", "photos:photo_index", "image", staff_mastersheet, badge="new"),
     item("data_verification", "tools", "Data verification", "verification:workbench", "check", staff_mastersheet,
          badge="trial"),
+    item("monitoring", "tools", "Monitoring", "monitoring:index", "target", Who.monitoring, badge="new",
+         title="Monitoring: households to monitor by billing cycle"),
     item("avni_console", "tools", "AVNI sync console", "avni_console:index", "refresh",
          lambda who: staff_mastersheet(who) and who.avni_console(), badge="new"),
     item("survey_mapping", "admin", "Survey mapping", "/admin/surveymapping/", "clipboard",

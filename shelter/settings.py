@@ -301,6 +301,7 @@ INSTALLED_APPS = (
     "sanitation_desk.apps.SanitationDeskConfig",
     "survey.apps.SurveyConfig",
     "verification.apps.VerificationConfig",
+    "monitoring.apps.MonitoringConfig",
     "invoices.apps.InvoicesConfig",
     "navigation.apps.NavigationConfig",
     "photos",
@@ -380,6 +381,11 @@ HOME_EXCLUDED_FUNDERS = ["SBM Toilets"]
 # New mastersheet: toilet monitoring visits are compulsory for material delivered on or after this day;
 # phases delivered earlier show "Not required" instead of "Due" (unless a visit was made anyway).
 MASTERSHEET_MONITORING_FROM = "2026-10-31"
+
+# Monitoring by billing cycle (/monitoring/): nothing given before this day is listed (start of the cycle holding 1 Dec 2026).
+MONITORING_LIST_FROM = "2026-11-21"
+# Monitoring page, "Sync latest from AVNI": minutes a city must wait after its last sync finished.
+MONITORING_SYNC_COOLDOWN_MINUTES = 10
 
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
