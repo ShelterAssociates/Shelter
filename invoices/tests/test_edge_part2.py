@@ -411,9 +411,10 @@ class VerificationStateTests(EdgeCase):
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(exception=True)
         self.assertNotIn("A5", [r.code for r in self.build()["remarks"]])
 
-    def test_withdrawn_agreement_in_scope_stops(self):
+    def test_withdrawn_agreement_in_scope_is_a_remark(self):
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(status="withdrawn")
-        self.assertIn("A5", [r.code for r in self.build()["remarks"] if r.kind == "stop"])
+        self.assertIn("A5", [r.code for r in self.build()["remarks"] if r.kind == "remark"])
+        self.assertNotIn("A5", [r.code for r in self.build()["remarks"] if r.kind == "stop"])
 
     def test_challan_before_the_verification_start_needs_no_paper(self):
         self.household("hh-n", "450")

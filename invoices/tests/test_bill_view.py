@@ -37,10 +37,10 @@ class CopiedBillViewTests(CopyCase):
         with self.assertRaises(bills.Refused):
             bills.cancel(self.bill, self.accounts, "Entered against the wrong vendor")
 
-    def test_paid_here_once_the_city_is_new_only(self):
+    def test_no_paid_button_while_paid_is_set_aside(self):
         CitySetting.objects.update_or_create(city=self.old.city, defaults={"stage": NEW_ONLY})
         page = self.client.get(reverse("invoices:invoice", args=[self.bill.pk]))
-        self.assertContains(page, "Mark paid")
+        self.assertNotContains(page, "Mark paid")
         self.assertContains(page, "can be looked up only")
         self.client.post(reverse("invoices:bill_paid", args=[self.bill.pk]))
         self.bill.refresh_from_db()

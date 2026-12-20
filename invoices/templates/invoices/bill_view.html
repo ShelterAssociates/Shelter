@@ -11,7 +11,6 @@
   </div>
   <div class="ws-head-actions">
     {% if old_link %}<a class="ws-btn" href="{{ old_link }}" target="_blank" rel="noopener">Open in the old screen</a>{% endif %}
-    {% if can_pay %}<form method="post" action="{% url 'invoices:bill_paid' invoice.pk %}" class="inv-inline">{% csrf_token %}<button class="ws-btn ws-btn--primary" data-confirm="Mark bill {{ invoice.bill_number }} paid? A paid bill is locked.">Mark paid</button></form>{% endif %}
   </div>
 </header>
 <p class="ws-banner bv-note">This bill was entered in the old screen and copied here. It is shown as entered there and cannot be changed on this page.{% if closed %} The old screen is read-only for {{ city }}: it can be looked up only.{% else %} To change it, change it in the old screen; the change is copied here the next morning.{% endif %}</p>

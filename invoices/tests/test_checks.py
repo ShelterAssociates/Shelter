@@ -1,6 +1,6 @@
 from decimal import Decimal as D
 
-from invoices import bills
+from invoices import bills, compose
 from invoices.models import ChangeRequest, Invoice, InvoiceHouse, InvoiceLine
 from invoices.tests.bill_support import BILL_DAY, BillCase
 from invoices.tests.support import DAY, add_rate
@@ -60,9 +60,21 @@ class CheckTests(CheckCase):
         Item.objects.filter(kind="challan_house", household_uuid="hh-2").update(status="rejected")
         self.assertIn("House 416: its line on challan 123 is not verified", self.codes()["A4"].text)
 
-    def test_a5_agreement_not_verified_or_cancelled(self):
+    def test_a5_agreement_not_verified_is_a_remark_the_house_is_billed(self):
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(status="waiting")
-        self.assertIn("House 416: agreement not verified", self.codes()["A5"].text)
+        found = self.codes()["A5"]
+        self.assertIn("House 416: agreement not verified yet", found.text)
+        self.assertEqual(found.kind, "remark")
+        group = compose.ready(self.city, self.vendor, DAY(2026, 12, 10))[0]
+        self.assertEqual(group["state"], "ready")
+        self.assertIn("416", [house["number"] for line in group["lines"] for house in line["houses"]])
+
+    def test_a5_cancelled_agreement_stops(self):
+        from survey.models import Record
+        self.answer(Record.objects.get(external_id="tr-hh-2"), "Date on which agreement is cancelled", day=DAY(2026, 12, 8))
+        found = self.codes()["A5"]
+        self.assertIn("House 416: the agreement is cancelled", found.text)
+        self.assertEqual(found.kind, "stop")
 
     def test_a6_toilet_date_differs_from_challan(self):
         self.household("hh-6", "440")
@@ -157,11 +169,14 @@ class CheckTests(CheckCase):
         self.assertEqual(self.codes(bill_date="2026-12-31")["A21"].kind, "stop")
         self.assertEqual(self.codes(bill_date="2026-12-01")["A21"].kind, "reason")
 
-    def test_a22_no_sponsor_in_avni(self):
+    def test_a22_no_sponsor_in_avni_stops_the_challan(self):
         self.tracking("hh-2", sponsor=None, uuid="tr-hh-2-b", when=DAY(2026, 12, 9))
         found = self.codes()
-        self.assertEqual(found["A22"].kind, "remark")
+        self.assertEqual(found["A22"].kind, "stop")
         self.assertIn("House 416: no sponsor picked in AVNI", found["A22"].text)
+        group = compose.ready(self.city, self.vendor, DAY(2026, 12, 10))[0]
+        self.assertEqual(group["state"], "waiting")
+        self.assertIn("A22", group["waiting_codes"])
 
     def test_a23_sponsor_without_a_project_in_the_slum(self):
         SponsorProjectDetails.objects.all().delete()

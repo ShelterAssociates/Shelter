@@ -19,6 +19,16 @@ def challan_from(city):
     return setting.challan_from if setting else CHALLAN_FROM
 
 
+def one_sponsor(city):
+    """Whether a challan of the city holds houses of one sponsor only (billed whole)."""
+    setting = CitySetting.objects.filter(city=city).first()
+    return setting.challan_one_sponsor if setting else False
+
+
+def sponsor_name(entry):
+    return ((entry.get("facts") or {}).get("avni_sponsor") or "").strip()
+
+
 def kept_materials(invoice):
     """Materials already on a saved bill: they stay billable on it after being switched off or stopped."""
     if invoice is None or not invoice.pk:
@@ -74,6 +84,7 @@ class Picture:
     def __init__(self, city, day):
         self.city, self.day = city, day
         self.challan_from = challan_from(city)
+        self.one_sponsor = one_sponsor(city)
         verification = setting_for(city.id)
         self.verify_from = verification.verify_from if verification else None
         self.slums = {slum.id: slum for slum in Slum.objects.filter(electoral_ward__administrative_ward__city=city)
@@ -133,19 +144,26 @@ class Picture:
             }
         return self.cache[slum_id]
 
-    def challan_group(self, challan, slum_id):
+    def challan_group(self, challan, slum_id, house_uuids=None):
         data = self.slum(slum_id)
         entries = {}
         for uuid in challan["house_uuids"]:
+            if house_uuids is not None and uuid not in house_uuids:
+                continue
             house = data["houses"].get(uuid)
             entries[uuid] = {
                 "uuid": uuid, "number": house["number"] if house else "", "facts": house,
                 "problems": checks.house_problems(uuid, house, data["missing"].get(uuid), challan["phase"], challan,
                                                   data["states"], self.verify_from, self.challan_from),
             }
-        return {"key": "challan:" + challan["uuid"], "source": "challan", "challan": challan, "slum_id": slum_id,
-                "slum": self.slums.get(slum_id), "phase": challan["phase"], "houses": entries,
-                "problems": checks.challan_problems(challan, data["states"], self.verify_from)}
+        problems = checks.challan_problems(challan, data["states"], self.verify_from)
+        names = sorted({sponsor_name(entry) for entry in entries.values()} - {""})
+        if self.one_sponsor and house_uuids is None and len(names) > 1:
+            problems.append(checks.remark("A29", "Challan {} has houses of {} sponsors: {}".format(
+                challan["number"], len(names), ", ".join(names))))
+        key = "challan:" + challan["uuid"] + ("" if house_uuids is None else ":" + ",".join(sorted(entries)))
+        return {"key": key, "source": "challan", "challan": challan, "slum_id": slum_id,
+                "slum": self.slums.get(slum_id), "phase": challan["phase"], "houses": entries, "problems": problems}
 
     def toilet_group(self, vendor, slum_id, phase, house_uuids=None):
         data = self.slum(slum_id)
@@ -178,10 +196,10 @@ class Picture:
                 yield self.challan_group(challan, slum_id)
 
 
-def challan_group(city, uuid, day=None, picture=None):
+def challan_group(city, uuid, day=None, picture=None, house_uuids=None):
     picture = picture or Picture(city, day or datetime.date.today())
     challan, slum_id = picture.find_challan(uuid)
-    return picture.challan_group(challan, slum_id) if challan else None
+    return picture.challan_group(challan, slum_id, house_uuids) if challan else None
 
 
 def toilet_group(city, vendor, slum, phase, day, house_uuids=None, picture=None):
@@ -321,6 +339,7 @@ def ready(city, vendor, day, picture=None, invoice=None):
                         else "no kit for {}".format(CASES.get(house["kit_type"], "case not set")))))
         waiting = [problem.text for problem in stops]
         group.update(lines=group_lines, waiting=waiting, waiting_codes=[problem.code for problem in stops],
+                     to_bill={house["uuid"] for line in group_lines for house in line["houses"]},
                      state="waiting" if waiting else "ready",
                      houses_to_bill=len({house["uuid"] for line in group_lines for house in line["houses"]}),
                      house_numbers=sorted({house["number"] for line in group_lines for house in line["houses"] if house["number"]},

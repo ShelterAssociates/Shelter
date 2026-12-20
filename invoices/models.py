@@ -308,6 +308,10 @@ class CitySetting(models.Model):
     stage = models.PositiveSmallIntegerField(choices=STAGES, null=True, blank=True,
                                              help_text="Blank: same as the bill entry switch.")
     challan_from = models.DateField(default=CHALLAN_FROM, help_text="Material given on or after this day needs a challan")
+    challan_one_sponsor = models.BooleanField(
+        "A challan holds houses of one sponsor only", default=False,
+        help_text="On: a challan is billed whole, and one with houses of several sponsors waits for the data team. "
+                  "Off: the houses of one sponsor can be taken from a challan. A bill is always for one sponsor.")
     updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     updated_on = models.DateTimeField(auto_now=True)
 

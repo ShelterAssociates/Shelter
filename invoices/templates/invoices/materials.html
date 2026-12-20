@@ -19,7 +19,10 @@
       <label>Phase<select class="inv-select" name="phase" required>{% for key, label in phases %}<option value="{{ key }}"{% if material.phase == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       <label>Unit<select class="inv-select" name="unit">{% for key, label in units %}<option value="{{ key }}"{% if material.unit == key or not material and key == "3" %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       <label>Order on the bill<input class="inv-input" name="display_order" inputmode="numeric" value="{{ material.display_order|default:'0' }}"></label>
-      <label>Quantity from AVNI question<select class="inv-select" name="count_question"><option value="">None: the kit gives the quantity</option>{% for question in questions %}<option{% if question == chosen_count %} selected{% endif %}>{{ question }}</option>{% endfor %}</select></label>
+      <fieldset class="mt-counts"><legend>Quantity from AVNI questions</legend>
+        <p class="inv-muted">Tick every question that counts this material (cities may use different ones). None ticked: the kit gives the quantity.</p>
+        {% for question in questions %}<label class="inv-check"><input type="checkbox" name="count_question" value="{{ question }}"{% if question in chosen_counts %} checked{% endif %}> {{ question }}</label>{% endfor %}
+      </fieldset>
       {% if material %}<label class="inv-check"><input type="checkbox" name="is_active"{% if material.is_active %} checked{% endif %}> On: can be given a rate and billed</label>{% endif %}
       <button class="inv-btn inv-btn--primary">{% if material %}Save{% else %}Add material{% endif %}</button>
       {% if material %}<a href="{% url 'invoices:materials' %}">Add a new one instead</a>{% endif %}

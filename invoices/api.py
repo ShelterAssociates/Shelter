@@ -10,8 +10,9 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from invoices import bills, compose, money, requests, sources, suggest
+from invoices.money import house_order
 from invoices.access import accounts_required, as_id, body, city_of
-from invoices.models import CASES, Invoice, Vendor
+from invoices.models import CASES, CheckRequest, Invoice, Vendor
 from master.models import Slum
 from mastersheet.sheet.challans import PHASE_NAMES
 
@@ -35,8 +36,8 @@ def remark_json(remark):
 PAPER_KINDS = {"A3": "challan", "A4": "challan_house", "A5": "agreement"}
 
 
-def waiting_papers(group, ids):
-    """The verification papers a waiting group needs: [{id, kind, label}] for Check now and Ask data team."""
+def waiting_papers(group, ids, asked=None):
+    """The verification papers a waiting group needs: [{id, kind, label, asked}] for Check now and Ask data team."""
     found, seen = [], set()
     challan = group["challan"] or {}
     problems = list(group["problems"]) + [p for entry in group["houses"].values() for p in entry["problems"]]
@@ -47,7 +48,39 @@ def waiting_papers(group, ids):
                "agreement": (kind, house, house)}.get(kind)
         if key and key in ids and ids[key] not in seen:
             seen.add(ids[key])
-            found.append({"id": ids[key], "kind": kind, "label": problem.text})
+            found.append({"id": ids[key], "kind": kind, "label": problem.text, "asked": ids[key] in (asked or {})})
+    return found
+
+
+CHECK_OR_ASK = "Check now, or ask the data team"
+BLOCKS = (
+    ("A3", "Challan not verified", "Challan not verified", CHECK_OR_ASK, "you"),
+    ("A4", "House line on the challan not verified", "{} house lines on the challan not verified", CHECK_OR_ASK, "you"),
+    ("A6", "Toilet data date differs from the challan for 1 house", "Toilet data date differs from the challan for {} houses",
+     "The data team corrects the date in AVNI; it shows after the sync", "data"),
+    ("A9", "Toilet data does not mark the phase given for 1 house", "Toilet data does not mark the phase given for {} houses",
+     "The data team corrects AVNI; it shows after the sync", "data"),
+    ("A2", "Challan missing in AVNI", "{} challans missing in AVNI", "The city team enters the challan in AVNI", "data"),
+    ("A8", "House not in AVNI", "{} houses not in AVNI", "The data team checks the house in AVNI", "data"),
+    ("A11", "AVNI name not matched", "{} AVNI names not matched", "Match it on the vendor's AVNI names tab", "you"),
+    ("A29", "Houses of more than one sponsor on this challan", "Houses of more than one sponsor on this challan",
+     "The data team corrects the sponsors in AVNI; or an administrator lets this city's challans mix sponsors", "data"),
+    ("A22", "No sponsor in AVNI for 1 house", "No sponsor in AVNI for {} houses",
+     "The data team picks the sponsor in AVNI's tracking form; it shows after the sync", "data"),
+    ("A14", "No quantity for 1 house item", "No quantity for {} house items",
+     "Add the kit under Materials and kits; an AVNI count is filled by the data team", "you"),
+)
+
+
+def blocks(codes):
+    """What stops a waiting challan, one line per kind with counts, and who acts: [{text, who, team}]."""
+    counted = Counter(codes)
+    found = [{"text": one if counted[code] == 1 else many.format(counted[code]), "who": who, "team": team}
+             for code, one, many, who, team in BLOCKS if counted.get(code)]
+    others = sum(number for code, number in counted.items() if code not in {row[0] for row in BLOCKS})
+    if others:
+        found.append({"text": "{} other check{}".format(others, "" if others == 1 else "s"),
+                      "who": "See All reasons", "team": "you"})
     return found
 
 
@@ -68,10 +101,31 @@ def waits_for(codes):
     return words
 
 
-def group_json(group, ids=None):
+def sponsors_of(group):
+    """The challan's houses by AVNI sponsor: [{name, houses (numbers), uuids}], by name; "" for houses without one."""
+    found = {}
+    open_houses = group.get("to_bill")
+    for entry in group["houses"].values():
+        if open_houses is not None and entry["uuid"] not in open_houses:
+            continue
+        name = ((entry.get("facts") or {}).get("avni_sponsor") or "").strip()
+        item = found.setdefault(name, {"name": name, "houses": [], "uuids": []})
+        item["houses"].append(entry["number"])
+        item["uuids"].append(entry["uuid"])
+    for item in found.values():
+        item["houses"].sort(key=house_order)
+    return [found[name] for name in sorted(found)]
+
+
+def group_json(group, ids=None, asked=None):
     challan = group["challan"]
+    papers = waiting_papers(group, ids, asked) if ids is not None else []
+    asked_days = sorted(asked[paper["id"]] for paper in papers if paper["asked"]) if asked else []
     return {
-        "papers": waiting_papers(group, ids) if ids is not None else [],
+        "papers": papers, "asked_on": day_text(asked_days[0]) if asked_days else "",
+        "blocks": ([{"text": "No rates for {}".format(PHASE_NAMES.get(group["phase"], group["phase"])),
+                     "who": "Add the vendor's rates", "team": "you"}] if group.get("needs_rates")
+                   else blocks(group.get("waiting_codes", []))),
         "key": group["key"], "source": group["source"], "phase": group["phase"],
         "phase_name": PHASE_NAMES.get(group["phase"], group["phase"]),
         "slum": {"id": group["slum_id"], "name": group["slum"].name if group["slum"] else ""},
@@ -81,6 +135,7 @@ def group_json(group, ids=None):
                       else waits_for(group.get("waiting_codes", []))),
         "needs_rates": bool(group.get("needs_rates")),
         "houses_to_bill": group.get("houses_to_bill", 0), "house_numbers": group.get("house_numbers", []),
+        "sponsors": sponsors_of(group),
         "houses": [{"uuid": entry["uuid"], "number": entry["number"],
                     "given": day_text(entry["facts"]["toilet"]["dates"].get(group["phase"])) if entry["facts"] else "",
                     "problems": [problem.text for problem in entry["problems"]]}
@@ -208,7 +263,10 @@ def ready_json(request):
     for group in groups:
         if group["slum_id"] not in ids:
             ids[group["slum_id"]] = sources.paper_ids(group["slum_id"])
-    return JsonResponse({"groups": [group_json(group, ids[group["slum_id"]]) for group in groups]})
+    every = {item for found in ids.values() for item in found.values()}
+    asked = {item: timezone.localtime(when).date() for item, when in CheckRequest.objects.filter(
+        closed_on=None, item_id__in=every).values_list("item_id", "asked_on")}
+    return JsonResponse({"groups": [group_json(group, ids[group["slum_id"]], asked) for group in groups]})
 
 
 @accounts_required

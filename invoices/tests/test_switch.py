@@ -33,11 +33,13 @@ class ModeTests(DashboardCase):
         self.assertEqual(list(CitySettingChange.objects.values_list("city", "field", "before", "after")),
                          [(None, "switch", str(BOTH), str(NEW_ONLY))])
 
-    def test_banner_says_the_mode(self):
+    def test_banner_only_when_the_page_cannot_be_used_as_usual(self):
         set_switch(TRIAL)
-        self.assertIn("Trial: the old screen is the real one for Navi Mumbai", switch.banner(self.city))
+        self.assertEqual(switch.banner(self.city), "")
         set_switch(BOTH)
         self.assertEqual(switch.banner(self.city), "")
+        set_switch(NEW_ONLY)
+        self.assertIn("old screen is read-only for Navi Mumbai", switch.banner(self.city))
 
 
 class SaveModeTests(DashboardCase):
@@ -174,7 +176,8 @@ class DeleteTrialTests(DashboardCase):
         page = self.client.get(reverse("invoices:invoice", args=[invoice.pk]))
         self.assertContains(page, 'id="inv-delete"')
         self.assertContains(page, "Bill SK/412, trial")
-        self.assertContains(page, "Trial: the old screen is the real one")
+        self.assertNotContains(page, "Trial: the old screen is the real one")
+        self.assertContains(page, 'id="inv-real"')
 
 
 class CopyJobTests(DashboardCase):

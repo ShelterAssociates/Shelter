@@ -1,6 +1,7 @@
 from io import StringIO
 
 from django.core.management import call_command
+from django.urls import reverse
 from django.test import SimpleTestCase, TestCase
 
 from invoices import api, rate_upload, seeding, setup
@@ -82,3 +83,43 @@ class CaseOnLineTests(SimpleTestCase):
     def test_no_case_on_other_phases_or_without_kit_types(self):
         self.assertEqual(api.cases([self.house(415, "A")], "p2"), [])
         self.assertEqual(api.cases([self.house(415, "")], "p1"), [])
+
+
+class SeveralCountQuestionsTests(TestCase):
+    def setUp(self):
+        self.admin = make_user("admin", superuser=True)
+        self.sand = Material.objects.create(name="Sand", phase="p1", unit="3")
+        self.bricks = Material.objects.create(name="Bricks", phase="p1", unit="3")
+        for question in ("Number of river sand bags given", "Number of sand bags given"):
+            AvniCount.objects.create(question=question, material=self.sand)
+        AvniCount.objects.create(question="Number of bricks given", material=self.bricks)
+        self.client.force_login(self.admin)
+
+    def post(self, *questions, unit="2"):
+        return self.client.post(reverse("invoices:material", args=[self.sand.pk]), {
+            "name": "Sand", "phase": "p1", "unit": unit, "display_order": "0", "is_active": "on",
+            "count_question": list(questions)})
+
+    def questions(self):
+        return sorted(AvniCount.objects.filter(material=self.sand).values_list("question", flat=True))
+
+    def test_the_unit_changes_and_both_questions_stay(self):
+        page = self.post("Number of river sand bags given", "Number of sand bags given")
+        self.assertEqual(page.status_code, 302)
+        self.assertEqual(Material.objects.get(pk=self.sand.pk).get_unit_display(), "Bags")
+        self.assertEqual(self.questions(), ["Number of river sand bags given", "Number of sand bags given"])
+
+    def test_an_untick_takes_one_question_off(self):
+        self.post("Number of sand bags given")
+        self.assertEqual(self.questions(), ["Number of sand bags given"])
+
+    def test_a_question_of_another_material_is_refused_not_a_crash(self):
+        page = self.post("Number of sand bags given", "Number of bricks given")
+        self.assertIn(page.status_code, (200, 302))
+        self.assertEqual(AvniCount.objects.get(question="Number of bricks given").material, self.bricks)
+        self.assertEqual(Material.objects.get(pk=self.sand.pk).unit, "3")
+
+    def test_the_edit_page_ticks_every_question(self):
+        page = self.client.get(reverse("invoices:material", args=[self.sand.pk]))
+        self.assertContains(page, 'value="Number of river sand bags given" checked')
+        self.assertContains(page, 'value="Number of sand bags given" checked')

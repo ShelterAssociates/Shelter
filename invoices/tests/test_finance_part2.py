@@ -121,10 +121,13 @@ class SavedBillTests(LedgerCase):
 
 
 class SponsorCostTests(LedgerCase):
-    """House 416 belongs to SA Funds in AVNI, house 415 to HDFC Life."""
+    """House 416 belongs to SA Funds in AVNI, house 415 to HDFC Life; the city lets a challan mix sponsors, and each
+    sponsor's houses go on their own bill."""
 
     def setUp(self):
         super().setUp()
+        from invoices.models import CitySetting
+        CitySetting.objects.filter(city=self.city).update(challan_one_sponsor=False)
         self.sa = Sponsor.objects.create(organization_name="SA Funds", address="Pune", user=self.admin)
         project = SponsorProject.objects.create(name="SA 2026", project_type="1", funds_sponsored=D("1"), status="2",
                                                 created_by=self.admin, sponsor=self.sa)
@@ -140,19 +143,26 @@ class SponsorCostTests(LedgerCase):
             found[house.sponsor_id] += house.share + house.charges_share
         return dict(found)
 
-    def test_sponsor_costs_add_up_to_the_bill(self):
-        bill = self.assert_reconciles(self.enter(off=D("0.63"), transport="250.01", loading="99.99"))
-        costs = self.by_sponsor(bill)
-        self.assertEqual(set(costs), {self.hdfc.id, self.sa.id})
-        self.assertEqual(sum(costs.values()), bill.bill_total)
-        houses = InvoiceHouse.objects.filter(line__invoice=bill)
+    def test_sponsor_costs_add_up_to_each_bill(self):
+        hdfc = self.assert_reconciles(self.enter(off=D("0.63"), transport="250.01", loading="99.99",
+                                                 groups=[{"challan": "ch-1", "houses": ["hh-1"]}]))
+        sa = self.assert_reconciles(self.enter(transport="10", bill_number="SK/413", groups=[{"challan": "ch-1", "houses": ["hh-2"]}]))
+        self.assertEqual(self.by_sponsor(hdfc), {self.hdfc.id: hdfc.bill_total})
+        self.assertEqual(self.by_sponsor(sa), {self.sa.id: sa.bill_total})
+        houses = InvoiceHouse.objects.all()
         self.assertEqual(set(houses.filter(household_number="415").values_list("sponsor_id", flat=True)), {self.hdfc.id})
         self.assertEqual(set(houses.filter(household_number="416").values_list("sponsor_id", flat=True)), {self.sa.id})
 
+    def test_two_sponsors_on_one_bill_are_refused(self):
+        with self.assertRaises(bills.Refused) as refused:
+            self.enter()
+        self.assertIn("A28", [remark.code for remark in refused.exception.remarks])
+
     def test_sponsor_costs_across_bills_count_only_active_houses(self):
-        first = self.enter(transport="10")
+        hdfc = [{"challan": "ch-1", "houses": ["hh-1"]}]
+        first = self.enter(transport="10", groups=hdfc)
         bills.cancel(first, self.accounts, "Vendor sent a corrected bill")
-        second = self.enter(bill_number="SK/412-R", transport="20")
+        second = self.enter(bill_number="SK/412-R", transport="20", groups=hdfc)
         active = defaultdict(D)
         for house in InvoiceHouse.objects.filter(is_active=True):
             active[house.sponsor_id] += house.share + house.charges_share

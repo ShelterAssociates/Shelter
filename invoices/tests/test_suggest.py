@@ -39,7 +39,7 @@ class DifferenceHintTests(SimpleTestCase):
 
     def test_transport_not_typed(self):
         hints = suggest.difference_hints(draft("650"))
-        self.assertIn("The bill is ₹650.00 more: is transport or loading on the paper and not typed?", hints)
+        self.assertIn("The bill is ₹650.00 more: is transport or loading on the vendor's bill and not typed?", hints)
 
     def test_at_most_three_hints(self):
         lines = [("Item {}".format(n), ["1"], "100", "0") for n in range(10)]

@@ -10,7 +10,7 @@ from mastersheet.sheet.challans import PHASE_NAMES
 
 Remark = namedtuple("Remark", "code kind text where")
 STOP, REASON, HOLD, REMARK = "stop", "reason", "hold", "remark"
-KINDS = dict({"A{}".format(number): STOP for number in range(1, 26)}, A13=HOLD, A19=REASON, A22=REMARK, A23=REMARK,
+KINDS = dict({"A{}".format(number): STOP for number in range(1, 26)}, A13=HOLD, A19=REASON, A23=REMARK, A28=STOP, A29=STOP,
              A24=REMARK, A26=REMARK, A27=REMARK)
 VERIFIED_STATES = ("verified", "exception")
 OUTSIDE_LINES = ("A7", "A8", "A10", "A11")
@@ -47,13 +47,15 @@ def challan_problems(challan, states, verify_from):
 
 
 def house_problems(uuid, house, missing, phase, challan, states, verify_from, challan_from):
-    """Rules of one house that do not depend on the vendor: A2, A4–A9."""
+    """Rules of one house that do not depend on the vendor: A2, A4–A9, A22 (no sponsor in AVNI)."""
     from invoices.sources import paper_state
 
     if house is None:
         return [remark("A8", "House on challan {}: {}".format(challan["number"] if challan else "", missing or
                                                                 "The household is not in the synced copy"), house=uuid)]
     number, toilet, found = house["number"], house["toilet"], []
+    if not house.get("avni_sponsor"):
+        found.append(remark("A22", "House {}: no sponsor picked in AVNI".format(number), house=uuid, number=number))
     given = toilet["dates"].get(phase)
     if phase in house["shifted_to"]:
         found.append(remark("A7", "House {}: {} material was shifted to house {}; bill house {}".format(
@@ -82,7 +84,8 @@ def house_problems(uuid, house, missing, phase, challan, states, verify_from, ch
     if toilet.get("is_cancelled"):
         found.append(remark("A5", "House {}: the agreement is cancelled".format(number), house=uuid, number=number))
     elif agreement not in VERIFIED_STATES and (agreement != "missing" or agreement_scope):
-        found.append(remark("A5", "House {}: agreement not verified".format(number), house=uuid, number=number))
+        found.append(remark("A5", "House {}: agreement not verified yet (the data team checks it; the house can be billed)".format(
+            number), kind=REMARK, house=uuid, number=number))
     return found
 
 
@@ -161,7 +164,7 @@ def line_remarks(line, vendor):
 def sponsor_remarks(house, slum, allocations):
     number = house["number"]
     if not house["avni_sponsor"]:
-        return [remark("A22", "House {}: no sponsor picked in AVNI".format(number), house=house["uuid"], number=house["number"])]
+        return []
     if house["sponsor"] is None:
         return [remark("A23", "House {}: sponsor name not mapped: {}".format(number, house["avni_sponsor"]),
                        house=house["uuid"], number=house["number"])]
@@ -227,6 +230,7 @@ def remarks(draft):
     if not draft["lines"] and not any(r.code == "A12" for r in found):
         found.append(remark("A12", "Nothing to bill for {} in the chosen challans".format(draft["vendor"].name)))
     found.extend(bill_remarks(draft))
+    found.extend(sponsor_mix(draft["lines"]))
     unique, keys = [], set()
     for item in found:
         if (item.code, item.text) not in keys:
@@ -234,6 +238,19 @@ def remarks(draft):
             unique.append(item)
     order = {STOP: 0, REASON: 1, HOLD: 2, REMARK: 3}
     return sorted(unique, key=lambda item: (order[item.kind], int(item.code[1:])))
+
+
+def sponsor_mix(lines):
+    """A28: a bill is for one sponsor; houses of several sponsors on it stop it."""
+    houses = {}
+    for line in lines:
+        for house in line["houses"]:
+            if house.get("avni_sponsor"):
+                houses.setdefault(house["avni_sponsor"].strip(), set()).add(house["number"])
+    if len(houses) < 2:
+        return []
+    return [remark("A28", "One bill is for one sponsor; this one has houses of {}".format(
+        ", ".join("{} ({})".format(name, len(numbers)) for name, numbers in sorted(houses.items()))))]
 
 
 def money_problems(figures, lines, line_shares, charges_shares, has_houses=True):

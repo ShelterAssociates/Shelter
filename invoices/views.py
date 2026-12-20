@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from invoices import bills, requests
+from invoices import bills, compose, requests
 from invoices.access import accounts_required, as_id, cities_for
 from invoices.api import invoice_json
 from invoices.models import PHASE_NAMES, PHASES, ChangeRequest, Invoice
@@ -367,14 +367,16 @@ def materials_page(request, pk=None):
             if material is not None:
                 material.refresh_from_db()
     context = tab_context(request, "materials")
-    counts = dict(AvniCount.objects.filter(city=None).values_list("material_id", "question"))
+    counts = {}
+    for material_id, question in AvniCount.objects.filter(city=None).order_by("question").values_list("material_id", "question"):
+        counts.setdefault(material_id, []).append(question)
     suppliers = {}
     for material_id, name in VendorRate.objects.values_list("material_id", "vendor__name").distinct():
         suppliers.setdefault(material_id, set()).add(name)
-    rows = [{"material": item, "count": counts.get(item.pk, ""), "vendors": sorted(suppliers.get(item.pk, ()))}
+    rows = [{"material": item, "count": ", ".join(counts.get(item.pk, [])), "vendors": sorted(suppliers.get(item.pk, ()))}
             for item in Material.objects.order_by("-is_active", "phase", "display_order", "name")]
     context.update({"rows": rows, "material": material, "units": UNITS, "phases": PHASES, "can_change": setup.every_city(request.user),
-                    "questions": setup.count_questions(), "chosen_count": counts.get(material.pk, "") if material else "",
+                    "questions": setup.count_questions(), "chosen_counts": counts.get(material.pk, []) if material else [],
                     "history": SetupChange.objects.filter(kind__in=("material", "count")).select_related("user")[:50]})
     if material is not None:
         context["crumbs"] = trail(("Materials and kits", reverse("invoices:materials")), (material.name, ""))
@@ -386,7 +388,8 @@ TABS = (("dashboard", "Overview"), ("bills", "All bills"), ("to_bill", "Houses t
 
 
 DEFAULT_CITY = "pune"
-BILL_FILTERS = ("status", "vendor", "month", "q")
+BILL_FILTERS = ("status", "source", "vendor", "month", "q")
+BILL_FROM = (("page", "This page"), ("trial", "Trial"), ("copied", "Old screen"))
 CITY_COOKIE, BILLS_COOKIE = "invoices_city", "invoices_bills"
 
 
@@ -508,7 +511,7 @@ def worksheet_page(request, vendor_id=None, pk=None):
         "slums_json": page_json(slums_of([vendor.city])),
         "invoice_json": page_json(invoice_json(invoice) if invoice else None), "cities": cities,
         "vendor_name_json": page_json(vendor.name), "phases": PHASES, "mode_banner": switch.banner(vendor.city),
-        "mode": switch.mode_for(vendor.city), "quantity_reasons_json": page_json(QuantityReason.offered()),
+        "mode": switch.mode_for(vendor.city), "one_sponsor": compose.one_sponsor(vendor.city), "quantity_reasons_json": page_json(QuantityReason.offered()),
     })
 
 
@@ -544,7 +547,6 @@ def bill_view(request, invoice):
         "closed": switch.old_screen_closed(vendor.city_id),
         "old_link": reverse("admin:mastersheet_invoice_change", args=[invoice.old_invoice_id]) if invoice.old_invoice_id else "",
         "events": invoice.events.select_related("user").order_by("-id")[:50],
-        "can_pay": invoice.status == "entered" and not bills.copied_locked(invoice),
     })
 
 
@@ -589,7 +591,7 @@ def bills_page(request):
         request.invoices_remember = dict(getattr(request, "invoices_remember", {}), **{BILLS_COOKIE: kept.urlencode()})
     rows = Invoice.objects.none()
     if context["city"] is not None:
-        rows = in_city(Invoice.objects.all(), context["city"]).select_related("vendor").order_by("-bill_date", "-id")
+        rows = in_city(Invoice.objects.all(), context["city"]).select_related("vendor").order_by("-created_on", "-id")
         status, vendor, number = request.GET.get("status", ""), request.GET.get("vendor", ""), request.GET.get("q", "").strip()[:100]
         if status == "practice":
             rows = rows.filter(is_practice=True)
@@ -597,6 +599,13 @@ def bills_page(request):
             rows = rows.filter(status__in=("entered", "paid"), is_practice=False)
         elif status in dict(STATUSES):
             rows = rows.filter(status=status, is_practice=False)
+        source = request.GET.get("source", "")
+        if source == "trial":
+            rows = rows.filter(is_practice=True)
+        elif source == "page":
+            rows = rows.filter(source="page", is_practice=False)
+        elif source == "copied":
+            rows = rows.filter(source="copied")
         if vendor.isdecimal():
             rows = rows.filter(vendor_id=int(vendor))
         if number:
@@ -610,7 +619,7 @@ def bills_page(request):
     from invoices.models import Vendor
 
     trial_count = in_city(Invoice.objects.filter(is_practice=True), context["city"]).count() if context["city"] else 0
-    context.update(page=Paginator(rows, 50).get_page(request.GET.get("page")), statuses=STATUSES, trial_count=trial_count,
+    context.update(page=Paginator(rows, 50).get_page(request.GET.get("page")), statuses=[pair for pair in STATUSES if pair[0] not in ("entered", "paid")], sources=BILL_FROM, trial_count=trial_count,
                    vendors=Vendor.objects.filter(city=context["city"]).order_by("name") if context["city"] else [],
                    query=request.GET, filtered=bool(kept))
     return render(request, "invoices/bills.html", context)

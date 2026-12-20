@@ -6,7 +6,6 @@ from invoices.models import BOTH, NEW_ONLY, OFF, TRIAL, BillEntrySwitch, CitySet
 
 BANNERS = {
     OFF: "New page off for {city}: enter bills in the old screen.",
-    TRIAL: "Trial: the old screen is the real one for {city}. Bills entered here are saved as trial.",
     NEW_ONLY: "New only: the old screen is read-only for {city}.",
 }
 
