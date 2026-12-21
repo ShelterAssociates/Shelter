@@ -471,8 +471,14 @@ class DirectCheckEdgeTests(VerificationCase):
         self.assertEqual(self.direct(self.challan).status_code, 403)
         self.assertEqual(self.status(self.house), WAITING)
 
-    def test_superuser_can_verify_directly(self):
+    def test_superuser_outside_the_accounts_group_cannot_verify_directly(self):
         self.client.force_login(self.user("boss", superuser=True))
+        response = self.direct(self.challan)
+        self.assertEqual(response.status_code, 403, response.content[:300])
+        self.assertEqual((self.status(self.challan), self.status(self.house)), (WAITING, WAITING))
+
+    def test_superuser_in_the_accounts_group_can_verify_directly(self):
+        self.client.force_login(self.user("boss", "Account", superuser=True))
         response = self.direct(self.challan)
         self.assertEqual(response.status_code, 200, response.content[:300])
         self.assertEqual((self.status(self.challan), self.status(self.house)), (VERIFIED, VERIFIED))

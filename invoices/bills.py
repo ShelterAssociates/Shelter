@@ -212,14 +212,25 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
         "reasons": {str(code): str(text).strip() for code, text in (data.get("reasons") or {}).items()},
         "typed": kept,
     }
-    draft["remarks"] = checks.remarks(draft) + typed_remarks(typed, groups, lines) + (
-        old_screen_remarks(lines, picture.billed(slum_ids, invoice, only_copied=True)) if practice else [])
+    draft["remarks"] = monitoring_remarks(checks.remarks(draft) + typed_remarks(typed, groups, lines) + (
+        old_screen_remarks(lines, picture.billed(slum_ids, invoice, only_copied=True)) if practice else []),
+        lines, invoice, real)
     if not number:
         draft["remarks"].insert(0, checks.remark("A20", "Type the bill number written on the vendor's bill"))
     return draft
 
 
 MAX_TYPED = 3000
+
+
+def monitoring_remarks(remarks, lines, invoice, real):
+    """A31 only for houses the bill takes; on a bill already entered it is a remark, so the bill can still be changed."""
+    billed = {house["uuid"] for line in lines for house in line["houses"]}
+    remarks = checks.only_billed(remarks, billed)
+    if invoice is None or not invoice.pk or invoice.status == "draft" or real:
+        return remarks
+    return [r._replace(kind=checks.REMARK, text=r.text + " (the bill was entered before; the data team still needs to "
+                                                          "check the visit)") if r.code == "A31" else r for r in remarks]
 
 
 def typed_quantities(data, picture, groups):

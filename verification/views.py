@@ -69,7 +69,8 @@ def page_context(request, active, trail=()):
         "cities": cities_for(request.user),
         "categories": EXCEPTION_CATEGORIES,
         "fresh": freshness(),
-        "can_decide": bool(request.user.is_superuser or steps.my_steps(request.user)),
+        "can_decide": steps.accepts_gaps(request.user),
+        "holds_a_level": bool(steps.my_steps(request.user)),
     }
 
 
@@ -710,8 +711,7 @@ def missing(request):
                    city_options=City.objects.filter(pk__in=city_ids_with).select_related("name").order_by("name__city_name"),
                    slum_names=sorted(set(every_gap.values_list("slum__name", flat=True)) |
                                      set(every_item.values_list("slum__name", flat=True))),
-                   missing_total=gaps.count(), check_total=items.count(), can_accept=bool(request.user.is_superuser or
-                                                                                          steps.my_steps(request.user)))
+                   missing_total=gaps.count(), check_total=items.count(), can_accept=steps.accepts_gaps(request.user))
     if filters["view"] == "check":
         rows = [{"id": item.pk, "what": KIND_NAMES[item.kind], "label": item.label, "house": item.household_number,
                  "slum": item.slum, "phase": PHASE_NAMES.get(item.phase, ""),

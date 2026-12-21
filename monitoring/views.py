@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 from master.models import City, Slum
 from monitoring import cycles
 from monitoring.models import Entry
-from monitoring.permissions import city_ids, data_only, is_data, view_required
+from monitoring.permissions import city_ids, data_only, in_group, is_data, view_required
 from monitoring.services import book, build, pull, summary
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def listed(user, found, show_all=True, narrow=True):
     if narrow:
         houses = summary.narrowed(houses, found["slum"], found["phase"], found["carried"], found["flagged"], found["number"],
                                   found["challan"])
-    if is_data(user):
+    if in_group(user, "Data"):
         for house in houses:
             if not HOUSE_URL.match(house["number"]):
                 continue

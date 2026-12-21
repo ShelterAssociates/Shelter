@@ -109,6 +109,14 @@ def verify(user, item_id, fingerprint, step_order, seen=(), comment=""):
     return event
 
 
+SECOND_PERSON = "You checked this challan at the data team's level; a second person verifies it for Accounts"
+
+
+def passed_a_level(user, item):
+    """The user already passed this version of the challan at a level, so a direct check would be their second."""
+    return Event.objects.filter(item=item, user=user, kind__in=steps.PASSES, fingerprint=item.fingerprint).exists()
+
+
 def direct_blockers(user, item):
     """[{text, houses}]: why Accounts cannot verify this challan directly right now, read-only, before they try."""
     from verification.permissions import city_ids
@@ -123,10 +131,12 @@ def direct_blockers(user, item):
         return [{"text": "No level is set for challans. Ask an administrator.", "houses": []}]
     last, found = chain[-1], []
     allowed = city_ids(user)
-    if not user.is_superuser and (not user.groups.filter(pk=last.group_id).exists()
+    if (not user.groups.filter(pk=last.group_id).exists()
                                   or (allowed is not None and item.city_id not in allowed)):
-        found.append({"text": "Only {} of this city verify a challan directly. Ask the data team to check it instead."
+        found.append({"text": "Only the {} team of this city can verify a challan directly. Ask the data team to check it instead."
                       .format(last.group.name), "houses": []})
+    if passed_a_level(user, item):
+        found.append({"text": SECOND_PERSON, "houses": []})
     if last.needs_monitoring:
         held = monitoring.unmonitored_on_challan(item)
         if held:
@@ -163,9 +173,11 @@ def verify_direct(user, item_id, fingerprint, seen=(), comment=""):
         raise Refused("No level is set for challans. Ask an administrator.", 400)
     last = chain[-1]
     allowed = city_ids(user)
-    if not user.is_superuser and (not user.groups.filter(pk=last.group_id).exists()
+    if (not user.groups.filter(pk=last.group_id).exists()
                                   or (allowed is not None and item.city_id not in allowed)):
-        raise Refused("Only {} of this city verify a challan directly".format(last.group.name), 403)
+        raise Refused("Only the {} team of this city can verify a challan directly".format(last.group.name), 403)
+    if passed_a_level(user, item):
+        raise Refused(SECOND_PERSON, 403)
     monitored_first(item, last)
     if system_checks.stops(item.findings):
         raise Refused("This cannot be verified as it is: {}. {}".format(
@@ -199,7 +211,7 @@ def verify_with_exception(user, item_id, fingerprint, step_order, category, reas
     now = timezone.now()
     item = locked(item_id)
     step = due(user, item, fingerprint, step_order)
-    if not step.allow_exception and not user.is_superuser:
+    if not step.allow_exception:
         raise Refused("Verify with exception is switched off for {}".format(step.name), 403)
     if category not in EXCEPTION_NAMES:
         raise Refused("Choose why this is an exception")
@@ -279,7 +291,7 @@ def accept_gap(user, gap_id, category, reason):
         raise Refused("This was already closed. The page shows how it stands now.", 409)
     owner = {"no_factsheet": FACTSHEET, "no_monitoring": MONITORING}.get(gap.kind, CHALLAN_HOUSE)
     first = steps.chain(owner, gap.city_id)[:1]
-    if not gap.slum.has_permission(user) or not (user.is_superuser or (first and steps.holds(user, first[0]))):
+    if not gap.slum.has_permission(user) or not (first and steps.holds(user, first[0])):
         raise Refused("Only the first level of household checks can accept a missing paper", 403)
     if category not in EXCEPTION_NAMES:
         raise Refused("Choose why this is an exception")
@@ -292,7 +304,7 @@ def accept_gap(user, gap_id, category, reason):
 
 def may_link(user, slum, city_id):
     first = steps.chain(MONITORING, city_id)[:1]
-    return slum.has_permission(user) and (user.is_superuser or (first and steps.holds(user, first[0])))
+    return slum.has_permission(user) and bool(first and steps.holds(user, first[0]))
 
 
 @transaction.atomic

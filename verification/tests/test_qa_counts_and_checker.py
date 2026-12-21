@@ -62,6 +62,10 @@ class MakerCheckerTests(Base):
         self.assertEqual([row["error"] for row in data["results"]], ["", ""])
         self.assertEqual(self.item(CHALLAN).step_order, 2)
 
+    def pass_data_level_by(self, user):
+        self.as_user(user)
+        self.pass_data_level()
+
     def refused_at_accounts(self, user):
         challan = self.item(CHALLAN)
         self.as_user(user)
@@ -75,34 +79,38 @@ class MakerCheckerTests(Base):
         self.assertEqual((self.item(CHALLAN).status, self.item(CHALLAN).step_order), (WAITING, 2))
         self.assertFalse(self.item_data(challan)["item"]["can"]["decide"])
 
-    def test_superuser_in_the_data_group(self):
+    def refused_not_their_level(self, user):
+        self.as_user(user)
+        response = self.decide(self.item(CHALLAN))
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("waiting for", self.json_of(response)["error"])
+        self.assertEqual((self.item(CHALLAN).status, self.item(CHALLAN).step_order), (WAITING, 2))
+
+    def test_superuser_in_the_data_group_does_the_data_level_only(self):
         anita = self.user("anita", "Data", "Thane", superuser=True)
         self.as_user(anita)
         self.pass_data_level()
         self.assertEqual(self.tabs()["challan"], 0)
-        self.assertEqual(self.rows(), [])
-        self.assertNotIn("<strong>Challan 351</strong>", self.page(tab="mine"))
-        self.refused_at_accounts(anita)
+        self.refused_not_their_level(anita)
         self.as_user(self.accounts)
-        self.assertEqual(self.tabs()["challan"], 1)
         self.assertEqual(self.decide(self.item(CHALLAN)).status_code, 200)
         self.assertEqual(self.item(CHALLAN).status, VERIFIED)
 
-    def test_superuser_in_no_group_sees_every_level_but_not_what_they_passed(self):
+    def test_superuser_in_no_group_decides_no_level(self):
         boss = self.user("boss", superuser=True)
         self.as_user(boss)
-        self.assertEqual(self.tabs()["challan"], 1)
-        self.pass_data_level()
         self.assertEqual(self.tabs()["challan"], 0)
-        self.assertNotIn("<strong>Challan 351</strong>", self.page(tab="mine"))
-        self.refused_at_accounts(boss)
+        response = self.decide(self.item(CHALLAN))
+        self.assertEqual(response.status_code, 403)
+        self.pass_data_level_by(self.data)
+        self.refused_not_their_level(boss)
 
-    def test_superuser_in_no_group_sees_at_accounts_what_someone_else_passed(self):
-        self.pass_data_level()
-        boss = self.user("boss", superuser=True)
+    def test_superuser_in_the_account_group_does_the_accounts_level_only(self):
+        boss = self.user("boss", "Account", "Thane", superuser=True)
         self.as_user(boss)
-        self.assertEqual(self.tabs()["challan"], 1)
-        self.assertIn("<strong>Challan 351</strong>", self.page(tab="mine"))
+        self.assertEqual(self.decide(self.item(CHALLAN)).status_code, 403)
+        self.pass_data_level_by(self.data)
+        self.as_user(boss)
         self.assertEqual(self.decide(self.item(CHALLAN)).status_code, 200)
 
     def test_one_person_in_both_groups_cannot_pass_both_levels(self):
@@ -127,7 +135,7 @@ class MakerCheckerTests(Base):
         self.assertEqual((self.item(CHALLAN).status, self.item(CHALLAN).step_order), (WAITING, 2))
 
     def test_reopened_after_passing_still_needs_a_second_person(self):
-        boss = self.user("boss", superuser=True)
+        boss = self.user("boss", "Data", "Account", "Thane")
         self.as_user(boss)
         self.pass_data_level()
         self.as_user(self.accounts)

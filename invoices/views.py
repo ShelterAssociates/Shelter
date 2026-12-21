@@ -512,7 +512,16 @@ def worksheet_page(request, vendor_id=None, pk=None):
         "invoice_json": page_json(invoice_json(invoice) if invoice else None), "cities": cities,
         "vendor_name_json": page_json(vendor.name), "phases": PHASES, "mode_banner": switch.banner(vendor.city),
         "mode": switch.mode_for(vendor.city), "one_sponsor": compose.one_sponsor(vendor.city), "quantity_reasons_json": page_json(QuantityReason.offered()),
+        "can_check": can_check_challans(request.user, vendor.city_id),
     })
+
+
+def can_check_challans(user, city_id):
+    """Check now (verify a challan directly) is offered only to the group of the challan's last level, Accounts."""
+    from verification.services import steps
+
+    levels = steps.chain("challan", city_id)
+    return bool(levels) and steps.holds(user, levels[-1])
 
 
 def bill_view(request, invoice):

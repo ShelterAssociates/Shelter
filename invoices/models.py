@@ -581,7 +581,11 @@ class ChangeRequestEvent(AppendOnly):
 class CheckRequest(models.Model):
     """Accounts asks the data team to check a paper first, because a bill waits for it."""
 
+    PAPER, MONITORING = "paper", "monitoring"
+
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=10, default="paper", help_text="paper: check this paper; monitoring: the house "
+                            "(its line on the challan) needs a monitoring visit for the challan's phase")
     invoice = models.ForeignKey(Invoice, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     vendor = models.ForeignKey(Vendor, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     asked_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
@@ -590,7 +594,17 @@ class CheckRequest(models.Model):
 
     class Meta:
         ordering = ("asked_on", "id")
-        constraints = [models.UniqueConstraint(fields=["item"], condition=Q(closed_on=None), name="inv_one_open_check")]
+        constraints = [models.UniqueConstraint(fields=["item", "kind"], condition=Q(closed_on=None), name="inv_one_open_check_kind")]
+
+    @property
+    def what(self):
+        """What the data team is asked, as one line."""
+        if self.kind == self.MONITORING:
+            from mastersheet.sheet.challans import PHASE_NAMES
+
+            return "Monitoring visit needed for {} of house {}".format(
+                PHASE_NAMES.get(self.item.phase, "the phase"), self.item.household_number or "?")
+        return self.item.label
 
 
 class DeletedTrialBill(AppendOnly):

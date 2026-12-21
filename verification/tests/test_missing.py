@@ -66,7 +66,7 @@ class MissingPageTests(Base):
         from verification.models import EXCEPTION_CATEGORIES
         first = Gap.objects.create(kind="no_photo", slum=self.slum, city=self.city, household_number="42", phase="p1")
         second = Gap.objects.create(kind="no_factsheet", slum=self.slum, city=self.city, household_number="43", phase="")
-        self.as_user(self.user("boss", superuser=True))
+        self.as_user(self.user("checker", "Data", "Thane"))
         url = reverse("verification:missing_accept")
         short = self.client.post(url, {"gap": [first.pk, second.pk], "category": EXCEPTION_CATEGORIES[0][0], "reason": "short"})
         self.assertEqual(short.status_code, 302)
@@ -74,6 +74,14 @@ class MissingPageTests(Base):
         self.client.post(url, {"gap": [first.pk, second.pk], "category": EXCEPTION_CATEGORIES[0][0],
                                "reason": "Seen on the phone call, photo lost", "back": "view=missing"})
         self.assertEqual(Gap.objects.filter(closed_on=None, pk__in=[first.pk, second.pk]).count(), 0)
+
+    def test_a_superuser_outside_the_data_group_cannot_accept_gaps(self):
+        from verification.models import EXCEPTION_CATEGORIES
+        gap = Gap.objects.create(kind="no_photo", slum=self.slum, city=self.city, household_number="42", phase="p1")
+        self.as_user(self.user("boss", superuser=True))
+        self.client.post(reverse("verification:missing_accept"), {"gap": [gap.pk], "category": EXCEPTION_CATEGORIES[0][0],
+                                                                  "reason": "Seen on the phone call, photo lost"})
+        self.assertIsNone(Gap.objects.get(pk=gap.pk).closed_on)
 
     def test_bulk_accept_needs_the_right_level_and_a_post(self):
         gap = Gap.objects.create(kind="no_photo", slum=self.slum, city=self.city, household_number="42", phase="p1")

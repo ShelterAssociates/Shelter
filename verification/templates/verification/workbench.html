@@ -4,7 +4,7 @@
 {% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
 
 {% block content %}
-<div class="ph-page vf-page" id="vf-bench" data-page="workbench">
+<div class="ph-page vf-page" id="vf-bench" data-page="workbench" data-default-status="{% if holds_a_level %}todo{% else %}open{% endif %}">
   <div class="vf-bench">
     <section class="vf-col" aria-label="Waiting list">
       <div class="vf-tabs" role="tablist">

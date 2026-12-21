@@ -1,4 +1,4 @@
-"""Checks A1–A25 on a bill, as remarks: stop (cannot be entered), reason (needs one), hold (cannot be paid), remark."""
+"""Checks A1–A33 on a bill, as remarks: stop (cannot be entered), reason (needs one), hold (cannot be paid), remark."""
 
 from collections import namedtuple
 
@@ -11,7 +11,8 @@ from mastersheet.sheet.challans import PHASE_NAMES
 Remark = namedtuple("Remark", "code kind text where")
 STOP, REASON, HOLD, REMARK = "stop", "reason", "hold", "remark"
 KINDS = dict({"A{}".format(number): STOP for number in range(1, 26)}, A13=HOLD, A19=REASON, A23=REMARK, A28=STOP, A29=STOP,
-             A24=REMARK, A26=REMARK, A27=REMARK)
+             A24=REMARK, A26=REMARK, A27=REMARK, A30=REMARK, A31=STOP,
+             A32=STOP, A33=STOP)
 VERIFIED_STATES = ("verified", "exception")
 OUTSIDE_LINES = ("A7", "A8", "A10", "A11")
 
@@ -89,6 +90,21 @@ def house_problems(uuid, house, missing, phase, challan, states, verify_from, ch
     return found
 
 
+def monitoring_problem(uuid, number, phase, entry):
+    """A31: a house on a challan has no monitoring visit (nor an accepted exception) for the challan's phase yet."""
+    visit = entry.get("visit") if entry else None
+    if entry and entry.get("state") == "rejected" and visit is not None:
+        why = "its {} visit was sent back".format(phase_text(phase))
+    else:
+        why = "no {} monitoring visit yet".format(phase_text(phase))
+    return remark("A31", "House {}: {}".format(number, why), house=uuid, number=number)
+
+
+def only_billed(remarks, billed):
+    """A31 holds a house only when this bill takes something for it."""
+    return [r for r in remarks if r.code != "A31" or r.where.get("house") in billed]
+
+
 def billable(entry, phase, vendor):
     """Whether a house of a group goes on this vendor's lines at all."""
     return entry["facts"] is not None and not any(problem.code in OUTSIDE_LINES for problem in entry["problems"]) \
@@ -117,6 +133,12 @@ def left_out(problem):
     return remark(problem.code, "{} (left out of this bill)".format(problem.text), REMARK, **problem.where)
 
 
+def left_out_for(group):
+    from invoices.compose import left_out_by_item
+
+    return left_out_by_item(group)
+
+
 def group_remarks(group, vendor, card_phases):
     """Remarks of one chosen group: the challan, its houses for this vendor, and houses left out."""
     found = list(group["problems"])
@@ -129,11 +151,47 @@ def group_remarks(group, vendor, card_phases):
         else:
             houses_for_vendor += 1
             found.extend(entry["problems"])
+    found.extend(not_given_remarks(dict(group, left_out=left_out_for(group))))
     for number, material, first in group.get("repeated", []):
         found.append(remark("A1", "House {}: {} is already on {} in this bill (left out)".format(
             number, material, "challan " + first if first != "the toilet data" else first), REMARK))
     if houses_for_vendor and group["phase"] not in card_phases:
         found.append(remark("A12", "No rate card of {} for {} materials".format(vendor.name, phase_text(group["phase"]))))
+    return found
+
+
+def missing_count_text(house):
+    """Why a count is wanted for a house: compulsory for Type A-D, else plainly missing."""
+    if house.get("compulsory"):
+        return "{} must have bricks, cement and sand counts in AVNI".format(CASES.get(house["kit_type"], "Type A-D"))
+    return "AVNI has no count for this house"
+
+
+def count_stop(house, name):
+    """The stop for a counted item of a house in the ready list and on the bill: A32 compulsory, A17 bad or 0, A14 blank."""
+    number = house["number"]
+    if house.get("compulsory") and not (house["quantity"] or 0) > 0 and house.get("bad_count") is None:
+        return remark("A32", "House {}: no {} count in AVNI ({})".format(number, name, missing_count_text(house)),
+                      house=house["uuid"], number=number)
+    if house.get("bad_count") is not None:
+        return remark("A17", "House {}: AVNI count of {} is {}; ask the data team to correct it".format(
+            number, name, house["bad_count"]), house=house["uuid"], number=number)
+    if house["quantity"] is None:
+        return None
+    if house["quantity"] <= 0:
+        return remark("A17", "House {}: quantity of 0 for {}".format(number, name), house=house["uuid"], number=number)
+    return None
+
+
+def not_given_remarks(group):
+    """A30: houses that did not get an AVNI-counted item are left out of that item only."""
+    found = []
+    for item in group.get("left_out", []):
+        houses = item["houses"]
+        shown = ", ".join(houses[:12]) + (" and {} more".format(len(houses) - 12) if len(houses) > 12 else "")
+        found.append(remark("A30", "{} not given to house{} {} ({}): left out of this item only".format(
+            item["material"], "" if len(houses) == 1 else "s", shown, item["why"]),
+            material=item["material"], houses=houses))
     return found
 
 
@@ -147,7 +205,10 @@ def line_remarks(line, vendor):
         found.append(remark("A16", "{} is set to No GST added but its rate card has {}% GST for {}".format(
             vendor.name, card_gst.normalize(), name)))
     for house in line["houses"]:
-        if house.get("bad_count") is not None:
+        stop = count_stop(house, name) if line.get("counted") else None
+        if stop is not None:
+            found.append(stop)
+        elif house.get("bad_count") is not None:
             found.append(remark("A17", "House {}: AVNI count of {} is {}; ask the data team to correct it".format(
                 house["number"], name, house["bad_count"]), house=house["uuid"], number=house["number"]))
         elif house["quantity"] is None:

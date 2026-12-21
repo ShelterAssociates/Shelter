@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 WEEKLY, ACCOUNTS = "invoices_weekly_data", "invoices_accounts_daily"
 OPEN = ("open", "corrected")
 PAPER_KINDS = {"A3": ("challan", "Challan to check"), "A4": ("challan_house", "House on a challan to check"),
-               "A5": ("agreement", "Agreement to check")}
+               "A5": ("agreement", "Agreement to check"), "A31": ("monitoring", "Monitoring visit needed")}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -74,13 +74,16 @@ def data_section(city_id, since, now=None):
     now = now or timezone.now()
     rows = in_city(ChangeRequest.objects.filter(status__in=OPEN), city_id).select_related(
         "slum", "material", "invoice", "asked_by").order_by("asked_on")
+    from invoices.requests import close_checks
+
+    close_checks()
     checks = CheckRequest.objects.filter(closed_on=None, item__city_id=city_id).select_related("item", "item__slum")
     if not rows.exists() and not checks.exists():
         return None
     return {
         "open": rows.count(), "oldest": (now - rows[0].asked_on).days if rows.exists() else 0,
         "new": [request_row(change, now) for change in rows if change.asked_on >= since],
-        "checks": [{"what": check.item.label, "slum": check.item.slum.name, "days": (now - check.asked_on).days,
+        "checks": [{"what": check.what, "slum": check.item.slum.name, "days": (now - check.asked_on).days,
                     "new": check.asked_on >= since} for check in checks],
         "link": absolute("verification:tasks", tab="accounts"),
     }
@@ -124,11 +127,11 @@ def city_week(city, day, now):
     checks = CheckRequest.objects.filter(closed_on=None, item__city_id=city.id).select_related("item", "item__slum", "vendor")
     for check in checks:
         rows.append(["Priority check", str(city), check.item.slum.name, check.item.household_number, "", "",
-                     check.vendor.name if check.vendor_id else "", check.item.label, (now - check.asked_on).days])
+                     check.vendor.name if check.vendor_id else "", check.what, (now - check.asked_on).days])
     no_challan = Gap.objects.filter(city_id=city.id, kind="no_challan", closed_on=None).count()
     answered = requests.filter(answered_on__gte=since)
     return rows, {
-        "city": str(city), "papers": {kind: papers.get(kind, 0) for kind in ("challan", "challan_house", "agreement")},
+        "city": str(city), "papers": {kind: papers.get(kind, 0) for kind in ("challan", "challan_house", "agreement", "monitoring")},
         "houses": len(houses), "oldest": oldest,
         "requests": {"open": still.count(), "oldest": (now - still[0].asked_on).days if still.exists() else 0,
                      "done": answered.filter(status="done").count(), "rejected": answered.filter(status="rejected").count()},

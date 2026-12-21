@@ -171,14 +171,13 @@ class QueueTests(ViewCase):
         self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0, "waits for Accounts now, not for her")
         self.assertTrue(self.get_json("item_json", self.item(CHALLAN).pk)[1]["item"]["can"]["decide"] is False)
 
-    def test_an_administrator_in_no_group_does_not_see_again_what_they_passed(self):
+    def test_an_administrator_in_no_group_works_through_no_level(self):
         boss = self.user("boss", superuser=True)
         self.client.force_login(boss)
-        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 1)
-        self.decide(self.item(CHALLAN_HOUSE))
+        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0)
         self.decide(self.item(CHALLAN))
-        self.assertEqual(self.get_json("queue_json")[1]["tabs"]["challan"], 0, "Accounts must be a second person")
-        self.assertEqual(steps.my_steps(boss), {step.id for chain in steps.chains().values() for step in chain})
+        self.assertEqual(self.item(CHALLAN).step_order, 1, "not their level, nothing decided")
+        self.assertEqual(steps.my_steps(boss), set())
 
     def test_accounts_see_the_challan_only_after_the_data_team(self):
         self.client.force_login(self.accounts)
