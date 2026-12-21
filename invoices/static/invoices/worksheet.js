@@ -256,7 +256,7 @@
     return state.groups.some(function (item) { return item.challan && group.challan && item.challan === group.challan.uuid; });
   }
 
-  function loadReady() {
+  function loadReady(after) {
     var seq = ++state.seq.ready;
     var url = URLS.ready + "?city=" + encodeURIComponent(DATA.city) + "&vendor=" + encodeURIComponent(DATA.vendor) +
       (state.id ? "&id=" + encodeURIComponent(state.id) : "");
@@ -265,6 +265,7 @@
       state.ready = data.groups;
       drawChips();
       preview();
+      if (after) { after(); }
     }, function (error) {
       if (seq !== state.seq.ready) { return; }
       clear(byId("inv-chips"));
@@ -352,7 +353,12 @@
     }
     function numbers(group) {
       var list = group.house_numbers || [];
-      return list.length ? el("span", { className: "ws-houses-list", text: "House" + (list.length === 1 ? " " : "s ") + list.join(", ") }) : null;
+      var out = (group.left_out || []).map(function (item) {
+        return el("span", { className: "ws-notgiven", title: "AVNI has no count (or 0) for this item, so these houses are billed the other items only",
+          text: "Not given, left out of " + item.material + ": house" + (item.houses.length === 1 ? " " : "s ") + item.houses.join(", ") + " (" + item.why + ")" });
+      });
+      if (!list.length && !out.length) { return null; }
+      return el("span", {}, [list.length ? el("span", { className: "ws-houses-list", text: "House" + (list.length === 1 ? " " : "s ") + list.join(", ") }) : null].concat(out));
     }
     function section(title, note, cls) {
       var key = (cls || "ready").replace("ws-group--", "");
@@ -389,11 +395,13 @@
         sponsorLine(picked ? picked.name : sponsorOfItem(item || { challan: group.challan.uuid }))]), remove]));
     });
     state.groups.forEach(function (item) {
-      if (item.challan && state.ready.some(function (group) { return group.challan && group.challan.uuid === item.challan; })) { return; }
+      var known = item.challan ? state.ready.filter(function (group) { return group.challan && group.challan.uuid === item.challan; })[0] : null;
+      if (known && known.state === "ready") { return; }
       var slum = item.challan ? null : (DATA.slums[String(DATA.city)] || []).filter(function (pair) { return String(pair[0]) === String(item.slum); })[0];
       mine.appendChild(el("div", { className: "ws-challan is-on" }, [el("div", {}, [
-        el("strong", { text: item.challan ? "Challan no longer open" : "Toilet data" }),
-        el("span", { text: item.challan ? "No longer waiting to be billed for this vendor" :
+        el("strong", { text: known ? "Challan " + known.challan.number + " is waiting again" : (item.challan ? "Challan no longer open" : "Toilet data") }),
+        el("span", { text: known ? (known.waiting[0] || "See Check before adding") + ". Take it off, or wait until it is ready." :
+          item.challan ? "No longer waiting to be billed for this vendor" :
           (slum ? slum[1] : "slum") + ", " + item.phase + ", " + item.houses.length + " houses" })]), dropButton(item)]));
     });
     if (!mine.querySelector(".ws-challan")) { mine.appendChild(el("p", { className: "ws-muted", text: "Nothing yet. Add the challans written on this bill from Ready to add below." })); }
@@ -431,7 +439,7 @@
           actions.appendChild(el("a", { className: "ws-btn ws-btn--small", href: URLS.rates, text: "Add rates" }));
         }
         var challanPaper = group.papers.filter(function (paper) { return paper.kind === "challan"; })[0];
-        if (challanPaper && !locked()) {
+        if (challanPaper && !locked() && DATA.can_check) {
           var check = el("button", { type: "button", className: "ws-btn ws-btn--small", text: "Check now" });
           check.addEventListener("click", function () { checkNow(challanPaper, group); });
           actions.appendChild(check);
@@ -445,7 +453,7 @@
         var why = el("ul", { className: "ws-why" }, (group.blocks || []).map(function (block) {
           return el("li", { className: "ws-why-" + block.team }, [el("span", { text: block.text }), el("small", { text: block.who })]);
         }));
-        var all = group.waiting.length > (group.blocks || []).length ? el("details", { className: "ws-why-all" }, [
+        var all = group.waiting.length ? el("details", { className: "ws-why-all" }, [
           el("summary", { text: "All reasons (" + group.waiting.length + ")" }),
           el("ul", {}, group.waiting.map(function (text) { return el("li", { text: text }); }))]) : null;
         waitBox.appendChild(el("div", { className: "ws-challan ws-challan--wait" }, [
@@ -870,6 +878,10 @@
     A23: ["Sponsor has no project here", "Only a note: the bill can still be entered."],
     A24: ["Sponsor differs from the allocation", "Only a note: AVNI is followed."],
     A25: ["A money rule failed", "The developer has been told; do not enter this bill yet."],
+    A32: ["AVNI count missing for a Type A-D house", "Bricks, cement and sand are always given to Type A-D: the data team fills the count in AVNI."],
+    A33: ["No count in AVNI for any house", "The data team checks the counts in AVNI; if nothing was given, nothing is billed."],
+    A31: ["No monitoring visit yet", "The data team links a visit or accepts it without one on the household page. Use Ask data team."],
+    A30: ["Item not given to some houses", "Left out of that item only; their other items are billed. Check the vendor's bill if a house did get it."],
     A26: ["Quantity changed on this bill", "Typed instead of the kit, with the reason."],
     A27: ["Also on an old-screen bill", "Fine on a trial bill: compare it with the old screen. It cannot be made real."]
   };
@@ -1000,7 +1012,7 @@
 
   function askChecks(papers, button) {
     button.disabled = true;
-    Promise.all(papers.map(function (paper) { return api("POST", URLS.check_request, { item: paper.id, id: state.id }); }))
+    Promise.all(papers.map(function (paper) { return api("POST", URLS.check_request, { item: paper.id, id: state.id, kind: paper.asks }); }))
       .then(function () { button.textContent = "Asked"; say("Asked the data team: they check these first. The challan stays here until they do."); },
             function (error) { button.disabled = false; say(error.message, true); });
   }
@@ -1109,7 +1121,7 @@
           blockBox.appendChild(el("p", { className: "ws-muted", text: "Close this and use Ask data team instead, or come back once it is sorted." }));
         } else {
           blockBox.className = "inv-blockers is-clear";
-          blockBox.appendChild(el("p", { text: "You can verify this challan here: open every photo, then Verify. It is added to this bill straight away." }));
+          blockBox.appendChild(el("p", { text: "You can verify this challan here: open every photo, then Verify. It goes on this bill once nothing else holds it (such as a monitoring visit)." }));
         }
         refresh();
       }, function (error) {
@@ -1148,19 +1160,26 @@
         right.appendChild(el("h3", { text: "The system found" }));
         item.findings.forEach(function (finding) { tick(finding, "", right); });
       }
-      right.appendChild(el("p", { className: "inv-hint", text: "Agreements and monitoring visits stay with the data team; this check passes the challan and the houses on it. A house without a monitoring visit: open its page (click the number) — the data team links a visit or accepts it without one there." }));
+      right.appendChild(el("p", { className: "inv-hint", text: "Agreements and monitoring visits stay with the data team; this check passes the challan and the houses on it. The challan goes on the bill once every house also has its monitoring visit (open a house's page by clicking its number)." }));
       right.appendChild(verify);
       verify.addEventListener("click", function () {
         verify.disabled = true;
         api("POST", path("verify_direct", item.id), { fingerprint: item.fingerprint, seen: seen }).then(function (answer) {
           closeModal();
-          say(answer.left.length ? "Verified, but house " + answer.left.join(", ") + " still needs the data team, so the challan is not added yet." :
-            "Verified and added to this bill.");
-          if (challan && !answer.left.length && !ticked(group)) {
-            state.groups.push({ challan: challan.uuid });
-            changed();
-          }
-          loadReady();
+          var fresh = answer.left.length ? null : challan;
+          loadReady(function () {
+            var now = fresh ? (state.ready || []).filter(function (item) { return item.challan && item.challan.uuid === fresh.uuid; })[0] : null;
+            if (now && now.state === "ready" && !ticked(now)) {
+              state.groups.push({ challan: fresh.uuid });
+              drawChips();
+              changed();
+              say("Verified and added to this bill.");
+            } else if (answer.left.length) {
+              say("Verified, but house " + answer.left.join(", ") + " still needs the data team, so the challan is not added yet.");
+            } else {
+              say("Verified. The challan still waits under Check before adding: " + (now && now.waiting.length ? now.waiting[0] : "see its reasons") + ".");
+            }
+          });
         }, function (error) {
           refresh();
           var old = right.querySelector(".inv-modal-error");
@@ -1197,7 +1216,7 @@
     applyLock();
   }
 
-  var FIELD_OF = { A18: "inv-total", A19: "reason", A20: "inv-number", A21: "inv-date", A12: "inv-lines", A14: "inv-lines",
+  var FIELD_OF = { A18: "inv-total", A19: "reason", A20: "inv-number", A21: "inv-date", A12: "inv-lines", A14: "inv-lines", A31: "inv-lines", A32: "inv-lines",
                    A16: "inv-lines", A17: "inv-lines", A25: "inv-lines", A13: "inv-remarks" };
 
   function fieldOf(code, text) {

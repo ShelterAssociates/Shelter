@@ -10,6 +10,7 @@ The attached Excel has one row for each paper and request. <a href="{{ link }}">
   <tr><td>Challans to check</td><td>{{ row.papers.challan }}</td></tr>
   <tr><td>Houses on challans to check</td><td>{{ row.papers.challan_house }}</td></tr>
   <tr><td>Agreements to check</td><td>{{ row.papers.agreement }}</td></tr>
+  <tr><td>Houses waiting for a monitoring visit</td><td>{{ row.papers.monitoring }}</td></tr>
   <tr><td>Houses held by these checks</td><td>{{ row.houses }}{% if row.oldest %} (oldest challan {{ row.oldest }} day{{ row.oldest|pluralize }}){% endif %}</td></tr>
   <tr><td>Change requests from Accounts still open</td><td>{{ row.requests.open }}{% if row.requests.open %} (oldest {{ row.requests.oldest }} day{{ row.requests.oldest|pluralize }}){% endif %}</td></tr>
   <tr><td>Answered last week</td><td>{{ row.requests.done }} corrected, {{ row.requests.rejected }} rejected</td></tr>

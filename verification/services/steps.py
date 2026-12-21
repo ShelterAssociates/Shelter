@@ -1,6 +1,6 @@
 """The chain of levels an item passes through, and who may decide at each."""
 
-from verification.models import CHALLAN, CHALLAN_HOUSE, PASSES, REJECTED, Event, Item, Responsible, Step
+from verification.models import CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, PASSES, REJECTED, Event, Item, Responsible, Step
 
 HELD = "The challan was sent back to the field team; its houses are checked when it comes again"
 
@@ -11,6 +11,13 @@ def chains():
     for step in Step.objects.filter(is_active=True).select_related("group").order_by("order", "id"):
         found.setdefault((step.kind, step.city_id), []).append(step)
     return found
+
+
+def accepts_gaps(user, cache=None):
+    """Whether the user holds a first level of household checks, the level that accepts a missing paper."""
+    cache = cache if cache is not None else chains()
+    return any(levels and kind in (CHALLAN_HOUSE, FACTSHEET, MONITORING) and holds(user, levels[0])
+               for (kind, city), levels in cache.items())
 
 
 def chain(kind, city_id, cache=None):
@@ -48,7 +55,7 @@ def covers(user, slum):
 
 
 def holds(user, step):
-    return bool(user.is_superuser or step.group_id in group_ids(user))
+    return step.group_id in group_ids(user)
 
 
 def passed_other_level(user, item, step):
@@ -100,14 +107,10 @@ def may_decide(user, item, cache=None, sent_back=None):
 
 
 def my_steps(user, cache=None):
-    """Ids of the levels whose lists the user works through: the levels of their groups. An administrator in none
-    of those groups works through every level."""
+    """Ids of the levels whose lists the user works through: the levels of their groups, nobody else's."""
     cache = cache if cache is not None else chains()
     every = [step for steps in cache.values() for step in steps]
-    own = {step.id for step in every if step.group_id in group_ids(user)}
-    if own:
-        return own
-    return {step.id for step in every} if user.is_superuser else set()
+    return {step.id for step in every if step.group_id in group_ids(user)}
 
 
 def responsible(step, city_id):

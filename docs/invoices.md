@@ -77,6 +77,20 @@ value, a note. The data team corrects AVNI or says why it is right. The bill can
 paid while a request is open. A corrected request closes by itself after the next sync when AVNI shows the asked
 value; a rejected one is either accepted on the Requests page or the bill is cancelled.
 
+**A challan says "No monitoring visit"?** A challan can be verified before its houses are monitored, but it cannot be
+added to a bill until every house on it has a monitoring visit for the challan's phase (A31). The card names the
+houses and offers **Ask data team**: the data team sees "Monitoring visit needed for Phase 1 of house 416" under
+Tasks → From Accounts and links the visit or accepts the house without one on its household page. The request closes
+by itself once a visit covers the phase (checked whenever the From Accounts list or the morning email is made), and
+the challan moves to *Ready to add*. A visit that was sent back reads "its Phase 1 visit was sent back".
+
+Only houses this bill takes are held: a house already on another bill, or left out of every item, does not hold the
+rest of its challan. A phase given before the city's verification start day is not held (verification asks no visit
+for it). On a bill entered before a visit went missing (a visit sent back later), A31 is only a remark, so the bill
+can still be changed. **Check now** verifies the challan; it goes on the bill only if nothing else, such as a
+monitoring visit, still holds it, otherwise the page says what still holds it. Check now is offered only to the
+Account group, and not to someone who already checked the same challan at the data team's level.
+
 **A challan is waiting for checks?** Its row says why. **Check now** opens the challan: the photos on the left
 (the first one large; click each other one to see it large), the houses written on the challan on the right; tick
 what the system found as seen, then Verify. A challan verified there is ticked on the bill at once. This passes the challan and the houses on it at every level in
@@ -112,14 +126,18 @@ kept; *holds paid* = can be entered, not paid; *remark* = shown only.
 | A10, A11 | remark (house left out) | AVNI does not name this vendor; AVNI name not mapped |
 | A12 | stops | No rate card for a material |
 | A13 | holds paid | Change requests open on the bill |
-| A14 | stops | No quantity: kit type "Other" or no kit row |
-| A16, A17 | stops | GST on a no-GST vendor; quantity or rate zero or below |
+| A14 | stops | No quantity: no kit row for a kit item, or no AVNI count where the count is compulsory (Phase 1 bricks, cement and sand of a Type A–D house) |
+| A16, A17 | stops | GST on a no-GST vendor; quantity or rate zero or below (a zero or blank AVNI count is only a stop where the count is compulsory) |
 | A18 | stops | No total on the bill |
 | A19 | needs a reason | Total on the bill differs from the system's total by more than ₹1 |
 | A20 | stops | Same vendor and bill number already entered |
 | A21 | stops / needs a reason | Date in the future / before a challan date |
 | A28 | stops | One bill is for one sponsor: houses of several AVNI sponsors on one bill |
 | A29 | stops | A challan with houses of several sponsors, while the city keeps one sponsor per challan |
+| A32 | stops | A Type A–D house has no count (or 0) in AVNI for bricks, cement or sand (Phase 1): the data team fills it |
+| A33 | stops (ready list) | No house of the challan has a count of any of this vendor's items: nothing to bill until the data team checks AVNI |
+| A31 | stops | A house on the challan has no monitoring visit (nor an accepted exception) for the challan's phase: the challan waits under *Check before adding* with **Ask data team** |
+| A30 | remark (house left out of one item) | An AVNI-counted item the house did not get: its count is blank or 0 on a tracking form of kit type Other, or any item outside bricks, cement and sand, or any later-phase item |
 | A22 | stops | No sponsor picked in AVNI for a house: its challan waits until the data team picks it in the tracking form |
 | A23, A24 | remark | No project of the sponsor covers the slum (or pick one); AVNI sponsor differs from the allocation |
 | A25 | stops, emails the developer | A money rule broken (a bug) |
@@ -267,6 +285,26 @@ one with vendor rates, then the most billed lately). A link made by hand on Mate
 quantity from several questions (tick each one on its edit form); a question already used by another material is
 refused until it is unticked there. The deploy step
 **invoices-avni-counts** does the same at once.
+
+### A house that did not get an item
+
+Every AVNI-counted item (bricks, cement, sand, plaster, sanala, tiles) is read per house from the tracking form.
+What a blank or 0 count means depends on the kit type the form records:
+
+| Tracking form says | A blank or 0 count of bricks, cement or sand (Phase 1) | Any other counted item, or any Phase 2/3 item |
+|---|---|---|
+| Type A–D (Case 1–4) | **A mistake in AVNI: stops** (A32): a Type A–D house is always given bricks, cement and sand. Sand is met by any of its counts (river, sand bags, crush or fine). | The house is left out of that item |
+| Other (counts typed by hand) | The house is left out of that item | The house is left out of that item |
+| No tracking form (old Daily Reporting), or no kit answer | Stops, as before | Stops, as before |
+
+A house left out of an item is billed its other items. The challan shows **Not given, left out of Bricks: house 417
+(Other: counts typed by hand)** in amber on its card (Ready to add, On this bill), and the bill carries remark A30. A
+negative count always stops (A17), also when another question of the same material has a count. A house with two
+counts of one material (river sand and sand bags) bills their sum. A house that got the other kind of an item (crush
+sand instead of river sand) is left out of the kind it did not get without a note. When no house of a challan got
+any of the vendor's counted items, the challan waits with A33 instead of disappearing. On the bill, houses of kit
+type Other are listed under "Other" beside Case 1–4. Kit items (pan, trap and the like) are not read from AVNI: type 0
+with a reason under *Edit quantities* to leave a house out.
 
 ### One sponsor per bill
 

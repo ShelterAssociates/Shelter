@@ -23,6 +23,14 @@ DAILY_VENDOR = re.compile(r"^Vendor name for (\w+) for (.+?)\s*\??$", re.I)
 DAILY_WORD_PHASES = {"bricks": "p1", "sand": "p1", "cement": "p1", "pre mix plaster": "p1", "sanala": "p1",
                      "pan": "p2", "tiles": "p2", "hardware": "p2", "door": "p3"}
 KIT = re.compile(r"^Type ([A-D])\b")
+OTHER_KIT = re.compile(r"^Other\b", re.I)
+"""Phase 1 items a Type A-D house must have a count for: bricks, cement and sand, where sand is any of its questions."""
+COMPULSORY_QUESTIONS = (
+    ("Number of bricks given",),
+    ("Number of cement bags given",),
+    ("Number of river sand bags given", "Number of sand bags given", "Number of crush sand bags given",
+     "Number of fine sand bags given"),
+)
 SHIFTED_FIELDS = {"p1": "p1_material_shifted_to", "p2": "p2_material_shifted_to", "p3": "p3_material_shifted_to",
                   "st": "st_material_shifted_to"}
 
@@ -70,6 +78,26 @@ def count_materials(city_id):
     mapping = {question: material_id for question, city, material_id in rows if city is None}
     mapping.update({question: material_id for question, city, material_id in rows if city is not None})
     return mapping
+
+
+def compulsory_materials(city_id):
+    """[frozenset of material ids]: one set per item Type A-D must give (bricks, cement, sand), as the city links them."""
+    linked = count_materials(city_id)
+    found = []
+    for questions in COMPULSORY_QUESTIONS:
+        ids = frozenset(linked[question] for question in questions if question in linked)
+        if ids:
+            found.append(ids)
+    return found
+
+
+def add_count(total, value):
+    """Counts of one material from several questions are added; a negative one is kept so it still stops the bill."""
+    if total is None:
+        return value
+    if total < 0 or value < 0:
+        return min(total, value)
+    return total + value
 
 
 def mapped(model, field):
@@ -127,7 +155,7 @@ def houses(slum_id, uuids=None, city_id=None):
         counts = {}
         for question, values in house_numbers.items():
             if question in counts_to and values:
-                counts[counts_to[question]] = to_decimal(values[0])
+                counts[counts_to[question]] = add_count(counts.get(counts_to[question]), to_decimal(values[0]))
         vendor_names = vendor_names_of(record["encounter_type"], house_names) if record else {}
         vendors, unmapped = defaultdict(set), defaultdict(set)
         for phase, listed in vendor_names.items():
@@ -141,6 +169,8 @@ def houses(slum_id, uuids=None, city_id=None):
         result[uuid] = {
             "uuid": uuid, "number": numbers_of[uuid],
             "kit_type": kit_type_of((house_names.get(KIT_QUESTION) or [""])[0]),
+            "kit_other": bool(OTHER_KIT.match(((house_names.get(KIT_QUESTION) or [""])[0] or "").strip())),
+            "form": record["encounter_type"] if record else "",
             "counts": counts,
             "vendor_names": {phase: set(listed) for phase, listed in vendor_names.items() if listed},
             "vendors": dict(vendors), "unmapped": dict(unmapped),

@@ -331,8 +331,11 @@ class Browser(StaticLiveServerTestCase, BillCase):
             self.assertIn(wanted, result["dialog"])
 
     def test_check_now_says_why_it_cannot_verify(self):
-        """A house on the challan has no monitoring visit: the dialog says so before anything is clicked, names the house,
-        and Verify stays off even after every photo is opened; nothing is verified."""
+        """With Needs monitoring switched on for the Accounts level (off by default): a house on the challan has no
+        monitoring visit, the dialog says so before anything is clicked, names the house, and Verify stays off even after
+        every photo is opened; nothing is verified."""
+        from verification.models import Step
+        Step.objects.filter(kind="challan", order=2).update(needs_monitoring=True)
         self.waiting_challan(["https://app.avniproject.org/media/one.jpg"])
         with mock.patch("verification.services.photos.sign", return_value=PIXEL), \
                 mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=["415"]):

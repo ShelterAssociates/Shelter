@@ -46,9 +46,13 @@ def waiting_papers(group, ids, asked=None):
         house = problem.where.get("house", "")
         key = {"challan": (kind, challan.get("uuid", ""), ""), "challan_house": (kind, challan.get("uuid", ""), house),
                "agreement": (kind, house, house)}.get(kind)
-        if key and key in ids and ids[key] not in seen:
-            seen.add(ids[key])
-            found.append({"id": ids[key], "kind": kind, "label": problem.text, "asked": ids[key] in (asked or {})})
+        asks = "paper"
+        if problem.code == "A31":
+            kind, asks, key = "monitoring", "monitoring", ("challan_house", challan.get("uuid", ""), house)
+        if key and key in ids and (ids[key], asks) not in seen:
+            seen.add((ids[key], asks))
+            found.append({"id": ids[key], "kind": kind, "asks": asks, "label": problem.text,
+                          "asked": (ids[key], asks) in (asked or {})})
     return found
 
 
@@ -67,6 +71,12 @@ BLOCKS = (
      "The data team corrects the sponsors in AVNI; or an administrator lets this city's challans mix sponsors", "data"),
     ("A22", "No sponsor in AVNI for 1 house", "No sponsor in AVNI for {} houses",
      "The data team picks the sponsor in AVNI's tracking form; it shows after the sync", "data"),
+    ("A31", "No monitoring visit for 1 house", "No monitoring visit for {} houses",
+     "Ask the data team: they link a visit or accept it without one on the household page", "data"),
+    ("A32", "AVNI count missing for 1 Type A-D house item", "AVNI counts missing for {} Type A-D house items",
+     "Bricks, cement and sand are always given to Type A-D: the data team fills the count in AVNI", "data"),
+    ("A33", "No count in AVNI for any house of this vendor's items", "No count in AVNI for any house of this vendor's items",
+     "The data team checks the counts in AVNI; if nothing was given, nothing is billed", "data"),
     ("A14", "No quantity for 1 house item", "No quantity for {} house items",
      "Add the kit under Materials and kits; an AVNI count is filled by the data team", "you"),
 )
@@ -88,7 +98,9 @@ WAITS_FOR = (("A3", "challan check", "challan check"), ("A4", "house line on the
              ("A5", "agreement", "{} agreements"), ("A6", "toilet data of 1 house", "toilet data of {} houses"),
              ("A2", "challan missing", "{} challans missing"), ("A9", "toilet data date", "{} toilet data dates"),
              ("A8", "house not in AVNI", "{} houses not in AVNI"), ("A11", "AVNI name not matched", "{} AVNI names not matched"),
-             ("A14", "a quantity (AVNI count or kit)", "{} quantities (AVNI count or kit)"))
+             ("A14", "a quantity (AVNI count or kit)", "{} quantities (AVNI count or kit)"),
+             ("A31", "a monitoring visit", "{} monitoring visits"), ("A32", "an AVNI count", "{} AVNI counts"),
+             ("A33", "AVNI counts", "AVNI counts"))
 
 
 def waits_for(codes):
@@ -120,7 +132,7 @@ def sponsors_of(group):
 def group_json(group, ids=None, asked=None):
     challan = group["challan"]
     papers = waiting_papers(group, ids, asked) if ids is not None else []
-    asked_days = sorted(asked[paper["id"]] for paper in papers if paper["asked"]) if asked else []
+    asked_days = sorted(asked[(paper["id"], paper["asks"])] for paper in papers if paper["asked"]) if asked else []
     return {
         "papers": papers, "asked_on": day_text(asked_days[0]) if asked_days else "",
         "blocks": ([{"text": "No rates for {}".format(PHASE_NAMES.get(group["phase"], group["phase"])),
@@ -135,6 +147,7 @@ def group_json(group, ids=None, asked=None):
                       else waits_for(group.get("waiting_codes", []))),
         "needs_rates": bool(group.get("needs_rates")),
         "houses_to_bill": group.get("houses_to_bill", 0), "house_numbers": group.get("house_numbers", []),
+        "left_out": group.get("left_out", []),
         "sponsors": sponsors_of(group),
         "houses": [{"uuid": entry["uuid"], "number": entry["number"],
                     "given": day_text(entry["facts"]["toilet"]["dates"].get(group["phase"])) if entry["facts"] else "",
@@ -149,12 +162,13 @@ def figures_json(figures):
 
 def cases(houses, phase):
     """Phase 1 houses grouped by the case of their material support (Type A-D in AVNI): [["Case 1", ["415"]], ...]."""
-    if phase != "p1" or not any(house["kit_type"] for house in houses):
+    if phase != "p1" or not any(house["kit_type"] or house.get("kit_other") for house in houses):
         return []
     grouped = {}
     for house in houses:
-        grouped.setdefault(CASES.get(house["kit_type"], "Case not set"), []).append(str(house["number"]))
-    order = list(CASES.values()) + ["Case not set"]
+        name = CASES.get(house["kit_type"]) or ("Other" if house.get("kit_other") else "Case not set")
+        grouped.setdefault(name, []).append(str(house["number"]))
+    order = list(CASES.values()) + ["Other", "Case not set"]
     return [[name, sorted(grouped[name], key=lambda number: (int(number) if number.isdigit() else 10 ** 9, number))]
             for name in order if name in grouped]
 
@@ -181,7 +195,7 @@ def line_json(line):
             "sponsor_project": house["sponsor_project"].id if house["sponsor_project"] else None,
             "eligible": house["eligible"], "missing_papers": house["missing_papers"],
             "kit_quantity": requests.plain_number(house.get("kit_quantity")) if house.get("kit_quantity") is not None else None,
-            "change_reason": house.get("change_reason", ""),
+            "change_reason": house.get("change_reason", ""), "compulsory": bool(house.get("compulsory")),
         } for house in line["houses"]],
     }
 
@@ -264,8 +278,8 @@ def ready_json(request):
         if group["slum_id"] not in ids:
             ids[group["slum_id"]] = sources.paper_ids(group["slum_id"])
     every = {item for found in ids.values() for item in found.values()}
-    asked = {item: timezone.localtime(when).date() for item, when in CheckRequest.objects.filter(
-        closed_on=None, item_id__in=every).values_list("item_id", "asked_on")}
+    asked = {(item, kind): timezone.localtime(when).date() for item, kind, when in CheckRequest.objects.filter(
+        closed_on=None, item_id__in=every).values_list("item_id", "kind", "asked_on")}
     return JsonResponse({"groups": [group_json(group, ids[group["slum_id"]], asked) for group in groups]})
 
 
@@ -424,7 +438,7 @@ def check_request_json(request):
     if item is None:
         return bad("Which paper?")
     try:
-        check = requests.ask_check(request.user, item, invoice_or_none(data))
+        check = requests.ask_check(request.user, item, invoice_or_none(data), str((data or {}).get("kind") or "paper"))
     except bills.Refused as problem:
         return refused(problem)
     return JsonResponse({"check": {"id": check.id, "asked_on": day_text(check.asked_on.date())}})

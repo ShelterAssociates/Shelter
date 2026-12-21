@@ -120,7 +120,8 @@
   "quantity_reasons": {{ quantity_reasons_json|safe }},
   "vendor": {{ vendor.id }},
   "vendor_name": {{ vendor_name_json|safe }},
-  "superuser": {% if request.user.is_superuser %}true{% else %}false{% endif %}
+  "superuser": {% if request.user.is_superuser %}true{% else %}false{% endif %},
+  "can_check": {% if can_check %}true{% else %}false{% endif %}
 }</script>
 <script src="{% fresh_static "invoices/worksheet.js" %}" defer></script>
 {% endblock %}

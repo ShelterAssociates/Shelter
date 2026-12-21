@@ -163,7 +163,7 @@ def item(row, user, cache=None, points=None, history=False, sent_back=None):
         "can": {
             "decide": allowed,
             "why": why,
-            "exception": bool(allowed and (step.allow_exception or user.is_superuser)),
+            "exception": bool(allowed and step.allow_exception),
             "reopen": decide.may_reopen(user, row) and not row.is_open,
         },
         "held": held,

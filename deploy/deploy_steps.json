@@ -103,6 +103,16 @@
       "pick_when_new": true
     },
     {
+      "id": "verification-no-monitoring-gate",
+      "label": "Data verification: challans are verified without waiting for monitoring; the invoice holds houses with no visit instead",
+      "args": [
+        "seed_verification",
+        "--no-monitoring-gate"
+      ],
+      "when": "Once, on the deploy that brings the invoice monitoring check (A31). Switches Needs monitoring off on every challan level; it can be switched on again per level in admin.",
+      "pick_when_new": true
+    },
+    {
       "id": "verification-uploaders",
       "label": "Data verification: fill in who filled each AVNI record since 1 Dec 2026 (reads AVNI, about 10 requests)",
       "args": [

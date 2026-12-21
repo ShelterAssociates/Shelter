@@ -23,8 +23,9 @@ STEPS = (
 )
 # Usernames mailed for each group's levels and put in that group. Used only for a level with nobody named yet.
 RESPONSIBLE = {DATA: ("Pratik", "Anita"), ACCOUNT: ("Sunita",)}
-# Accounts verify a challan only once every house on it has a monitoring visit for that phase.
-NEEDS_MONITORING = ((CHALLAN, 2),)
+# Off: a challan verifies without monitoring; the invoice (A31) holds back houses with no visit. A level can still be
+# set to need it in admin (Step.needs_monitoring).
+NEEDS_MONITORING = ()
 BLANK = ("Blank photo", "फोटो रिकामा आहे, काहीच दिसत नाही")
 POINTS = (
     (CHALLAN, "CH7") + BLANK,
@@ -99,8 +100,15 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--reword", action="store_true", help="Set every reason's wording and order back to the defaults")
+        parser.add_argument("--no-monitoring-gate", action="store_true",
+                            help="Let challans be verified before their houses are monitored: switch Needs monitoring off on "
+                                 "every challan level (the invoice holds unmonitored houses instead)")
 
     def handle(self, *args, **options):
+        if options["no_monitoring_gate"]:
+            changed = Step.objects.filter(kind=CHALLAN, needs_monitoring=True).update(needs_monitoring=False)
+            self.stdout.write("Needs monitoring switched off on {} challan level(s)".format(changed))
+            return
         made = seed(reword=options["reword"])
         self.stdout.write("{levels} levels, {points} points, {cities} cities added; {people} responsible named "
                           "(not found: {missing})".format(**made))

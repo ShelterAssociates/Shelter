@@ -9,6 +9,7 @@ from django.test import override_settings
 from verification.models import (
     AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, REJECTED, VERIFIED, Gap, MonitoringLink,
 )
+from verification.models import Step
 from verification import views
 from verification.services import decide, monitoring, readiness
 from verification.tests.support import DAY, NOW, Case, monitoring_visit
@@ -124,7 +125,14 @@ class LinkTests(MonitoringCase):
 
 
 class GateTests(MonitoringCase):
-    def test_accounts_wait_for_the_monitoring_visit(self):
+    def test_a_challan_verifies_without_monitoring_by_default(self):
+        self.refresh()
+        self.verify(self.item(CHALLAN, "ch-1"))
+        self.verify(self.item(CHALLAN, "ch-1"), self.accounts)
+        self.assertEqual(self.item(CHALLAN, "ch-1").status, VERIFIED)
+
+    def test_accounts_wait_for_the_monitoring_visit_when_the_level_needs_it(self):
+        Step.objects.filter(kind=CHALLAN, order=2).update(needs_monitoring=True)
         self.refresh()
         challan = self.item(CHALLAN, "ch-1")
         self.verify(challan)

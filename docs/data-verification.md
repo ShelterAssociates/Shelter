@@ -93,7 +93,11 @@ adding one applies to what is still waiting.
 **Responsible people** (on each level in admin) get that level's emails; a level with nobody named goes
 to the email purpose's To contacts. `seed_verification` names the first ones on a level that has nobody
 yet, and puts them in the level's group: Pratik and Anita (data@) on every Data team level, Sunita
-(sunita@) on Accounts. Superusers may check at every level, but never two levels of the same paper.
+(sunita@) on Accounts. A level is checked only by people in its group (Data or Account); being a superuser is not enough. A superuser
+outside both groups sees every page and list (the check screen opens on *Open* instead of *Waiting for me*) but is
+offered no Verify, Reject, Exception, Reopen, Accept-as-exception or Link button, and the server refuses them. Only
+the first level of household checks (Data) accepts a missing paper. Nobody checks two levels of the same paper, also
+through Accounts' **Check now**.
 
 ## Monitoring
 
@@ -101,8 +105,12 @@ Every phase of material given (Phase 1, Phase 2, the door) needs a toilet monito
 not asked on the Monitoring Form, so it needs none. A visit **covers** a phase when it ticks it ("1st / 2nd / 3rd
 phase") and is dated on or after the day the phase was given; one visit can cover several phases.
 
-- **Before Accounts:** a level with *needs monitoring* (seeded on Accounts' challan level) does not let a challan
-  through while a house on it has no visit for that phase, or no exception. The message names the houses.
+- **Not a condition of verifying a challan:** Data and Accounts verify a challan whether or not its houses are
+  monitored (the level setting *needs monitoring* still exists in admin, off by default, and would hold a challan
+  back if switched on). Monitoring is checked when the challan is added to a vendor's bill (check A31 in
+  `docs/invoices.md`): a house with no visit, nor an exception, keeps the whole challan under *Check before adding*
+  until the data team links a visit or accepts it without one. On a server that had the old rule, pick the deploy
+  step **verification-no-monitoring-gate** once: it switches *needs monitoring* off on every challan level.
 - **Before a donor:** each monitored phase must have a covering visit that is itself verified.
 - **Linking a visit** (household file → *Monitoring by phase* → *Link a monitoring visit*, first level of
   monitoring checks): when one visit saw two phases but ticked one, a phase was not ticked, or the visit was
@@ -119,7 +127,7 @@ Monitoring, Factsheets; filter by city and state), the selected paper on the rig
 household with its agreement's photos and where its line and agreement stand. The list counts a challan while it or one of its houses waits
 for you; a house of a challan that is sent back waits for the challan to come again and is not counted, overdue or
 waiting anywhere (lists, Overview, emails). *Waiting
-for me* holds the levels of your groups (an administrator in none of them sees every level), and never a paper
+for me* holds the levels of your groups (an administrator in none of them sees nothing), and never a paper
 you passed at another level. **Check this challan** (Enter) opens the review.
 
 **The review** shows the photos large, two side by side, with the phase and slum above them. Steps:

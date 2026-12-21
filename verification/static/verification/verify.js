@@ -1086,7 +1086,7 @@
   var params = new URLSearchParams(window.location.search);
   var view = {
     tab: params.get("tab") || "challan", city: params.get("city") || "", slum: params.get("slum") || "",
-    status: params.get("status") || "todo", q: params.get("q") || "", page: Number(params.get("page")) || 1,
+    status: params.get("status") || bench.getAttribute("data-default-status") || "todo", q: params.get("q") || "", page: Number(params.get("page")) || 1,
     item: params.get("item") || "", rows: [], bundle: null, steps: []
   };
 

@@ -59,7 +59,15 @@ class DirectCheckTests(Case):
             decide.verify_direct(self.accounts, self.challan.id, "f")
         decide.verify_direct(self.accounts, self.challan.id, "f", seen=["S4"])
 
-    def test_needs_monitoring_rule_still_applies(self):
+    def test_a_challan_verifies_without_monitoring_by_default(self):
+        with mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=["415"]):
+            decide.verify_direct(self.accounts, self.challan.id, "f")
+        self.challan.refresh_from_db()
+        self.assertEqual(self.challan.status, VERIFIED)
+
+    def test_a_level_set_to_need_monitoring_still_refuses(self):
+        from verification.models import Step
+        Step.objects.filter(kind=CHALLAN, order=2).update(needs_monitoring=True)
         with mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=["415"]):
             with self.assertRaises(decide.Refused):
                 decide.verify_direct(self.accounts, self.challan.id, "f")
@@ -95,6 +103,8 @@ class DirectBlockerTests(DirectCheckTests):
         self.assertIn("verify a challan directly", found[0]["text"])
 
     def test_missing_monitoring_names_the_houses(self):
+        from verification.models import Step
+        Step.objects.filter(kind=CHALLAN, order=2).update(needs_monitoring=True)
         with mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=["1164", "209"]):
             found = decide.direct_blockers(self.accounts, self.challan)
         self.assertEqual(found[0]["houses"], ["1164", "209"])

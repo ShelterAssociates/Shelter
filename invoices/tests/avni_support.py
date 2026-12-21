@@ -3,6 +3,7 @@
 import datetime
 import hashlib
 from decimal import Decimal
+from unittest import mock
 
 from django.utils import timezone
 
@@ -23,8 +24,14 @@ def moment(day):
 class AvniCase(Case):
     """Navi Mumbai, slum LN1, vendors Krupa (GST added) and Navkar (no GST), bricks, cement, pan and trap."""
 
+    monitoring_done = True  # the A31 check is tested on its own (test_monitoring_hold); elsewhere every house is monitored
+
     def setUp(self):
         super().setUp()
+        if self.monitoring_done:
+            patcher = mock.patch("invoices.compose.Picture.unmonitored", return_value=False)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         CitySetting.objects.create(city=self.city)
         self.navkar = make_vendor(self.city, "Navkar Hardware and Trading", "none")
         self.cement = make_material("Cement-4 Bags Phase-1", "p1", "2", 4)

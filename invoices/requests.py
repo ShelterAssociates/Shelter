@@ -7,7 +7,8 @@ from django.utils import timezone
 
 from invoices import bills, sources
 from invoices.models import WHAT, ChangeRequest, ChangeRequestEvent, CheckRequest, InvoiceHouse, Material
-from verification.models import OPEN_STATUSES, Item
+from verification.models import CHALLAN_HOUSE, OPEN_STATUSES, WITHDRAWN, Item
+from verification.services.facts import MONITORED_PHASES
 from verification.permissions import city_ids
 
 DATA = "Data"
@@ -179,25 +180,55 @@ def open_for(user):
 
 
 @transaction.atomic
-def ask_check(user, item_id, invoice):
+def ask_check(user, item_id, invoice, kind=CheckRequest.PAPER):
     item = Item.objects.filter(pk=item_id).select_related("city").first()
     if item is None:
         raise bills.Refused(404, "This paper is no longer there")
     if not bills.can_bill(user, item.city) or (invoice is not None and not bills.can_bill(user, bills.bill_city(invoice))):
         raise bills.Refused(403, "You do not bill for this city")
-    current = CheckRequest.objects.filter(item=item, closed_on=None).first()
+    if kind not in (CheckRequest.PAPER, CheckRequest.MONITORING):
+        raise bills.Refused(400, "Unknown kind of request")
+    if kind == CheckRequest.MONITORING and (item.kind != CHALLAN_HOUSE or item.phase not in MONITORED_PHASES):
+        raise bills.Refused(400, "A monitoring visit is asked for a house line of a Phase 1, Phase 2 or door challan")
+    current = CheckRequest.objects.filter(item=item, kind=kind, closed_on=None).first()
     if current:
         return current
-    return CheckRequest.objects.create(item=item, invoice=invoice, vendor=invoice.vendor if invoice else None,
+    return CheckRequest.objects.create(item=item, kind=kind, invoice=invoice, vendor=invoice.vendor if invoice else None,
                                        asked_by=user)
 
 
 def close_checks():
-    """Check requests close once their paper is no longer waiting."""
-    return CheckRequest.objects.filter(closed_on=None).exclude(item__status__in=OPEN_STATUSES).update(closed_on=timezone.now())
+    """A paper request closes once its paper is no longer waiting; a monitoring request once a visit covers the phase."""
+    closed = CheckRequest.objects.filter(closed_on=None, kind=CheckRequest.PAPER).exclude(
+        item__status__in=OPEN_STATUSES).update(closed_on=timezone.now())
+    return closed + close_monitoring_checks()
+
+
+def close_monitoring_checks():
+    from verification.services import monitoring, scope
+
+    open_rows = list(CheckRequest.objects.filter(closed_on=None, kind=CheckRequest.MONITORING).select_related("item"))
+    done, by_slum = [], {}
+    for row in open_rows:
+        if row.item.status == WITHDRAWN:
+            done.append(row.pk)
+        else:
+            by_slum.setdefault(row.item.slum_id, []).append(row)
+    for slum_id, rows in by_slum.items():
+        setting = scope.setting_for(rows[0].item.city_id)
+        if setting is None:
+            done += [row.pk for row in rows]
+            continue
+        found = monitoring.by_household(slum_id, setting.verify_from, {row.item.household_uuid for row in rows})
+        for row in rows:
+            entry = found.get(row.item.household_uuid, {}).get(row.item.phase)
+            if entry is None or entry["state"] in monitoring.COVERED:
+                done.append(row.pk)
+    return CheckRequest.objects.filter(pk__in=done).update(closed_on=timezone.now())
 
 
 def open_checks_for(user):
+    close_checks()
     rows = CheckRequest.objects.filter(closed_on=None).select_related("item", "item__slum", "asked_by", "invoice")
     allowed = city_ids(user)
     return list(rows if allowed is None else rows.filter(item__city_id__in=allowed))

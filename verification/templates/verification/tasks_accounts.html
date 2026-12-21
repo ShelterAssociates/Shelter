@@ -45,7 +45,7 @@
       <thead><tr><th>Paper</th><th>Slum</th><th>Asked by</th><th>Bill</th><th>Waiting</th></tr></thead>
       <tbody>
       {% for check in checks %}
-        <tr><td>{{ check.item.label }}</td><td>{{ check.item.slum.name }}</td>
+        <tr><td>{{ check.what }}</td><td>{{ check.item.slum.name }}</td>
             <td>{{ check.asked_by.get_full_name|default:check.asked_by.username }}</td>
             <td>{% if check.invoice %}{{ check.invoice.bill_number }}{% endif %}</td><td>{{ check.asked_on|timesince }}</td></tr>
       {% endfor %}

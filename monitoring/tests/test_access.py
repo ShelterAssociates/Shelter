@@ -251,13 +251,17 @@ class CheckChallanTests(AccessCase):
         self.put("hh-70", "p1", DAY(2026, 12, 9), number="70", challan="checked")
         self.put("hh-71", "p1", DAY(2026, 12, 9), number="71", challan="sent_back")
         self.put("hh-72", "p1", DAY(2026, 12, 9), number="72/A", challan="no_challan")
-        self.person("root", superuser=True)
-        for name in ("data", "root"):
+        self.person("root-data", "Data", superuser=True)
+        for name in ("data", "root-data"):
             found = self.links(self.client_of(name))
             self.assertEqual(found["12"], reverse("verification:household", args=[self.slum.id, "12"]))
             self.assertIsNone(found["70"])
             self.assertIn("/verification/household/", found["71"])
             self.assertIsNone(found["72/A"])
+
+    def test_a_superuser_outside_the_data_group_gets_no_link(self):
+        self.person("root", superuser=True)
+        self.assertEqual(set(self.links(self.client_of("root")).values()), {None})
 
     def test_team_leaders_never_get_it(self):
         client = self.leader("lead", [self.city])
@@ -323,8 +327,10 @@ class CheckVisitTests(AccessCase):
         self.put("hh-80", "p1", DAY(2026, 12, 9), number="80", state="waiting", visit_day=DAY(2026, 12, 12))
         self.put("hh-81", "p1", DAY(2026, 12, 9), number="81", state="ok", visit_day=DAY(2026, 12, 12))
         self.put("hh-82", "p1", DAY(2026, 12, 9), number="82/A", state="waiting", visit_day=DAY(2026, 12, 12))
+        self.person("root-data", "Data", superuser=True)
         self.person("root", superuser=True)
-        for name in ("data", "root"):
+        self.assertEqual(set(self.visits(self.client_of("root")).values()), {None}, "a superuser outside the Data group")
+        for name in ("data", "root-data"):
             found = self.visits(self.client_of(name))
             self.assertEqual(found["80"], reverse("verification:household", args=[self.slum.id, "80"]) + "#papers")
             self.assertIsNone(found["81"])
