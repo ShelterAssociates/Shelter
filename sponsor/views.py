@@ -45,7 +45,7 @@ def sponsors(request):
             "name": i.slum.name,
             "households": i.household_code,
             "project_of_slum": i.sponsor_project,
-            "no_of_households": len(i.household_code),
+            "no_of_households": len(i.household_code or []),
             "slum_id": i.slum.id,
             "cityname": str(
                 i.slum.electoral_ward.administrative_ward.city.name.city_name

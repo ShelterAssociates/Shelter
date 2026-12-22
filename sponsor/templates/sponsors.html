@@ -154,6 +154,8 @@
 		</div>
 
 	</div>
+	{% empty %}
+	<p>No projects are linked to this account yet. Please write to your Shelter Associates contact.</p>
 	{% endfor %}
 
 	<script nonce="{{ csp_nonce }}">

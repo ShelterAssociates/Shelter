@@ -10,12 +10,16 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from shelter.auth_throttle import ThrottledAuthenticationForm
+from sponsor.landing import is_sponsor, sponsor_landing
 
 logger = logging.getLogger(__name__)
 
 
 class SiteLoginView(LoginView):
-    """Signed-in users never get the form. Only staff-only checks send them here, so non-staff with ?next= get a 403."""
+    """Signed-in users never get the form. Only staff-only checks send them here, so non-staff with ?next= get a 403.
+
+    A sponsor always goes to the sponsor page instead, just signed in or already signed in (sponsor/landing.py).
+    """
 
     authentication_form = ThrottledAuthenticationForm
 
@@ -23,11 +27,18 @@ class SiteLoginView(LoginView):
         if not request.user.is_authenticated:
             return super().get(request, *args, **kwargs)
         requested = self.get_redirect_url()
+        if is_sponsor(request.user):
+            return redirect(sponsor_landing(request.user, requested))
         if not requested:
             return redirect(settings.LOGIN_REDIRECT_URL)
         if request.user.is_staff:
             return redirect(requested)
         return render(request, "403.html", {"requested": requested}, status=403)
+
+    def get_success_url(self):
+        if is_sponsor(self.request.user):
+            return sponsor_landing(self.request.user, self.get_redirect_url())
+        return super().get_success_url()
 
 
 class SiteLogoutView(LogoutView):
