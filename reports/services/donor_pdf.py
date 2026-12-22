@@ -1,11 +1,21 @@
 """The donor card as a PDF: sent to the PDF service as one HTML document, fetched back by report id."""
 
+import logging
 import re
 
 import requests
 from django.conf import settings
 
+logger = logging.getLogger(__name__)
+
 REPORT_TYPE = "donor_report"
+# What became of a card sent to the service
+OK, UNREACHABLE, REFUSED, NOT_THERE = "ok", "unreachable", "refused", "not_there"
+MESSAGES = {
+    UNREACHABLE: "The PDF service could not be reached.",
+    REFUSED: "The PDF service answered, but did not make the PDF.",
+    NOT_THERE: "The PDF service said it made the PDF, but gave no PDF when asked for it.",
+}
 
 
 def file_name(card, suffix):
@@ -15,7 +25,7 @@ def file_name(card, suffix):
 
 
 def send_to_pdf_service(html, report_id, name):
-    """True once the service has made and stored the PDF."""
+    """OK once the service has made and stored the PDF, else UNREACHABLE or REFUSED; the reason goes to app.log."""
     try:
         answer = requests.post(
             settings.PDF_SERVICE_URL,
@@ -24,9 +34,16 @@ def send_to_pdf_service(html, report_id, name):
                   "report_type": REPORT_TYPE},
             timeout=120,
         )
-    except requests.exceptions.RequestException:
-        return False
-    return answer.status_code == 200
+    except requests.exceptions.RequestException as error:
+        logger.error("Donor card PDF %s not made: the PDF service could not be reached (%s)", report_id,
+                     type(error).__name__)
+        return UNREACHABLE
+    if answer.status_code != 200:
+        logger.error("Donor card PDF %s not made: the PDF service answered %s: %s", report_id, answer.status_code,
+                     answer.content[:300].decode("utf-8", "replace"))
+        return REFUSED
+    logger.info("Donor card PDF %s made", report_id)
+    return OK
 
 
 def fetch_pdf(report_id):
@@ -38,6 +55,20 @@ def fetch_pdf(report_id):
             params={"report_id": report_id, "report_type": REPORT_TYPE},
             timeout=30,
         )
-    except requests.exceptions.RequestException:
+    except requests.exceptions.RequestException as error:
+        logger.error("Donor card PDF %s not fetched: the PDF service could not be reached (%s)", report_id,
+                     type(error).__name__)
         return None
-    return answer.content if answer.status_code == 200 else None
+    if answer.status_code != 200:
+        return None
+    if b"%PDF" not in answer.content[:1024]:
+        logger.error("Donor card PDF %s not fetched: the PDF service sent something that is not a PDF: %s", report_id,
+                     answer.content[:100].decode("utf-8", "replace"))
+        return None
+    return answer.content
+
+
+def make_pdf(html, report_id, name):
+    """Sends a card and looks whether its PDF is really there: OK, or a key of MESSAGES."""
+    answer = send_to_pdf_service(html, report_id, name)
+    return NOT_THERE if answer == OK and fetch_pdf(report_id) is None else answer

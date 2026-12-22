@@ -17,6 +17,10 @@
 		}
 	</style>
 
+	{% if has_cards %}
+	<p><a class="btn btn-primary" href="{% url 'sponsor_cards' %}">Monthly progress cards</a></p>
+	{% endif %}
+
 	{% for entry in projects %}
 	<div class="w3-card">
 

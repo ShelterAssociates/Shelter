@@ -1,0 +1,41 @@
+{% if check %}
+<details class="dc-box dc-check" id="dc-check" data-left="{{ check.left }}" data-missing="{{ check.missing }}"{% if check.left or check.to_decide or check.missing %} open{% endif %}>
+  <summary><span class="dc-box-title">Check the numbers</span><span class="dc-box-note">{% if check.missing %}<b class="dc-look">{{ check.missing }} missing</b> · {% endif %}{% if check.to_decide %}<b class="dc-look">{{ check.to_decide }} to look at</b> · {% endif %}{% if check.left %}{{ check.left }} left to check{% else %}nothing left to check{% endif %}</span></summary>
+  <div class="dc-box-body">
+    <p class="dc-hint">These were counted from the AVNI records. The month can be finished once every line with a number is checked. Missing numbers come first, then lines that need a decision.{% if not check.can_check %} <b>Only the data team can check them.</b>{% endif %}</p>
+    {% for row in check.rows %}
+    <div class="dc-check-line{% if row.missing %} dc-check-missing{% elif row.to_decide or row.gaps and not row.checked %} dc-check-look{% elif row.checked %} dc-check-done{% endif %}" data-line="{{ row.line }}" tabindex="-1">
+      <p><b>{{ row.name }}</b>{% if row.missing %} <span class="dc-tag">{{ row.missing }} missing</span>{% endif %}{% if row.gaps %} <span class="dc-tag">partly filled</span>{% endif %} · on the card {% if row.nothing %}–{% else %}{{ row.card }}{% endif %}{% if row.records is not None %}, records {{ row.records }}{% endif %}</p>
+      {% if row.records is None %}
+      <p class="dc-hint">The records cannot fill this line.</p>
+      {% elif row.by_hand %}
+      <p class="dc-hint">The records say {{ row.records }}, without the slums listed below.</p>
+      {% elif row.before is not None %}
+      <p class="dc-hint">Records: {{ row.before }} till last month, {% if row.added < 0 %}{{ row.added }}{% else %}+{{ row.added }}{% endif %} this month.</p>
+      {% endif %}
+      {% if row.moved %}<p class="dc-check-note">The records said {{ row.moved.was }} when this was checked. They say {% if row.moved.now is None %}nothing{% else %}{{ row.moved.now }}{% endif %} now. The finished card stays as it is. Tick it again once you have looked.</p>{% endif %}
+      {% if row.against %}<p class="dc-check-note">{{ row.against }} <button type="button" class="dc-link" data-goto="{{ row.field }}">Go to the number</button></p>{% endif %}
+      {% for item in row.different %}<p class="dc-check-note">{% if item.place %}{{ item.place }}: {% endif %}card {{ item.card }}, records {{ item.records }}. <button type="button" class="dc-link" data-goto="{{ item.field }}">Go to the number</button></p>{% endfor %}
+      {% for item in row.fallen %}<p class="dc-check-note">{% if item.place %}{{ item.place }}: {% endif %}{{ item.card }} is lower than {{ item.previous }} on last month's card, and a total should not fall. <button type="button" class="dc-link" data-goto="{{ item.field }}">Go to the number</button></p>{% endfor %}
+      {% for item in row.by_hand %}<p class="dc-check-note">{% if item.place %}{{ item.place }}: {% endif %}{{ item.why }}{% if item.typed %} Typed: {{ item.card }}.{% else %} {% if item.missing %}The card shows – until someone types it.{% else %}{% if item.moved %}{{ item.moved }} The card still says {{ item.card }}.{% else %}The card still says {{ item.card }}, brought forward or counted earlier.{% endif %}{% endif %} <button type="button" class="dc-link" data-goto="{{ item.field }}">Type the number</button>{% endif %}</p>{% endfor %}
+      {% for item in row.gaps %}{% for words in item.words %}<p class="dc-check-note">{% if item.place %}{{ item.place }}: {% endif %}{{ words }}</p>{% endfor %}{% endfor %}
+      {% for note in row.notes %}<p class="dc-check-note">{{ note }}</p>{% endfor %}
+      {% if row.checked %}
+      <p class="dc-hint">Checked by {{ row.checked_by }}, {{ row.checked_at }}{% if row.reason %} · {{ row.reason }}{% endif %}</p>
+      {% elif check.can_check and not row.nothing %}
+      {% if row.needs_reason %}
+      <label class="dc-hint">Why the number on the card is right
+        <input type="text" class="dc-text" maxlength="255" data-check-reason>
+      </label>
+      {% endif %}
+      <p class="dc-check-actions">
+        <button type="button" class="dc-btn" data-check="tick">Checked<span class="dc-hidden-label"> {{ row.name }}</span></button>
+        {% if row.different %}<button type="button" class="dc-link" data-check="use">Use the records' numbers</button>{% endif %}
+      </p>
+      <p class="dc-problem" data-check-problem role="alert" hidden></p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}

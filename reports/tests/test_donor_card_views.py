@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from reports.models import SponsorProjectMonthlyReportVersion, WorkProgressParameter
+from reports.services import donor_pdf
 from reports.services.donor_card import seen_mark
 from reports.tests.support import add_photo_row, image_bytes, make_month
 from reports.tests.test_donor_card import CardTestCase
@@ -44,6 +45,11 @@ class AccessTests(EditorViewTestCase):
             ("post", "/reports/donor-report/project/%d/settings/" % self.project.id),
             ("post", self.base + "check-pdf/"),
             ("get", self.base + "draft.pdf"),
+            ("get", self.base + "ready/"),
+            ("get", self.base + "history/"),
+            ("post", self.base + "check/"),
+            ("post", self.base + "versions/1/attach/"),
+            ("get", "/reports/donor-report/project/%d/sponsor-preview/" % self.project.id),
         ]
 
     def test_every_view_sends_anonymous_users_to_login(self):
@@ -85,6 +91,11 @@ class EditorPageTests(EditorViewTestCase):
         for script in re.findall(r"<script\b[^>]*>", page):
             self.assertTrue("src=" in script or "nonce=" in script or 'type="application/json"' in script, script)
 
+    def test_the_history_takes_any_number_of_lines_asked_for(self):
+        self.sign_in()
+        for most in ("5", "", "0", "²", "९", "-1", "9" * 30):
+            self.assertEqual(self.client.get(self.base + "history/", {"most": most}).status_code, 200, most)
+
     def test_a_month_that_does_not_exist_is_404(self):
         self.sign_in()
         self.assertEqual(self.client.get("/reports/donor-report/999999/").status_code, 404)
@@ -121,7 +132,7 @@ class SaveViewTests(EditorViewTestCase):
 
         body = self.save({"values": {key: "abc"}}).json()
 
-        self.assertEqual(body["problems"], {key: "Whole numbers only."})
+        self.assertEqual(body["problems"], {key: "One Home One Toilet: whole numbers only, from 0 to 999,999."})
 
     def test_save_with_an_old_seen_mark_is_409(self):
         self.sign_in()
@@ -188,7 +199,7 @@ class PhotoViewTests(EditorViewTestCase):
     def test_a_photo_is_added_and_comes_back_on_the_card(self):
         self.sign_in()
 
-        response = self.client.post(self.base + "photos/", {"photo": SimpleUploadedFile("p.jpg", image_bytes())})
+        response = self.client.post(self.base + "photos/", {"photo": SimpleUploadedFile("p.jpg", image_bytes()), "seen": seen_mark(self.month)})
 
         body = response.json()
         self.assertEqual(response.status_code, 200)
@@ -196,6 +207,7 @@ class PhotoViewTests(EditorViewTestCase):
         self.assertEqual(len(body["photos"]), 1)
         self.assertIn("/image/?path=sponsor_projects/", body["photos"][0]["src"])
         self.assertIn('data-block="photo:1"', body["card_html"])
+        self.assertEqual(self.client.get(body["photos"][0]["src"])["Cache-Control"], "private, max-age=86400")
 
     def test_a_file_that_is_not_a_photo_is_400_with_the_reason(self):
         self.sign_in()
@@ -213,11 +225,24 @@ class PhotoViewTests(EditorViewTestCase):
         self.sign_in()
         photo = add_photo_row(self.month, "Toilet")
 
-        response = self.client.post(self.base + "photos/%d/remove/" % photo.id)
+        response = self.client.post(self.base + "photos/%d/remove/" % photo.id, json.dumps({"seen": seen_mark(self.month)}),
+                                    content_type="application/json")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["photos"], [])
         self.assertEqual(self.month.photos.count(), 0)
+
+
+    def test_photos_are_refused_from_a_page_that_is_out_of_date(self):
+        self.sign_in()
+        photo = add_photo_row(self.month, "Toilet")
+
+        added = self.client.post(self.base + "photos/", {
+            "photo": SimpleUploadedFile("p.jpg", image_bytes()), "seen": "2026-01-01"})
+        removed = self.client.post(self.base + "photos/%d/remove/" % photo.id, json.dumps({"seen": "2026-01-01"}),
+                                   content_type="application/json")
+
+        self.assertEqual((added.status_code, removed.status_code, self.month.photos.count()), (409, 409, 1))
 
 
 class ProjectSettingsViewTests(EditorViewTestCase):
@@ -269,8 +294,8 @@ class ProjectSettingsViewTests(EditorViewTestCase):
 class DraftPdfViewTests(EditorViewTestCase):
     def test_check_pdf_sends_the_draft_and_answers_its_address(self):
         self.sign_in()
-        with mock.patch("reports.services.donor_pdf.send_to_pdf_service", return_value=True) as send:
-            response = self.client.post(self.base + "check-pdf/")
+        with mock.patch("reports.services.donor_pdf.make_pdf", return_value=donor_pdf.OK) as send:
+            response = self.post_json(self.base + "check-pdf/", {"page": 100})
 
         html, report_id, name = send.call_args[0]
         self.assertEqual(response.json(), {"url": self.base + "draft.pdf"})
@@ -279,11 +304,11 @@ class DraftPdfViewTests(EditorViewTestCase):
 
     def test_check_pdf_says_so_when_the_service_is_down(self):
         self.sign_in()
-        with mock.patch("reports.services.donor_pdf.send_to_pdf_service", return_value=False):
-            response = self.client.post(self.base + "check-pdf/")
+        with mock.patch("reports.services.donor_pdf.make_pdf", return_value=donor_pdf.REFUSED):
+            response = self.post_json(self.base + "check-pdf/", {"page": 100})
 
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["message"], "The PDF service did not answer. Nothing was changed.")
+        self.assertEqual(response.json()["message"], "The PDF service answered, but did not make the PDF. Nothing was changed.")
 
     def test_draft_pdf_is_shown_in_the_browser(self):
         self.sign_in()

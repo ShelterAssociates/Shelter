@@ -74,15 +74,15 @@ class PhotoTests(CardTestCase):
         with self.assertRaises(ValidationError):
             add_photo(self.month, upload("card.pdf", b"%PDF-1.7", "application/pdf"))
 
-    def test_a_fifth_photo_is_refused(self):
-        for number in range(4):
+    def test_a_tenth_photo_is_refused(self):
+        for number in range(9):
             add_photo(self.month, upload("p%d.jpg" % number, image_bytes()))
 
         with self.assertRaises(ValidationError) as refused:
-            add_photo(self.month, upload("p5.jpg", image_bytes()))
+            add_photo(self.month, upload("p10.jpg", image_bytes()))
 
-        self.assertEqual(refused.exception.messages, ["The card shows four photos. Remove one first."])
-        self.assertEqual(self.month.photos.count(), 4)
+        self.assertEqual(refused.exception.messages, ["The card shows 9 photos. Remove one first."])
+        self.assertEqual(self.month.photos.count(), 9)
 
     def test_removing_a_photo_keeps_its_file(self):
         photo = add_photo(self.month, upload("p.jpg", image_bytes()))

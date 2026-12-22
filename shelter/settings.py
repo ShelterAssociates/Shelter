@@ -194,6 +194,16 @@ AVNI_FORM_CACHE_MAX_AGE_HOURS = 48
 # the background like any other console job.
 AVNI_SUBJECT_PREVIEW_MAX_IDS = 25
 
+# Donor report cards (reports app). Override in local_settings.py.
+# True: a sponsor who signs in sees the finished cards staff attached for them. False: nothing on their page mentions
+# cards, and the cards' addresses answer "not found" even to someone who has the link.
+SPONSOR_CARDS_VISIBLE = False
+# True: the nightly job counts the donor cards' numbers from the synced records, and a month is finished only when the
+# data team has ticked them. Compare the rules with cards already sent first: manage.py donor_card_compare.
+DONOR_CARD_AUTOFILL = False
+# Groups (by name) that tick those numbers; superusers always can.
+DONOR_CARD_CHECKERS = ["Data"]
+
 # Design Studio (design_studio app): DIGIPIN and Plus Code plates and stickers. Override in local_settings.py.
 # Groups allowed to make plates; superusers always can. Empty = superusers only.
 DESIGN_STUDIO_GROUPS = ["design_studio"]

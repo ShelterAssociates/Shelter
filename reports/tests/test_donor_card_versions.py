@@ -8,12 +8,14 @@ from django.core.files.base import ContentFile
 
 from reports.models import SponsorProjectMonthlyReportVersion
 from reports.services.donor_card import (
-    NotReady, PdfServiceDown, card_data, copy_into_draft, finish, ready_check, save_draft, seen_mark, version_card,
+    NotReady, card_data, copy_into_draft, drawn_mark, finish, make_version_pdf, ready_check,
+    save_draft, seen_mark, version_card,
 )
+from reports.services.donor_pdf import OK, UNREACHABLE
 from reports.tests.support import add_photo_row, draw, image_bytes, make_month
 from reports.tests.test_donor_card import CardTestCase
 
-SEND = "reports.services.donor_pdf.send_to_pdf_service"
+SEND = "reports.services.donor_pdf.make_pdf"
 FETCH = "reports.services.donor_pdf.fetch_pdf"
 
 
@@ -31,10 +33,16 @@ class VersionTestCase(CardTestCase):
         deliverable.icon.save("icon.png", ContentFile(image_bytes(image_format="PNG")))
         add_photo_row(month, "Shastri Nagar — toilet")
 
-    def finish(self, note="", fits=True):
-        with mock.patch(SEND, return_value=True) as send:
+    def drawn(self):
+        """What an editor opened now would send with Finish."""
+        return drawn_mark(card_data(type(self.month).objects.get(pk=self.month.pk)))
+
+    def finish(self, note="", page=100):
+        with mock.patch(SEND, return_value=OK) as send:
             self.sent = send
-            return finish(self.month, self.user, note, fits)
+            version = finish(self.month, self.user, note, page)
+            make_version_pdf(version, self.user)
+            return version
 
     def set_value(self, value):
         row = self.month.deliverable_achievements.get()
@@ -122,19 +130,25 @@ class FinishTests(VersionTestCase):
         self.make_ready()
 
         with self.assertRaises(NotReady) as refused:
-            self.finish(fits=False)
+            self.finish(page=None)
 
         self.assertEqual([line["message"] for line in refused.exception.problems], ["The card is longer than one page."])
 
-    def test_finish_without_pdf_service_creates_nothing(self):
+    def test_a_page_outside_the_allowed_sizes_is_refused(self):
         self.make_ready()
 
-        with mock.patch(SEND, return_value=False), self.assertRaises(PdfServiceDown):
-            finish(self.month, self.user, "", True)
-
-        self.month.refresh_from_db()
+        for page in (99, 126, True, "100", 104.5):
+            with self.assertRaises(NotReady, msg=page):
+                self.finish(page=page)
         self.assertEqual(SponsorProjectMonthlyReportVersion.objects.count(), 0)
-        self.assertEqual(self.month.status, "draft")
+
+    def test_the_measured_page_size_is_frozen_with_the_version(self):
+        self.make_ready()
+
+        version = self.finish(page=112)
+
+        self.assertEqual(version_card(version)["page"], 112)
+        self.assertIn("size: 9.2624in 13.0928in", self.sent.call_args[0][0])
 
     def test_a_long_note_is_cut_to_fit(self):
         self.make_ready()
@@ -209,41 +223,51 @@ class VersionViewTests(VersionTestCase):
             self.assertNotEqual(getattr(self.client, method)(url).status_code, 200, url)
         self.assertEqual(SponsorProjectMonthlyReportVersion.objects.count(), 1)
 
-    def test_finish_answers_the_version_and_its_pdf(self):
+    def test_finish_answers_the_version_its_words_and_its_pdf(self):
         self.make_ready()
         self.client.force_login(self.user)
 
-        with mock.patch(SEND, return_value=True):
-            response = self.post(self.base + "finish/", {"note": "Sent", "fits": True})
+        with mock.patch(SEND, return_value=OK):
+            response = self.post(self.base + "finish/", {"note": "Sent", "page": 100, "drawn": self.drawn()})
 
-        self.assertEqual(response.json(), {"version": 1, "pdf": self.base + "versions/1/pdf/"})
+        self.assertEqual(response.json(), {
+            "version": 1, "message": "Feb 2026 is finished as version 1.", "state": "Completed v1",
+            "pdf": self.base + "versions/1/pdf/", "pdf_problem": ""})
 
     def test_finish_lists_what_is_missing(self):
         self.client.force_login(self.user)
 
-        response = self.post(self.base + "finish/", {"fits": True})
+        response = self.post(self.base + "finish/", {"page": 100, "drawn": self.drawn()})
 
         self.assertEqual(response.status_code, 400)
         self.assertIn({"message": "Add at least one photo.", "open": "photos"}, response.json()["problems"])
 
-    def test_finish_without_the_fits_flag_is_refused(self):
+    def test_finish_without_a_page_size_is_refused(self):
         self.make_ready()
         self.client.force_login(self.user)
 
-        response = self.post(self.base + "finish/", {})
+        response = self.post(self.base + "finish/", {"drawn": self.drawn()})
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["problems"][0]["message"], "The card is longer than one page.")
 
-    def test_finish_says_so_when_the_pdf_service_is_down(self):
+    def test_a_month_is_finished_even_when_the_pdf_service_is_down(self):
         self.make_ready()
         self.client.force_login(self.user)
 
-        with mock.patch(SEND, return_value=False):
-            response = self.post(self.base + "finish/", {"fits": True})
+        with mock.patch(SEND, return_value=UNREACHABLE):
+            response = self.post(self.base + "finish/", {"page": 100, "drawn": self.drawn()})
 
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["message"], "The PDF service did not answer. Nothing was changed.")
+        self.month.refresh_from_db()
+        self.assertEqual((response.status_code, self.month.status), (200, "completed"))
+        self.assertEqual(response.json()["pdf_problem"], "The PDF service could not be reached.")
+        page = self.client.get(self.base)
+        self.assertContains(page, "The PDF is not made yet. The numbers are finished.")
+        self.assertContains(page, 'data-number="1" data-pdf="0"')
+
+        with mock.patch(FETCH, side_effect=[None, b"%PDF-1.7"]), mock.patch(SEND, return_value=OK):
+            self.assertEqual(self.client.get(self.base + "versions/1/pdf/").content, b"%PDF-1.7")
+        self.assertContains(self.client.get(self.base), 'data-number="1" data-pdf="1"')
 
     def test_a_version_is_shown_as_its_frozen_card(self):
         self.make_ready()
@@ -274,7 +298,7 @@ class VersionViewTests(VersionTestCase):
         self.finish()
         self.client.force_login(self.user)
 
-        with mock.patch(FETCH, side_effect=[None, b"%PDF-1.7"]), mock.patch(SEND, return_value=True) as send:
+        with mock.patch(FETCH, side_effect=[None, b"%PDF-1.7"]), mock.patch(SEND, return_value=OK) as send:
             response = self.client.get(self.base + "versions/1/pdf/")
 
         self.assertEqual(response.content, b"%PDF-1.7")
@@ -285,7 +309,7 @@ class VersionViewTests(VersionTestCase):
         self.finish()
         self.client.force_login(self.user)
 
-        with mock.patch(FETCH, return_value=None), mock.patch(SEND, return_value=False):
+        with mock.patch(FETCH, return_value=None), mock.patch(SEND, return_value=UNREACHABLE):
             self.assertEqual(self.client.get(self.base + "versions/1/pdf/").status_code, 503)
 
     def test_a_version_of_another_month_is_404(self):
@@ -297,6 +321,8 @@ class VersionViewTests(VersionTestCase):
 
     def test_copy_makes_the_month_a_draft_again(self):
         self.make_ready()
+        self.finish()
+        self.set_value("7")
         self.finish()
         self.client.force_login(self.user)
 

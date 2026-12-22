@@ -1,9 +1,9 @@
-@page { size: A4; margin: 0; }
+@page { size: {{ page.size }}; margin: 0; }
 
-body { font-family: Arial, sans-serif; margin: 0; padding: 0; width: 8.27in; color: #1f2326; }
+body { font-family: Arial, sans-serif; margin: 0; padding: 0; width: {{ page.width }}; color: #1f2326; }
 
 .container {
-	position: relative; width: 8.27in; height: 11.69in; overflow: hidden;
+	position: relative; width: {{ page.width }}; height: {{ page.height }}; overflow: hidden;
 	border: 1px solid #9aa0a6; box-sizing: border-box; background: #ffffff;
 }
 
@@ -82,3 +82,100 @@ body { font-family: Arial, sans-serif; margin: 0; padding: 0; width: 8.27in; col
 .footer-table td { padding: 0; vertical-align: bottom; }
 .footer-right { text-align: right; }
 .footer a { color: #1f2326; text-decoration: none; font-weight: 500; }
+
+/* 3 or more slums: one row per slum, one column per parameter */
+.by-slum table { width: 100%; font-size: 12.5px; }
+.by-slum th { background: #fdf3e7; font-size: 11px; line-height: 1.2; vertical-align: bottom; padding: 5px 2px; }
+.by-slum th, .by-slum td { overflow-wrap: break-word; }
+.by-slum td { padding: 4px 5px; }
+.by-slum th:first-child, .by-slum td:first-child { width: 28%; text-align: left; padding-left: 8px; }
+.by-slum .total td { font-weight: bold; background: #f7f7f7; }
+/* more than 4 slums, cards or photos: a little less empty space first, so the page has to grow less and prints larger */
+.tight .section-title { height: 30px; line-height: 30px; font-size: 17px; }
+.tight .project-bar { padding: 7px 8px; font-size: 18px; }
+.tight .info { padding: 5px 28px; }
+.tight .info-text { font-size: 14.5px; }
+.tight .deliverables-row { margin: 5px 20px 6px 20px; }
+.tight .deliverable-title { min-height: 20px; margin-bottom: 3px; }
+.tight .icon-wrapper { width: 122px; }
+.tight .value-box { min-width: 54px; }
+.tight .value { font-size: 21px; }
+.tight .target { font-size: 10px; }
+.tight .progress-bar { width: 122px; height: 8px; margin: 5px auto 2px auto; }
+.tight .progress-text { width: 122px; font-size: 11px; margin-top: 0; }
+.tight .work-progress { padding: 7px 20px; }
+.tight .by-slum table { font-size: 12px; }
+.tight .by-slum td { padding: 3px 5px; }
+.tight .photos { padding: 5px 20px 0 20px; }
+.tight .remarks-box { margin: 6px 20px; padding: 6px 10px; min-height: 28px; }
+.tight .remarks-title { font-size: 14px; }
+.tight .remarks-content { font-size: 13px; }
+/* Equal space everywhere: at the left edge, between the boxes and at the right edge, however many there are. What the
+   eye sees is spaced, so a deliverable is as wide as its icon and only its name reaches past it. */
+.new-look .deliverables-row { margin-left: 0; margin-right: 0; }
+.new-look .deliverable-card { width: 150px; flex: 0 0 auto; }
+.new-look .deliverable-title { margin-left: -10px; margin-right: -10px; }
+.new-look.tight .deliverable-card { width: 122px; }
+.new-look.tight .deliverable-title { margin-left: -48px; margin-right: -48px; }
+.new-look.tight .goals-4 .deliverable-title { margin-left: -28px; margin-right: -28px; }
+.new-look.tight .goals-5 .deliverable-title { margin-left: -13px; margin-right: -13px; }
+.new-look .beneficiary { padding-left: 0; padding-right: 0; align-items: flex-start; }
+.new-look .b-card { align-items: flex-start; }
+.new-look .b-info { margin-top: 6px; }
+.new-look .photos { padding-left: 0; padding-right: 0; justify-content: flex-start; }
+.new-look .photo-card { flex: 0 0 auto; }
+.new-look .photo { box-sizing: border-box; height: 138px; }
+/* 5 to 9 beneficiary cards: one row for 5, two rows from 6, in boxes of one width; a row's boxes are equally tall */
+.new-look .b-many { justify-content: flex-start; align-items: stretch; padding-top: 7px; padding-bottom: 0; min-height: 0; }
+.new-look .b-many + .section-title, .new-look .b-many + .photos { margin-top: 5px; }
+.new-look .b-many .b-card { justify-content: flex-start; flex: 0 0 auto; box-sizing: border-box; padding: 9px 5px 5px 6px; border: 1px solid #d5dcdf; border-radius: 4px; }
+.b-many .b-icon-box { width: 42px; flex: 0 0 42px; text-align: center; }
+.b-many .b-icon { height: 42px; max-width: 42px; }
+.new-look .b-many .b-info { margin-left: 8px; margin-top: 0; flex: 1 1 0; min-width: 0; max-width: none; }
+.b-many .b-value { font-size: 21px; }
+.b-many .b-name { font-size: 11.5px; }
+.b-many .b-arrow { top: -7px; }
+/* 5 to 9 photos: two rows */
+.new-look .p-many .photo { height: 112px; }
+/* 8 or more work progress rows: narrow columns, so their names are printed smaller; a word that is still too long for
+   its column is split with a hyphen */
+.many-columns table { font-size: 11.5px; }
+.many-columns th { font-size: 10px; padding: 5px 1px; }
+.many-columns td { padding: 4px 2px; }
+.many-columns th:first-child, .many-columns td:first-child { width: 20%; }
+/* A name of any length pushes the page longer, never behind an icon, a neighbour or the edge */
+.new-look .deliverables-row { align-items: flex-end; }
+.new-look .deliverable-title { height: auto; }
+.new-look:not(.tight) .deliverable-title { min-height: 34px; }
+.new-look .deliverable-title span, .new-look .b-name, .new-look .work-progress th, .new-look .work-progress td { overflow-wrap: break-word; }
+.new-look .value-long { font-size: 17px; }
+.new-look .photo-caption { white-space: normal; overflow: visible; overflow-wrap: break-word; }
+/* The box takes the size of its text: with another size its lines are taller in the PDF than measured in the editor */
+.new-look .remarks-box { font-size: 14px; }
+.tight .remarks-box { font-size: 13px; }
+.new-look .remarks-content { overflow-wrap: break-word; }
+/* A fixed cell height centres the logo and title: the PDF engine puts them too high with the table's height:100% */
+.new-look .header-table td { height: 0.6in; padding-top: 0; padding-bottom: 0; }
+/* The line that says the numbers are running totals */
+.so-far { font-size: 13px; color: #444444; }
+/* A deliverable without a target or number keeps the room of the bar, so all icons of a row stand level */
+.no-bar { visibility: hidden; }
+/* 8 or more columns with .tight as well: said as strongly as the .tight rules, so numbers are never split */
+.by-slum.many-columns table { font-size: 11.5px; }
+.by-slum.many-columns th { padding: 5px 1px; -webkit-hyphens: auto; hyphens: auto; }
+.by-slum.many-columns td { padding: 4px 2px; }
+.by-slum.many-columns .total td { font-size: 10px; }
+.by-slum.many-columns th:first-child, .by-slum.many-columns td:first-child { padding-left: 8px; }
+/* A word of any length breaks inside its box, and the logos keep their place */
+.new-look .deliverable-title { display: block; overflow-wrap: break-word; }
+.new-look:not(.tight) .deliverable-title, .new-look.tight .deliverable-title { min-height: 0; }
+.new-look .b-name { overflow-wrap: anywhere; }
+.new-look .header-table, .new-look .info-table { table-layout: fixed; }
+.new-look .header-table td { box-sizing: border-box; }
+.new-look .center-col, .new-look .project-bar, .new-look .info-text, .new-look .section-title { overflow-wrap: break-word; }
+/* A heading of two lines makes its bar taller */
+.new-look .header { height: auto; min-height: 0.6in; }
+.new-look .section-title { height: auto; min-height: 0.4in; padding: 0 8px; }
+.new-look.tight .section-title { min-height: 30px; }
+/* The usual names fit on one line, so 1 to 4 beneficiary cards look as evenly spaced as they are */
+.new-look .b-info { max-width: 126px; }

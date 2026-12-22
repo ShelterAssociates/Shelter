@@ -39,20 +39,24 @@ class DonorPdfTests(TestCase):
         with mock.patch("reports.services.donor_pdf.requests.post", return_value=Answer(200)) as post:
             sent = donor_pdf.send_to_pdf_service("<html></html>", "7-v1", "Card_v1")
 
-        self.assertTrue(sent)
+        self.assertEqual(sent, donor_pdf.OK)
         body = post.call_args[1]["json"]
         self.assertEqual((body["report_id"], body["report_type"], body["file_name"], body["force_generate"]),
                          ("7-v1", "donor_report", "Card_v1", True))
         self.assertEqual(post.call_args[1]["headers"], {"X-PDF-KEY": "k"})
 
-    def test_service_down_is_false_not_an_error(self):
+    def test_a_service_that_is_down_is_said_and_logged(self):
         for failure in (requests.exceptions.ConnectionError(), requests.exceptions.Timeout()):
-            with mock.patch("reports.services.donor_pdf.requests.post", side_effect=failure):
-                self.assertFalse(donor_pdf.send_to_pdf_service("<html></html>", "7-v1", "Card_v1"))
+            with mock.patch("reports.services.donor_pdf.requests.post", side_effect=failure), \
+                    self.assertLogs("reports.services.donor_pdf", "ERROR") as logs:
+                self.assertEqual(donor_pdf.send_to_pdf_service("<html></html>", "7-v1", "Card_v1"), donor_pdf.UNREACHABLE)
+            self.assertIn("7-v1", logs.output[0])
 
-    def test_a_refusal_from_the_service_is_false(self):
-        with mock.patch("reports.services.donor_pdf.requests.post", return_value=Answer(500)):
-            self.assertFalse(donor_pdf.send_to_pdf_service("<html></html>", "7-v1", "Card_v1"))
+    def test_a_refusal_is_said_and_its_reason_logged(self):
+        with mock.patch("reports.services.donor_pdf.requests.post", return_value=Answer(422, b"report_id must be a number")), \
+                self.assertLogs("reports.services.donor_pdf", "ERROR") as logs:
+            self.assertEqual(donor_pdf.send_to_pdf_service("<html></html>", "7-v1", "Card_v1"), donor_pdf.REFUSED)
+        self.assertIn("422: report_id must be a number", logs.output[0])
 
     def test_fetch_returns_the_file_or_nothing(self):
         with mock.patch("reports.services.donor_pdf.requests.get", return_value=Answer(200, b"%PDF-1.7")) as get:

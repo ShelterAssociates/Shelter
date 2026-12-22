@@ -18,14 +18,14 @@ class CleanLayoutTests(TestCase):
     def test_unknown_blocks_and_junk_are_dropped(self):
         for junk in ({"evil": {"dx": 1, "dy": 1}}, {"title;color:red": {"dx": 1, "dy": 1}}, {"title": "x"},
                      {"title": {"dx": "1;background:url(x)", "dy": None}}, {"deliverable_icon:abc": {"dx": 1}},
-                     {"photo:5": {"dx": 1}}, {"photo:0": {"dx": 1}}, None, [], "title", 7):
+                     {"photo:10": {"dx": 1}}, {"photo:0": {"dx": 1}}, None, [], "title", 7):
             self.assertEqual(clean_layout(junk), {}, junk)
 
     def test_blocks_of_every_kind_are_kept(self):
         raw = {key: {"dx": 1, "dy": 2} for key in (
             "sa_logo", "title", "month", "project_bar", "donor_details", "donor_logo", "work_table", "remarks", "footer",
             "deliverable_name:12", "deliverable_icon:12", "deliverable_value:12", "deliverable_bar:12",
-            "deliverable_percent:12", "beneficiary_icon:3", "beneficiary_text:3", "photo:1", "caption:4")}
+            "deliverable_percent:12", "beneficiary_icon:3", "beneficiary_text:3", "photo:1", "caption:9")}
 
         self.assertEqual(clean_layout(raw), raw)
 
