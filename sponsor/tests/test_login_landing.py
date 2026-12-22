@@ -5,6 +5,7 @@ import re
 from html import unescape
 from urllib.parse import quote, unquote
 
+from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.test import Client, TestCase
@@ -319,3 +320,36 @@ class CheckAccountsCommandTests(LandingCase):
         sections = [part.splitlines() for part in out.getvalue().replace("\n  ", "|").splitlines()]
         found = [line[0].split(": ", 1)[1] for line in sections]
         self.assertEqual(found, ["1|both", "1|boss", "2|boss|both", "1|nogroup", "1|staffer"])
+
+
+class StaleLoginFormTests(LandingCase):
+    """A login form posted with an out-of-date token goes back to the login page, never to a CSRF 403."""
+
+    def login_form(self, client, address):
+        page = client.get(address).content.decode()
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page).group(1)
+        return {"csrfmiddlewaretoken": token, "username": self.owner.username, "password": "x", "next": "/"}
+
+    def test_form_sent_twice_lands_where_the_first_did(self):
+        client, address = Client(enforce_csrf_checks=True), LOGIN + "?next=/"
+        data = self.login_form(client, address)
+        self.assert_lands(client.post(address, data), PAGE)
+        second = client.post(address, data)
+        self.assert_lands(second, address)
+        self.assert_lands(client.get(second["Location"]), PAGE)
+
+    def test_out_of_date_form_when_signed_out_shows_a_fresh_form_with_a_note(self):
+        client, address = Client(enforce_csrf_checks=True), LOGIN + "?next=/"
+        data = self.login_form(client, address)
+        client.cookies[settings.CSRF_COOKIE_NAME] = "x" * 32
+        response = client.post(address, data)
+        self.assert_lands(response, address)
+        page = client.get(address)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "sign-in page had expired")
+        self.assertFalse(page.wsgi_request.user.is_authenticated)
+
+    def test_other_pages_still_refuse_a_missing_token(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+        self.assertEqual(client.post("/accounts/logout/").status_code, 403)

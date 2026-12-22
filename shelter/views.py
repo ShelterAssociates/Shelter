@@ -6,6 +6,8 @@ from django.contrib import messages
 from django.contrib.auth.views import LoginView, LogoutView
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.views import csrf
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
@@ -52,6 +54,18 @@ class SiteLogoutView(LogoutView):
         if was_signed_in:
             messages.success(request, "You have been signed out. Thank you for using Shelter Associates.")
         return response
+
+
+def csrf_failure(request, reason=""):
+    """A login form sent twice, or left open while the token changed, goes back to the login page instead of a 403.
+
+    The post is not processed; the login page then sends a signed-in user on (SiteLoginView.get) or shows a fresh form.
+    """
+    if request.path != reverse("login"):
+        return csrf.csrf_failure(request, reason)
+    if not request.user.is_authenticated:
+        messages.info(request, "Your sign-in page had expired. Please sign in again.")
+    return redirect(request.get_full_path())
 
 
 @csrf_exempt

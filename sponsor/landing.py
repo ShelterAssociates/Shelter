@@ -29,7 +29,7 @@ def has_sponsor_page(user):
 def _own_file(user, requested):
     """The address of the sponsor's own document, image or factsheet ZIP that `requested` points to, or None."""
     try:
-        match = resolve(urlsplit(requested).path)
+        match = resolve(urlsplit(requested).path.strip())
     except Resolver404:
         return None
     if match.url_name == "sponsor_project_file":

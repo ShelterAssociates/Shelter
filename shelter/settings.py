@@ -57,6 +57,7 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 # No JavaScript reads the CSRF cookie: pages take the token from {% csrf_token %}.
 CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_HTTPONLY = True
+CSRF_FAILURE_VIEW = "shelter.views.csrf_failure"
 
 # ---------------------------------------------------------------------------
 # PATHS
