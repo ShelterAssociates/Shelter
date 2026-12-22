@@ -14,8 +14,11 @@
 .fv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .fv .fv-chip { padding: 2px 9px; border-radius: 12px; font-size: 12px; }
 .fv .fv-chip.has-gaps::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: #d97706; vertical-align: 1px; }
+.fv .fv-chip.is-over { border-color: #c2410c; background: #fff1dc; color: #9a3412; }
 .fv .fv-chip.is-here { border-color: #2f4e9b; background: #2f4e9b; color: #fff; }
 .fv-place { padding: 6px 0; font-size: 12px; color: #4b5563; }
+.fv-over { margin-bottom: 8px; padding: 8px 10px; border-left: 4px solid #c2410c; background: #fff1dc; color: #7c2d12; font-size: 12px; }
+.fv-over-text { max-height: 5.6em; margin-top: 4px; overflow: auto; white-space: pre-line; line-height: 1.4; }
 .fv-pane { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #e6e9ee; }
 /* Kept out of sight, not removed, until the frame has loaded. */
 .fv-stage { position: relative; height: 0; margin: 0 auto; overflow: hidden; visibility: hidden; }

@@ -11,8 +11,9 @@ the PDF service (WeasyPrint, in the ShelterServices repository) is sent the same
 - `services/rim_sheets.py` breaks the text into lines itself, measured with the Roboto files in `static/admin/fonts`,
   and the lines are printed as they are. The PDF carries the font inside it, so nothing depends on the fonts installed
   on the PDF server. The sizes in the two files belong together: change both.
-- Answers that do not fit the grey block continue on a page of their own, "TOILET (CONTINUED)". Before, a long
-  observation ran under the footer and its end was missing from the PDF.
+- Every section is one page. Text that does not fit the grey block is not printed, and the printed text then ends in
+  "…". On the reports page such a section is highlighted in orange and the part that does not print is shown above the
+  page, so staff can shorten the observation. The public map shows the page without the highlight.
 
 The comparison of two surveys has its own templates (`compare*.html`) and shares only the header and footer bars.
 

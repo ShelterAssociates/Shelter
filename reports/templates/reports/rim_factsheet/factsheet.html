@@ -13,6 +13,12 @@
       html { overflow: hidden; }
       body { padding: 12px; }
       .sheet { margin-bottom: 24px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
+      /* Staff only (viewer.js sets the class): this page has more text than it can print. */
+      .show-over .has-over .grey-block { position: relative; background: #fff1dc; outline: 2px solid #c2410c; }
+      .show-over .has-over .grey-block::before {
+        content: "Too long: the end does not print"; position: absolute; right: 0; bottom: 100%; padding: 2px 6px;
+        background: #c2410c; color: #fff; font-size: 7pt; font-weight: 700;
+      }
       {% else %}
       .sheet { page-break-after: always; }
       .sheet:last-child { page-break-after: auto; }
@@ -21,18 +27,16 @@
   </head>
   <body data-slum="{{ meta_data.slum_name }}" data-submitted="{{ meta_data.submission_date }}" data-version="{{ version|default_if_none:'' }}">
     {% for sheet in sheets %}
-    <div class="sheet section-{{ sheet.section|lower }}{% if not sheet.first %} sheet--more{% endif %}" data-section="{{ sheet.section }}" data-unanswered="{{ sheet.unanswered }}" data-map="{% if sheet.map %}1{% endif %}" data-photos="{{ sheet.photos|length }}">
+    <div class="sheet section-{{ sheet.section|lower }}{% if sheet.over %} has-over{% endif %}" data-section="{{ sheet.section }}" data-unanswered="{{ sheet.unanswered }}" data-map="{% if sheet.map %}1{% endif %}" data-photos="{{ sheet.photos|length }}" data-over="{{ sheet.over }}">
       {% include "reports/rim_factsheet/partials/header_bar.html" %}
       <div class="sheet-body">
-        <div class="section-title">{{ sheet.section }}{% if not sheet.first %} (continued){% endif %}</div>
-        {% if sheet.first %}
+        <div class="section-title">{{ sheet.section }}</div>
         <div class="pictures">
           <div class="map-box{% if not sheet.photos %} map-box--wide{% endif %}">
             {% if sheet.map %}<img class="map-img" src="{{ sheet.map }}" alt="{{ sheet.section }} map" />{% else %}<div class="map-missing">MAP NOT AVAILABLE</div>{% endif %}
           </div>
           {% for photo in sheet.photos %}<img class="photo photo--{{ forloop.counter }}" src="{{ photo }}" alt="{{ sheet.section }} photo {{ forloop.counter }}" />{% endfor %}
         </div>
-        {% endif %}
         <div class="grey-block" style="height: {{ sheet.grey }}cm">
           {% if sheet.rows %}
           <table class="data-table">

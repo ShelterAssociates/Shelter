@@ -8,7 +8,7 @@ from django.test import SimpleTestCase, TestCase
 
 from reports.services import rim_factsheet, rim_sheets
 from reports.services.rim_factsheet import RIM_FIELD_DISPLAY_NAMES, map_rim_data
-from reports.services.rim_sheets import break_lines, factsheet_context, fingerprint, section_sheets, text_width
+from reports.services.rim_sheets import break_lines, factsheet_context, fingerprint, section_sheet, text_width
 from reports.views import factsheet_html
 
 PICTURE = "https://media.example.org/{}.png?X-Amz-Signature={}"
@@ -35,8 +35,8 @@ def body(html):
     return html[html.index("<body"):]
 
 
-def words(sheets):
-    return " ".join(line for sheet in sheets for line in sheet["observation"]).split()
+def printed(sheet):
+    return " ".join(sheet["observation"])
 
 
 class OneDocumentTests(SimpleTestCase):
@@ -63,9 +63,9 @@ class OneDocumentTests(SimpleTestCase):
         context = factsheet(water_info_left_image=None, water_image_bottomdown2=None,
                             roads_image_bottomdown1=None, road_image_bottomdown2=None)
         water, road = context["sections"]["Water"], context["sections"]["Road"]
-        self.assertIsNone(section_sheets("Water", water)[0]["map"])
-        self.assertEqual(len(section_sheets("Water", water)[0]["photos"]), 1)
-        self.assertEqual(section_sheets("Road", road)[0]["photos"], [])
+        self.assertIsNone(section_sheet("Water", water)["map"])
+        self.assertEqual(len(section_sheet("Water", water)["photos"]), 1)
+        self.assertEqual(section_sheet("Road", road)["photos"], [])
         html = factsheet_html(context)
         self.assertNotIn('src="NA"', html)
         self.assertEqual(html.count("MAP NOT AVAILABLE"), 1)
@@ -73,46 +73,48 @@ class OneDocumentTests(SimpleTestCase):
 
     def test_what_is_missing_is_counted_for_the_viewer(self):
         context = factsheet(landmark=None, topography=None)
-        self.assertEqual(section_sheets("General", context["sections"]["General"])[0]["unanswered"], 2)
+        self.assertEqual(section_sheet("General", context["sections"]["General"])["unanswered"], 2)
 
 
-class NothingCutOffTests(SimpleTestCase):
-    def test_a_long_observation_continues_on_the_next_page(self):
+class OnePageTests(SimpleTestCase):
+    """A section is always one page; what does not fit is told to staff instead of disappearing."""
+
+    def with_observation(self, name, text):
+        section = factsheet()["sections"][name]
+        section["fields"][next(label for label in section["fields"] if "_observation" in label)] = text
+        return section_sheet(name, section)
+
+    def test_an_ordinary_section_fits_at_the_designed_height(self):
         for name, section in factsheet()["sections"].items():
-            for length in (1, 8, 20, 60, 200):
-                label = next(label for label in section["fields"] if "_observation" in label)
-                section["fields"][label] = SENTENCE * length
-                sheets = section_sheets(name, section)
-                self.assertEqual(words(sheets), (SENTENCE * length).split(), (name, length))
-                for sheet in sheets:
-                    limit = rim_sheets.GREY_LIMITS.get(name, 5.5) if sheet["first"] else rim_sheets.GREY_MORE
-                    self.assertLessEqual(float(sheet["grey"]), limit + 0.01, (name, length))
-            self.assertGreater(len(sheets), 1)
+            sheet = section_sheet(name, section)
+            self.assertEqual((sheet["over"], sheet["grey"]), ("", "5.50"), name)
+            self.assertNotIn("\u2026", printed(sheet))
 
-    def test_an_ordinary_section_stays_on_one_page_at_the_designed_height(self):
-        for name, section in factsheet()["sections"].items():
-            sheets = section_sheets(name, section)
-            self.assertEqual(len(sheets), 1, name)
-            self.assertEqual(sheets[0]["grey"], "5.50", name)
+    def test_a_long_observation_is_cut_and_the_rest_is_kept_for_the_highlight(self):
+        for name in RIM_FIELD_DISPLAY_NAMES["sections"]:
+            for length in (30, 60, 200):
+                sheet = self.with_observation(name, SENTENCE * length)
+                self.assertTrue(printed(sheet).endswith("\u2026"), (name, length))
+                self.assertEqual((printed(sheet)[:-1] + " " + sheet["over"]).split(), (SENTENCE * length).split())
+                self.assertLessEqual(float(sheet["grey"]), rim_sheets.GREY_LIMITS.get(name, rim_sheets.GREY) + 0.01)
 
-    def test_long_answers_move_to_the_next_page_and_none_is_lost(self):
+    def test_a_long_factsheet_still_has_eight_pages(self):
+        context = factsheet(describe_the_slum=SENTENCE * 60, toilet_comment=SENTENCE * 60)
+        html = factsheet_html(context, for_pdf=True)
+        self.assertEqual(html.count('<div class="sheet '), 8)
+        self.assertEqual(html.count(" has-over\""), 2)
+        self.assertNotIn("show-over", html)
+
+    def test_answers_that_do_not_fit_are_named_in_the_highlight(self):
         section = factsheet()["sections"]["Toilet"]
         for label in list(section["fields"])[3:]:
             if "_observation" not in label:
                 section["fields"][label] = SENTENCE * 6
-        sheets = section_sheets("Toilet", section)
-        rows = [" ".join(row[1]) for sheet in sheets for row in sheet["rows"]]
-        self.assertGreater(len(sheets), 1)
-        self.assertEqual(set(rows), {(SENTENCE * 6).strip()})
-        self.assertEqual(len(rows), 12)
-        self.assertEqual(words(sheets), SENTENCE.split())
-
-    def test_one_answer_taller_than_a_page_does_not_loop(self):
-        section = factsheet()["sections"]["General"]
-        section["fields"]["Location"] = SENTENCE * 300
-        sheets = section_sheets("General", section)
-        self.assertLess(len(sheets), 6)
-        self.assertEqual(sum(len(sheet["rows"]) for sheet in sheets), 11)
+        sheet = section_sheet("Toilet", section)
+        self.assertEqual(len(sheet["rows"]) + sheet["over"].count("\n"), 12)      # the last line is the observation
+        self.assertIn("Sewage Disposal System: Residents asked", sheet["over"])
+        self.assertEqual(sheet["observation"], [])
+        self.assertTrue(sheet["over"].endswith(SENTENCE.strip()))
 
     def test_no_line_is_wider_than_its_box(self):
         text = SENTENCE * 4 + "https://example.org/" + "averyveryverylongaddress" * 20 + " end"

@@ -25,7 +25,6 @@ LABEL_SHARE = 0.45
 CELL_SIDES = 2.25               # pt: 1px padding on both sides, and a border
 GREY = 5.5                      # cm: the grey block as designed
 GREY_PADDING = 0.2              # cm, above and below together
-GREY_MORE = 11.8                # cm: the grey block on a continued page
 OBSERVATION_GAP = 0.1 * PT_PER_CM
 SAFETY = 0.98                   # share of the width a line may fill, so rounding never pushes it past the edge
 
@@ -105,43 +104,41 @@ def section_parts(section):
     return (fields[0][1] if meta.get("map_ok") else None), [p for p in photos if p], rows, title, observation
 
 
-def section_sheets(name, section):
-    """The page of a section, and the pages it continues on when its answers do not fit the grey block."""
+def section_sheet(name, section):
+    """The one page of a section. Text that does not fit the grey block is not printed: it is returned as "over",
+    for the viewer to show staff, and the printed text ends in "..."."""
     map_url, photos, answers, title, observation = section_parts(section)
-    line = OBSERVATION_SIZES.get(name, 6) * OBSERVATION_LINE
-    rows = [table_row(label, value, SIZES.get(name, 6)) for label, value in answers]
+    size, line = SIZES.get(name, 6), OBSERVATION_SIZES.get(name, 6) * OBSERVATION_LINE
+    room = (GREY_LIMITS.get(name, GREY) - GREY_PADDING) * PT_PER_CM
+    rows, used, over = [], 0, []
+    for label, value in answers:
+        row = table_row(label, value, size)
+        if used + row[2] <= room and not over:
+            rows.append(row)
+            used += row[2]
+        else:
+            over.append("%s: %s" % (label, value))
+
     text = break_lines(observation, OBSERVATION_SIZES.get(name, 6), TABLE_WIDTH) if observation else []
-    unanswered = sum(1 for _, value in answers if value == "NA")
-    sheets = []
-    while rows or text or not sheets:
-        first = not sheets
-        room = ((GREY_LIMITS.get(name, GREY) if first else GREY_MORE) - GREY_PADDING) * PT_PER_CM
-        taken, used = [], 0
-        # A continued page takes at least one row, or a row taller than a page would never be printed.
-        while rows and (used + rows[0][2] <= room or not (first or taken)):
-            used += rows[0][2]
-            taken.append(rows.pop(0))
-        shown = []
-        if text and not rows:
-            gap = OBSERVATION_GAP if taken else 0
-            fits = max(int((room - used - gap) // line) - 1, 0)    # one line is its title
-            if fits >= min(len(text), 2):
-                shown, text = text[:fits], text[fits:]
-                used += gap + line * (1 + len(shown))
-        needed = used / PT_PER_CM + GREY_PADDING
-        sheets.append({
-            "section": name, "first": first, "map": map_url, "photos": photos, "rows": taken,
-            "title": title, "observation": shown, "unanswered": unanswered,
-            "grey": "%.2f" % (max(GREY, needed) if first else needed),
-        })
-    return sheets
+    fits = 0 if over else max(int((room - used - OBSERVATION_GAP) // line) - 1, 0)      # one line is its title
+    shown, cut = text[:fits], text[fits:]
+    if cut:
+        over.append(" ".join(cut))
+        if shown:
+            shown[-1] += "\u2026"
+    if shown:
+        used += OBSERVATION_GAP + line * (1 + len(shown))
+    return {
+        "section": name, "map": map_url, "photos": photos, "rows": rows, "title": title, "observation": shown,
+        "over": "\n".join(over), "unanswered": sum(1 for _, value in answers if value == "NA"),
+        "grey": "%.2f" % max(GREY, used / PT_PER_CM + GREY_PADDING),
+    }
 
 
 def factsheet_context(context, for_pdf):
     """What rim_factsheet/factsheet.html needs. for_pdf embeds the font, so the PDF service needs no access to it."""
     return {
-        "sheets": [sheet for name, section in context.get("sections", {}).items()
-                   for sheet in section_sheets(name, section)],
+        "sheets": [section_sheet(name, section) for name, section in context.get("sections", {}).items()],
         "meta_data": context.get("meta_data", {}),
         "version": context.get("version"),
         "on_screen": not for_pdf,

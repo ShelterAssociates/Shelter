@@ -1,6 +1,7 @@
 /* The slum factsheet on screen, for the reports page and the slum map.
 
-   FactsheetViewer.create(element, {gaps: true}) returns {load(url), message(text), clear()}.
+   FactsheetViewer.create(element, {gaps: true}) returns {load(url), message(text), clear()}. gaps is for staff: it
+   shows what is missing in each section and highlights text that is too long to be printed.
 
    The factsheet is the same document the PDF is made from, shown in a frame so that neither page's styles reach the
    other. Zoom scales the whole frame with a transform: text, tables and pictures always grow and shrink together. */
@@ -46,6 +47,10 @@ var FactsheetViewer = (function () {
         root.classList.add("fv");
         var bar = make("div", "fv-bar"), about = make("span", "fv-about"), percent = make("span", "fv-percent");
         var tools = make("div", "fv-tools"), chips = make("div", "fv-chips"), place = make("div", "fv-place");
+        var over = make("div", "fv-over"), overTitle = make("strong"), overText = make("div", "fv-over-text");
+        over.setAttribute("role", "status");
+        over.appendChild(overTitle);
+        over.appendChild(overText);
         var pane = make("div", "fv-pane");
         percent.setAttribute("aria-live", "polite");
         pane.tabIndex = 0;
@@ -62,16 +67,20 @@ var FactsheetViewer = (function () {
         }
         bar.appendChild(about);
         bar.appendChild(tools);
-        [bar, chips, place, pane].forEach(function (part) { root.appendChild(part); });
+        [bar, chips, place, over, pane].forEach(function (part) { root.appendChild(part); });
         showBars(false);
 
-        function showBars(on) { [bar, chips, place].forEach(function (part) { part.hidden = !on; }); }
+        function showBars(on) {
+            [bar, chips, place].forEach(function (part) { part.hidden = !on; });
+            over.hidden = true;
+        }
 
         function pageTop(index) { return (EDGE + index * (PAGE_HEIGHT + GAP)) * scale; }
 
+        /* The page 100px below the top of the pane: not its middle, which moves when the highlight opens above it. */
         function current() {
-            var middle = (pane.scrollTop + pane.clientHeight * 0.4) / scale - EDGE;
-            return Math.max(0, Math.min(sheets.length - 1, Math.floor(middle / (PAGE_HEIGHT + GAP))));
+            var line = (pane.scrollTop + 100) / scale - EDGE;
+            return Math.max(0, Math.min(sheets.length - 1, Math.floor(line / (PAGE_HEIGHT + GAP))));
         }
 
         /* x, y: the point of the pane that stays where it is; its middle when not given. */
@@ -142,6 +151,13 @@ var FactsheetViewer = (function () {
             var index = current(), section = sheets[index].getAttribute("data-section"), missing = gapsOf(sheets[index]);
             place.textContent = "Page " + (index + 1) + " of " + sheets.length + " \u00b7 " + section +
                 (gaps ? " \u00b7 " + (missing || "nothing missing") : "");
+            var cut = gaps ? sheets[index].getAttribute("data-over") : "";
+            over.hidden = !cut;
+            if (cut && overText.textContent !== cut) {
+                overTitle.textContent = section + " is too long for its page. This part does not print:";
+                overText.textContent = cut;
+                overText.scrollTop = 0;
+            }
             Array.prototype.forEach.call(chips.children, function (chip) {
                 var here = chip.textContent === section;
                 chip.classList.toggle("is-here", here);
@@ -157,14 +173,14 @@ var FactsheetViewer = (function () {
                 version ? "Version " + version : ""].filter(Boolean).join(" \u00b7 ");
             chips.textContent = "";
             sheets.forEach(function (sheet, index) {
-                if (sheet.classList.contains("sheet--more")) { return; }
-                var missing = gaps && gapsOf(sheet);
-                var chip = button("fv-chip" + (missing ? " has-gaps" : ""), sheet.getAttribute("data-section"), "",
+                var missing = gaps && gapsOf(sheet), cut = gaps && sheet.getAttribute("data-over");
+                var chip = button("fv-chip" + (cut ? " is-over" : missing ? " has-gaps" : ""), sheet.getAttribute("data-section"), "",
                     function () { pane.scrollTop = pageTop(index); });
-                if (missing) { chip.title = missing; }
+                if (cut || missing) { chip.title = [cut && "too long, the end does not print", missing].filter(Boolean).join(", "); }
                 chips.appendChild(chip);
             });
             page.body.style.zoom = LAYOUT;
+            page.body.classList.toggle("show-over", gaps);
             page.addEventListener("wheel", wheel, { passive: false });
             page.addEventListener("keydown", key);
         }
