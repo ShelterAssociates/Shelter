@@ -1,4 +1,4 @@
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, FileResponse, Http404
 from sponsor.models import *
 from master.models import *
@@ -8,6 +8,7 @@ from django.contrib.auth.decorators import login_required
 from django.conf import settings
 from django.utils.text import slugify
 from sponsor.forms import SERVED_DOCUMENT_EXTENSIONS, SERVED_IMAGE_EXTENSIONS
+from sponsor.landing import has_sponsor_page
 from utils.uploads import file_extension
 
 import json
@@ -21,6 +22,8 @@ import tempfile
 
 @login_required(login_url="/accounts/login/")
 def sponsors(request):
+    if not has_sponsor_page(request.user):
+        return redirect("slummap")
 
     cipher = AESCipher()
 

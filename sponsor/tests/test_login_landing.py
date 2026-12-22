@@ -1,11 +1,16 @@
 """Wherever a sponsor signs in from, they land on their own sponsor page. Everyone else lands where they did before."""
 
 import io
+import re
+from html import unescape
+from urllib.parse import quote, unquote
 
 from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.test import Client, TestCase
 
+from avni.tests.support import make_city
+from component.cipher import AESCipher
 from sponsor.models import ProjectImages, Sponsor
 from sponsor.tests.support import SponsorFixtureMixin
 from sponsor.tests.test_private_downloads import PrivateDownloadCase
@@ -173,6 +178,20 @@ class OwnFilesTests(PrivateDownloadCase):
         self.assertContains(response, "Households Impacted: 0")
 
 
+    def test_other_users_after_a_sponsor_logs_out_from_a_sponsor_address(self):
+        for name, staff in (("plain", False), ("staffer", True)):
+            User.objects.create_user(name, password="x", is_staff=staff)
+            for page in (PAGE, "/sponsor/Some slum/", "/sponsor/files/document/x/") + self.files:
+                browser = Client()
+                browser.force_login(self.owner)
+                form = browser.get("/accounts/logout/", {"next": page}, follow=True)
+                self.assertEqual(unquote(form.context["next"]), page)
+                target = page if staff and page in self.files else "/"
+                response = browser.post(LOGIN, {"username": name, "password": "x", "next": page})
+                self.assertEqual(response["Location"], target, (name, page))
+                self.assertEqual(browser.get(LOGIN, {"next": page})["Location"], target, (name, page))
+
+
 class SpecialAccountTests(LandingCase):
     def test_sponsor_who_is_also_in_the_ulb_or_mlg_group(self):
         for name in ("ulb", "MLG"):
@@ -233,7 +252,7 @@ class EveryoneElseTests(LandingCase):
 
     def test_plain_ulb_and_mlg_users(self):
         landings = (
-            (self.user("plain"), "/admin/"),
+            (self.user("plain"), "/"),
             (self.user("ulbuser", "ulb"), "/city::B5+A2nt050dP4nC55nmuYx9/MPi6RFp2cgBUKxRkedE="),
             (self.user("mlguser", "MLG"), "/city::Mohanlalganj%20City"),
         )
@@ -244,6 +263,42 @@ class EveryoneElseTests(LandingCase):
             self.assert_lands(browser.get(HOME), home, user)
             self.assert_lands(browser.get(LOGIN), HOME, user)
             self.assertEqual(browser.get(LOGIN, {"next": "/admin/report/"}).status_code, 403, user)
+
+    def test_the_sponsor_page_sends_them_to_the_home_map(self):
+        users = [self.user("plain"), self.user("staffer", is_staff=True), self.user("ulbuser", "ulb"),
+                 self.user("mlguser", "MLG"), self.admin]
+        for user in users:
+            self.assert_lands(self.signed_in(user).get(PAGE), "/", user)
+            data = {"username": user.username, "password": "x", "next": PAGE}
+            response = Client().post(LOGIN, data, follow=True)
+            self.assertEqual(response.redirect_chain, [("/", 302)], user)
+            self.assertEqual(response.status_code, 200, user)
+            self.assert_lands(self.signed_in(user).get(LOGIN, {"next": PAGE}), "/", user)
+
+    def test_accounts_with_a_sponsor_page_still_open_it(self):
+        linked = self.user("linked", is_staff=True)
+        Sponsor.objects.create(organization_name="Entered by staff", address="Pune", user=linked)
+        for user in (linked, self.user("boss", "sponsor", is_staff=True, is_superuser=True), self.owner):
+            self.assertEqual(self.signed_in(user).get(PAGE).status_code, 200, user)
+
+    def test_login_and_logout_buttons_on_a_city_map_come_back_to_that_map(self):
+        """From the button's own address, as the browser follows it: the '+' of a coded city must survive."""
+        city = make_city()
+        coded = next(key for key in iter(lambda: AESCipher().encrypt(str(city.id)), None) if "+" in key)
+        slum_page = "/city::%s/Some slum & more" % city.name.city_name
+        for page in ("/", "/city::" + city.name.city_name, "/city::" + coded, slum_page):
+            for user in (self.user("plain"), self.user("staffer", is_staff=True)):
+                browser = Client()
+                html = browser.get(quote(page)).content.decode()
+                button = unescape(re.search(r'href ?= ?"(/accounts/login/[^"]*)"', html).group(1))
+                field = re.search(r'name="next" value="([^"]*)"', browser.get(button).content.decode())
+                response = browser.post(LOGIN, {"username": user.username, "password": "x",
+                                                "next": unescape(field.group(1))})
+                self.assertEqual(unquote(response["Location"]), page, user)
+                html = browser.get(response["Location"]).content.decode()
+                button = unescape(re.search(r'href ?= ?"(/accounts/logout/[^"]*)"', html).group(1))
+                self.assertEqual(unquote(browser.get(button)["Location"]), page, user)
+                user.delete()
 
     def test_signed_out_visitor(self):
         self.assertEqual(Client().get(LOGIN).status_code, 200)

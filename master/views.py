@@ -793,6 +793,9 @@ def login_success(request):
         return_to, allowed_hosts={request.get_host()}, require_https=request.is_secure()
     ):
         return HttpResponseRedirect(return_to)
+    elif request.user.is_authenticated and not request.user.is_staff:
+        # /admin/ is for staff only and would refuse them.
+        return HttpResponseRedirect('/')
     else:
         return HttpResponseRedirect('/admin/')
 
