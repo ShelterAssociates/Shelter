@@ -28,9 +28,10 @@ GREY_PADDING = 0.2              # cm, above and below together
 OBSERVATION_GAP = 0.1 * PT_PER_CM
 SAFETY = 0.98                   # share of the width a line may fill, so rounding never pushes it past the edge
 
-# Text size in pt by section, and how far the grey block may grow before it meets the footer (cm).
+# Text size in pt by section as designed, the smallest a full section is brought down to, and how far the grey block may grow before it meets the footer (cm).
 SIZES = {"Waste": 7, "Road": 7, "Gutter": 7, "Drainage": 8}
 OBSERVATION_SIZES = {"Drainage": 8}
+SMALLEST = 6
 GREY_LIMITS = {"General": 5.9, "Toilet": 5.9}
 
 
@@ -104,11 +105,14 @@ def section_parts(section):
     return (fields[0][1] if meta.get("map_ok") else None), [p for p in photos if p], rows, title, observation
 
 
-def section_sheet(name, section):
-    """The one page of a section. Text that does not fit the grey block is not printed: it is returned as "over",
-    for the viewer to show staff, and the printed text ends in "..."."""
-    map_url, photos, answers, title, observation = section_parts(section)
-    size, line = SIZES.get(name, 6), OBSERVATION_SIZES.get(name, 6) * OBSERVATION_LINE
+def laid_out(name, parts, size, small):
+    """The page of a section with its table at `size` and its observation at `small` (pt).
+
+    Text that does not fit the grey block is not printed: it is returned as "over", for the viewer to show staff,
+    and the printed text ends in "...".
+    """
+    map_url, photos, answers, title, observation = parts
+    line = small * OBSERVATION_LINE
     room = (GREY_LIMITS.get(name, GREY) - GREY_PADDING) * PT_PER_CM
     rows, used, over = [], 0, []
     for label, value in answers:
@@ -119,7 +123,7 @@ def section_sheet(name, section):
         else:
             over.append("%s: %s" % (label, value))
 
-    text = break_lines(observation, OBSERVATION_SIZES.get(name, 6), TABLE_WIDTH) if observation else []
+    text = break_lines(observation, small, TABLE_WIDTH) if observation else []
     fits = 0 if over else max(int((room - used - OBSERVATION_GAP) // line) - 1, 0)      # one line is its title
     shown, cut = text[:fits], text[fits:]
     if cut:
@@ -132,7 +136,19 @@ def section_sheet(name, section):
         "section": name, "map": map_url, "photos": photos, "rows": rows, "title": title, "observation": shown,
         "over": "\n".join(over), "unanswered": sum(1 for _, value in answers if value == "NA"),
         "grey": "%.2f" % max(GREY, used / PT_PER_CM + GREY_PADDING),
+        "size": "%g" % size, "small": "%g" % small,
     }
+
+
+def section_sheet(name, section):
+    """The one page of a section. When it is too full its text gets smaller, half a point at a time, down to SMALLEST."""
+    parts = section_parts(section)
+    size, small = SIZES.get(name, SMALLEST), OBSERVATION_SIZES.get(name, SMALLEST)
+    sheet = laid_out(name, parts, size, small)
+    while sheet["over"] and max(size, small) > SMALLEST:
+        size, small = max(size - 0.5, SMALLEST), max(small - 0.5, SMALLEST)
+        sheet = laid_out(name, parts, size, small)
+    return sheet
 
 
 def factsheet_context(context, for_pdf):

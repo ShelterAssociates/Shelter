@@ -39,13 +39,13 @@
         </div>
         <div class="grey-block" style="height: {{ sheet.grey }}cm">
           {% if sheet.rows %}
-          <table class="data-table">
+          <table class="data-table" style="font-size: {{ sheet.size }}pt">
             {% for label, value, height in sheet.rows %}
             <tr><td class="label">{{ label|join:"<br />" }}</td><td>{{ value|join:"<br />" }}</td></tr>
             {% endfor %}
           </table>
           {% endif %}
-          {% if sheet.observation %}<div class="observation"><strong>{{ sheet.title }}</strong><br />{{ sheet.observation|join:"<br />" }}</div>{% endif %}
+          {% if sheet.observation %}<div class="observation" style="font-size: {{ sheet.small }}pt"><strong>{{ sheet.title }}</strong><br />{{ sheet.observation|join:"<br />" }}</div>{% endif %}
         </div>
       </div>
       <div class="sheet-footer">{% include "reports/rim_factsheet/partials/footer_bar.html" %}</div>

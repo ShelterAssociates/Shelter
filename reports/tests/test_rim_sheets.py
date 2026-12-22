@@ -98,6 +98,17 @@ class OnePageTests(SimpleTestCase):
                 self.assertEqual((printed(sheet)[:-1] + " " + sheet["over"]).split(), (SENTENCE * length).split())
                 self.assertLessEqual(float(sheet["grey"]), rim_sheets.GREY_LIMITS.get(name, rim_sheets.GREY) + 0.01)
 
+    def test_a_full_section_gets_smaller_text_before_anything_is_cut(self):
+        for name, designed in (("Drainage", ("8", "8")), ("Road", ("7", "6")), ("Toilet", ("6", "6"))):
+            sheet = self.with_observation(name, SENTENCE)
+            self.assertEqual((sheet["size"], sheet["small"]), designed)
+            sheet = self.with_observation(name, SENTENCE * 200)
+            self.assertEqual((sheet["size"], sheet["small"], bool(sheet["over"])), ("6", "6", True), name)
+        # Too long at 8pt, and printed whole at a smaller size.
+        sheet = self.with_observation("Drainage", SENTENCE * 15)
+        self.assertEqual(sheet["over"], "")
+        self.assertTrue(6 <= float(sheet["size"]) < 8, sheet["size"])
+
     def test_a_long_factsheet_still_has_eight_pages(self):
         context = factsheet(describe_the_slum=SENTENCE * 60, toilet_comment=SENTENCE * 60)
         html = factsheet_html(context, for_pdf=True)

@@ -11,7 +11,9 @@ the PDF service (WeasyPrint, in the ShelterServices repository) is sent the same
 - `services/rim_sheets.py` breaks the text into lines itself, measured with the Roboto files in `static/admin/fonts`,
   and the lines are printed as they are. The PDF carries the font inside it, so nothing depends on the fonts installed
   on the PDF server. The sizes in the two files belong together: change both.
-- Every section is one page. Text that does not fit the grey block is not printed, and the printed text then ends in
+- Text sizes are per section (Drainage 8pt, Waste, Road and Gutter 7pt, the rest 6pt). When a section is too full, its
+  text gets smaller by half a point at a time, down to 6pt.
+- Every section is one page. Text that still does not fit the grey block is not printed, and the printed text then ends in
   "…". On the reports page such a section is highlighted in orange and the part that does not print is shown above the
   page, so staff can shorten the observation. The public map shows the page without the highlight.
 
