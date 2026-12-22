@@ -8,6 +8,7 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
 from .services.rim_compare import compare
 from .services.rim_factsheet import rim_factsheet_view
+from .services.rim_sheets import factsheet_context, pdf_is_current, remember_pdf
 from reports.models import SponsorProjectReportDetails
 from reports.services import donor_setup
 from sponsor.models import SponsorProject
@@ -78,6 +79,11 @@ def rim_context(slum_id, version):
         context = rim_factsheet_view(slum_id, version=version)
         cache.set(key, context, timeout=120)
     return context
+
+
+def factsheet_html(context, for_pdf=False):
+    """The factsheet as one HTML document: what the preview shows is what the PDF service is sent."""
+    return render_to_string("reports/rim_factsheet/factsheet.html", factsheet_context(context, for_pdf))
 
 
 def version_label(version):
@@ -224,17 +230,21 @@ def rim_factsheet_pdf_generation(request, slum_id):
 
     if context.get("data") == "NA":
         return HttpResponse("No data available for PDF generation", status=405)
-    elif context.get("meta_data", {}).get("_exists") == False:
+    if not context.get("sections"):
         return HttpResponse("Slum not found", status=406)
 
-    html = render_to_string("reports/rim_factsheet/pdf/factsheet_pdf.html", context)
+    html = factsheet_html(context, for_pdf=True)
+    report_id = rim_report_id(slum_id, version)
+    # The service hands back a stored file unless told otherwise; one made from older data or an older design
+    # would not be the factsheet on screen.
+    force_generate = force_generate or not pdf_is_current(report_id, html)
     try:
         resp = requests.post(
             settings.PDF_SERVICE_URL,
             headers={"X-PDF-KEY": settings.PDF_SECRET_KEY},
             json={
                 "html": html,
-                "report_id": rim_report_id(slum_id, version),
+                "report_id": report_id,
                 "file_name": f"RIM_Factsheet_{context.get('meta_data',{}).get('city_name','City').replace(' ','_').replace('/','_')}_{context.get('meta_data',{}).get('slum_name','Slum').replace(' ','_').replace('/','_')}{'' if version is None else f'_v{version}'}",
                 "force_generate": force_generate,
                 "report_type": "rim_factsheet",
@@ -243,6 +253,7 @@ def rim_factsheet_pdf_generation(request, slum_id):
         )
 
         if resp.status_code == 200:
+            remember_pdf(report_id, html)
             return HttpResponse("PDF generated and saved successfully", status=202)
 
         return HttpResponse("PDF generation failed", status=500)
@@ -251,21 +262,17 @@ def rim_factsheet_pdf_generation(request, slum_id):
         return HttpResponse("PDF generation timed out", status=504)
 
 
-# Preview generated RIM Factsheet PDF in browser
+# The factsheet on screen, page for page as in the PDF
 def rim_factsheet_preview(request, slum_id):
-    """Renders preview of RIM Factsheet PDF in browser without download."""
-    version = wanted_version(request)
-    context = rim_context(slum_id, version)
+    """The factsheet document for the viewer on the reports page and the slum map."""
+    context = rim_context(slum_id, wanted_version(request))
 
     if context.get("data") == "NA":
         return HttpResponse("No data available for PDF generation", status=404)
-    elif context.get("meta_data", {}).get("_exists") == False:
+    if not context.get("sections"):
         return HttpResponse("Slum not found", status=404)
 
-    html = render_to_string(
-        "reports/rim_factsheet/preview/factsheet_preview.html", context
-    )
-    return HttpResponse(html)
+    return HttpResponse(factsheet_html(context))
 
 
 # Download generated RIM Factsheet PDF

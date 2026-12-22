@@ -1,0 +1,25 @@
+/* Bar, sections and pane around the slum factsheet (viewer.js). The factsheet has its own styles, in its frame. */
+.fv { display: flex; flex-direction: column; min-height: 0; background: #f5f8fc; color: #374151; font-size: 13px; }
+.fv [hidden] { display: none !important; }
+.fv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding-bottom: 8px; }
+.fv-about { font-weight: 600; color: #2f3b4a; overflow-wrap: anywhere; }
+.fv-tools { display: flex; align-items: center; gap: 4px; }
+.fv-percent { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.fv .fv-button, .fv .fv-chip {
+    margin: 0; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #345c83;
+    font: inherit; font-weight: 600; line-height: 18px; cursor: pointer;
+}
+.fv .fv-button:hover, .fv .fv-chip:hover { border-color: #3d6a96; background: #eef3f8; }
+.fv .fv-button:focus-visible, .fv .fv-chip:focus-visible, .fv-pane:focus-visible { outline: 2px solid #3d6a96; outline-offset: 1px; }
+.fv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.fv .fv-chip { padding: 2px 9px; border-radius: 12px; font-size: 12px; }
+.fv .fv-chip.has-gaps::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: #d97706; vertical-align: 1px; }
+.fv .fv-chip.is-here { border-color: #2f4e9b; background: #2f4e9b; color: #fff; }
+.fv-place { padding: 6px 0; font-size: 12px; color: #4b5563; }
+.fv-pane { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #e6e9ee; }
+/* Kept out of sight, not removed, until the frame has loaded. */
+.fv-stage { position: relative; height: 0; margin: 0 auto; overflow: hidden; visibility: hidden; }
+.fv-stage.is-ready { visibility: visible; }
+.fv-frame { position: absolute; top: 0; left: 0; max-width: none; border: 0; transform-origin: 0 0; }
+.fv-message { padding: 80px 20px; text-align: center; font-size: 15px; color: #6b7280; }
+.fv:fullscreen { padding: 14px 18px; }

@@ -1,0 +1,38 @@
+<div class="rim-header">
+	<table class="rim-table">
+		<tr>
+
+			<!-- LEFT : LOGO -->
+			<td class="col-logo">
+				<a href="https://shelter-associates.org" target="_blank">
+					<img
+						src="https://app.shelter-associates.org/static/images/SA%20Logo_White.png"
+						class="rim-logo"
+						alt="Shelter Associates">
+				</a>
+			</td>
+
+			<!-- SEPARATOR -->
+			<td class="sep"></td>
+
+			<!-- CENTER : TITLE -->
+			<td class="col-center">
+				<div class="rim-title">Rapid Infrastructure Mapping</div>
+				<div class="rim-subtitle">FACTSHEET</div>
+			</td>
+
+			<!-- SEPARATOR -->
+			<td class="sep"></td>
+
+			<!-- RIGHT : LOCATION -->
+			<td class="col-right">
+				<div class="slum_name {% if meta_data.slum_name|length > 25 %}slum-long{% else %}slum-short{% endif %}">
+					{{ meta_data.slum_name }}
+				</div>
+				<div class="admin_ward">{{ meta_data.admin_ward }}</div>
+				<div class="city_name">{{ meta_data.city_name }}</div>
+			</td>
+
+		</tr>
+	</table>
+</div>

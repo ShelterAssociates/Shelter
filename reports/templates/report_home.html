@@ -7,6 +7,7 @@
 
 {% include "report_styles.html" %}
 <link rel="stylesheet" href="{% fresh_static 'reports/donor_card/donor.css' %}">
+<link rel="stylesheet" href="{% fresh_static 'reports/rim/viewer.css' %}">
 
 <!-- ================= REPORT TABS ================= -->
 <div class="reports-tabs-bar">
@@ -198,13 +199,14 @@
 					</button>
 				</div>
 
+				<p id="rimMessage" class="rim-message" role="status"></p>
+
 				<div class="notes">
 					<p>
 						<strong>Note:</strong>
-						This is only a preview of the RIM Factsheet.
-						The final PDF version may have slight design or formatting differences.
-						The PDF download option may take approximately 2–3 minutes to generate.
-						Please wait until the download button becomes active.
+						The preview is the factsheet as the PDF prints it, page for page.
+						An orange dot marks a section with something missing.
+						The PDF may take 2–3 minutes; the download button becomes active when it is ready.
 					</p>
 				</div>
 
@@ -229,11 +231,7 @@
 			</div>
 
 			<div class="preview-body">
-				<div id="rim_preview">
-					<div class="preview-placeholder">
-						Select a slum to preview RIM factsheet
-					</div>
-				</div>
+				<div id="rim_preview"></div>
 
 				<div id="rim_comparison" style="display:none;"></div>
 			</div>

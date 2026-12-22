@@ -1,0 +1,51 @@
+{# The slum factsheet. The one template that draws it: the reports page, the slum map and the PDF all use it. #}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>RIM Factsheet</title>
+    {% include "reports/rim_factsheet/partials/header_styles.html" %}
+    {% include "reports/rim_factsheet/partials/footer_styles.html" %}
+    {% include "reports/rim_factsheet/partials/sheet_styles.html" %}
+    <style>
+      {% if on_screen %}
+      /* Only the space around the pages; the pages themselves are the PDF's. Sizes are read by viewer.js. */
+      html { overflow: hidden; }
+      body { padding: 12px; }
+      .sheet { margin-bottom: 24px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
+      {% else %}
+      .sheet { page-break-after: always; }
+      .sheet:last-child { page-break-after: auto; }
+      {% endif %}
+    </style>
+  </head>
+  <body data-slum="{{ meta_data.slum_name }}" data-submitted="{{ meta_data.submission_date }}" data-version="{{ version|default_if_none:'' }}">
+    {% for sheet in sheets %}
+    <div class="sheet section-{{ sheet.section|lower }}{% if not sheet.first %} sheet--more{% endif %}" data-section="{{ sheet.section }}" data-unanswered="{{ sheet.unanswered }}" data-map="{% if sheet.map %}1{% endif %}" data-photos="{{ sheet.photos|length }}">
+      {% include "reports/rim_factsheet/partials/header_bar.html" %}
+      <div class="sheet-body">
+        <div class="section-title">{{ sheet.section }}{% if not sheet.first %} (continued){% endif %}</div>
+        {% if sheet.first %}
+        <div class="pictures">
+          <div class="map-box{% if not sheet.photos %} map-box--wide{% endif %}">
+            {% if sheet.map %}<img class="map-img" src="{{ sheet.map }}" alt="{{ sheet.section }} map" />{% else %}<div class="map-missing">MAP NOT AVAILABLE</div>{% endif %}
+          </div>
+          {% for photo in sheet.photos %}<img class="photo photo--{{ forloop.counter }}" src="{{ photo }}" alt="{{ sheet.section }} photo {{ forloop.counter }}" />{% endfor %}
+        </div>
+        {% endif %}
+        <div class="grey-block" style="height: {{ sheet.grey }}cm">
+          {% if sheet.rows %}
+          <table class="data-table">
+            {% for label, value, height in sheet.rows %}
+            <tr><td class="label">{{ label|join:"<br />" }}</td><td>{{ value|join:"<br />" }}</td></tr>
+            {% endfor %}
+          </table>
+          {% endif %}
+          {% if sheet.observation %}<div class="observation"><strong>{{ sheet.title }}</strong><br />{{ sheet.observation|join:"<br />" }}</div>{% endif %}
+        </div>
+      </div>
+      <div class="sheet-footer">{% include "reports/rim_factsheet/partials/footer_bar.html" %}</div>
+    </div>
+    {% endfor %}
+  </body>
+</html>
