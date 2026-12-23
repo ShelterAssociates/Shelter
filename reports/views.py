@@ -1,13 +1,17 @@
 import json
+from urllib.parse import urlencode
+
 import requests
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.template.loader import render_to_string
 from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
 from .services.rim_compare import compare
 from .services.rim_factsheet import rim_factsheet_view
+from .services.rim_sheets import AVNI_PICTURES, factsheet_context, pdf_is_current, remember_pdf
 from reports.models import SponsorProjectReportDetails
 from reports.services import donor_setup
 from sponsor.models import SponsorProject
@@ -30,8 +34,8 @@ def wanted_version(request):
         return None
 
 
-def rim_cache_key(slum_id, version):
-    return "rim_context_{}_{}".format(slum_id, version if version is not None else "current")
+def rim_cache_key(slum_id, version, pictures=True):
+    return "rim_context_{}_{}{}".format(slum_id, version if version is not None else "current", "" if pictures else "_quick")
 
 
 def version_tag(version):
@@ -70,14 +74,19 @@ def wanted_baseline(request, slum_id, version):
         return previous_version(slum_id, version)
 
 
-def rim_context(slum_id, version):
-    """The factsheet context for one version, briefly cached."""
-    key = rim_cache_key(slum_id, version)
+def rim_context(slum_id, version, pictures=True):
+    """The factsheet context for one version, briefly cached. pictures=False is the preview's quick form."""
+    key = rim_cache_key(slum_id, version, pictures)
     context = cache.get(key)
     if context is None:
-        context = rim_factsheet_view(slum_id, version=version)
+        context = rim_factsheet_view(slum_id, version=version, pictures=pictures)
         cache.set(key, context, timeout=120)
     return context
+
+
+def factsheet_html(context, for_pdf=False, images_url=None):
+    """The factsheet as one HTML document: what the preview shows is what the PDF service is sent."""
+    return render_to_string("reports/rim_factsheet/factsheet.html", factsheet_context(context, for_pdf, images_url))
 
 
 def version_label(version):
@@ -227,17 +236,21 @@ def rim_factsheet_pdf_generation(request, slum_id):
 
     if context.get("data") == "NA":
         return HttpResponse("No data available for PDF generation", status=405)
-    elif context.get("meta_data", {}).get("_exists") == False:
+    if not context.get("sections"):
         return HttpResponse("Slum not found", status=406)
 
-    html = render_to_string("reports/rim_factsheet/pdf/factsheet_pdf.html", context)
+    html = factsheet_html(context, for_pdf=True)
+    report_id = rim_report_id(slum_id, version)
+    # The service hands back a stored file unless told otherwise; one made from older data or an older design
+    # would not be the factsheet on screen.
+    force_generate = force_generate or not pdf_is_current(report_id, html)
     try:
         resp = requests.post(
             settings.PDF_SERVICE_URL,
             headers={"X-PDF-KEY": settings.PDF_SECRET_KEY},
             json={
                 "html": html,
-                "report_id": rim_report_id(slum_id, version),
+                "report_id": report_id,
                 "file_name": f"RIM_Factsheet_{context.get('meta_data',{}).get('city_name','City').replace(' ','_').replace('/','_')}_{context.get('meta_data',{}).get('slum_name','Slum').replace(' ','_').replace('/','_')}{'' if version is None else f'_v{version}'}",
                 "force_generate": force_generate,
                 "report_type": "rim_factsheet",
@@ -246,6 +259,7 @@ def rim_factsheet_pdf_generation(request, slum_id):
         )
 
         if resp.status_code == 200:
+            remember_pdf(report_id, html)
             return HttpResponse("PDF generated and saved successfully", status=202)
 
         return HttpResponse("PDF generation failed", status=500)
@@ -254,21 +268,44 @@ def rim_factsheet_pdf_generation(request, slum_id):
         return HttpResponse("PDF generation timed out", status=504)
 
 
-# Preview generated RIM Factsheet PDF in browser
+# The factsheet on screen, page for page as in the PDF
 def rim_factsheet_preview(request, slum_id):
-    """Renders preview of RIM Factsheet PDF in browser without download."""
-    version = wanted_version(request)
-    context = rim_context(slum_id, version)
+    """The factsheet document for the viewer on the reports page and the slum map.
+
+    It is drawn from the data alone, at once; the pictures follow from rim_factsheet_images.
+    """
+    context = rim_context(slum_id, wanted_version(request), pictures=False)
 
     if context.get("data") == "NA":
         return HttpResponse("No data available for PDF generation", status=404)
-    elif context.get("meta_data", {}).get("_exists") == False:
+    if not context.get("sections"):
         return HttpResponse("Slum not found", status=404)
 
-    html = render_to_string(
-        "reports/rim_factsheet/preview/factsheet_preview.html", context
-    )
-    return HttpResponse(html)
+    images_url = reverse("reports:rim_factsheet_images", args=[slum_id])
+    if request.GET.get("version"):
+        images_url += "?" + urlencode({"version": request.GET["version"]})
+    return HttpResponse(factsheet_html(context, images_url=images_url))
+
+
+def rim_factsheet_images(request, slum_id):
+    """JSON: {"images": {stored AVNI link: link that can be opened, or "" when the picture is not there}}.
+
+    Read off the same factsheet the PDF is made from, so the preview shows the pictures the PDF will have.
+    """
+    version = wanted_version(request)
+    quick = rim_context(slum_id, version, pictures=False)
+    full = rim_context(slum_id, version)
+    if not quick.get("sections") or not full.get("sections"):
+        return HttpResponse("Slum not found", status=404)
+
+    images = {}
+    for name, section in quick["sections"].items():
+        signed = full["sections"].get(name, {}).get("fields", {})
+        for label, value in section["fields"].items():
+            if str(value).startswith(AVNI_PICTURES):
+                found = signed.get(label)
+                images[value] = "" if found in (None, "NA") else found
+    return JsonResponse({"images": images})
 
 
 # Download generated RIM Factsheet PDF

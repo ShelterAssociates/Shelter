@@ -1,12 +1,13 @@
 {% extends 'header.html' %}
 
-{% load static %}
+{% load static donor_card %}
 
 {% block scriptblock %}
   <link rel="stylesheet" type="text/css" href="{% static 'css/bootstrap-3.4.1.min.css' %}" />
   <link rel="stylesheet" type="text/css" href="{% static 'css/jquery.dataTables.min.css' %}" />
   <link rel="stylesheet" type="text/css" href="{% static 'css/leaflet.css' %}" />
   <link rel="stylesheet" type="text/css" href="{% static 'css/area_summary.css' %}" />
+  <link rel="stylesheet" type="text/css" href="{% fresh_static 'reports/rim/viewer.css' %}" />
   {% if can_view_3d %}<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" />{% endif %}
   <script nonce="{{ csp_nonce }}">
     const csrftoken = '{{ csrf_token }}'
@@ -15,7 +16,8 @@
   </script>
   <script src="{% static 'js/jquery-3.7.1.min.js' %}"></script>
   <script src="{% static 'js/csrf.js' %}" data-token="{{ csrf_token }}"></script>
-  <script src="{% static 'js/master_map_boundaries.js' %}"></script>
+  <script src="{% fresh_static 'reports/rim/viewer.js' %}"></script>
+  <script src="{% fresh_static 'js/master_map_boundaries.js' %}"></script>
   <script src="{% static 'js/master_map_breadcrumb.js' %}"></script>
   <script src="{% static 'js/master_map_component.js' %}"></script>
   {% if can_view_3d %}<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>{% endif %}
@@ -890,9 +892,12 @@
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
+      display: flex;
+      flex-direction: column;
       background: white;
       border-radius: 12px;
-      width: 620px;
+      width: min(780px, 96vw);
+      max-height: 96vh;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
       overflow: hidden;
     }
@@ -906,19 +911,31 @@
       padding: 0 15px;
       font-weight: bold;
     }
+    .rim-preview-header,
+    .rim-preview-note {
+      flex: none;
+    }
     .rim-close {
+      padding: 0 4px;
+      border: 0;
+      background: none;
+      color: inherit;
+      line-height: 1;
       cursor: pointer;
       font-size: 22px;
+      vertical-align: middle;
     }
-    .preview-container {
-      width: 569px;
-      height: 607px;
-      border-radius: 12px;
-      box-shadow: 0 8px 25px rgba(0, 0, 0, 0.08);
-      padding: 20px;
-      margin: 0 auto;
-      overflow-y: auto;
-      background: white;
+    #rimPreviewBody {
+      flex: 1 1 auto;
+      height: 900px;
+      padding: 12px 16px;
+    }
+    .rim-preview-note {
+      padding: 10px 18px;
+      font-size: 12px;
+      background: #f8f9fa;
+      border-top: 1px solid #ddd;
+      color: #555;
     }
     
     /* ── OTP / DOWNLOAD FORM ─────────────────────────────── */
@@ -1268,17 +1285,13 @@
               </div>
             </div>
           </div>
-          <span class="rim-close">&times;</span>
+          <button type="button" class="rim-close" aria-label="Close the factsheet">&times;</button>
         </div>
       </div>
 
-      <div id="rimPreviewBody" class="preview-container"></div>
+      <div id="rimPreviewBody"></div>
 
-      <div style="padding:12px 18px; font-size:12px; background:#f8f9fa;
-                  border-top:1px solid #ddd; color:#555;">
-        <strong>Note:</strong><br />
-        This is only a preview of the RIM Factsheet. The final PDF version may have slight design or formatting differences. The PDF download option may take approximately 2–3 minutes to generate. Please wait until the download button becomes active.
-      </div>
+      <div class="rim-preview-note" id="rimPreviewNote" role="status"></div>
     </div>
   </div>
 {% endblock %}
