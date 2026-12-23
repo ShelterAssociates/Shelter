@@ -9,7 +9,7 @@
     "apps_not_to_migrate: apps the menu refuses to migrate, with the reason shown; remove an entry once its schema can go through makemigrations + migrate on production."
   ],
   "apps_not_to_migrate": {
-    "reports": "production's migration history for reports is irregular; its schema changes are applied by hand with DBScripts/donor_report_card.sql (docs/donor-report-card.md, sections 7-8).",
+    "reports": "production's migration history for reports is irregular; its schema changes are applied by hand with DBScripts/donor_report_card.sql, then DBScripts/donor_card_autofill.sql (docs/donor-report-card.md, sections 7-8).",
     "design_studio": "a server is set up with the one-time switch_from_plates procedure (content.md, 'Switching a server from plates'); a plain migrate would create empty tables beside the old plates data."
   },
   "seeds": [

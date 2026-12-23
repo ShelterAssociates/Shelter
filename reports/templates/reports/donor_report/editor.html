@@ -15,11 +15,19 @@
     </div>
     <div class="dc-status" id="dc-status" aria-live="polite">{{ state }}</div>
     <div class="dc-actions">
-      <button type="button" class="dc-btn" id="dc-settings-open">Project settings</button>
-      <button type="button" class="dc-btn" id="dc-check-pdf">Check PDF</button>
-      <button type="button" class="dc-btn dc-btn-main" id="dc-finish-open">Finish this month</button>
+      <button type="button" class="dc-btn" id="dc-settings-open" disabled>Project settings</button>
+      <button type="button" class="dc-btn" id="dc-check-pdf" disabled>Check PDF</button>
+      <button type="button" class="dc-btn dc-btn-main" id="dc-finish-open" disabled>Finish this month</button>
     </div>
   </header>
+
+  {# editor.js takes this away as its last step. If it never gets there, the line shows itself after a few seconds. #}
+  <p class="dc-message dc-broken" id="dc-broken">This page didn't load fully. Reload it.</p>
+
+  <p class="dc-note dc-late-summary" id="dc-late-summary"{% if not to_see %} hidden{% endif %}>
+    <span id="dc-late-count">{{ to_see }}</span> number<span id="dc-late-plural">{% if to_see != 1 %}s{% endif %}</span> changed in the records since they were last seen. They are marked below.
+    {% if can_check %}<button type="button" class="dc-btn" data-seen="">Mark all seen (<span id="dc-late-button-count">{{ to_see }}</span>)</button>{% endif %}
+  </p>
 
   {% if brought %}
   <p class="dc-note">The numbers are <b>totals so far</b>, so this month starts from {{ brought }}'s. Change what moved this month.</p>
@@ -30,16 +38,31 @@
     <button type="button" class="dc-btn" id="dc-reload" hidden>Reload</button>
   </div>
 
+  <div class="dc-message dc-finished" id="dc-finished" role="status" hidden>
+    <span id="dc-finished-text"></span>
+    <a class="dc-btn" id="dc-finished-pdf" href="">Download PDF</a>
+  </div>
+
   <div class="dc-finish" id="dc-finish" hidden>
     <p><b>Finish {{ card.month }}.</b> This freezes the card as its next version and makes the PDF.
       You can still edit afterwards; that starts a new version and leaves this one as it is.</p>
     <ul class="dc-finish-problems" id="dc-finish-problems"></ul>
+    <div class="dc-finish-warnings" id="dc-finish-warnings" hidden>
+      <p><b id="dc-finish-warnings-title"></b></p>
+      <ul id="dc-finish-warnings-list"></ul>
+    </div>
     <label for="dc-finish-note">Note for this version (optional)</label>
     <input type="text" id="dc-finish-note" maxlength="255" placeholder="e.g. Sent to the donor on 3 December">
+    {% if can_attach and card.project.sponsor_name %}
+    <label class="dc-finish-attach">
+      <span class="dc-toggle"><input type="checkbox" id="dc-finish-attach"><span></span></span>
+      Attach this version to {{ card.project.sponsor_name }}{% if not sponsor_sees %} (sponsors can't see cards yet){% endif %}
+    </label>
+    {% endif %}
     <div class="dc-finish-actions">
       <button type="button" class="dc-btn dc-btn-main" id="dc-finish-go">Finish and make the PDF</button>
       <button type="button" class="dc-btn" id="dc-finish-cancel">Not now</button>
-      <span class="dc-hint" id="dc-finish-state"></span>
+      <span class="dc-finish-state" id="dc-finish-state" role="status"></span>
     </div>
   </div>
 

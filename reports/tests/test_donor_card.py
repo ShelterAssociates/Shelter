@@ -125,14 +125,14 @@ class CardDataTests(CardTestCase):
         for mark in ("deliverable:%d" % achievement.id, "work:%d" % cell.id, "beneficiary:%d" % value.id, "remarks"):
             self.assertIn('data-field="%s"' % mark, html)
 
-    def test_at_most_four_photos(self):
+    def test_at_most_nine_photos(self):
         month = make_month()
-        for number in range(6):
+        for number in range(11):
             add_photo_row(month, "Photo %d" % number)
 
         photos = card_data(month)["photos"]
 
-        self.assertEqual([photo["slot"] for photo in photos], [1, 2, 3, 4])
+        self.assertEqual([photo["slot"] for photo in photos], list(range(1, 10)))
 
     def test_pdf_card_embeds_every_image(self):
         month = make_month()

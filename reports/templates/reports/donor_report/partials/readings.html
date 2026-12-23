@@ -1,0 +1,15 @@
+{% for reading in readings %}
+<div class="dc-reading">
+  <p class="dc-reading-when"><b>{{ reading.when }}</b> · {% if reading.first %}first reading, {{ reading.changed }} number{{ reading.changed|pluralize }}{% else %}{{ reading.changed }} number{{ reading.changed|pluralize }} changed{% endif %}</p>
+  <table class="dc-reading-rows">
+    {% for row in reading.rows %}
+    <tr>
+      <th scope="row">{{ row.name }}</th>
+      <td>{% if not reading.first %}{{ row.before|default_if_none:"–" }} → {% endif %}{{ row.after|default_if_none:"–" }}{% if row.typed is not None %} <span class="dc-aside">card has {{ row.typed }}, typed</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% empty %}
+<p class="dc-empty">The records have not been read for this month yet.</p>
+{% endfor %}

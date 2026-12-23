@@ -1,5 +1,5 @@
 {% load donor_card %}<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>{{ card.wording.title }} {{ card.month }}</title>
@@ -9,7 +9,7 @@
 </head>
 
 <body>
-<div class="container">
+<div class="container{% if page.new_look %} new-look{% endif %}{% if page.tight %} tight{% endif %}">
 
 <div class="header">
 <table class="header-table">
@@ -28,8 +28,8 @@
 <tr>
 <td class="info-text"><div data-block="donor_details"{% block_style card.layout "donor_details" %}>
 <p><b>Donor Name:</b> {{ card.project.sponsor_name }}</p>
-<p><b>{{ card.wording.locations }}:</b> {{ card.locations|join:", " }}</p>
-<p><b>Project Period:</b> {{ card.project.start_month }} - {{ card.project.end_month }}</p>
+<p><b>{{ card.wording.locations }}:</b> {% if page.new_look %}{{ card.locations|join:"; " }}{% else %}{{ card.locations|join:", " }}{% endif %}</p>
+<p><b>Project Period:</b> {{ card.project.start_month }} - {{ card.project.end_month }}{% if page.so_far %} <span class="so-far">(numbers are totals from {{ card.project.start_month }} to {{ card.month }})</span>{% endif %}</p>
 </div></td>
 {% if card.project.sponsor_logo_src %}
 <td class="info-logo"><img src="{{ card.project.sponsor_logo_src }}" class="donor-logo" alt="{{ card.project.sponsor_name }}" data-block="donor_logo"{% block_style card.layout "donor_logo" max_width=160 max_height=50 %}></td>
@@ -40,29 +40,51 @@
 
 <div class="section-title">{{ card.wording.deliverables }}</div>
 
-<div class="deliverables-row">
-{% for d in card.deliverables %}
+{% for goals in goal_rows %}
+<div class="deliverables-row{% if page.new_look %} goals-{{ page.goals }}{% endif %}">
+{% for d in goals %}
 <div class="deliverable-card">
 	<div class="deliverable-title" data-block="deliverable_name:{{ d.deliverable_id }}"{% block_style card.layout "deliverable_name" d.deliverable_id %}><span>{{ d.name }}</span></div>
-	<div class="icon-wrapper" data-block="deliverable_icon:{{ d.deliverable_id }}"{% block_style card.layout "deliverable_icon" d.deliverable_id width=150 %}>
+	<div class="icon-wrapper" data-block="deliverable_icon:{{ d.deliverable_id }}"{% block_style card.layout "deliverable_icon" d.deliverable_id width=page.icon_width %}>
 		{% if d.icon_src %}<img src="{{ d.icon_src }}" alt="">{% endif %}
 		<div class="value-box"><div data-block="deliverable_value:{{ d.deliverable_id }}"{% block_style card.layout "deliverable_value" d.deliverable_id %}>
-			<div class="value" data-field="deliverable:{{ d.id }}">{{ d.value }}</div>
+			<div class="value{% if d.value > 99999 %} value-long{% endif %}" data-field="deliverable:{{ d.id }}">{% if d.missing %}–{% else %}{{ d.value }}{% endif %}</div>
 		</div></div>
 		{% if d.target is not None %}<div class="target">Target: {{ d.target }}</div>{% endif %}
 	</div>
 	{% if d.percent is not None %}
 	<div class="progress-bar" data-block="deliverable_bar:{{ d.deliverable_id }}"{% block_style card.layout "deliverable_bar" d.deliverable_id %}><div class="progress-fill" style="width:{{ d.bar }}%"></div></div>
 	<div class="progress-text" data-block="deliverable_percent:{{ d.deliverable_id }}"{% block_style card.layout "deliverable_percent" d.deliverable_id %}>{{ d.percent }}%</div>
+	{% elif page.new_look %}
+	<div class="progress-bar no-bar"></div>
+	<div class="progress-text no-bar">&nbsp;</div>
 	{% endif %}
 </div>
 {% endfor %}
 </div>
+{% endfor %}
 
 <div class="section-title orange">{{ card.wording.work }}</div>
 
-<div class="work-progress">
-{% if card.work.rows %}
+<div class="work-progress{% if slums %} by-slum{% if page.many_columns %} many-columns{% endif %}{% endif %}">
+{% if slums %}
+<table data-block="work_table"{% block_style card.layout "work_table" %}>
+<tr>
+<th>Slum</th>
+{% for row in card.work.rows %}<th>{{ row.name }}</th>{% endfor %}
+</tr>
+{% for slum in slums.rows %}
+<tr>
+<td>{{ slum.name }}</td>
+{% for cell in slum.cells %}<td>{% if cell.id %}<span data-field="work:{{ cell.id }}">{% if cell.missing %}–{% else %}{{ cell.value }}{% endif %}</span>{% endif %}</td>{% endfor %}
+</tr>
+{% endfor %}
+<tr class="total">
+<td>Total</td>
+{% for total in slums.totals %}<td>{{ total }}</td>{% endfor %}
+</tr>
+</table>
+{% elif card.work.rows %}
 <table data-block="work_table"{% block_style card.layout "work_table" %}>
 <tr>
 <th>Parameter</th>
@@ -71,7 +93,7 @@
 {% for row in card.work.rows %}
 <tr>
 <td>{{ row.name }}</td>
-{% for cell in row.cells %}<td>{% if cell.id %}<span data-field="work:{{ cell.id }}">{{ cell.value }}</span>{% endif %}</td>{% endfor %}
+{% for cell in row.cells %}<td>{% if cell.id %}<span data-field="work:{{ cell.id }}">{% if cell.missing %}–{% else %}{{ cell.value }}{% endif %}</span>{% endif %}</td>{% endfor %}
 </tr>
 {% endfor %}
 </table>
@@ -80,35 +102,39 @@
 
 <div class="section-title teal">{{ card.wording.beneficiaries }}</div>
 
-<div class="beneficiary">
-{% for b in card.beneficiaries %}
-<div class="b-card">
-	{% if b.icon_src %}<img src="{{ b.icon_src }}" class="b-icon" alt="" data-block="beneficiary_icon:{{ b.indicator_id }}"{% block_style card.layout "beneficiary_icon" b.indicator_id height=56 %}>{% endif %}
+{% for people in people_rows %}
+<div class="beneficiary{% if page.many_people %} b-many{% endif %}">
+{% for b in people.boxes %}
+<div class="b-card"{% if people.gap %} style="width:{{ people.width }};margin-left:{{ people.gap }}"{% endif %}>
+	{% if page.many_people %}<div class="b-icon-box">{% endif %}{% if b.icon_src %}<img src="{{ b.icon_src }}" class="b-icon" alt="" data-block="beneficiary_icon:{{ b.indicator_id }}"{% block_style card.layout "beneficiary_icon" b.indicator_id height=page.people_icon %}>{% endif %}{% if page.many_people %}</div>{% endif %}
 	<div class="b-info" data-block="beneficiary_text:{{ b.indicator_id }}"{% block_style card.layout "beneficiary_text" b.indicator_id %}>
 		<div class="b-arrow"></div>
-		<div class="b-value" data-field="beneficiary:{{ b.id }}">{{ b.value }}</div>
+		<div class="b-value" data-field="beneficiary:{{ b.id }}">{% if b.missing %}–{% else %}{{ b.value }}{% endif %}</div>
 		<div class="b-name">{{ b.name }}</div>
 	</div>
 </div>
 {% endfor %}
 </div>
+{% endfor %}
 
-<div class="photos">
-{% for photo in card.photos %}
-<div class="photo-card">
+{% for photos in photo_rows %}
+<div class="photos{% if page.many_photos %} p-many{% endif %}">
+{% for photo in photos.boxes %}
+<div class="photo-card"{% if photos.gap %} style="width:{{ photos.width }};margin-left:{{ photos.gap }}"{% endif %}>
 	<div class="photo" data-block="photo:{{ photo.slot }}"{% block_style card.layout "photo" photo.slot %}>{% if photo.src %}<img src="{{ photo.src }}" alt="" style="object-position:{{ photo.position }}">{% endif %}</div>
 	<div class="photo-caption" data-block="caption:{{ photo.slot }}"{% block_style card.layout "caption" photo.slot %}><span data-field="caption:{{ photo.id }}">{{ photo.caption }}</span></div>
 </div>
 {% endfor %}
 </div>
+{% endfor %}
 
 <div class="remarks-box" data-block="remarks"{% block_style card.layout "remarks" %}>
 	<span class="remarks-title">Remarks / Comments:</span>
 	<span class="remarks-content" data-field="remarks">{{ card.remarks }}</span>
 </div>
 
-<div class="footer" data-block="footer"{% block_style card.layout "footer" %}>
-<table class="footer-table">
+<div class="footer">
+<table class="footer-table" data-block="footer"{% block_style card.layout "footer" %}>
 <tr>
 <td>© copyright Shelter Associates, {% now "Y" %}</td>
 <td class="footer-right">For more information, please visit our website<br><a href="https://shelter-associates.org/">www.shelter-associates.org</a></td>

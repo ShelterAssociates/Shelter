@@ -61,13 +61,13 @@
         <b>{{ item.row.deliverable.name }}</b>
         <div class="dc-set-row">
           <label>Name on the card
-            <input type="text" maxlength="80" data-name="deliverable:{{ item.row.deliverable_id }}" value="{{ item.display }}" placeholder="Same name">
+            <input type="text" data-name="deliverable:{{ item.row.deliverable_id }}" value="{{ item.display }}" placeholder="Same name">
           </label>
           <label class="dc-small">Target
-            <input type="text" inputmode="numeric" maxlength="7" data-target="{{ item.row.id }}" value="{{ item.row.target_value|default_if_none:'' }}">
+            <input type="text" inputmode="numeric" data-target="{{ item.row.id }}" value="{{ item.row.target_value|default_if_none:'' }}">
           </label>
           <label class="dc-small">Unit
-            <input type="text" maxlength="100" data-unit="{{ item.row.id }}" value="{{ item.row.unit|default_if_none:'' }}">
+            <input type="text" data-unit="{{ item.row.id }}" value="{{ item.row.unit|default_if_none:'' }}">
           </label>
         </div>
         <button type="button" class="dc-link" data-remove-deliverable="{{ item.row.id }}">Remove from this project</button>
@@ -107,7 +107,7 @@
         <label class="dc-toggle"><input type="checkbox" data-choice="parameter" value="{{ item.id }}"{% if item.shown %} checked{% endif %}><span></span></label>
         <div class="dc-order-name">
           <b>{{ item.name }}</b>
-          <input type="text" maxlength="80" data-name="parameter:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)" aria-label="Name on the card for {{ item.name }}">
+          <input type="text" data-name="parameter:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)" aria-label="Name on the card for {{ item.name }}">
         </div>
         <button type="button" class="dc-move" data-move="up" aria-label="Move {{ item.name }} up">↑</button>
         <button type="button" class="dc-move" data-move="down" aria-label="Move {{ item.name }} down">↓</button>
@@ -136,7 +136,7 @@
         <label class="dc-toggle"><input type="checkbox" data-choice="indicator" value="{{ item.id }}"{% if item.shown %} checked{% endif %}><span></span></label>
         <div class="dc-order-name">
           <b>{{ item.name }}</b>
-          <input type="text" maxlength="80" data-name="indicator:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)" aria-label="Name on the card for {{ item.name }}">
+          <input type="text" data-name="indicator:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)" aria-label="Name on the card for {{ item.name }}">
           <label class="dc-link">{% if item.icon %}Change icon{% else %}Add icon{% endif %}
             <input type="file" accept="image/jpeg,image/png" data-icon-kind="indicator" data-icon-id="{{ item.id }}" hidden>
           </label>
@@ -167,7 +167,7 @@
     {% for item in locations %}
     <div class="dc-set-row">
       <label>{{ item.name }}
-        <input type="text" maxlength="80" data-name="location:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)">
+        <input type="text" data-name="location:{{ item.id }}" value="{{ item.display }}" placeholder="Another name on the card (optional)">
       </label>
     </div>
     {% endfor %}
@@ -178,7 +178,7 @@
     {% for item in wording %}
     <div class="dc-set-row">
       <label>{{ item.default }}
-        <input type="text" maxlength="80" data-wording="{{ item.key }}" value="{{ item.text }}" placeholder="{{ item.default }}">
+        <input type="text" data-wording="{{ item.key }}" value="{{ item.text }}" placeholder="{{ item.default }}">
       </label>
     </div>
     {% endfor %}

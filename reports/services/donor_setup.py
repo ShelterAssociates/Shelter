@@ -15,6 +15,7 @@ from photos.views import permitted_cities
 from reports.models import (
     BeneficiaryIndicator,
     Deliverable,
+    MonthlyFigure,
     SponsorProjectDeliverable,
     SponsorProjectMonthlyBeneficiaryValue,
     SponsorProjectMonthlyDeliverableAchievement,
@@ -25,7 +26,19 @@ from reports.models import (
     SponsorProjectReportDetails,
     WorkProgressParameter,
 )
-from reports.services.donor_card import NUMBER_PROBLEM, id_list, month_label, state_label, upright, whole_number
+from reports.services import donor_figures, donor_history, donor_readings
+from reports.services.donor_card import (
+    NAME_LIMITS,
+    NUMBER_PROBLEM,
+    UNIT_LIMIT,
+    active_lists,
+    id_list,
+    month_label,
+    state_label,
+    text_problem,
+    upright,
+    whole_number,
+)
 from reports.services.monthly_report_service import (
     create_monthly_reports,
     initialize_beneficiary_values,
@@ -41,7 +54,7 @@ ICON_SIDE = 600
 SEARCH_ROWS = 10
 MASTERS = {"deliverable": Deliverable, "parameter": WorkProgressParameter, "indicator": BeneficiaryIndicator}
 WITH_ICON = ("deliverable", "indicator")
-LIMITS = {"name": 255, "unit": 50, "abbrevation": 50}
+LIMITS = {"name": NAME_LIMITS["parameter"], "unit": 50, "abbrevation": 50}  # a new name is printed as it is
 NO_PERIOD = "Choose the first and the last month."
 NO_SLUM = "Choose at least one slum."
 
@@ -116,7 +129,16 @@ def create_project(user, payload):
             sponsor_project=sponsor_project, start_month=start, end_month=end)
         project_report.project_locations.add(*slums)
         make_rows(project_report)
+        donor_history.log(project_report, "setting", user, label="Donor project created", after=project_text(project_report))
     return project_report, {}
+
+
+def project_text(project_report):
+    """The period, slums and deliverables of a project, as the history shows them."""
+    return "%s to %s · %s" % (
+        month_label(project_report.start_month), month_label(project_report.end_month), "; ".join(
+            list(project_report.project_locations.order_by("name").values_list("name", flat=True))
+            + list(project_report.project_deliverables.order_by("id").values_list("deliverable__name", flat=True))))
 
 
 def update_project(user, project_report, payload):
@@ -124,6 +146,7 @@ def update_project(user, project_report, payload):
     payload = payload if isinstance(payload, dict) else {}
     problems = {}
     with transaction.atomic():
+        was = project_text(project_report)
         if isinstance(payload.get("period"), dict):
             start, end = parse_month(payload["period"].get("start")), parse_month(payload["period"].get("end"))
             problem = period_problem(start, end)
@@ -148,6 +171,10 @@ def update_project(user, project_report, payload):
         add_with_targets(project_report, payload.get("new_deliverables"), problems)
         project_report.project_deliverables.filter(id__in=id_list(payload.get("remove_deliverables"))).delete()
         make_rows(project_report)
+        now = project_text(project_report)
+        if now != was:
+            donor_history.log(project_report, "setting", user, label="Period, slums and deliverables",
+                              before=was, after=now)
     return problems
 
 
@@ -163,12 +190,16 @@ def add_with_targets(project_report, entries, problems):
         target = entry.get("target_value")
         if target not in ("", None):
             if whole_number(target) is None:
-                problems["new_deliverables.%d" % deliverable.id] = NUMBER_PROBLEM
+                problems["new_deliverables.%d" % deliverable.id] = NUMBER_PROBLEM % ("Target of %s" % deliverable.name)
             else:
                 row.target_value = whole_number(target)
         unit = entry.get("unit")
-        if isinstance(unit, str) and not contains_markup(unit) and len(unit.strip()) <= 100:
-            row.unit = unit.strip()
+        if isinstance(unit, str):
+            problem = text_problem("Unit of %s" % deliverable.name, unit, UNIT_LIMIT)
+            if problem:
+                problems.setdefault("new_deliverables.%d" % deliverable.id, problem)
+            else:
+                row.unit = unit.strip()
         row.save()
 
 
@@ -189,7 +220,8 @@ def icon_file(upload):
     return "icon.%s" % ("jpg" if image_format == "JPEG" else "png"), ContentFile(stored.getvalue())
 
 
-def create_master(kind, fields, icon):
+@transaction.atomic
+def create_master(kind, fields, icon, user=None):
     """A new deliverable, work progress parameter or beneficiary indicator: (row, {}) or (None, {field: message})."""
     model = MASTERS.get(kind)
     if model is None:
@@ -217,6 +249,7 @@ def create_master(kind, fields, icon):
     row.save()
     if stored_icon:
         row.icon.save(*stored_icon)
+    donor_history.log(None, "setting", user, label="New in the lists · %s" % row.name)
     return row, {}
 
 
@@ -228,6 +261,28 @@ def save_icon(row, upload):
         return {"icon": " ".join(error.messages)}
     row.icon.save(name, content)
     return {}
+
+
+# The database compares the stored texts, so only the few figures that differ are read here.
+FILLED = "(records::json->'cells')::text <> '{}'"
+
+
+def figure_states(projects):
+    """Ids of the months with filled lines still to check on their card."""
+    to_check = set()
+    if not donor_figures.enabled():
+        return to_check
+    figures = MonthlyFigure.objects.filter(monthly_report__project_report__in=projects)
+    open_lines = figures.filter(is_checked=False).extra(where=[FILLED]).values_list(
+        "monthly_report__project_report_id", "monthly_report_id", "line")
+    active, deliverables = active_lists(), {}
+    for project_id, deliverable_id in SponsorProjectDeliverable.objects.filter(
+            project_report__in=projects).values_list("project_report_id", "deliverable_id"):
+        deliverables.setdefault(project_id, []).append(deliverable_id)
+    shown = {project.id: donor_figures.shown_line_ids(project, deliverables.get(project.id, []), active)
+             for project in projects}
+    to_check.update(month_id for project_id, month_id, line in open_lines if line in shown[project_id])
+    return to_check
 
 
 def project_overviews(projects):
@@ -259,10 +314,13 @@ def project_overviews(projects):
                   SponsorProjectMonthlyDeliverableAchievement):
         entered.update(model.objects.filter(monthly_report_id__in=month_ids, value__gt=0)
                        .values_list("monthly_report_id", flat=True))
+    to_check = figure_states(projects)
+    changed = {month_id: len(found) for month_id, found in donor_readings.late_by_month(months).items()}
     tiles = {}
     for month in months:
         nothing = month["id"] not in entered and not month["remarks"]
-        label = state_label(month["status"], latest.get(month["id"]), nothing)
+        label = state_label(month["status"], latest.get(month["id"]), nothing, month["id"] in to_check,
+                            changed.get(month["id"], 0))
         kind = "completed" if month["status"] == "completed" else ("new" if label == "Not started" else "draft")
         tiles.setdefault(month["project_report_id"], []).append(
             {"id": month["id"], "month": month_label(month["month"]), "label": label, "kind": kind})

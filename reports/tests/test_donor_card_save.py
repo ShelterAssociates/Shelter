@@ -8,6 +8,7 @@ from reports.models import SponsorProjectMonthlyReportDetails, WorkProgressParam
 from reports.services.donor_card import (
     StaleDraft, card_data, editor_data, save_draft, save_project_settings, seen_mark,
 )
+from reports.services.monthly_report_service import initialize_monthly_work_progress
 from reports.tests.support import add_photo_row, make_month, make_months
 
 
@@ -41,13 +42,13 @@ class SaveDraftTests(TestCase):
 
         self.achievement.refresh_from_db()
         self.people.refresh_from_db()
-        self.assertEqual(problems, {bad: "Whole numbers only."})
+        self.assertEqual(problems, {bad: "One Home One Toilet: whole numbers only, from 0 to 999,999."})
         self.assertEqual((self.achievement.value, self.people.value), (0, 5))
 
     def test_negative_decimal_and_huge_numbers_are_refused(self):
         key = "work:%d" % self.cell.id
         for value in ("-1", "2.5", "10000000", "", None, True, [1]):
-            self.assertEqual(self.save({"values": {key: value}}), {key: "Whole numbers only."}, value)
+            self.assertIn("whole numbers only, from 0 to 999,999.", self.save({"values": {key: value}})[key], value)
             self.month.refresh_from_db()
 
     def test_a_row_of_another_month_is_never_written(self):
@@ -93,8 +94,8 @@ class SaveDraftTests(TestCase):
 
         photo.refresh_from_db()
         self.month.refresh_from_db()
-        self.assertEqual(problems, {"remarks": "At most 1000 characters.",
-                                    "caption:%d" % photo.id: "At most 60 characters."})
+        self.assertEqual(problems, {"remarks": "Remarks: at most 1000 characters. This has 1001.",
+                                    "caption:%d" % photo.id: "Photo caption: at most 60 characters. This has 61."})
         self.assertEqual((photo.caption, self.month.remarks), ("Toilet", None))
 
     def test_captions_are_saved_for_this_months_photos_only(self):
@@ -221,6 +222,28 @@ class CarryForwardTests(TestCase):
         self.february.save()
 
         self.assertEqual(self.carry_forward(self.february), "")
+
+    def test_a_month_is_brought_forward_once_and_never_mixes_two_months(self):
+        """The third month takes January's totals; when February is typed later, its numbers do not land beside them."""
+        first, second = self.january.work_progress.order_by("id")[:2]
+        type(first).objects.filter(pk=first.pk).update(value=10)
+        march = SponsorProjectMonthlyReportDetails.objects.create(
+            project_report=self.january.project_report, month=date(2026, 3, 1))
+        initialize_monthly_work_progress(march)
+        self.assertEqual(self.carry_forward(march), "Jan 2026")
+        self.february.work_progress.filter(location=second.location, parameter=second.parameter).update(value=7)
+
+        self.assertEqual(self.carry_forward(march), "")
+
+        self.assertEqual(sorted(march.work_progress.values_list("value", flat=True))[-2:], [0, 10])
+
+    def test_an_old_number_over_the_limit_is_brought_forward_whole(self):
+        self.fill_january()
+        self.january.deliverable_achievements.update(value=1500000)
+
+        self.carry_forward(self.february)
+
+        self.assertEqual(self.february.deliverable_achievements.get().value, 1500000)
 
     def test_the_first_month_and_an_empty_month_before_bring_nothing(self):
         self.assertEqual(self.carry_forward(self.january), "")

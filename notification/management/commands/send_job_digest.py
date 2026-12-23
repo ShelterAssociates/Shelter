@@ -53,7 +53,8 @@ class Command(BaseCommand):
             runs = JobRun.objects.filter(
                 included_in_digest_at__isnull=True, started_on__lte=until
             )
-        runs = runs.filter(Q(job__isnull=True) | Q(job__include_in_digest=True))
+        runs = runs.filter(Q(job__isnull=True) | Q(job__include_in_digest=True)).exclude(
+            job_key__in=job_email.SILENT_JOB_KEYS)
         runs = runs.filter(trigger__in=SCHEDULED_TRIGGERS)
         runs = list(runs.select_related("job").prefetch_related("steps").order_by("started_on"))
 
