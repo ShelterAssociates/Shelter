@@ -72,8 +72,9 @@
 /* Cards are as tall as what they hold. Only a loaded factsheet is long enough to scroll, and then
    just its pane does, so the tab bar stays put at the top of the card. */
 .preview-container{
-	max-height:max(420px, calc(100vh - var(--shell-top, 82px) - 150px));
+	max-height:max(420px, calc(100vh - var(--shell-top, 82px) - 32px));
 	min-height:220px;
+	padding:10px 12px;
 	overflow:hidden;
 }
 
@@ -424,14 +425,14 @@
 	align-self:center;
 	flex:0 0 auto;
 	gap:4px;
-	margin:0 auto 14px;
-	padding:4px;
+	margin:0 auto 8px;
+	padding:3px;
 	border-radius:10px;
 	background:#e8eef7;
 }
 
 .preview-tab{
-	padding:7px 18px;
+	padding:4px 14px;
 	border:0;
 	border-radius:7px;
 	background:none;

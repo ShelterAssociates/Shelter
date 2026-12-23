@@ -151,10 +151,20 @@ def section_sheet(name, section):
     return sheet
 
 
-def factsheet_context(context, for_pdf):
-    """What rim_factsheet/factsheet.html needs. for_pdf embeds the font, so the PDF service needs no access to it."""
+AVNI_PICTURES = "https://s3.ap-south-1.amazonaws.com/"
+
+
+def factsheet_context(context, for_pdf, images_url=None):
+    """What rim_factsheet/factsheet.html needs. for_pdf embeds the font, so the PDF service needs no access to it.
+
+    images_url is the preview's: the AVNI pictures are drawn as empty boxes (data-raw) and viewer.js fills them from it.
+    """
+    sheets = [section_sheet(name, section) for name, section in context.get("sections", {}).items()]
     return {
-        "sheets": [section_sheet(name, section) for name, section in context.get("sections", {}).items()],
+        "images_url": images_url,
+        "pending": {url for sheet in sheets for url in [sheet["map"]] + sheet["photos"]
+                    if images_url and url and url.startswith(AVNI_PICTURES)},
+        "sheets": sheets,
         "meta_data": context.get("meta_data", {}),
         "version": context.get("version"),
         "on_screen": not for_pdf,

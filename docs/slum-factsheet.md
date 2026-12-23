@@ -25,7 +25,10 @@ Used by both pages. The document sits in a frame, so the page's styles and the f
 the whole frame: text, tables and pictures together.
 
 - The factsheet opens fitted to the pane. The buttons, Ctrl + wheel or a trackpad pinch zoom the factsheet alone.
+- Full screen turns into a Close button while the viewer fills the screen (Esc closes it too).
 - The browser's own zoom also enlarges it: the viewer does not refit the page when `devicePixelRatio` changes.
+- The preview is drawn from the data alone and opens at once, with grey moving boxes where pictures go. `preview-rim-images/<slum>/` then answers with each AVNI picture signed (or empty when it is missing or not an image) and the viewer fills the boxes in; a missing map reads MAP NOT AVAILABLE and a missing photo gives its room to the map. The PDF is still made from the fully checked data, and on the reports page it is asked for once the pictures are sorted out, so both share one fetch from AVNI. The maps are checked all at once, not one after another.
+- The Factsheet / Changes tabs show only when the slum has a Changes tab.
 - It is laid out at twice its size and scaled back. Browsers do not draw text below about 6px, which is why 6pt text
   stopped shrinking when the browser was zoomed out.
 - On the reports page an orange dot marks a section with something missing, and the line under the sections says what.

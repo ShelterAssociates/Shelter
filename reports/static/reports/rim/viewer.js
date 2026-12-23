@@ -61,9 +61,18 @@ var FactsheetViewer = (function () {
         tools.appendChild(button("fv-button", "+", "Zoom in", function () { step(1); }));
         tools.appendChild(button("fv-button", "Fit width", "", fit));
         if (root.requestFullscreen) {
-            tools.appendChild(button("fv-button", "Full screen", "", function () {
-                if (document.fullscreenElement) { document.exitFullscreen(); } else { root.requestFullscreen(); }
-            }));
+            var enter = button("fv-button", "Full screen", "", function () { root.requestFullscreen(); });
+            var close = button("fv-button fv-close", "Close", "Close full screen", function () {
+                if (document.fullscreenElement) { document.exitFullscreen(); }
+            });
+            close.hidden = true;
+            tools.appendChild(enter);
+            tools.appendChild(close);
+            document.addEventListener("fullscreenchange", function () {
+                var on = document.fullscreenElement === root;
+                enter.hidden = on;
+                close.hidden = !on;
+            });
         }
         bar.appendChild(about);
         bar.appendChild(tools);
@@ -165,12 +174,7 @@ var FactsheetViewer = (function () {
             });
         }
 
-        function build(page) {
-            var facts = page.body, version = facts.getAttribute("data-version");
-            var submitted = facts.getAttribute("data-submitted");
-            sheets = Array.prototype.slice.call(page.querySelectorAll(".sheet"));
-            about.textContent = [facts.getAttribute("data-slum"), submitted && submitted !== "NA" ? "Submitted " + submitted : "",
-                version ? "Version " + version : ""].filter(Boolean).join(" \u00b7 ");
+        function drawChips() {
             chips.textContent = "";
             sheets.forEach(function (sheet, index) {
                 var missing = gaps && gapsOf(sheet), cut = gaps && sheet.getAttribute("data-over");
@@ -179,6 +183,61 @@ var FactsheetViewer = (function () {
                 if (cut || missing) { chip.title = [cut && "too long, the end does not print", missing].filter(Boolean).join(", "); }
                 chips.appendChild(chip);
             });
+        }
+
+        /* A picture that is not there: the map says so, a photo goes, and the map takes the room a photo leaves. */
+        function gone(image) {
+            var sheet = image.closest(".sheet"), box = image.parentNode;
+            if (image.classList.contains("map-img")) {
+                var note = make("div", "map-missing", "MAP NOT AVAILABLE");
+                box.replaceChild(note, image);
+                sheet.setAttribute("data-map", "");
+            } else {
+                image.parentNode.removeChild(image);
+                sheet.setAttribute("data-photos", sheet.querySelectorAll(".photo").length);
+                if (!sheet.querySelector(".photo")) { sheet.querySelector(".map-box").classList.add("map-box--wide"); }
+            }
+        }
+
+        /* The pictures: boxes with a light moving across them until each one has arrived. AVNI's links need signing
+           and checking first, which the server does apart from the page so that the page is not held up. */
+        function pictures(doc, url, mine, done) {
+            var pending = Array.prototype.slice.call(doc.querySelectorAll("img[data-raw]"));
+            function settle() { if (done) { var call = done; done = null; call(); } }
+            doc.addEventListener("load", function (event) { event.target.classList.remove("is-loading"); }, true);
+            doc.addEventListener("error", function (event) {
+                if (event.target.tagName === "IMG") { gone(event.target); drawChips(); showPlace(); }
+            }, true);
+            Array.prototype.forEach.call(doc.querySelectorAll("img"), function (image) {
+                image.classList.add("is-loading");
+                if (image.hasAttribute("data-raw")) { return; }
+                if (image.complete && image.naturalWidth) { image.classList.remove("is-loading"); }
+                else if (image.complete) { gone(image); }
+            });
+            return fetch(url, { credentials: "same-origin" }).then(function (response) {
+                if (!response.ok) { throw new Error("pictures"); }
+                return response.json();
+            }).then(function (answer) {
+                if (mine !== turn) { return; }
+                pending.forEach(function (image) {
+                    var link = answer.images[image.getAttribute("data-raw")];
+                    if (link) { image.src = link; } else { gone(image); }
+                });
+            }, function () {
+                if (mine === turn) { pending.forEach(gone); }
+            }).then(function () {
+                if (mine === turn) { drawChips(); showPlace(); }
+                settle();
+            });
+        }
+
+        function build(page) {
+            var facts = page.body, version = facts.getAttribute("data-version");
+            var submitted = facts.getAttribute("data-submitted");
+            sheets = Array.prototype.slice.call(page.querySelectorAll(".sheet"));
+            about.textContent = [facts.getAttribute("data-slum"), submitted && submitted !== "NA" ? "Submitted " + submitted : "",
+                version ? "Version " + version : ""].filter(Boolean).join(" \u00b7 ");
+            drawChips();
             page.body.style.zoom = LAYOUT;
             page.body.classList.toggle("show-over", gaps);
             page.addEventListener("wheel", wheel, { passive: false });
@@ -195,8 +254,10 @@ var FactsheetViewer = (function () {
         }
 
         /* Resolves true once the factsheet is on screen, false when a later load or message has replaced this one;
-           rejects with an Error whose status is the server's when it has no factsheet to show. */
-        function load(url) {
+           rejects with an Error whose status is the server's when it has no factsheet to show.
+           picturesDone, when given, is called once the pictures have been sorted out, or at once when there is no
+           factsheet to show. */
+        function load(url, picturesDone) {
             message("Loading the factsheet\u2026");
             var mine = turn;
             return fetch(url, { credentials: "same-origin" }).then(function (response) {
@@ -225,6 +286,9 @@ var FactsheetViewer = (function () {
                         fit();
                         pane.scrollTop = 0;
                         showPlace();
+                        var images = next.contentDocument.body.getAttribute("data-images");
+                        if (images) { pictures(next.contentDocument, images, mine, picturesDone); }
+                        else if (picturesDone) { picturesDone(); }
                         resolve(true);
                     });
                     next.srcdoc = html;
@@ -234,6 +298,7 @@ var FactsheetViewer = (function () {
             }).catch(function (error) {
                 if (mine !== turn) { return false; }
                 message(error.message);
+                if (picturesDone) { picturesDone(); }
                 throw error;
             });
         }

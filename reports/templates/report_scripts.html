@@ -442,18 +442,28 @@ $('#generate').click(function(){
 	rimNote('Preparing the PDF\u2026')
 
 
+	/* The PDF waits until the preview has its pictures: both need the same AVNI pictures, and asked at the same
+	   moment each would fetch them all again. Once the preview has them, the PDF takes them from the cache. */
+	let pdfStarted = false
+	function makePdf(){
+		if(pdfStarted) return
+		pdfStarted = true
+		generatePdf()
+	}
+
 	/* PREVIEW */
 
-	viewer.load(`/reports/preview-rim-factsheet/${selectedSlumId}/${version}`)
+	viewer.load(`/reports/preview-rim-factsheet/${selectedSlumId}/${version}`, makePdf)
 	.then(shown=>{
 		if(shown) loadComparison(versionQuery(), mine)
 	})
-	.catch(()=>{ /* the viewer says so in its pane */ })
+	.catch(()=>{ makePdf() /* the viewer says so in its pane */ })
 
 
 	/* GENERATE PDF */
 
-	fetch(`/reports/api/rim_factsheet_generation/${selectedSlumId}/${version ? version + '&' : '?'}force_generate=true`)
+	function generatePdf(){
+		fetch(`/reports/api/rim_factsheet_generation/${selectedSlumId}/${version ? version + '&' : '?'}force_generate=true`)
 	.then(res=>{
 
 		if(mine!==run) return
@@ -480,6 +490,7 @@ $('#generate').click(function(){
 		.prop('disabled',false)
 		.text('Generate RIM Report')
 	})
+	}
 
 })
 
@@ -530,7 +541,6 @@ function loadComparison(version, mine){
 	$('#rim_comparison').html('')
 	$('#changesTab').hide()
 	$('#compareBtn').hide()
-	$('#previewTabs').show()
 
 	fetch(`/reports/rim-comparison/${selectedSlumId}/${version}`)
 	.then(res=>{
@@ -543,6 +553,7 @@ function loadComparison(version, mine){
 		const count = $('#rim_comparison').find('.compare-root').attr('data-count')
 		$('#changesCount').text(count || '')
 		$('#changesTab').show()
+		$('#previewTabs').show()
 		generateComparisonPdf(version, mine)
 	})
 	.catch(()=>{ /* the factsheet itself is still usable */ })

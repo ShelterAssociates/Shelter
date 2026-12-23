@@ -184,3 +184,44 @@ class PreviewViewTests(TestCase):
         self.assertEqual(self.preview({"data": "NA"}).status_code, 404)
         # Survey answers without the appraisal row: rim_factsheet_view answers without sections.
         self.assertEqual(self.preview({"_exists": False, "status": True}).status_code, 404)
+
+
+AVNI = "https://s3.ap-south-1.amazonaws.com/avni/{}.png"
+
+
+class QuickPreviewTests(TestCase):
+    """The preview is drawn from the data alone; AVNI's pictures are filled in afterwards."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.raw = {key: AVNI.format(key) for fields in RIM_FIELD_DISPLAY_NAMES["sections"].values()
+                    for index, key in enumerate(fields) if index < 3}
+
+    def contexts(self, signed, missing=()):
+        quick = factsheet(**self.raw)
+
+        def view(slum_id, version=None, pictures=True):
+            if not pictures:
+                return quick
+            changes = {key: (None if key in missing else url + "?signed") for key, url in self.raw.items()}
+            return factsheet(**changes)
+        return view
+
+    def test_the_page_is_drawn_without_waiting_for_the_pictures(self):
+        with mock.patch("reports.views.rim_factsheet_view", self.contexts(True)):
+            html = self.client.get("/reports/preview-rim-factsheet/5/").content.decode()
+        self.assertIn('data-images="/reports/preview-rim-images/5/"', html)
+        self.assertIn('data-raw="%s"' % AVNI.format("general_info_left_image"), html)
+        self.assertNotIn('src="%s"' % AVNI.format("general_info_left_image"), html)
+
+    def test_the_pdf_page_keeps_its_pictures_in_place(self):
+        html = factsheet_html(factsheet(**self.raw), for_pdf=True)
+        self.assertNotIn("data-raw", html)
+        self.assertIn('src="%s"' % AVNI.format("general_info_left_image"), html)
+
+    def test_the_pictures_come_back_signed_and_a_missing_one_comes_back_empty(self):
+        with mock.patch("reports.views.rim_factsheet_view", self.contexts(True, missing=("water_info_left_image",))):
+            images = self.client.get("/reports/preview-rim-images/5/").json()["images"]
+        self.assertEqual(images[AVNI.format("general_info_left_image")], AVNI.format("general_info_left_image") + "?signed")
+        self.assertEqual(images[AVNI.format("water_info_left_image")], "")
