@@ -431,6 +431,13 @@ CACHES = {
         # away entries at random, including the ones warm_home_insights has just worked out.
         "OPTIONS": {"MAX_ENTRIES": 20000},
     },
+    # Which factsheet each stored slum PDF was made from (a fingerprint only), so a changed one is made again.
+    "rim_pdf": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": os.path.join(PARENT_DIR, "cache", "rim_pdf"),
+        "TIMEOUT": None,
+        "OPTIONS": {"MAX_ENTRIES": 20000},
+    },
 }
 
 REST_FRAMEWORK = {

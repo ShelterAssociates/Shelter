@@ -72,13 +72,24 @@
 /* Cards are as tall as what they hold. Only a loaded factsheet is long enough to scroll, and then
    just its pane does, so the tab bar stays put at the top of the card. */
 .preview-container{
-	max-height:calc(100vh - var(--shell-top, 82px) - 150px);
+	max-height:max(420px, calc(100vh - var(--shell-top, 82px) - 32px));
 	min-height:220px;
+	padding:10px 12px;
 	overflow:hidden;
 }
 
 .preview-body{
+	display:flex;
+	flex-direction:column;
 	flex:1;
+	min-height:0;
+}
+
+#rim_preview{
+	flex:1 1 auto;
+}
+
+#rim_comparison{
 	min-height:0;
 	overflow-y:auto;
 }
@@ -239,14 +250,19 @@
 }
 
 
-/* ================= PREVIEW PLACEHOLDER ================= */
+/* ================= RESULT OF GENERATING ================= */
 
-.preview-placeholder{
+.rim-message{
+	margin:12px 0 0;
+	min-height:20px;
 	text-align:center;
-	color:#9ca3af;
-	font-size:14pt;
-	padding:80px 20px;
-	width:100%;
+	font-size:13px;
+	color:#4a5565;
+}
+
+.rim-message.is-error{
+	color:#b42318;
+	font-weight:600;
 }
 
 
@@ -409,14 +425,14 @@
 	align-self:center;
 	flex:0 0 auto;
 	gap:4px;
-	margin:0 auto 14px;
-	padding:4px;
+	margin:0 auto 8px;
+	padding:3px;
 	border-radius:10px;
 	background:#e8eef7;
 }
 
 .preview-tab{
-	padding:7px 18px;
+	padding:4px 14px;
 	border:0;
 	border-radius:7px;
 	background:none;
@@ -465,14 +481,13 @@
 		grid-template-columns:1fr;
 	}
 
-	.report-container,
-	.preview-container{
+	.report-container{
 		height:auto;
 		min-height:0;
 	}
 
-	.preview-body{
-		overflow:visible;
+	.preview-container{
+		max-height:max(420px, 90vh);
 	}
 
 }

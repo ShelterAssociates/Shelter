@@ -2,6 +2,7 @@
 <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
 <script src="{% static 'js/csrf.js' %}" data-token="{{ csrf_token }}"></script>
 <script src="{% static 'js/slum_search.js' %}"></script>
+<script src="{% fresh_static 'reports/rim/viewer.js' %}"></script>
 
 <script nonce="{{ csp_nonce }}">
 
@@ -30,8 +31,27 @@ $('.reports-tab[data-report]').on('click', function(){
 ================================================== */
 
 let selectedSlumId = null
-let isGenerating = false
-let confirmRegenerate = false
+
+/* One number per choice of slum and version. An answer that belongs to an earlier choice is dropped. */
+let run = 0
+
+const EMPTY_PREVIEW = 'Select a slum to preview RIM factsheet'
+const viewer = FactsheetViewer.create(document.getElementById('rim_preview'), { gaps: true })
+viewer.message(EMPTY_PREVIEW)
+
+function rimNote(text, isError){
+	$('#rimMessage').toggleClass('is-error', Boolean(isError)).text(text)
+}
+
+/* The choice changed: nothing on screen, and nothing still on its way, belongs to it. */
+function startOver(){
+	run += 1
+	viewer.message(selectedSlumId ? 'Press Generate RIM Report to see the factsheet' : EMPTY_PREVIEW)
+	rimNote('')
+	$('#generate').prop('disabled',!selectedSlumId).text('Generate RIM Report')
+	disableDownload()
+	resetPreviewTabs()
+}
 
 
 function resetSelect(id,text){
@@ -90,8 +110,8 @@ function resetBelowCity(){
 	resetSelect('#admin_ward','--- Select Administrative Ward ---')
 	resetSelect('#electoral_ward','--- Select Electoral Ward ---')
 	resetSelect('#slum','--- Select Slum ---')
-	$('#generate').prop('disabled',true)
-	disableDownload()
+	selectedSlumId=null
+	startOver()
 	hideVersions()
 }
 
@@ -114,8 +134,8 @@ $('#admin_ward').change(function(){
 
 	resetSelect('#electoral_ward','--- Select Electoral Ward ---')
 	resetSelect('#slum','--- Select Slum ---')
-	$('#generate').prop('disabled',true)
-	disableDownload()
+	selectedSlumId=null
+	startOver()
 	hideVersions()
 
 	let id=$(this).val()
@@ -131,8 +151,8 @@ $('#admin_ward').change(function(){
 $('#electoral_ward').change(function(){
 
 	resetSelect('#slum','--- Select Slum ---')
-	$('#generate').prop('disabled',true)
-	disableDownload()
+	selectedSlumId=null
+	startOver()
 	hideVersions()
 
 	let id=$(this).val()
@@ -290,10 +310,7 @@ $('#slum').change(function(){
 
 	selectedSlumId=$(this).val()
 
-	$('#generate').prop('disabled',!selectedSlumId)
-
-	disableDownload()
-	resetPreviewTabs()
+	startOver()
 	loadVersions()
 
 })
@@ -371,9 +388,13 @@ function loadVersions(){
 	loadedVersions = []
 	if(!selectedSlumId) return
 
-	fetch(`/reports/api/rim_versions/${selectedSlumId}/`)
+	const slum = selectedSlumId
+
+	fetch(`/reports/api/rim_versions/${slum}/`)
 	.then(res=>res.json())
 	.then(data=>{
+
+		if(slum!==selectedSlumId) return
 
 		loadedVersions = data.versions || []
 		if(loadedVersions.length < 2) return
@@ -391,14 +412,15 @@ function loadVersions(){
 
 
 $('#rim_version').change(function(){
-	disableDownload()
-	resetPreviewTabs()
+	startOver()
 	syncComparePicker()
 })
 
 
 $('#rim_baseline').change(function(){
+	const shown = $('#previewTabs').is(':visible')
 	resetPreviewTabs()
+	if(shown) loadComparison(versionQuery(), run)
 })
 
 
@@ -406,50 +428,45 @@ $('#rim_baseline').change(function(){
 
 $('#generate').click(function(){
 
-	if(!selectedSlumId || isGenerating) return
+	if(!selectedSlumId) return
 
-	isGenerating=true
+	startOver()
+
+	const mine = run
+	const version = chosenVersion()
 
 	$('#generate')
 	.prop('disabled',true)
 	.text('Generating...')
 
-	disableDownload()
+	rimNote('Preparing the PDF\u2026')
 
+
+	/* The PDF waits until the preview has its pictures: both need the same AVNI pictures, and asked at the same
+	   moment each would fetch them all again. Once the preview has them, the PDF takes them from the cache. */
+	let pdfStarted = false
+	function makePdf(){
+		if(pdfStarted) return
+		pdfStarted = true
+		generatePdf()
+	}
 
 	/* PREVIEW */
 
-	const preview=$('#rim_preview')
-
-	resetPreviewTabs()
-
-	preview.html(`
-		<div class="preview-placeholder">
-			Generating preview...
-		</div>
-	`)
-
-	const version = chosenVersion()
-
-	fetch(`/reports/preview-rim-factsheet/${selectedSlumId}/${version}`)
-	.then(res=>res.text())
-	.then(html=>{
-		preview.html(html)
-		loadComparison(versionQuery())
+	viewer.load(`/reports/preview-rim-factsheet/${selectedSlumId}/${version}`, makePdf)
+	.then(shown=>{
+		if(shown) loadComparison(versionQuery(), mine)
 	})
-	.catch(()=>{
-		preview.html(`
-			<div class="preview-placeholder">
-				Failed to load preview
-			</div>
-		`)
-	})
+	.catch(()=>{ makePdf() /* the viewer says so in its pane */ })
 
 
 	/* GENERATE PDF */
 
-	fetch(`/reports/api/rim_factsheet_generation/${selectedSlumId}/${version ? version + '&' : '?'}force_generate=true`)
+	function generatePdf(){
+		fetch(`/reports/api/rim_factsheet_generation/${selectedSlumId}/${version ? version + '&' : '?'}force_generate=true`)
 	.then(res=>{
+
+		if(mine!==run) return
 
 		if(res.status===405)
 			throw new Error('Please fill out the RIM form or sync the RIM data.')
@@ -458,21 +475,22 @@ $('#generate').click(function(){
 			throw new Error('RIM data not found for this slum.')
 
 		if(res.status!==202)
-			throw new Error('PDF generation failed.')
+			throw new Error('The PDF could not be made. Please try again.')
 
 		enableDownload()
+		rimNote('The PDF is ready to download.')
 
 	})
 	.catch(err=>{
-		showButtonError(err.message)
+		if(mine===run) rimNote(err instanceof TypeError ? 'The server could not be reached. Please try again.' : err.message, true)
 	})
 	.finally(()=>{
+		if(mine!==run) return
 		$('#generate')
 		.prop('disabled',false)
 		.text('Generate RIM Report')
-
-		isGenerating=false
 	})
+	}
 
 })
 
@@ -518,22 +536,25 @@ $(document).on('click', '.preview-tab', function(){
 
 /* The endpoint answers with an empty body when the two versions match, so an
    unchanged slum gets no Changes tab at all. */
-function loadComparison(version){
+function loadComparison(version, mine){
 
 	$('#rim_comparison').html('')
 	$('#changesTab').hide()
 	$('#compareBtn').hide()
-	$('#previewTabs').show()
 
 	fetch(`/reports/rim-comparison/${selectedSlumId}/${version}`)
-	.then(res=>res.text())
+	.then(res=>{
+		if(!res.ok || res.redirected) throw new Error('No comparison')
+		return res.text()
+	})
 	.then(html=>{
-		if(!html.trim()) return
+		if(mine!==run || version!==versionQuery() || !html.trim()) return
 		$('#rim_comparison').html(html)
 		const count = $('#rim_comparison').find('.compare-root').attr('data-count')
 		$('#changesCount').text(count || '')
 		$('#changesTab').show()
-		generateComparisonPdf(version)
+		$('#previewTabs').show()
+		generateComparisonPdf(version, mine)
 	})
 	.catch(()=>{ /* the factsheet itself is still usable */ })
 }
@@ -550,19 +571,20 @@ function enableCompareDownload(){
 
 /* Same shape as the factsheet PDF: generated as soon as we know there is a
    difference, and the button only lights up once the service has it. */
-function generateComparisonPdf(version){
+function generateComparisonPdf(version, mine){
 
 	disableCompareDownload()
 	$('#compareBtn').text('Preparing Changes PDF...').show()
 
 	fetch(`/reports/api/rim_comparison_generation/${selectedSlumId}/${version ? version + '&' : '?'}force_generate=true`)
 	.then(res=>{
+		if(mine!==run || version!==versionQuery()) return
 		if(res.status!==202) throw new Error('Changes PDF could not be generated.')
 		$('#compareBtn').text('Download Changes PDF')
 		enableCompareDownload()
 	})
 	.catch(()=>{
-		$('#compareBtn').text('Changes PDF unavailable')
+		if(mine===run && version===versionQuery()) $('#compareBtn').text('Changes PDF unavailable')
 	})
 }
 

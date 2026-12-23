@@ -1,0 +1,35 @@
+{% load tz %}
+<div class="rim-footer">
+	<table class="rim-footer-table">
+		<tr>
+
+			<!-- PHASE 1 : META DATA -->
+			<td class="footer-left">
+				{% if meta_data.submission_date or meta_data.last_modified_on %}
+					<div class="footer-meta">
+						{% if meta_data.submission_date %}
+							Submission Date: {{ meta_data.submission_date }}<br>
+						{% endif %}
+						{% if meta_data.last_modified_on %}
+							Last Modified: {{ meta_data.last_modified_on }}
+						{% endif %}
+					</div>
+				{% endif %}
+			</td>
+
+			<!-- PHASE 2 : COPYRIGHT -->
+			<td class="footer-center">
+				© Copyright Shelter Associates,&nbsp;{% now "Y" %}
+			</td>
+
+			<!-- PHASE 3 : WEBSITE -->
+			<td class="footer-right">
+				For more information, please visit<br>
+				<a href="https://www.shelter-associates.org" target="_blank">
+					www.shelter-associates.org
+				</a>
+			</td>
+
+		</tr>
+	</table>
+</div>

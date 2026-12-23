@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import threading
+
 import requests
 from collections import OrderedDict, Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -196,6 +198,28 @@ def is_image_reachable(url):
         return False
 
 
+MAP_FIELDS = (
+    "general_info_left_image", "toilet_info_left_image", "waste_management_info_left_image", "water_info_left_image",
+    "roads_and_access_info_left_image", "drainage_info_left_image", "gutter_info_left_image",
+    "electricity_info_left_image", "drainage_report_image",
+)
+reachable_maps = threading.local()
+
+
+def check_maps(rim_record):
+    """Checks every map picture at once; map_rim_data then reads the answers instead of waiting on each in turn."""
+    urls = {str(rim_record[f]) for f in MAP_FIELDS if str(rim_record.get(f) or "").startswith("http")}
+    if not urls:
+        return
+    with ThreadPoolExecutor(max_workers=len(urls)) as executor:
+        reachable_maps.answers = dict(zip(urls, executor.map(is_image_reachable, urls)))
+
+
+def map_reachable(url):
+    answers = getattr(reachable_maps, "answers", None) or {}
+    return answers[url] if url in answers else is_image_reachable(url)
+
+
 # =====================================================
 # Map Rim Factsheet fields to display names
 # ====================================================
@@ -207,7 +231,8 @@ def _to_str(val):
     return str(val)
 
 
-def map_rim_data(raw_data: dict) -> dict:
+def map_rim_data(raw_data: dict, check_maps_now=True) -> dict:
+    """check_maps_now=False takes every map that has a link as there (the preview checks them afterwards)."""
     result = OrderedDict()
 
     # ================= META DATA =================
@@ -350,7 +375,7 @@ def map_rim_data(raw_data: dict) -> dict:
         map_key = keys[0]
         map_url = section_fields[map_key]
 
-        map_ok = map_url != "NA" and is_image_reachable(map_url)
+        map_ok = map_url != "NA" and (not check_maps_now or map_reachable(map_url))
 
         if not map_ok:
             section_fields[map_key] = "NA"
@@ -552,9 +577,11 @@ def _fetch_signed_url(field_name, raw_url, token):
         return field_name, raw_url
 
 
-def resolve_rim_images(rim_record):
+def resolve_rim_images(rim_record, sign=True):
     """
     Resolve AVNI and Shelter image URLs in RIM image record.
+
+    sign=False leaves the AVNI links as stored: the preview draws the page first and gets them signed afterwards.
     """
     image_fields = [
         "toilet_image_bottomdown1",
@@ -594,7 +621,7 @@ def resolve_rim_images(rim_record):
         elif "ShelterPhotos" in value:
             rim_record[field] = SHELTER_MEDIA_PREFIX + value
 
-    if not avni_images:
+    if not avni_images or not sign:
         return rim_record
 
     token = get_avni_token()
@@ -615,7 +642,8 @@ def with_version(context, slum_id, version):
     return context
 
 
-def rim_factsheet_view(slum_id, raw=False, version=None):
+def rim_factsheet_view(slum_id, raw=False, version=None, pictures=True):
+    """pictures=False is the quick form for the preview: no AVNI calls, no picture checks."""
     _ = raw
 
     slum_id = int(slum_id)
@@ -654,7 +682,12 @@ def rim_factsheet_view(slum_id, raw=False, version=None):
             rim_image.pop("toilet_seat_to_persons_ratio", None)
             rim_image.pop("toilet_cost", None)
 
-        response.update(resolve_rim_images(rim_image))
+        response.update(resolve_rim_images(rim_image, sign=pictures))
         response["image"] = True
+        if pictures:
+            check_maps(response)
 
-    return with_version(map_rim_data(response), slum_id, version)
+    try:
+        return with_version(map_rim_data(response, check_maps_now=pictures), slum_id, version)
+    finally:
+        reachable_maps.answers = {}

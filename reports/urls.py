@@ -41,6 +41,11 @@ urlpatterns = [
         rim_factsheet_preview,
         name="rim_factsheet_preview",
     ),
+    url(
+        r"^preview-rim-images/(?P<slum_id>[0-9]+)/$",
+        rim_factsheet_images,
+        name="rim_factsheet_images",
+    ),
     # Donor report card editor
     url(r"^donor-report/slums/$", donor_views.donor_slums, name="donor_slums"),
     url(r"^donor-report/projects/new/$", donor_views.donor_project_new, name="donor_project_new"),

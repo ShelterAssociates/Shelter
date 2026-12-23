@@ -1,0 +1,70 @@
+<style>
+  /* One page is one .sheet: 14 x 15 cm with everything at a fixed place, so a browser and the PDF service draw the
+     same thing. reports/services/rim_sheets.py counts lines from these sizes: change them together. */
+  @font-face { font-family: "RIM Roboto"; font-weight: 400; src: url("{{ fonts.regular }}") format("woff"); }
+  @font-face { font-family: "RIM Roboto"; font-weight: 700; src: url("{{ fonts.bold }}") format("woff"); }
+
+  @page { size: 14cm 15cm; margin: 0; }
+  html, body { margin: 0; padding: 0; }
+
+  .sheet {
+    position: relative;
+    width: 14cm;
+    height: 15cm;
+    overflow: hidden;
+    background: #fff;
+    color: #000;
+    font-family: "RIM Roboto", Roboto, sans-serif;
+    font-size: 9pt;
+    line-height: 1.17;
+    text-size-adjust: none;
+    -webkit-text-size-adjust: none;
+  }
+  .sheet, .sheet * { box-sizing: border-box; }
+
+  /* ================= HEADER AND FOOTER ================= */
+  .sheet .rim-header { position: absolute; top: 0.1cm; left: 0.1cm; width: 13.8cm; font-family: inherit; }
+  .sheet .rim-table, .sheet .rim-table td { height: 1.3cm; padding: 0; }
+  .sheet .rim-table .col-right { padding: 0 3% 0 2%; }
+  .sheet .rim-logo { display: block; }
+  .sheet .sheet-footer { position: absolute; bottom: 0.1cm; left: 0.1cm; width: 13.8cm; }
+  .sheet .rim-footer { font-family: inherit; }
+
+  /* ================= SECTION ================= */
+  .sheet-body { position: absolute; top: 1.4cm; left: 0.1cm; width: 13.8cm; }
+  .section-title { font-size: 9pt; font-weight: 700; text-align: center; text-transform: uppercase; }
+  .section-drainage .section-title { font-size: 10pt; }
+  .section-drainage .section-title,
+  .section-gutter .section-title,
+  .section-waste .section-title,
+  .section-water .section-title { padding-top: 0.08cm; }
+
+  /* ================= MAP AND PHOTOS ================= */
+  .pictures { position: relative; height: 6.35cm; }
+  .map-box { position: absolute; top: 0.15cm; left: 0.3cm; width: 8.6cm; height: 6.05cm; border: 1px solid #ccc; }
+  .map-box--wide { width: 13.2cm; }
+  .map-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .map-missing {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    border: 1px dashed #999; color: #666; font-size: 14pt; font-weight: 700; letter-spacing: 0.5px;
+    line-height: 5.95cm; text-align: center;
+  }
+  .photo { position: absolute; left: 9.5cm; width: 3.25cm; height: 2.95cm; border: 1px solid #ccc; object-fit: cover; }
+  .photo--1 { top: 0.15cm; }
+  .photo--2 { top: 3.2cm; }
+
+  .section-general .pictures, .section-toilet .pictures { height: 6.05cm; }
+  .section-general .map-box, .section-toilet .map-box { top: 0; left: 0; width: 9.8cm; }
+  .section-general .map-box--wide, .section-toilet .map-box--wide { width: 13.8cm; }
+  .section-general .photo, .section-toilet .photo { left: 9.8cm; }
+  .section-general .photo--1, .section-toilet .photo--1 { top: 0; }
+  .section-general .photo--2, .section-toilet .photo--2 { top: 3.05cm; }
+
+  /* ================= ANSWERS (text sizes come with each section) ================= */
+  .grey-block { width: 13.5cm; margin: 0 auto; padding: 0.1cm; background: #f2f2f2; }
+  .data-table { width: 13.3cm; border-collapse: collapse; table-layout: fixed; line-height: 1.17; }
+  .data-table td { padding: 1px; border: 1px solid #ccc; vertical-align: middle; white-space: nowrap; }
+  .data-table .label { width: 45%; font-weight: 700; }
+  .observation { line-height: 1.2; white-space: nowrap; }
+  .data-table + .observation { margin-top: 0.1cm; }
+</style>

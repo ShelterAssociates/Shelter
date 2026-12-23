@@ -15,6 +15,9 @@ function escapeHtml(value) {
     });
 }
 
+/* The factsheet preview: its viewer, made on first use, and a number that changes each time one is opened or closed. */
+var rimViewer = null, rimTurn = 0;
+
 /* ── Polygon base class ──────────────────────────────────────────────────── */
 /* Whole zoom levels only (the Google layer leaves fractional zooms grey), never deeper than its imagery. */
 var SLUM_MAX_ZOOM = 19;
@@ -201,8 +204,13 @@ var Slum = (function (_super) {
     });
 
     Slum.prototype.factsheet_click = function (element, slum_id) {
+        var turn = ++rimTurn;
+
+        if (!rimViewer) { rimViewer = FactsheetViewer.create(document.getElementById("rimPreviewBody")); }
+
         $("#rimPreviewModal").fadeIn();
         $("#rimDownloadForm").attr("data-slum-id", slum_id);
+        $("#rimPreviewNote").text("The preview is the factsheet as the PDF prints it, page for page. The PDF may take 2\u20133 minutes; Download PDF becomes active when it is ready.");
 
         $("#rimDownloadBtn")
             .prop("disabled", true)
@@ -210,31 +218,16 @@ var Slum = (function (_super) {
             .text("Generating PDF...")
             .removeAttr("data-slum-id");
 
-        $("#rimPreviewBody").html(
-            '<div style="display:flex;align-items:center;justify-content:center;height:607px;">' +
-            '<div style="text-align:center;">' +
-            '<div class="custom-spinner"></div>' +
-            '<div style="margin-top:15px;font-weight:bold;">Loading preview &amp; generating PDF...</div>' +
-            '</div></div>'
-        );
+        /* Preview; when it fails the viewer says so in its pane */
+        rimViewer.load("/reports/preview-rim-factsheet/" + slum_id + "/").catch(function (err) { console.error(err); });
 
-        /* Preview */
-        fetch("/reports/preview-rim-factsheet/" + slum_id + "/")
-            .then(function (res) { return res.text(); })
-            .then(function (html) { $("#rimPreviewBody").html(html); })
-            .catch(function (err) {
-                console.error(err);
-                $("#rimPreviewBody").html(
-                    '<div style="padding:40px;text-align:center;color:red;">Failed to load preview</div>'
-                );
-            });
-
-        /* PDF generation */
+        /* PDF generation. An answer for a factsheet that has been closed, or replaced by another slum's, is dropped. */
         fetch("/reports/api/rim_factsheet_generation/" + slum_id + "/")
             .then(function (res) {
+                if (turn !== rimTurn) { return; }
                 if (res.status === 405) { throw new Error("Please fill RIM form or sync data."); }
                 if (res.status === 406) { throw new Error("RIM data not found."); }
-                if (res.status !== 202) { throw new Error("PDF generation failed."); }
+                if (res.status !== 202) { throw new Error("The PDF could not be made. Close the factsheet and open it again to retry."); }
                 $("#rimDownloadBtn")
                     .prop("disabled", false)
                     .css("opacity", "1")
@@ -243,7 +236,9 @@ var Slum = (function (_super) {
             })
             .catch(function (err) {
                 console.error(err);
-                alert(err.message);
+                if (turn !== rimTurn) { return; }
+                $("#rimDownloadBtn").text("PDF not available");
+                $("#rimPreviewNote").text(err instanceof TypeError ? "The server could not be reached. Close the factsheet and open it again to retry." : err.message);
             });
     };
 
@@ -390,21 +385,24 @@ var City = (function () {
 }());
 
 
-/* ── RIM Modal: close on X or backdrop click ─────────────────────────────── */
-$(document).on("click", ".rim-close", function () {
+/* ── RIM Modal: close on X, backdrop click or Escape ──────────────────────── */
+function closeRimPreview() {
+    rimTurn += 1;
     $("#rimPreviewModal").hide();
-    $("#rimPreviewBody").html("");
-    $("#rimDownloadForm").removeClass("show").hide();
+    if (rimViewer) { rimViewer.clear(); }
+    /* The class alone shows and hides the form: an inline display:none would keep it shut the next time. */
+    $("#rimDownloadForm").removeClass("show");
     $("#rimOTPSection").hide();
-});
+}
+
+$(document).on("click", ".rim-close", closeRimPreview);
 
 $(document).on("click", "#rimPreviewModal", function (e) {
-    if (e.target.id === "rimPreviewModal") {
-        $("#rimPreviewModal").hide();
-        $("#rimPreviewBody").html("");
-        $("#rimDownloadForm").removeClass("show").hide();
-        $("#rimOTPSection").hide();
-    }
+    if (e.target.id === "rimPreviewModal") { closeRimPreview(); }
+});
+
+$(document).on("keydown", function (e) {
+    if (e.key === "Escape" && $("#rimPreviewModal").is(":visible")) { closeRimPreview(); }
 });
 
 
