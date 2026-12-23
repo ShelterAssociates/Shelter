@@ -226,6 +226,7 @@
     drawCheck(body.check_html || "");
     mayBeEmpty = body.may_be_empty || [];
     drawGaps(body.gaps || {}, body.missing || []);
+    drawLate(body.late || {});
     if (body.photos && photoIds(body.photos) !== photoIds(photos)) {
       photos = body.photos;
       drawPhotos();
@@ -1295,6 +1296,47 @@
     });
   }
 
+  /* The blue marks: numbers the records changed after the month's first reading, until the data team has seen them. */
+  var lateNow = data.late || {};
+
+  function drawLate(late) {
+    var count = Object.keys(late).length;
+    lateNow = late;
+    page.querySelectorAll("[data-late-for]").forEach(function (note) {
+      var key = note.dataset.lateFor;
+      var field = leftField(key);
+      var change = late[key];
+      note.querySelector("[data-late-words]").textContent = change ? change.words : "";
+      note.hidden = !change;
+      if (field) field.classList.toggle("dc-late", Boolean(change));
+    });
+    var button = document.getElementById("dc-late-button-count");
+    document.getElementById("dc-late-count").textContent = count;
+    document.getElementById("dc-late-plural").textContent = count === 1 ? "" : "s";
+    if (button) button.textContent = count;
+    document.getElementById("dc-late-summary").hidden = !count;
+  }
+
+  /* Seen covers what this page shows: a reading that came after it was drawn stays marked. */
+  function markSeen(field) {
+    var upto = field ? (lateNow[field] || {}).upto : Math.max.apply(null, [0].concat(
+      Object.keys(lateNow).map(function (key) { return lateNow[key].upto; })));
+    return post(data.urls.seen, { field: field, upto: upto || 0 }).then(readAnswer).then(function (result) {
+      if (!result.ok) throw failed(result.body.message || "This could not be marked as seen.");
+      drawLate(result.body.late || {});
+      setState(result.body.state);
+    }).catch(function (error) { say(why(error, "This could not be marked as seen. Check the connection.")); });
+  }
+
+  function wireLate() {
+    document.getElementById("dc-page").addEventListener("click", function (event) {
+      var button = event.target.closest("[data-seen]");
+      if (!button) return;
+      button.disabled = true;
+      markSeen(button.dataset.seen).then(function () { button.disabled = false; });
+    });
+  }
+
   function checkLine(line) {
     return document.querySelector('#dc-check [data-line="' + line + '"]');
   }
@@ -1437,6 +1479,34 @@
     });
   }
 
+  /* ---------- from the records ---------- */
+
+  var readingsShown = data.readings_shown;
+
+  function loadReadings() {
+    var note = document.getElementById("dc-readings-note");
+    fetch(data.urls.readings + "?most=" + readingsShown, { credentials: "same-origin" }).then(readAnswer).then(function (result) {
+      if (!result.ok) throw failed("The readings could not be loaded.");
+      var fresh = new DOMParser().parseFromString(result.body.html, "text/html").body;
+      var list = document.getElementById("dc-readings-list");
+      list.replaceChildren.apply(list, Array.prototype.map.call(fresh.childNodes, function (node) {
+        return document.importNode(node, true);
+      }));
+      document.getElementById("dc-readings-older").hidden = !result.body.older;
+      note.textContent = "";
+    }).catch(function (error) { note.textContent = why(error, "The readings could not be loaded. Check the connection."); });
+  }
+
+  function wireReadings() {
+    var box = document.getElementById("dc-readings");
+    if (!box) return;
+    box.addEventListener("toggle", function () { if (box.open) loadReadings(); });
+    document.getElementById("dc-readings-older").addEventListener("click", function () {
+      readingsShown += data.readings_shown;
+      loadReadings();
+    });
+  }
+
   /* ---------- start ---------- */
 
   document.getElementById("dc-switch").addEventListener("click", function (event) {
@@ -1465,6 +1535,8 @@
   wireSettings();
   wireFinish();
   wireCheck();
+  wireLate();
+  wireReadings();
   wireHistory();
   resize();
 

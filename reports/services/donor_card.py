@@ -877,11 +877,14 @@ def editor_data(monthly_report):
             cell["previous"] = previous.get("work:%s" % cell["id"])
     changed_by = donor_history.changed_by(monthly_report)
     gaps = donor_figures.gap_words(monthly_report)
+    late = donor_readings_late(monthly_report)
     for item, kind in [(item, "deliverable") for item in card["deliverables"]] + [
             (item, "beneficiary") for item in card["beneficiaries"]] + [
             (cell, "work") for row in card["work"]["rows"] + internal_rows for cell in row["cells"]]:
         item["changed_by"] = changed_by.get("%s:%s" % (kind, item["id"]), "")
         item["gap"] = gaps.get("%s:%s" % (kind, item["id"]), "")
+        item["late"] = late.get("%s:%s" % (kind, item["id"]))
+        item["key"] = "%s:%s" % (kind, item["id"])
     return {
         "card": card,
         "internal_rows": internal_rows,
@@ -956,17 +959,19 @@ def carry_forward(monthly_report, user=None):
 def state_label(status, number, nothing_entered, to_check=False, changed=0):
     """The words the Donor Report tab and the editor show for a month.
 
-    to_check: the records filled it and the data team still has lines to tick. changed: how many lines of a finished
-    month the records now count differently.
+    to_check: the records filled it and the data team still has lines to tick. changed: how many numbers the records
+    moved that the data team has not seen yet (donor_readings.late_changes).
     """
     if status == "completed":
         label = "Completed v%d" % number if number else "Completed · no saved version"
         return label + (" · %d number%s changed since" % (changed, "" if changed == 1 else "s") if changed else "")
     if number:
-        return "Draft · v%d in progress" % (number + 1)
-    if to_check:
-        return "Ready to check"
-    return "Not started" if nothing_entered else "Draft"
+        label = "Draft · v%d in progress" % (number + 1)
+    elif to_check:
+        label = "Ready to check"
+    else:
+        label = "Not started" if nothing_entered else "Draft"
+    return label + (" · %d change%s to see" % (changed, "" if changed == 1 else "s") if changed else "")
 
 
 def month_state(monthly_report):
@@ -979,7 +984,19 @@ def month_state(monthly_report):
         monthly_report.status, number, number is None and untouched(monthly_report),
         any(line in shown and not figure.is_checked and donor_figures.cells_of(figure)
             for line, figure in figures.items()),
-        sum(1 for figure in figures.values() if donor_figures.changed_since_check(figure)))
+        donor_readings_to_see(monthly_report))
+
+
+def donor_readings_to_see(monthly_report):
+    from reports.services import donor_readings
+
+    return donor_readings.to_see(monthly_report)
+
+
+def donor_readings_late(monthly_report):
+    from reports.services import donor_readings
+
+    return donor_readings.late_changes(monthly_report)
 
 
 def mark_draft(monthly_report, user=None):

@@ -24,6 +24,11 @@
   {# editor.js takes this away as its last step. If it never gets there, the line shows itself after a few seconds. #}
   <p class="dc-message dc-broken" id="dc-broken">This page didn't load fully. Reload it.</p>
 
+  <p class="dc-note dc-late-summary" id="dc-late-summary"{% if not to_see %} hidden{% endif %}>
+    <span id="dc-late-count">{{ to_see }}</span> number<span id="dc-late-plural">{% if to_see != 1 %}s{% endif %}</span> changed in the records since they were last seen. They are marked below.
+    {% if can_check %}<button type="button" class="dc-btn" data-seen="">Mark all seen (<span id="dc-late-button-count">{{ to_see }}</span>)</button>{% endif %}
+  </p>
+
   {% if brought %}
   <p class="dc-note">The numbers are <b>totals so far</b>, so this month starts from {{ brought }}'s. Change what moved this month.</p>
   {% endif %}

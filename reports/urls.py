@@ -60,6 +60,8 @@ urlpatterns = [
     url(r"^donor-report/(?P<month_id>[0-9]+)/ready/$", donor_views.donor_ready, name="donor_ready"),
     url(r"^donor-report/(?P<month_id>[0-9]+)/history/$", donor_views.donor_history_lines, name="donor_history"),
     url(r"^donor-report/(?P<month_id>[0-9]+)/check/$", donor_views.donor_check, name="donor_check"),
+    url(r"^donor-report/(?P<month_id>[0-9]+)/seen/$", donor_views.donor_seen, name="donor_seen"),
+    url(r"^donor-report/(?P<month_id>[0-9]+)/readings/$", donor_views.donor_readings_lines, name="donor_readings"),
     url(r"^donor-report/project/(?P<project_id>[0-9]+)/sponsor-preview/$", donor_views.donor_sponsor_preview,
         name="donor_sponsor_preview"),
     url(r"^donor-report/(?P<month_id>[0-9]+)/versions/(?P<number>[0-9]+)/attach/$", donor_views.donor_version_attach,

@@ -188,8 +188,9 @@ JOBS = [
     {"key": "invoices_copy", "display_name": "Invoices: copy of old-screen bills, AVNI counts linked", "expected_times": "", "max_runtime_minutes": 30,
      "steps": ["copy_old_invoices", "link_counts"]},
     # Donor cards: the numbers counted from the synced records. Does nothing while DONOR_CARD_AUTOFILL is False.
+    # Donor cards send no email: failures show in the job console only.
     {"key": "donor_cards", "display_name": "Donor cards: numbers filled from the records", "expected_times": "",
-     "max_runtime_minutes": 60, "steps": ["fill_cards"]},
+     "max_runtime_minutes": 60, "steps": ["fill_cards"], "include_in_digest": False, "alert_on_failure": False},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,

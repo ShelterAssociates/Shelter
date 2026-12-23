@@ -26,7 +26,7 @@ from reports.models import (
     SponsorProjectReportDetails,
     WorkProgressParameter,
 )
-from reports.services import donor_figures, donor_history
+from reports.services import donor_figures, donor_history, donor_readings
 from reports.services.donor_card import (
     NAME_LIMITS,
     NUMBER_PROBLEM,
@@ -265,15 +265,13 @@ def save_icon(row, upload):
 
 # The database compares the stored texts, so only the few figures that differ are read here.
 FILLED = "(records::json->'cells')::text <> '{}'"
-MOVED = "(records::json->'cells')::text IS DISTINCT FROM (checked_values::json->'records')::text"
 
 
 def figure_states(projects):
-    """(ids of the months with filled lines still to check on their card, {month id: checked lines the records now
-    count differently})."""
-    to_check, changed = set(), {}
+    """Ids of the months with filled lines still to check on their card."""
+    to_check = set()
     if not donor_figures.enabled():
-        return to_check, changed
+        return to_check
     figures = MonthlyFigure.objects.filter(monthly_report__project_report__in=projects)
     open_lines = figures.filter(is_checked=False).extra(where=[FILLED]).values_list(
         "monthly_report__project_report_id", "monthly_report_id", "line")
@@ -284,10 +282,7 @@ def figure_states(projects):
     shown = {project.id: donor_figures.shown_line_ids(project, deliverables.get(project.id, []), active)
              for project in projects}
     to_check.update(month_id for project_id, month_id, line in open_lines if line in shown[project_id])
-    for figure in figures.filter(is_checked=True).extra(where=[MOVED]):
-        if donor_figures.changed_since_check(figure):
-            changed[figure.monthly_report_id] = changed.get(figure.monthly_report_id, 0) + 1
-    return to_check, changed
+    return to_check
 
 
 def project_overviews(projects):
@@ -319,7 +314,8 @@ def project_overviews(projects):
                   SponsorProjectMonthlyDeliverableAchievement):
         entered.update(model.objects.filter(monthly_report_id__in=month_ids, value__gt=0)
                        .values_list("monthly_report_id", flat=True))
-    to_check, changed = figure_states(projects)
+    to_check = figure_states(projects)
+    changed = {month_id: len(found) for month_id, found in donor_readings.late_by_month(months).items()}
     tiles = {}
     for month in months:
         nothing = month["id"] not in entered and not month["remarks"]

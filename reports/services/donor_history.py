@@ -125,11 +125,11 @@ def joined(events):
 
 def history(monthly_report, numbers_only=False, most=SHOWN_ROWS):
     """(the newest `most` lines of the editor's History box, whether there are older ones): this month's lines and the
-    project's settings, newest first."""
+    project's settings, newest first. Readings of the records have their own box."""
     events = DonorCardEvent.objects.filter(
         Q(monthly_report=monthly_report)
         | Q(monthly_report=None, project_report=monthly_report.project_report_id)
-        | Q(monthly_report=None, project_report=None))
+        | Q(monthly_report=None, project_report=None)).exclude(kind="reading")
     if numbers_only:
         events = events.filter(kind__in=("number",) + ENDS_A_LINE)
     most = max(1, min(most, MOST_ROWS))

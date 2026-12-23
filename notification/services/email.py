@@ -22,7 +22,7 @@ MOVE_JOB_KEY = "avni_encounter_move"
 AVNI_WRITE_JOB_KEYS = (BULK_JOB_KEY, MOVE_JOB_KEY)
 WRITE_JOB_TITLES = {BULK_JOB_KEY: "Bulk update into AVNI", MOVE_JOB_KEY: "Move Volunteer encounters"}
 # Jobs that send their own emails (design_studio/services/email.py), not the AVNI activity report.
-SILENT_JOB_KEYS = ("design_batch",)
+SILENT_JOB_KEYS = ("design_batch", "donor_cards")
 INLINE_CHANGE_ROWS = 200
 
 STATUS_COLOURS = {

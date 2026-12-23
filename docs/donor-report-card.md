@@ -180,7 +180,7 @@ Existing tables are unchanged except for one new column each.
 | `SponsorProjectMonthlyBeneficiaryValue` | one number per month and indicator |
 | `SponsorProjectMonthlyDeliverableAchievement` | achieved so far, per month and deliverable |
 | `SponsorProjectMonthlyPhoto` | a card photo and its caption |
-| **`DonorCardEvent`** | the history: one line per change or step, never changed or deleted |
+| **`DonorCardEvent`** | the history: one line per change or step, never changed or deleted; also each reading of the records (`reading`) and each Seen (`seen`) |
 | **`SponsorCard`** | the version of a month attached to its sponsor |
 | **`MonthlyFigure`** | what the records say for one line of a month, and its check |
 | `SponsorProjectMonthlyReportVersion` | a finished card: `number`, `snapshot` (everything the card showed), `note`, who, when |
@@ -211,6 +211,7 @@ known blocks with whole-pixel moves within ±40 and sizes within 0.70–1.30.
 | `reports/services/donor_history.py` | writing and reading the history |
 | `reports/services/sponsor_cards.py` | cards attached to sponsors, and who may see them |
 | `reports/services/autofill.py`, `donor_figures.py`, `reports/jobs.py` | the numbers from the records, the data team's check, the nightly job |
+| `reports/services/donor_readings.py` | each night's reading in the History, filled or read only, the blue marks, Seen, the From the records box |
 
 ### One card, drawn once
 
@@ -268,6 +269,8 @@ Without the right, the settings panel can be read but has no Save button.
 | `<month>/finish/` (POST) | freeze the next version, then make its PDF |
 | `<month>/history/` | the History box's lines |
 | `<month>/check/` (POST) | tick a line, or take the records' numbers |
+| `<month>/seen/` (POST) | the data team has seen a marked change (`{"field": box or ""}`) |
+| `<month>/readings/` | the From the records box |
 | `<month>/versions/<n>/attach/` (POST) | attach a version to the sponsor, or take it off |
 | `project/<project>/sponsor-preview/` | what the sponsor sees, or will see |
 | `<month>/versions/<n>/`, `…/pdf/`, `…/copy/` (POST) | view, download, copy into the draft |
@@ -330,6 +333,11 @@ again then.
 
 **The PDF service** must be running for Check PDF and for a version's PDF. The editor
 and finishing a month do not need it.
+
+**The nightly job's settings.** Run `seed_notification_config` once (deploy menu: "Email
+address book, purposes and job definitions") so the `donor_cards` job has its name and
+its email switches off. The readings and Seen lines need no SQL: they are new values of
+`DonorCardEvent.kind`, which the database does not restrict.
 
 ---
 
@@ -406,12 +414,48 @@ many were. Activities, attendance and cups carry no donor, so in a slum where an
 donor project works at the same time a person types them.
 
 **A typed number is never replaced.** The nightly job (`donor_cards`, after the AVNI
-sync) fills the last month that is over, and keeps recent months up to date, but only
-boxes nobody has typed in. The data team ticks each line; a number that differs from
-the records needs a reason. A tick comes off when the number or the records change. A
-finished month is left as it was sent, and its tile says how many numbers have moved;
-those lines need a new tick before a next version. Earlier months of a running project
-that nobody has worked on are filled once as well.
+sync) reads every month of a project that is over: on the 1st the month that just ended
+gets its numbers, and every night after that every month is read again, until the month
+after the project's last month is over. Boxes nobody has typed in take the new number by
+themselves. The data team ticks each line; a number that differs from the records needs
+a reason. A tick comes off when the number or the records change. A finished month is
+left as it was sent; those lines need a new tick before a next version.
+
+**Filled or read only.** A month's first reading decides, once, what the job may do with
+it. The month that had just ended, a month nobody had entered anything in, and a month
+the job had filled before are **filled**. Any other month, an old month people typed by
+hand before the numbers came from the records, is **read only**: its readings are kept
+and its boxes are marked, but nothing is ever written on its card, and it gets no check
+box, so finishing it works as before. A read-only or finished month also gets no new rows
+when a slum or a line is added to the project later.
+
+**What changed is marked until it is seen.** A box the records moved after the month's
+first reading is outlined in blue in the editor, with what happened: "Changed from 42 to
+45 on 9 Dec" for a box that followed the records, "Records now say 45 (card has 42)" for
+a typed box or a read-only month, "Records now say 45; the card was finished with 42" on
+a finished month. The first reading on the 1st marks nothing, and nor do records that go
+back to what they said when last seen, or that come to the number a person typed. Only
+boxes the editor shows are marked. The mark stays until the data team (the
+`DONOR_CARD_CHECKERS` groups and superusers) presses **Seen** on the box, **Mark all seen**
+at the top, or ticks the line; a later change marks it again, from the number it was
+seen at. Seen covers what the page showed: a reading that came after the page was opened
+stays marked. Other staff see the marks without the buttons. Seen only writes a History
+line, so a finished month stays finished. The month's tile counts the marks: "Ready to check · 2 changes to
+see", "Completed v1 · 2 numbers changed since".
+
+**From the records.** Each month has a box with every reading, newest first: when, how
+many numbers changed, and each one as "42 → 45" (the first reading lists every number).
+A typed box shows the number on the card beside it. Readings are History lines of kind
+`reading` (one per box whose number in the records is new or changed, all of one night
+at the same time); Seen is a line of kind `seen`. Both can never be changed or deleted.
+Readings are kept out of the History box, which would otherwise fill with them; Seen
+lines are in it.
+
+**No email.** The job sends none: not for a run, a failure or the 9 AM summary
+(`donor_cards` is in `SILENT_JOB_KEYS`, which the 9 AM summary and the nightly status
+email both leave out; its job definition has `include_in_digest` and `alert_on_failure`
+off; and the nightly script runs it with `--no-email`). A failure shows
+in the job console and in `app.log`.
 
 **A number the records cannot give is never shown as 0.** Its box is marked in amber in
 the editor with the reason, the check lists it first, the finish box counts it, and the

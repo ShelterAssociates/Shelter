@@ -249,7 +249,7 @@ class FillingTests(AutofillCase):
         self.assertEqual(month_state(self.month)[1], "Ready to check")
         tiles = {tile["month"]: tile["label"] for tile in project_overview(self.project)["months"]}
         self.assertEqual(tiles, {"Oct 2026": "Ready to check", "Nov 2026": "Ready to check", "Dec 2026": "Not started"})
-        event = DonorCardEvent.objects.get(field=self.key("agreements"))
+        event = DonorCardEvent.objects.get(field=self.key("agreements"), kind="number")
         self.assertEqual((event.source, event.who, event.before, event.after), ("records", "Nightly job", "0", "2"))
 
     def test_filling_again_changes_nothing(self):

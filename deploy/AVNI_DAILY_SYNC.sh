@@ -56,6 +56,7 @@ echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync starting =======
 echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync finished =========="
 "$VENV_DIR/bin/python" manage.py close_change_requests || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - close_change_requests failed"
 # Donor cards take their numbers from what was just synced (does nothing while DONOR_CARD_AUTOFILL is False).
-"$VENV_DIR/bin/python" manage.py run_job donor_cards --trigger cron || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - donor_cards failed"
+# They send no email; a failure shows in the job console.
+"$VENV_DIR/bin/python" manage.py run_job donor_cards --trigger cron --no-email || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - donor_cards failed"
 
 sudo bash /srv/Shelter/deploy/auto_ssl_renew.sh

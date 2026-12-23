@@ -28,7 +28,7 @@ from reports.models import (
     SponsorProjectMonthlyReportDetails,
     SponsorProjectReportDetails,
 )
-from reports.services import donor_card, donor_figures, donor_history
+from reports.services import donor_card, donor_figures, donor_history, donor_readings
 from reports.services.donor_figures import ROWS
 from reports.services.monthly_report_service import (
     initialize_beneficiary_values,
@@ -64,8 +64,6 @@ SHARED = "More than one donor project works in this slum, and the records do not
 NO_RECORDS = "This slum has no synced household records."
 TOO_LARGE = "The records add up to %d, more than the %d a card holds. Look for a wrong entry in AVNI."
 CHECK_ATTENDANCE = "Compare with the attendance sheet: the form may hold one activity more than once."
-# How long after its last day a month is still filled, or watched once it is finished
-MONTHS_WATCHED = 3
 
 
 def month_end(first):
@@ -488,20 +486,30 @@ def fillable(monthly_report, on_card):
     return free
 
 
-def fill_month(month, project_records):
-    """Stores what the records say for a month and puts it on the card where nobody typed.
+def fill_month(month, project_records, latest=None):
+    """Reads the records for a month into its History and, unless the month is read only, onto its card.
 
-    A finished month's card is left alone: only what the records say now is stored, so the tab can show how many
-    numbers have moved since. Returns how many numbers on the card changed.
+    A finished month's card is left alone: what the records say now is stored, so the tab can show how many numbers
+    have moved since. A read-only month (typed by hand before auto-fill) gets its readings and nothing else. Returns
+    how many numbers on the card changed.
     """
     if not donor_figures.enabled():
         return 0
-    initialize_monthly_work_progress(month)
-    initialize_beneficiary_values(month)
-    initialize_deliverables(month)
+    latest = latest or last_ended_month(timezone.localdate())
+    month_mode = donor_readings.mode(month) or donor_readings.first_mode(month, latest)
+    if month_mode == donor_readings.FILLS and month.status != "completed":
+        # Rows for slums, lines or deliverables added since; a read-only or finished month gets none.
+        initialize_monthly_work_progress(month)
+        initialize_beneficiary_values(month)
+        initialize_deliverables(month)
     lines = month_lines(month, project_records)
     with transaction.atomic():
         fresh = SponsorProjectMonthlyReportDetails.objects.select_for_update().get(pk=month.pk)
+        if donor_readings.record(fresh, lines, month_mode, timezone.now()) and fresh.status != "completed":
+            # A draft's page drawn before this reading must reload before its tick counts.
+            SponsorProjectMonthlyReportDetails.objects.filter(pk=fresh.pk).update(updated_at=timezone.now())
+        if month_mode == donor_readings.READ_ONLY:
+            return 0
         stored = {figure.line: figure for figure in fresh.figures.all()}
         finished = fresh.status == "completed"
         moved = set()
@@ -536,21 +544,12 @@ def last_ended_month(today):
     return (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
 
 
-def months_back(first, count):
-    number = first.year * 12 + first.month - 1 - count
-    return datetime.date(number // 12, number % 12 + 1, 1)
-
-
 def months_to_fill(project, today):
-    """The last month that is over; earlier recent ones that were filled before, because field data arrives late; and,
-    while the project runs, earlier ones nobody has worked on and nobody has read the records for."""
+    """Every month of the project that is over, read each night until the month after its last month ends."""
     latest = last_ended_month(today)
-    watched = months_back(latest, MONTHS_WATCHED)
-    due = Q(month=latest) | Q(month__lt=latest, month__gte=watched, figures__isnull=False)
-    if project.end_month >= watched:
-        due |= Q(month__lt=latest, figures__isnull=True, versions__isnull=True, photos__isnull=True, status="draft")
-    return [month for month in project.monthly_reports.filter(due).distinct().order_by("month")
-            if month.month >= watched or donor_card.untouched(month)]
+    if latest > project.end_month:
+        return []
+    return list(project.monthly_reports.filter(month__lte=latest).order_by("month"))
 
 
 def fill_project(project, today=None, owners=None, slums=None, months=None):
@@ -559,4 +558,5 @@ def fill_project(project, today=None, owners=None, slums=None, months=None):
     if not months or not donor_figures.enabled():
         return {}
     records = ProjectRecords(project, owners, slums)
-    return {donor_card.month_label(month.month): fill_month(month, records) for month in months}
+    latest = last_ended_month(today or timezone.localdate())
+    return {donor_card.month_label(month.month): fill_month(month, records, latest) for month in months}

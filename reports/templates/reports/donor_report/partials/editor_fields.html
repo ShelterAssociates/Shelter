@@ -6,12 +6,13 @@
     <div class="dc-row">
       <label for="dc-deliverable-{{ d.id }}">{{ d.name }}</label>
       <div class="dc-row-inputs">
-        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if d.gap %} dc-gap{% endif %}"
+        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if d.gap %} dc-gap{% endif %}{% if d.late %} dc-late{% endif %}"
                id="dc-deliverable-{{ d.id }}" data-field="deliverable:{{ d.id }}" value="{% if not d.missing %}{{ d.value }}{% endif %}"{% if d.missing %} placeholder="missing"{% endif %}{% if d.changed_by %} title="Last changed by {{ d.changed_by }}"{% endif %}
                {% if d.previous is not None %}data-previous="{{ d.previous }}"{% endif %}>
         <span class="dc-aside">achieved so far{% if d.target is not None %}, of {{ d.target }}{% if d.unit %} {{ d.unit }}{% endif %}{% else %} · no target set{% endif %}</span>
       </div>
       <p class="dc-gap-note" data-gap-for="deliverable:{{ d.id }}"{% if not d.gap %} hidden{% endif %}>{{ d.gap }}</p>
+      {% include "reports/donor_report/partials/late_note.html" with key=d.key late=d.late %}
       <p class="dc-hint" data-hint-for="deliverable:{{ d.id }}">{% if d.previous is not None %}last month {{ d.previous }}{% endif %}</p>
     </div>
     {% empty %}
@@ -48,10 +49,11 @@
     <div class="dc-row">
       <label for="dc-beneficiary-{{ b.id }}">{{ b.name }}</label>
       <div class="dc-row-inputs">
-        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if b.gap %} dc-gap{% endif %}"
+        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if b.gap %} dc-gap{% endif %}{% if b.late %} dc-late{% endif %}"
                id="dc-beneficiary-{{ b.id }}" data-field="beneficiary:{{ b.id }}" value="{% if not b.missing %}{{ b.value }}{% endif %}"{% if b.missing %} placeholder="missing"{% endif %}{% if b.changed_by %} title="Last changed by {{ b.changed_by }}"{% endif %}>
       </div>
       <p class="dc-gap-note" data-gap-for="beneficiary:{{ b.id }}"{% if not b.gap %} hidden{% endif %}>{{ b.gap }}</p>
+      {% include "reports/donor_report/partials/late_note.html" with key=b.key late=b.late %}
       <p class="dc-hint">{% if b.previous is not None %}last month {{ b.previous }}{% endif %}</p>
     </div>
     {% empty %}
@@ -105,6 +107,18 @@
     {% endif %}
   </div>
 </details>
+
+{% if readings_on %}
+<details class="dc-box" id="dc-readings">
+  <summary><span class="dc-box-title">From the records</span><span class="dc-box-note">each night's reading</span></summary>
+  <div class="dc-box-body">
+    <div id="dc-readings-list"></div>
+    <p class="dc-more"><button type="button" class="dc-link" id="dc-readings-older" hidden>Show older readings</button></p>
+    <p class="dc-hint" id="dc-readings-note" role="status"></p>
+    <p class="dc-hint">Only staff see this. It is never on the card or in the PDF.</p>
+  </div>
+</details>
+{% endif %}
 
 <details class="dc-box" id="dc-history">
   <summary><span class="dc-box-title">History</span><span class="dc-box-note">who changed what</span></summary>

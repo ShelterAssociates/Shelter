@@ -519,7 +519,7 @@ class DonorCardEvent(models.Model):
         ("number", "Number"), ("remarks", "Remarks"), ("caption", "Caption"), ("photo", "Photo"),
         ("layout", "Layout"), ("setting", "Project setting"), ("tick", "Checked"), ("pdf", "PDF"),
         ("finish", "Finished"), ("refused", "Finish refused"), ("copy", "Version copied"),
-        ("sponsor", "Sponsor"), ("status", "Status"),
+        ("sponsor", "Sponsor"), ("status", "Status"), ("reading", "From the records"), ("seen", "Seen"),
     )
     SOURCES = (
         ("editor", "Editor"), ("admin", "Admin screen"), ("records", "From the records"),

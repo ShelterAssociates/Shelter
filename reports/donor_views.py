@@ -23,7 +23,7 @@ from reports.models import (
     SponsorProjectReportDetails,
     WorkProgressParameter,
 )
-from reports.services import donor_card, donor_figures, donor_history, donor_pdf, donor_setup, sponsor_cards
+from reports.services import donor_card, donor_figures, donor_history, donor_pdf, donor_readings, donor_setup, sponsor_cards
 from reports.services.monthly_report_service import (
     initialize_beneficiary_values,
     initialize_deliverables,
@@ -90,6 +90,7 @@ def redrawn(request, monthly_report, **extra):
             check_html=render_to_string(
                 "reports/donor_report/partials/check_box.html", {"check": check}) if check else "",
             state=donor_card.month_state(monthly_report)[1],
+            late=donor_readings.late_changes(monthly_report),
             saved_at=timezone.localtime().strftime("%H:%M"),
             card_html=donor_card.card_html(card),
             photos=donor_card.editor_photos(card),
@@ -107,6 +108,8 @@ def editor_urls(monthly_report):
         "finish": reverse("reports:donor_finish", args=[month_id]),
         "history": reverse("reports:donor_history", args=[month_id]),
         "check": reverse("reports:donor_check", args=[month_id]),
+        "seen": reverse("reports:donor_seen", args=[month_id]),
+        "readings": reverse("reports:donor_readings", args=[month_id]),
         "settings": reverse("reports:donor_project_settings", args=[monthly_report.project_report_id]),
     }
 
@@ -136,6 +139,9 @@ def donor_editor(request, month_id):
             "can_attach": request.user.has_perm(SETTINGS_PERMISSION),
             "sponsor_sees": sponsor_cards.visible(),
             "check": check_box(request, monthly_report, data["card"]),
+            "can_check": donor_figures.can_check(request.user),
+            "to_see": donor_readings.to_see(monthly_report),
+            "readings_on": donor_figures.enabled(),
             "limits": {"caption": donor_card.CAPTION_LIMIT, "remarks": donor_card.REMARKS_LIMIT,
                        "photos": donor_card.PHOTO_SLOTS, "number": donor_card.NUMBER_LIMIT},
             "page_data": {
@@ -148,6 +154,8 @@ def donor_editor(request, month_id):
                 "layout": data["card"]["layout"],
                 "urls": editor_urls(monthly_report),
                 "may_be_empty": donor_figures.may_be_empty(monthly_report),
+                "readings_shown": donor_readings.READINGS_SHOWN,
+                "late": donor_readings.late_changes(monthly_report),
                 "photo_slots": donor_card.PHOTO_SLOTS,
                 "page_sizes": donor_card.PAGE_SIZES,
                 "limits": {"number": donor_card.NUMBER_LIMIT, "caption": donor_card.CAPTION_LIMIT,
@@ -420,6 +428,17 @@ def donor_history_lines(request, month_id):
 
 
 @staff_member_required
+@require_GET
+def donor_readings_lines(request, month_id):
+    """The "From the records" box: what each reading of the records said for this month."""
+    most = request.GET.get("most", "")
+    shown, older = donor_readings.readings(
+        month_or_404(month_id), most=int(most) if re.fullmatch("[0-9]{1,5}", most) else donor_readings.READINGS_SHOWN)
+    html = render_to_string("reports/donor_report/partials/readings.html", {"readings": shown})
+    return fresh_only(JsonResponse({"html": html, "older": older}))
+
+
+@staff_member_required
 @require_POST
 def donor_check(request, month_id):
     """The data team ticks one line, or puts the records' numbers of a line on the card.
@@ -450,6 +469,30 @@ def donor_check(request, month_id):
     except donor_figures.NotChecked as error:
         return refused(str(error))
     return redrawn(request, month_or_404(month_id), values=values)
+
+
+@staff_member_required
+@require_POST
+def donor_seen(request, month_id):
+    """The data team has seen a highlighted change. JSON: {"field": a box, or "" for every change of the month}.
+
+    Only a history line is written: a finished month stays finished."""
+    monthly_report = month_or_404(month_id)
+    if not donor_figures.enabled():
+        return refused(donor_readings.OFF)
+    body = json_body(request)
+    field = body.get("field") if isinstance(body, dict) else None
+    upto = body.get("upto") if isinstance(body, dict) else None
+    on_card = {key for boxes in donor_figures.fields_of(monthly_report).values() for key in boxes}
+    if not isinstance(field, str) or (field and field not in on_card):
+        return refused(donor_figures.NO_LINE)
+    try:
+        donor_readings.mark_seen(monthly_report, request.user, field, upto if isinstance(upto, int) else None)
+    except donor_figures.NotChecked as error:
+        return refused(str(error), status=403)
+    monthly_report = month_or_404(month_id)
+    late = donor_readings.late_changes(monthly_report)
+    return JsonResponse({"late": late, "to_see": len(late), "state": donor_card.month_state(monthly_report)[1]})
 
 
 @staff_member_required
