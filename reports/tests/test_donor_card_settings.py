@@ -67,12 +67,20 @@ class ProjectSettingsTests(TestCase):
         self.assertEqual([item["name"] for item in card_data(self.month)["beneficiaries"]],
                          ["Households Benefited", "Female Beneficiaries", "Male Beneficiaries", "Children"])
 
-    def test_more_than_four_indicators_is_refused(self):
-        ids = [BeneficiaryIndicator.objects.create(name="Extra %d" % number).id for number in range(5)]
+    def test_nine_indicators_can_be_chosen(self):
+        ids = [BeneficiaryIndicator.objects.create(name="Extra %d" % number).id for number in range(9)]
+
+        self.assertEqual(save_project_settings(self.project, {"indicators": ids}), {})
+        initialize_beneficiary_values(self.month)
+
+        self.assertEqual(len(card_data(self.month)["beneficiaries"]), 9)
+
+    def test_more_than_nine_indicators_is_refused(self):
+        ids = [BeneficiaryIndicator.objects.create(name="Extra %d" % number).id for number in range(10)]
 
         problems = save_project_settings(self.project, {"indicators": ids})
 
-        self.assertEqual(problems, {"indicators": "The card shows at most four."})
+        self.assertEqual(problems, {"indicators": "The card shows at most 9."})
         self.assertEqual(self.project.card_settings.get("indicators", []), [])
 
     def test_wording_changes_the_headings(self):
@@ -89,14 +97,14 @@ class ProjectSettingsTests(TestCase):
 
         problems = save_project_settings(self.project, {"wording": {"title": "<script>x</script>", "work": "Outcomes"}})
 
-        self.assertEqual(problems, {"wording.title": "Text cannot contain < or >."})
+        self.assertEqual(problems, {"wording.title": "Heading “Monthly Progress Updates”: the text cannot contain < or >."})
         self.assertEqual(card_data(self.month)["wording"]["title"], "Monthly card")
         self.assertEqual(card_data(self.month)["wording"]["work"], "Outcomes")
 
-    def test_wording_longer_than_80_is_refused(self):
-        problems = save_project_settings(self.project, {"wording": {"title": "x" * 81}})
+    def test_wording_longer_than_its_box_is_refused(self):
+        problems = save_project_settings(self.project, {"wording": {"title": "x" * 41}})
 
-        self.assertEqual(problems, {"wording.title": "At most 80 characters."})
+        self.assertEqual(problems, {"wording.title": "Heading “Monthly Progress Updates”: at most 40 characters. This has 41."})
 
     def test_an_empty_wording_goes_back_to_the_default(self):
         save_project_settings(self.project, {"wording": {"title": "Monthly card"}})
@@ -132,7 +140,7 @@ class ProjectSettingsTests(TestCase):
 
         problems = save_project_settings(self.project, {"names": {key: "<b>Toilet</b>"}})
 
-        self.assertEqual(problems, {"names." + key: "Text cannot contain < or >."})
+        self.assertEqual(problems, {"names." + key: "Deliverable name on the card: the text cannot contain < or >."})
         self.assertEqual(card_data(self.month)["deliverables"][0]["name"], "One Home One Toilet")
 
     def test_targets_are_saved_for_this_project(self):
@@ -150,7 +158,7 @@ class ProjectSettingsTests(TestCase):
         problems = save_project_settings(self.project, {"targets": {str(row.id): {"target_value": "3.5"}}})
 
         row.refresh_from_db()
-        self.assertEqual(problems, {"targets.%d" % row.id: "Whole numbers only."})
+        self.assertEqual(problems, {"targets.%d" % row.id: "Target of One Home One Toilet: whole numbers only, from 0 to 999,999."})
         self.assertEqual(row.target_value, 226)
 
     def test_an_empty_target_clears_it(self):

@@ -105,7 +105,10 @@ def report_view(request):
         if factsheet_context.get("meta_data", {}).get("_exists"):
             context["factsheet"] = factsheet_context
 
-    return render(request, "report_home.html", context)
+    response = render(request, "report_home.html", context)
+    # No stored copy: Back from the donor card editor must not bring up a month's old state.
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 # HTML preview for RIM Factsheet

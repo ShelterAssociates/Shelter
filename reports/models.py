@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.db import models
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from jsonfield import JSONField
 from sponsor.models import SponsorProject
 from master.models import Slum
@@ -9,6 +10,25 @@ import uuid
 STATUS_CHOICES = (
     ("draft", "Draft"),
     ("completed", "Completed"),
+)
+
+
+# The figures reports/services/autofill.py can count from the synced records, for a donor card line.
+RULE_CHOICES = (
+    ("agreements", "Agreements signed and not cancelled"),
+    ("material", "Households given phase 1 material"),
+    ("completed", "Toilets completed"),
+    ("building", "Toilets under construction"),
+    ("factsheets", "Family factsheets filled"),
+    ("activities", "Mobilization activities held"),
+    ("attended", "Members present at mobilization activities"),
+    ("cups", "Menstrual cups given"),
+    ("individuals", "People in the homes completed"),
+    ("male", "Men and boys in the homes completed"),
+    ("female", "Women and girls in the homes completed"),
+    ("disabled", "People with a disability in the homes completed"),
+    ("over_60", "People over 60 in the homes completed"),
+    ("under_5", "Children under 5 in the homes completed"),
 )
 
 
@@ -54,6 +74,10 @@ class Deliverable(models.Model):
     is_active = models.BooleanField(default=True)
     icon = models.ImageField(upload_to="deliverable_icons/", blank=True, null=True)
 
+    rule = models.CharField(
+        max_length=20, blank=True, default="", choices=RULE_CHOICES,
+        help_text="Which figure from the records can fill this line. Empty: it is always typed.")
+
     class Meta:
         verbose_name = "Deliverable"
         verbose_name_plural = "08. Deliverables"
@@ -81,6 +105,10 @@ class WorkProgressParameter(models.Model):
     description = models.TextField(blank=True, null=True)
     unit = models.CharField(max_length=50, blank=True, null=True)
     is_active = models.BooleanField(default=True)
+
+    rule = models.CharField(
+        max_length=20, blank=True, default="", choices=RULE_CHOICES,
+        help_text="Which figure from the records can fill this line. Empty: it is always typed.")
 
     class Meta:
         verbose_name = "Work progress parameter"
@@ -112,6 +140,10 @@ class BeneficiaryIndicator(models.Model):
     icon = models.ImageField(
         upload_to="beneficiary_indicator_icons/", blank=True, null=True
     )
+
+    rule = models.CharField(
+        max_length=20, blank=True, default="", choices=RULE_CHOICES,
+        help_text="Which figure from the records can fill this line. Empty: it is always typed.")
 
     class Meta:
         verbose_name = "Beneficiary indicator"
@@ -457,3 +489,136 @@ class SponsorProjectMonthlyReportVersion(models.Model):
 
     def __str__(self):
         return f"{self.monthly_report} | v{self.number}"
+
+
+# =================================================
+# DONOR CARD: HISTORY, SPONSOR LINK, FIGURES FROM THE RECORDS
+# =================================================
+
+
+class AppendOnlyError(Exception):
+    """History rows are written once: never changed, never deleted."""
+
+
+class AppendOnlyQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise AppendOnlyError("%s rows are never changed" % self.model.__name__)
+
+    def delete(self):
+        raise AppendOnlyError("%s rows are never deleted" % self.model.__name__)
+
+
+class DonorCardEvent(models.Model):
+    """One line of a donor card's history: who did or changed what, and when.
+
+    The links to the project, month and user carry no database constraint and are left as they are when those
+    rows go, so the history outlives them and never stops anyone from deleting a project. `who` keeps the name.
+    """
+
+    KINDS = (
+        ("number", "Number"), ("remarks", "Remarks"), ("caption", "Caption"), ("photo", "Photo"),
+        ("layout", "Layout"), ("setting", "Project setting"), ("tick", "Checked"), ("pdf", "PDF"),
+        ("finish", "Finished"), ("refused", "Finish refused"), ("copy", "Version copied"),
+        ("sponsor", "Sponsor"), ("status", "Status"), ("reading", "From the records"), ("seen", "Seen"),
+    )
+    SOURCES = (
+        ("editor", "Editor"), ("admin", "Admin screen"), ("records", "From the records"),
+        ("earlier", "From the month before"), ("version", "From a version"),
+    )
+
+    project_report = models.ForeignKey(
+        SponsorProjectReportDetails, on_delete=models.DO_NOTHING, db_constraint=False, null=True, blank=True,
+        related_name="card_events", help_text="Empty: the change is about every project")
+    monthly_report = models.ForeignKey(
+        SponsorProjectMonthlyReportDetails, on_delete=models.DO_NOTHING, db_constraint=False, null=True, blank=True,
+        related_name="card_events")
+    version = models.PositiveIntegerField(null=True, blank=True)
+    kind = models.CharField(max_length=10, choices=KINDS)
+    source = models.CharField(max_length=10, choices=SOURCES, default="editor")
+    # The box on the editor, as its data-field ("work:12"); empty when the line is not about one box
+    field = models.CharField(max_length=60, blank=True)
+    label = models.CharField(max_length=500, blank=True)
+    before = models.TextField(blank=True)
+    after = models.TextField(blank=True)
+    reason = models.CharField(max_length=255, blank=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.DO_NOTHING, db_constraint=False, null=True, blank=True,
+        related_name="+")
+    who = models.CharField(max_length=150, blank=True)
+    at = models.DateTimeField(default=timezone.now)
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-id"]
+        indexes = [
+            models.Index(fields=["monthly_report", "kind"], name="reports_event_month_kind"),
+            models.Index(fields=["project_report"], name="reports_event_project"),
+        ]
+        verbose_name = "Donor card history line"
+        verbose_name_plural = "12. Donor card history"
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None and not self._state.adding:
+            raise AppendOnlyError("DonorCardEvent rows are never changed")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise AppendOnlyError("DonorCardEvent rows are never deleted")
+
+    def __str__(self):
+        return f"{self.at:%d %b %Y %H:%M} | {self.who} | {self.get_kind_display()} | {self.label}"
+
+
+class SponsorCard(models.Model):
+    """The finished version of a month that its sponsor may see, once settings.SPONSOR_CARDS_VISIBLE is on.
+
+    The sponsor is stored here, so a project that later moves to another sponsor does not take old cards along.
+    """
+
+    monthly_report = models.OneToOneField(
+        SponsorProjectMonthlyReportDetails, on_delete=models.CASCADE, related_name="sponsor_card")
+    version = models.ForeignKey(SponsorProjectMonthlyReportVersion, on_delete=models.CASCADE, related_name="+")
+    sponsor = models.ForeignKey("sponsor.Sponsor", on_delete=models.CASCADE, related_name="donor_cards")
+    attached_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    attached_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Card attached to a sponsor"
+        verbose_name_plural = "13. Cards attached to sponsors"
+
+    def __str__(self):
+        return f"{self.monthly_report} | v{self.version.number} | {self.sponsor}"
+
+
+class MonthlyFigure(models.Model):
+    """What the records say for one line of a month's card, and whether the data team has checked it.
+
+    `line` is "deliverable:<deliverable id>", "work:<parameter id>" or "beneficiary:<indicator id>". `records` holds
+    {"cells": {field key: number}, "before": number, "notes": [...], "by_hand": {field key: why}}, all plain counts:
+    never a household number or a name.
+    """
+
+    monthly_report = models.ForeignKey(
+        SponsorProjectMonthlyReportDetails, on_delete=models.CASCADE, related_name="figures")
+    line = models.CharField(max_length=40)
+    rule = models.CharField(max_length=20, choices=RULE_CHOICES)
+    records = JSONField(default=dict, blank=True)
+    read_at = models.DateTimeField(default=timezone.now)
+    is_checked = models.BooleanField(default=False)
+    checked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    checked_at = models.DateTimeField(null=True, blank=True)
+    # The numbers on the card and in the records when the line was ticked: {"card": {...}, "records": {...}}
+    checked_values = JSONField(default=dict, blank=True)
+    reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["monthly_report", "line"], name="reports_figure_month_line"),
+        ]
+        verbose_name = "Figure from the records"
+        verbose_name_plural = "14. Figures from the records"
+
+    def __str__(self):
+        return f"{self.monthly_report} | {self.line}"

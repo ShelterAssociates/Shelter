@@ -9,9 +9,16 @@
   if (!editor) return;
 
   var LIMIT = 40;
+  // [farthest to a side, farthest down] of the blocks that would leave the page: MOVE_LIMITS in services/donor_card.py
+  var LIMITS = { work_table: [20, 40], remarks: [20, 40], photo: [16, 40], caption: [16, 40], footer: [20, 8] };
   var SMALLEST = 0.7;
   var LARGEST = 1.3;
-  // Designed sizes in px, as in partials/card_styles.html and the block_style tag calls in the card template.
+  // Designed sizes in px, as in partials/card_styles.html and page_shape() in services/donor_card.py; the icons
+  // are smaller on a card with many slums, cards or photos (DENSE).
+  var DENSE = {
+    deliverable_icon: { inside: ".tight", sizes: { width: 122 } },
+    beneficiary_icon: { inside: ".b-many", sizes: { height: 42 } }
+  };
   var SIZED = {
     sa_logo: { height: 34 },
     donor_logo: { maxWidth: 160, maxHeight: 50 },
@@ -63,6 +70,10 @@
     return frameDocument().querySelector('[data-block="' + key + '"]');
   }
 
+  function limitsOf(key) {
+    return LIMITS[kindOf(key)] || [LIMIT, LIMIT];
+  }
+
   function placeOf(key) {
     return layout[key] || { dx: 0, dy: 0 };
   }
@@ -75,7 +86,8 @@
     var block = blockOf(key);
     if (!block) return;
     var place = placeOf(key);
-    var sizes = SIZED[kindOf(key)];
+    var dense = DENSE[kindOf(key)];
+    var sizes = dense && block.closest(dense.inside) ? dense.sizes : SIZED[kindOf(key)];
     var scaled = place.scale && place.scale !== 1;
     block.style.position = place.dx || place.dy ? "relative" : "";
     block.style.left = place.dx || place.dy ? place.dx + "px" : "";
@@ -87,8 +99,9 @@
 
   function change(key, values) {
     var place = Object.assign({}, placeOf(key), values);
-    place.dx = within(Math.round(place.dx), -LIMIT, LIMIT);
-    place.dy = within(Math.round(place.dy), -LIMIT, LIMIT);
+    var most = limitsOf(key);
+    place.dx = within(Math.round(place.dx), -most[0], most[0]);
+    place.dy = within(Math.round(place.dy), -LIMIT, most[1]);
     if (SIZED[kindOf(key)]) place.scale = within(Math.round((place.scale || 1) * 100) / 100, SMALLEST, LARGEST);
     else delete place.scale;
     if (place.scale === 1) delete place.scale;
@@ -109,7 +122,8 @@
     var place = picked ? placeOf(picked) : null;
     var number = picked && picked.indexOf(":") > 0 && /^(photo|caption)$/.test(kindOf(picked)) ? " " + picked.split(":")[1] : "";
     nameLine.textContent = picked ? NAMES[kindOf(picked)] + number : "Pick a block on the card.";
-    placeLine.textContent = picked ? "moved " + place.dx + " across, " + place.dy + " down (limit " + LIMIT + ")" : "";
+    placeLine.textContent = picked ? "moved " + place.dx + " across, " + place.dy + " down (limit " + limitsOf(picked)[0] +
+      " across, " + limitsOf(picked)[1] + " down)" : "";
     sizeLabel.hidden = !sized;
     if (sized) {
       sizeInput.value = Math.round((place.scale || 1) * 100);

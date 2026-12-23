@@ -17,6 +17,10 @@
 		}
 	</style>
 
+	{% if has_cards %}
+	<p><a class="btn btn-primary" href="{% url 'sponsor_cards' %}">Monthly progress cards</a></p>
+	{% endif %}
+
 	{% for entry in projects %}
 	<div class="w3-card">
 
@@ -154,6 +158,8 @@
 		</div>
 
 	</div>
+	{% empty %}
+	<p>No projects are linked to this account yet. Please write to your Shelter Associates contact.</p>
 	{% endfor %}
 
 	<script nonce="{{ csp_nonce }}">

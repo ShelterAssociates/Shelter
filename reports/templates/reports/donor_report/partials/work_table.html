@@ -1,3 +1,25 @@
+{# From three slums each slum is its own block, as on the card each slum is a row: nothing scrolls sideways. #}
+{% if slums %}
+{% for slum in slums %}
+<div class="dc-slum" role="group" aria-label="{{ slum.name }}">
+  <p class="dc-slum-name">{{ slum.name }}</p>
+  <div class="dc-slum-cells">
+    {% for cell in slum.cells %}{% if cell.id %}
+    <div class="dc-slum-cell">
+      <label>
+        <span>{{ cell.row }}</span>
+        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if cell.gap %} dc-gap{% endif %}{% if cell.late %} dc-late{% endif %}"
+               data-field="work:{{ cell.id }}" value="{% if not cell.missing %}{{ cell.value }}{% endif %}"{% if cell.missing %} placeholder="missing"{% endif %}{% if cell.changed_by %} title="Last changed by {{ cell.changed_by }}"{% endif %}>
+      </label>
+      {% if cell.previous is not None %}<span class="dc-cell-hint">last {{ cell.previous }}</span>{% endif %}
+      <span class="dc-gap-note" data-gap-for="work:{{ cell.id }}"{% if not cell.gap %} hidden{% endif %}>{{ cell.gap }}</span>
+      {% include "reports/donor_report/partials/late_note.html" with key=cell.key late=cell.late %}
+    </div>
+    {% endif %}{% endfor %}
+  </div>
+</div>
+{% endfor %}
+{% else %}
 <div class="dc-table-wrap">
 <table class="dc-table">
   <thead>
@@ -13,9 +35,11 @@
       {% for cell in row.cells %}
       <td>
         {% if cell.id %}
-        <input type="text" inputmode="numeric" autocomplete="off" maxlength="7" class="dc-number"
-               data-field="work:{{ cell.id }}" value="{{ cell.value }}" aria-label="{{ row.name }}">
+        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if cell.gap %} dc-gap{% endif %}{% if cell.late %} dc-late{% endif %}"
+               data-field="work:{{ cell.id }}" value="{% if not cell.missing %}{{ cell.value }}{% endif %}"{% if cell.missing %} placeholder="missing"{% endif %} aria-label="{{ row.name }}, {{ cell.place }}"{% if cell.changed_by %} title="Last changed by {{ cell.changed_by }}"{% endif %}>
         {% if cell.previous is not None %}<span class="dc-cell-hint">last {{ cell.previous }}</span>{% endif %}
+        <span class="dc-gap-note" data-gap-for="work:{{ cell.id }}"{% if not cell.gap %} hidden{% endif %}>{{ cell.gap }}</span>
+        {% include "reports/donor_report/partials/late_note.html" with key=cell.key late=cell.late %}
         {% endif %}
       </td>
       {% endfor %}
@@ -24,3 +48,4 @@
   </tbody>
 </table>
 </div>
+{% endif %}

@@ -10,7 +10,8 @@ from django.test import Client, TestCase
 from PIL import Image
 
 from helpers.services.google_drive import compress_uploaded_image
-from utils.uploads import PHOTO_MAX_BYTES
+from sponsor.tests.support import phone_photo
+from utils.uploads import PHOTO_MAX_BYTES, inspect_photo
 
 URL = "/helpers/api/upload-slum-photos-to-drive/"
 HTML = b"<html><script>alert('UPLOAD-TEST')</script></html>"
@@ -85,6 +86,12 @@ class ReencodeTests(TestCase):
         data, extension, content_type = compress_uploaded_image(upload)
         self.assertEqual((extension, content_type), ("png", "image/png"))
         self.assertEqual(Image.open(io.BytesIO(data)).format, "PNG")
+
+    def test_phone_camera_photo_is_checked_and_stored_as_a_jpg(self):
+        self.assertEqual(inspect_photo(photo("IMG_0001.jpg", phone_photo())), "JPEG")
+        data, extension, content_type = compress_uploaded_image(photo("IMG_0001.jpg", phone_photo()))
+        self.assertEqual((extension, content_type), ("jpg", "image/jpeg"))
+        self.assertEqual(Image.open(io.BytesIO(data)).format, "JPEG")
 
     def test_non_image_is_never_passed_through(self):
         with self.assertRaises(Exception):

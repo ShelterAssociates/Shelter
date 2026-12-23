@@ -152,7 +152,7 @@ class UpdateProjectTests(SetupTestCase):
 
         problems = self.update({"new_deliverables": [{"id": cups.id, "target_value": "many"}]})
 
-        self.assertEqual(problems, {"new_deliverables.%d" % cups.id: "Whole numbers only."})
+        self.assertEqual(problems, {"new_deliverables.%d" % cups.id: "Target of Menstrual Hygiene Management: whole numbers only, from 0 to 999,999."})
         self.assertIsNone(self.project.project_deliverables.get(deliverable=cups).target_value)
 
     def test_a_removed_deliverable_leaves_the_card(self):
@@ -194,7 +194,7 @@ class MasterTests(SetupTestCase):
 
     def test_names_must_be_new_plain_and_present(self):
         cases = {"": "Give it a name.", "<b>x</b>": "Text cannot contain < or >.", "one home one toilet": "There is already one with this name.",
-                 "x" * 256: "At most 255 characters."}
+                 "x" * 41: "At most 40 characters."}
         for name, message in cases.items():
             row, problems = donor_setup.create_master("deliverable", {"name": name}, None)
             self.assertIsNone(row, name)

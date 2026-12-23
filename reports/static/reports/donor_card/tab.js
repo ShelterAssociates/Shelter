@@ -67,6 +67,9 @@
       });
   });
 
+  // Brought back by the browser's Back button from its memory: a month may have been finished since.
+  window.addEventListener("pageshow", function (event) { if (event.persisted) window.location.reload(); });
+
   // Opens this tab when the address ends in #donor_report (the editor's back link, or after creating a
   // project). switchReport is the page's own tab function (report_scripts.html), defined before this file runs.
   function openFromLink() {

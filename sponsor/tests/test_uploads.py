@@ -12,7 +12,7 @@ from PIL import Image
 from master.forms import SlumForm
 from sponsor.forms import ProjectDocumentForm, ProjectImageForm, SponsorForm, SponsorProjectDetailsSubFieldsForm
 from sponsor.models import ProjectDocuments, ProjectImages, SponsorProject
-from sponsor.tests.support import SponsorFixtureMixin
+from sponsor.tests.support import SponsorFixtureMixin, phone_photo
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
 HTML = b"<html><script>alert('UPLOAD-TEST')</script></html>"
@@ -72,6 +72,22 @@ class UploadValidationTests(TestCase):
     def test_image_rejects_other_formats_and_mismatched_extension(self):
         self.assertIn("image", self.image_form("a.jpg", image_bytes("GIF")).errors)
         self.assertIn("image", self.image_form("a.png", image_bytes("JPEG")).errors)
+
+    def test_phone_camera_photo_is_accepted_as_a_jpg(self):
+        for name in ("IMG20251013122427.jpg", "photo.jpeg", "photo.jfif"):
+            form = self.image_form(name, phone_photo())
+            form.is_valid()
+            self.assertNotIn("image", form.errors, name)
+        document = self.document_form("photo.jpg", phone_photo())
+        document.is_valid()
+        self.assertNotIn("document", document.errors)
+        logo = SponsorForm(data={}, files={"logo": upload("logo.jpg", phone_photo())})
+        logo.is_valid()
+        self.assertNotIn("logo", logo.errors)
+
+    def test_phone_camera_photo_named_png_is_refused(self):
+        self.assertIn("image", self.image_form("photo.png", phone_photo()).errors)
+        self.assertIn("document", self.document_form("photo.png", phone_photo()).errors)
 
     def test_sponsor_logo_follows_the_image_rules(self):
         form = SponsorForm(data={}, files={"logo": upload("logo.html", image_bytes("PNG"))})

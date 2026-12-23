@@ -14,7 +14,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
 from master.models import Slum
-from utils.uploads import PHOTO_FORMATS
+from utils.uploads import PHOTO_FORMATS, pillow_format
 
 logger = logging.getLogger(__name__)
 
@@ -339,7 +339,7 @@ def compress_uploaded_image(uploaded_file):
     uploaded_file.seek(0)
     image = Image.open(uploaded_file)
     image.load()
-    image_format = image.format
+    image_format = pillow_format(image)
     if image_format not in PHOTO_FORMATS:
         raise ValueError("Only JPEG and PNG photos are accepted.")
     extension, content_type = PHOTO_FORMATS[image_format]

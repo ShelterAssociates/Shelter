@@ -26,6 +26,7 @@ from master.models import Survey, CityReference, Rapid_Slum_Appraisal, \
     Slum, AdministrativeWard, ElectoralWard, City, \
     WardOfficeContact, ElectedRepresentative, drainage ,SlumTransformationPhase , SlumTransformationImage
 from master.forms import ReportForm, Rapid_Slum_AppraisalForm, DrainageForm, LoginForm
+from sponsor.landing import in_sponsor_group, is_sponsor, sponsor_landing
 from sponsor.models import SponsorProjectDetails
 from django.contrib.auth import authenticate, login
 from django.contrib.auth import *
@@ -779,8 +780,8 @@ def login_success(request):
     return_to = ""
     if 'next' in request.GET:
         return_to = request.GET['next']
-    if (request.user.groups.filter(name__in=['sponsor']).exists()):
-        return HttpResponseRedirect('/sponsor/')
+    if in_sponsor_group(request.user) or is_sponsor(request.user):
+        return HttpResponseRedirect(sponsor_landing(request.user))
     else:
         if (request.user.groups.filter(name__in=['ulb']).exists()):
             return HttpResponseRedirect('/city::B5+A2nt050dP4nC55nmuYx9/MPi6RFp2cgBUKxRkedE=')
@@ -792,6 +793,9 @@ def login_success(request):
         return_to, allowed_hosts={request.get_host()}, require_https=request.is_secure()
     ):
         return HttpResponseRedirect(return_to)
+    elif request.user.is_authenticated and not request.user.is_staff:
+        # /admin/ is for staff only and would refuse them.
+        return HttpResponseRedirect('/')
     else:
         return HttpResponseRedirect('/admin/')
 

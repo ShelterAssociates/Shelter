@@ -13,6 +13,11 @@ ZIP_EXTENSIONS = ["zip"]
 _IMAGE_FORMAT_BY_EXTENSION = {"jpg": "JPEG", "jpeg": "JPEG", "jfif": "JPEG", "png": "PNG"}
 
 
+def pillow_format(image):
+    """Pillow's format name; a phone camera's MPO (a JPEG carrying a second picture) counts as JPEG."""
+    return "JPEG" if image.format == "MPO" else image.format
+
+
 def file_extension(name):
     return os.path.splitext(name or "")[1].lower().lstrip(".")
 
@@ -35,7 +40,7 @@ def validate_image(upload):
     FileExtensionValidator(IMAGE_EXTENSIONS)(upload)
     image = getattr(upload, "image", None)
     expected = _IMAGE_FORMAT_BY_EXTENSION[file_extension(upload.name)]
-    if image is None or image.format != expected:
+    if image is None or pillow_format(image) != expected:
         raise ValidationError("Upload a JPG or PNG image whose extension matches its type.")
 
 
@@ -50,7 +55,7 @@ def validate_document(upload):
     try:
         image = Image.open(upload)
         image.verify()
-        detected = image.format
+        detected = pillow_format(image)
     except Exception:
         detected = None
     finally:
@@ -83,14 +88,14 @@ def inspect_photo(upload):
         upload.seek(0)
         image = Image.open(upload)
         image.verify()
-        image_format = image.format
+        detected = pillow_format(image)
     except Exception:
         raise ValidationError("%s: not a valid JPG or PNG image." % name)
     finally:
         upload.seek(0)
-    if image_format not in PHOTO_FORMATS or _IMAGE_FORMAT_BY_EXTENSION[file_extension(name)] != image_format:
+    if detected not in PHOTO_FORMATS or _IMAGE_FORMAT_BY_EXTENSION[file_extension(name)] != detected:
         raise ValidationError("%s: the file content is not a %s image." % (name, file_extension(name).upper()))
-    return image_format
+    return detected
 
 
 SPREADSHEET_EXTENSIONS = ["xls", "xlsx"]

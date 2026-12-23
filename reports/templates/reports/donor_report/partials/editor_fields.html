@@ -1,3 +1,4 @@
+<div id="dc-check-place">{% include "reports/donor_report/partials/check_box.html" %}</div>
 <details class="dc-box" open>
   <summary><span class="dc-box-title">1 · Deliverables</span><span class="dc-box-note">{{ card.deliverables|length }} on the card</span></summary>
   <div class="dc-box-body">
@@ -5,11 +6,13 @@
     <div class="dc-row">
       <label for="dc-deliverable-{{ d.id }}">{{ d.name }}</label>
       <div class="dc-row-inputs">
-        <input type="text" inputmode="numeric" autocomplete="off" maxlength="7" class="dc-number"
-               id="dc-deliverable-{{ d.id }}" data-field="deliverable:{{ d.id }}" value="{{ d.value }}"
+        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if d.gap %} dc-gap{% endif %}{% if d.late %} dc-late{% endif %}"
+               id="dc-deliverable-{{ d.id }}" data-field="deliverable:{{ d.id }}" value="{% if not d.missing %}{{ d.value }}{% endif %}"{% if d.missing %} placeholder="missing"{% endif %}{% if d.changed_by %} title="Last changed by {{ d.changed_by }}"{% endif %}
                {% if d.previous is not None %}data-previous="{{ d.previous }}"{% endif %}>
         <span class="dc-aside">achieved so far{% if d.target is not None %}, of {{ d.target }}{% if d.unit %} {{ d.unit }}{% endif %}{% else %} · no target set{% endif %}</span>
       </div>
+      <p class="dc-gap-note" data-gap-for="deliverable:{{ d.id }}"{% if not d.gap %} hidden{% endif %}>{{ d.gap }}</p>
+      {% include "reports/donor_report/partials/late_note.html" with key=d.key late=d.late %}
       <p class="dc-hint" data-hint-for="deliverable:{{ d.id }}">{% if d.previous is not None %}last month {{ d.previous }}{% endif %}</p>
     </div>
     {% empty %}
@@ -23,7 +26,7 @@
   <summary><span class="dc-box-title">2 · Work progress</span><span class="dc-box-note">{{ card.work.rows|length }} on the card</span></summary>
   <div class="dc-box-body">
     {% if card.work.rows %}
-    {% include "reports/donor_report/partials/work_table.html" with rows=card.work.rows locations=card.work.locations %}
+    {% include "reports/donor_report/partials/work_table.html" with rows=card.work.rows locations=card.work.locations slums=work_slums %}
     {% else %}
     <p class="dc-empty">No work progress rows are on the card yet.</p>
     {% endif %}
@@ -31,7 +34,7 @@
     <details class="dc-inner">
       <summary>Not on the card (internal) · {{ internal_rows|length }}</summary>
       <p class="dc-hint">These are kept for Shelter's own records. The donor never sees them.</p>
-      {% include "reports/donor_report/partials/work_table.html" with rows=internal_rows locations=card.work.locations %}
+      {% include "reports/donor_report/partials/work_table.html" with rows=internal_rows locations=card.work.locations slums=internal_slums %}
     </details>
     {% endif %}
     <p class="dc-more"><button type="button" class="dc-link" data-open-settings="work">Choose which rows the donor sees, or add a new row</button></p>
@@ -46,9 +49,11 @@
     <div class="dc-row">
       <label for="dc-beneficiary-{{ b.id }}">{{ b.name }}</label>
       <div class="dc-row-inputs">
-        <input type="text" inputmode="numeric" autocomplete="off" maxlength="7" class="dc-number"
-               id="dc-beneficiary-{{ b.id }}" data-field="beneficiary:{{ b.id }}" value="{{ b.value }}">
+        <input type="text" inputmode="numeric" autocomplete="off" class="dc-number{% if b.gap %} dc-gap{% endif %}{% if b.late %} dc-late{% endif %}"
+               id="dc-beneficiary-{{ b.id }}" data-field="beneficiary:{{ b.id }}" value="{% if not b.missing %}{{ b.value }}{% endif %}"{% if b.missing %} placeholder="missing"{% endif %}{% if b.changed_by %} title="Last changed by {{ b.changed_by }}"{% endif %}>
       </div>
+      <p class="dc-gap-note" data-gap-for="beneficiary:{{ b.id }}"{% if not b.gap %} hidden{% endif %}>{{ b.gap }}</p>
+      {% include "reports/donor_report/partials/late_note.html" with key=b.key late=b.late %}
       <p class="dc-hint">{% if b.previous is not None %}last month {{ b.previous }}{% endif %}</p>
     </div>
     {% empty %}
@@ -64,8 +69,8 @@
     <div class="dc-photos" id="dc-photos"></div>
     <div class="dc-drop" id="dc-drop">
       <label class="dc-btn" for="dc-photo-input">Add a photo</label>
-      <input type="file" id="dc-photo-input" accept="image/jpeg,image/png" hidden>
-      <span>or drop a JPG or PNG here. The card shows {{ limits.photos }}.</span>
+      <input type="file" id="dc-photo-input" accept="image/jpeg,image/png" multiple hidden>
+      <span>or drop JPG or PNG files here. The card shows up to {{ limits.photos }}.</span>
     </div>
     <p class="dc-hint"><b>Photos here are sent to the donor.</b> Do not upload anything private. Drag a photo to change the order.</p>
   </div>
@@ -75,7 +80,7 @@
   <summary><span class="dc-box-title">5 · Remarks</span><span class="dc-box-note" id="dc-remarks-count"></span></summary>
   <div class="dc-box-body">
     <label class="dc-hidden-label" for="dc-remarks">Remarks</label>
-    <textarea id="dc-remarks" class="dc-text" rows="5" maxlength="{{ limits.remarks }}" data-field="remarks">{{ card.remarks }}</textarea>
+    <textarea id="dc-remarks" class="dc-text" rows="5" data-field="remarks">{{ card.remarks }}</textarea>
   </div>
 </details>
 
@@ -83,16 +88,50 @@
   <summary><span class="dc-box-title">Versions</span><span class="dc-box-note">{% if versions %}latest v{{ versions.0.number }}{% else %}none yet{% endif %}</span></summary>
   <div class="dc-box-body">
     {% for version in versions %}
-    <div class="dc-version">
+    <div class="dc-version" data-number="{{ version.number }}" data-pdf="{% if version.has_pdf %}1{% else %}0{% endif %}">
       <p><b>v{{ version.number }}</b> · {{ version.when }} · {{ version.by }}{% if version.note %} · {{ version.note }}{% endif %}</p>
       <p class="dc-version-links">
-        <a href="{{ version.pdf }}">Download PDF</a>
+        <a href="{{ version.pdf }}" data-pdf-link>{% if version.has_pdf %}Download PDF{% else %}Make the PDF{% endif %}</a>
         <a href="{{ version.view }}" target="_blank" rel="noopener">View</a>
         <button type="button" class="dc-link" data-copy="{{ version.copy }}" data-number="{{ version.number }}">Copy into draft</button>
+        {% if can_attach and card.project.sponsor_name %}<button type="button" class="dc-link" data-attach="{{ version.attach }}" data-on="{% if version.attached %}1{% else %}0{% endif %}">{% if version.attached %}Take off the sponsor{% else %}Attach to sponsor{% endif %}</button>{% endif %}
       </p>
+      {% if not version.has_pdf %}<p class="dc-hint">The PDF is not made yet. The numbers are finished.</p>{% endif %}
+      {% if version.attached %}<p class="dc-hint">Attached to the sponsor. {% if sponsor_sees %}They can see it.{% else %}The sponsor can't see it yet.{% endif %}</p>{% endif %}
     </div>
     {% empty %}
     <p class="dc-empty">No version yet. "Finish this month" makes the first one.</p>
     {% endfor %}
+    {% if card.project.sponsor_name %}
+    <p class="dc-more"><a class="dc-preview-link" href="{% url 'reports:donor_sponsor_preview' card.project.id %}" target="_blank" rel="noopener">See what the sponsor {% if sponsor_sees %}sees{% else %}will see{% endif %}</a></p>
+    {% endif %}
+  </div>
+</details>
+
+{% if readings_on %}
+<details class="dc-box" id="dc-readings">
+  <summary><span class="dc-box-title">From the records</span><span class="dc-box-note">each night's reading</span></summary>
+  <div class="dc-box-body">
+    <div id="dc-readings-list"></div>
+    <p class="dc-more"><button type="button" class="dc-link" id="dc-readings-older" hidden>Show older readings</button></p>
+    <p class="dc-hint" id="dc-readings-note" role="status"></p>
+    <p class="dc-hint">Only staff see this. It is never on the card or in the PDF.</p>
+  </div>
+</details>
+{% endif %}
+
+<details class="dc-box" id="dc-history">
+  <summary><span class="dc-box-title">History</span><span class="dc-box-note">who changed what</span></summary>
+  <div class="dc-box-body">
+    <label class="dc-hint" for="dc-history-show">Show
+      <select id="dc-history-show">
+        <option value="all">Everything</option>
+        <option value="numbers">Number changes</option>
+      </select>
+    </label>
+    <ul class="dc-history" id="dc-history-list"></ul>
+    <p class="dc-more"><button type="button" class="dc-link" id="dc-history-older" hidden>Show older lines</button></p>
+    <p class="dc-hint" id="dc-history-note" role="status"></p>
+    <p class="dc-hint">Only staff see this. It is never on the card or in the PDF.</p>
   </div>
 </details>

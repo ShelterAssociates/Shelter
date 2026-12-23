@@ -13,14 +13,14 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from reports.models import BeneficiaryIndicator, SponsorProjectMonthlyReportVersion, WorkProgressParameter
-from reports.services import donor_card, donor_setup
+from reports.services import donor_card, donor_pdf, donor_setup
 from reports.services.donor_card import (
     NotReady, add_photo, card_data, finish, project_settings, save_draft, save_project_settings, seen_mark,
 )
 from reports.tests.support import add_photo_row, image_bytes, make_month, make_months
 from reports.tests.test_donor_card import CardTestCase
 
-SEND = "reports.services.donor_pdf.send_to_pdf_service"
+SEND = "reports.services.donor_pdf.make_pdf"
 
 
 class NothingChosenTests(CardTestCase):
@@ -83,23 +83,39 @@ class StaleCopyTests(CardTestCase):
         self.assertEqual(fresh.card_settings["layout"], {"title": {"dx": 5, "dy": 0}})
         self.assertEqual(fresh.status, "draft")
 
-    def test_finishing_with_an_old_copy_keeps_newer_remarks(self):
+    def make_ready(self):
         sponsor = self.month.project_report.sponsor_project.sponsor
         sponsor.logo.save("logo.png", ContentFile(image_bytes(image_format="PNG")))
         deliverable = self.month.deliverable_achievements.get().deliverable
         deliverable.icon.save("icon.png", ContentFile(image_bytes(image_format="PNG")))
         add_photo_row(self.month, "Toilet")
+
+    def test_finishing_with_an_old_copy_keeps_newer_remarks(self):
+        self.make_ready()
         stale = type(self.month).objects.get(pk=self.month.pk)
 
-        def while_the_pdf_is_made(*args):
-            self.someone_else_saves()
-            return True
+        self.someone_else_saves()
 
-        with mock.patch(SEND, side_effect=while_the_pdf_is_made):
-            finish(stale, self.user, "", True)
+        version = finish(stale, self.user, "", 100)
 
         fresh = type(self.month).objects.get(pk=self.month.pk)
         self.assertEqual((fresh.remarks, fresh.status), ("Newer remarks", "completed"))
+        self.assertEqual(version.snapshot["remarks"], "Newer remarks")
+
+    def test_an_edit_made_while_the_pdf_is_being_made_starts_the_next_draft(self):
+        self.make_ready()
+        version = finish(self.month, self.user, "", 100)
+
+        def while_the_pdf_is_made(*args):
+            self.someone_else_saves()
+            return donor_pdf.OK
+
+        with mock.patch(SEND, side_effect=while_the_pdf_is_made):
+            donor_card.make_version_pdf(version, self.user)
+
+        fresh = type(self.month).objects.get(pk=self.month.pk)
+        self.assertEqual((fresh.remarks, fresh.status), ("Newer remarks", "draft"))
+        self.assertEqual(version.snapshot["remarks"], "")
 
 
 class FinishTwiceTests(CardTestCase):
@@ -109,14 +125,23 @@ class FinishTwiceTests(CardTestCase):
         month.project_report.sponsor_project.sponsor.logo.save("logo.png", ContentFile(image_bytes(image_format="PNG")))
         month.deliverable_achievements.get().deliverable.icon.save("icon.png", ContentFile(image_bytes(image_format="PNG")))
         add_photo_row(month, "Toilet")
-        with mock.patch(SEND, return_value=True) as send:
-            finish(month, user, "", True)
-            with self.assertRaises(NotReady) as refused:
-                finish(type(month).objects.get(pk=month.pk), user, "", True)
+        finish(month, user, "", 100)
+        with self.assertRaises(NotReady) as refused:
+            finish(type(month).objects.get(pk=month.pk), user, "", 100)
 
         self.assertEqual([line["message"] for line in refused.exception.problems], ["Nothing has changed since v1."])
         self.assertEqual(SponsorProjectMonthlyReportVersion.objects.count(), 1)
-        self.assertEqual(send.call_count, 1)
+
+    def test_a_changed_setting_lets_a_finished_month_be_finished_again(self):
+        month = make_month()
+        user = User.objects.get(username="shelter")
+        month.project_report.sponsor_project.sponsor.logo.save("logo.png", ContentFile(image_bytes(image_format="PNG")))
+        month.deliverable_achievements.get().deliverable.icon.save("icon.png", ContentFile(image_bytes(image_format="PNG")))
+        add_photo_row(month, "Toilet")
+        finish(month, user, "", 100)
+        save_project_settings(month.project_report, {"wording": {"title": "Monthly card"}})
+
+        self.assertEqual(finish(type(month).objects.get(pk=month.pk), user, "", 100).number, 2)
 
 
 class DamagedUploadTests(CardTestCase):

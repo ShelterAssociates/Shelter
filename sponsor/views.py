@@ -1,4 +1,4 @@
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, FileResponse, Http404
 from sponsor.models import *
 from master.models import *
@@ -6,8 +6,11 @@ from django.views.decorators.csrf import csrf_exempt
 from django.core.files.storage import default_storage
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
+from django.urls import reverse
 from django.utils.text import slugify
+from reports.services import donor_card, donor_pdf, sponsor_cards
 from sponsor.forms import SERVED_DOCUMENT_EXTENSIONS, SERVED_IMAGE_EXTENSIONS
+from sponsor.landing import has_sponsor_page
 from utils.uploads import file_extension
 
 import json
@@ -21,6 +24,8 @@ import tempfile
 
 @login_required(login_url="/accounts/login/")
 def sponsors(request):
+    if not has_sponsor_page(request.user):
+        return redirect("slummap")
 
     cipher = AESCipher()
 
@@ -45,7 +50,7 @@ def sponsors(request):
             "name": i.slum.name,
             "households": i.household_code,
             "project_of_slum": i.sponsor_project,
-            "no_of_households": len(i.household_code),
+            "no_of_households": len(i.household_code or []),
             "slum_id": i.slum.id,
             "cityname": str(
                 i.slum.electoral_ward.administrative_ward.city.name.city_name
@@ -119,7 +124,10 @@ def sponsors(request):
     # -----------------------------
     # Render
     # -----------------------------
-    return render(request, "sponsors.html", {"projects": projects_under_sponsor_array})
+    return render(request, "sponsors.html", {
+        "projects": projects_under_sponsor_array,
+        "has_cards": sponsor_cards.cards_for(request.user).exists(),
+    })
 
 
 PROJECT_FILES = {
@@ -170,6 +178,46 @@ def project_file(request, kind, pk):
 def _private(response):
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _cards_or_404():
+    if not sponsor_cards.visible():
+        raise Http404
+
+
+@login_required(login_url="/accounts/login/")
+def donor_cards(request):
+    """The sponsor's own monthly cards, newest first. Not found while cards are switched off for sponsors."""
+    _cards_or_404()
+    return _private(render(request, "reports/donor_report/sponsor_cards.html", {
+        "cards": [
+            {"month": card.monthly_report.month, "project": card.monthly_report.project_report.sponsor_project.name,
+             "view": reverse("sponsor_card", args=[card.pk]), "pdf": reverse("sponsor_card_pdf", args=[card.pk])}
+            for card in sponsor_cards.cards_for(request.user)],
+        "visible": True,
+    }))
+
+
+@login_required(login_url="/accounts/login/")
+def donor_card_view(request, pk):
+    """One attached card. Its photos are inside the page, because the photo folder is for staff only."""
+    _cards_or_404()
+    card = get_object_or_404(sponsor_cards.cards_for(request.user), pk=pk)
+    return _private(HttpResponse(donor_card.card_html(donor_card.version_card(card.version), for_pdf=True)))
+
+
+@login_required(login_url="/accounts/login/")
+def donor_card_pdf(request, pk):
+    _cards_or_404()
+    card = get_object_or_404(sponsor_cards.cards_for(request.user), pk=pk)
+    pdf = donor_card.version_pdf(card.version, request.user)
+    if pdf is None:
+        return _private(HttpResponse("The PDF is not ready yet. Please try again later.", status=503,
+                                     content_type="text/plain; charset=utf-8"))
+    response = _private(HttpResponse(pdf, content_type="application/pdf"))
+    name = donor_pdf.file_name(donor_card.version_card(card.version), "v%d" % card.version.number)
+    response["Content-Disposition"] = 'attachment; filename="%s.pdf"' % name
     return response
 
 

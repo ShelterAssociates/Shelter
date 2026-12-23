@@ -1,0 +1,28 @@
+{% extends 'header.html' %}
+
+{% block mainblock %}
+<div class="container" style="padding-top:80px;">
+	{% if preview %}
+	<p class="alert alert-info">
+		Preview: this is what {{ sponsor.organization_name|default:"the sponsor" }} {% if visible %}sees{% else %}will see. <b>Sponsors can't see it yet</b>{% endif %}.
+	</p>
+	{% endif %}
+	<h2>Monthly progress cards</h2>
+	{% if cards %}
+	<table class="table">
+		<thead><tr><th>Month</th><th>Project</th><th>Card</th></tr></thead>
+		<tbody>
+		{% for card in cards %}
+		<tr>
+			<td>{{ card.month|date:"M Y" }}</td>
+			<td>{{ card.project }}</td>
+			<td><a href="{{ card.view }}" target="_blank" rel="noopener">View</a> &nbsp; <a href="{{ card.pdf }}">Download PDF</a></td>
+		</tr>
+		{% endfor %}
+		</tbody>
+	</table>
+	{% else %}
+	<p>No card yet.</p>
+	{% endif %}
+</div>
+{% endblock %}
