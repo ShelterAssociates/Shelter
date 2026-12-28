@@ -11,6 +11,7 @@ from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, REJECTED, SEN
 from verification.services import decide, mail, steps
 
 from verification.tests.qa_support import Base
+from verification.tests.support import NOW
 
 
 class HoldingTests(Base):
@@ -154,7 +155,7 @@ class HeldOverdueTests(Base):
     def test_houses_of_a_challan_that_comes_again_are_not_overdue_at_once(self):
         self.decide(self.item(CHALLAN), "reject", points=["CH7"])
         Item.objects.filter(kind=CHALLAN_HOUSE).update(due_since=timezone.now() - datetime.timedelta(days=30))
-        self.new_challan_photo("again", days=0)
+        self.new_challan_photo("again", days=(timezone.now() - NOW).days)
         house = self.item(CHALLAN_HOUSE)
         self.assertTrue(house.is_open)
         self.assertFalse(self.item_data(house)["item"]["overdue"],

@@ -20,7 +20,7 @@ def verified_rows(slum, start):
             continue
         for phase, entry in phases.items():
             visit = entry["visit"]
-            day = visit.facts.get("day") if visit is not None else None
+            day = (entry["updated"] or visit.facts.get("day")) if visit is not None else None
             rows.append({
                 "uuid": uuid, "number": agreement.household_number, "phase": phase,
                 "given": cycles.parse(entry["given"]), "state": entry["state"],

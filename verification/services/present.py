@@ -6,7 +6,7 @@ from mastersheet.sheet.challans import PHASE_NAMES
 from verification.models import (
     EVENT_NAMES, EXCEPTION_NAMES, GAP_NAMES, KIND_NAMES, REJECTED, SENT_AGAIN, STATUS_NAMES, CheckPoint,
 )
-from verification.services import decide, steps
+from verification.services import decide, form_history, steps
 
 FIELD_NAMES = {
     "number": "Challan number", "day": "Date", "phase": "Phase", "materials": "Materials", "photos": "Photos",
@@ -173,6 +173,7 @@ def item(row, user, cache=None, points=None, history=False, sent_back=None):
         "waiting_days": waited,
         "overdue": bool(step and waited > step.due_days and not held),
         "rejected_on": shown_moment(row.rejected_on) if row.status == REJECTED else "",
+        "saved_again": shown_moment(form_history.saved_again(row)),
         "points": (points if points is not None else points_by_kind()).get(row.kind, []),
     }
     if history:
@@ -192,6 +193,7 @@ def gap(row):
         "house": row.household_number,
         "phase_name": PHASE_NAMES.get(row.phase, ""),
         "detail": row.detail,
+        "note": form_history.note(row.detail, shown_day),
         "since": shown_moment(row.first_seen),
         "days": (timezone.now() - row.first_seen).days,
         "closed": shown_moment(row.closed_on),

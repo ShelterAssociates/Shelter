@@ -13,9 +13,15 @@
     <datalist id="vf-slum-names">{% for name in slum_names %}<option value="{{ name }}">{% endfor %}</datalist>
     <label>House<input class="ph-input vf-input-short" type="search" name="house" value="{{ filters.house }}" placeholder="e.g. 415" autocomplete="off"></label>
     {% if filters.view == "missing" %}<label>What is missing<select class="ph-select" name="kind" data-vf-autosubmit><option value="">Everything</option>{% for key, label in kinds %}<option value="{{ key }}"{% if filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
+    <label>Billing cycle<select class="ph-select" name="cycle" data-vf-autosubmit><option value="">Every date</option>{% for start, label in cycle_options %}<option value="{{ start }}"{% if filters.cycle == start %} selected{% endif %}>{{ label }}</option>{% endfor %}<option value="custom"{% if filters.cycle == "custom" %} selected{% endif %}>Custom dates</option></select></label>
+    {% if filters.cycle == "custom" %}<label>From<input class="ph-input vf-input-date" type="date" name="from" value="{{ filters.from }}"></label>
+    <label>To<input class="ph-input vf-input-date" type="date" name="to" value="{{ filters.to }}"></label>{% endif %}
+    {% if filters.slum and not filters.q %}<input type="hidden" name="slum" value="{{ filters.slum }}">{% endif %}
     <button class="ph-btn ph-btn--primary">Search</button>
-    {% if filters.city or filters.q or filters.house or filters.kind or filters.slum %}<a class="ph-btn" href="?view={{ filters.view }}">Clear</a>{% endif %}
+    <button class="ph-btn" name="format" value="xlsx" title="Everything these filters show, all pages, as an Excel file">Export to Excel</button>
+    {% if filters.city or filters.q or filters.house or filters.kind or filters.slum or filters.cycle %}<a class="ph-btn" href="?view={{ filters.view }}">Clear</a>{% endif %}
   </form>
+  {% if filters.dates %}<p class="vf-muted">Dates: {{ filters.dates }}. The date is the day the material was given, or the date on the paper.</p>{% endif %}
 
   <nav class="vf-nav" aria-label="What to show">
     <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=missing"{% if filters.view == "missing" %} class="is-active"{% endif %}>Missing ({{ missing_total }} paper{{ missing_total|pluralize }})</a>
@@ -43,9 +49,9 @@
           <td>{% if row.house %}<a class="vf-link" href="{% url 'verification:household' row.slum.id row.house %}"><strong>{{ row.house }}</strong></a>{% else %}—{% endif %}</td>
           <td><ul class="vf-gap-list">{% for gap in row.gaps %}<li>{% if can_accept %}<label class="vf-tick"><input type="checkbox" name="gap" value="{{ gap.id }}">{% endif %}
             <strong>{{ gap.kind_name }}</strong>{% if gap.phase_name %} · {{ gap.phase_name }}{% endif %} <span class="vf-muted">({{ gap.days }} day{{ gap.days|pluralize }})</span>{% if can_accept %}</label>{% endif %}
-            <br><span class="vf-muted">{{ gap.todo }}</span></li>{% endfor %}</ul></td>
+            <br><span class="vf-muted">{{ gap.todo }}</span>{% if gap.note %}<br><span class="vf-word vf-word--look">{{ gap.note }}</span>{% endif %}</li>{% endfor %}</ul></td>
           <td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
-        {% empty %}<tr><td colspan="4" class="vf-muted">Nothing missing{% if filters.city or filters.q or filters.house or filters.kind %} for this search{% endif %}.</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="4" class="vf-muted">Nothing missing{% if filters.city or filters.q or filters.house or filters.kind or filters.dates %} for this search{% endif %}.</td></tr>{% endfor %}
         </tbody>
       </table></div>
     </div>
@@ -60,7 +66,7 @@
         <td>{% if row.house %}<a class="vf-link" href="{% url 'verification:household' row.slum.id row.house %}">{{ row.house }}</a>{% endif %}</td>
         <td>{{ row.what }}<br><span class="vf-muted">{{ row.label }}</span></td><td>{{ row.phase }}</td><td>{{ row.status }}</td><td>{{ row.days }}</td>
         <td><button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ row.id }}">Open</button></td></tr>
-      {% empty %}<tr><td colspan="7" class="vf-muted">Nothing waits for a check{% if filters.city or filters.q or filters.house %} for this search{% endif %}.</td></tr>{% endfor %}
+      {% empty %}<tr><td colspan="7" class="vf-muted">Nothing waits for a check{% if filters.city or filters.q or filters.house or filters.dates %} for this search{% endif %}.</td></tr>{% endfor %}
       </tbody>
     </table></div>
   </div></div>

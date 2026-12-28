@@ -359,6 +359,7 @@ a.vf-missing-tab:hover, a.vf-missing-tab.is-active { background: #2c5078; border
 .vf-missing-filter label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 600; color: #696e72; }
 .vf-missing-filter .ph-input { min-width: 220px; }
 .vf-missing-filter .vf-input-short { min-width: 0; width: 110px; }
+.vf-missing-filter .vf-input-date { min-width: 0; width: 150px; }
 .vf-bulk { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 10px; border-radius: 8px;
   background: #f8eccf; border: 1px solid #e9d29a; }
 .vf-bulk .ph-input { flex: 1 1 260px; }

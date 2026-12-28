@@ -5,6 +5,8 @@ from datetime import datetime
 
 from django.conf import settings
 
+from verification.services import form_history
+
 STOP_HINT = "Use Verify with exception if this cannot be corrected."
 
 
@@ -107,9 +109,24 @@ def agreement(facts, peers, today):
         found.append(finding("S22", "The same photo is used for another household"))
     if not facts.get("head"):
         found.append(finding("S23", "No head of household is recorded"))
+    found += other_entry("S25", peers.get("other"))
     if facts.get("cancelled") or facts.get("is_cancelled"):
         found.append(finding("S24", "The agreement is cancelled; a cancelled household cannot go to a donor", stop=True))
     return found
+
+
+def other_entry(code, other):
+    """An older entry of the same house was saved after the one that is read, and says something else."""
+    if not other:
+        return []
+    return [finding(code, "Another {} of this house (dated {}) was updated on {} and says something else: {}. The newest entry "
+                          "is the one read; correct it, or void the wrong one".format(
+                              other["form"], shown(other["day"]), shown(other["saved"]), ", ".join(other["fields"])))]
+
+
+def shown(value):
+    day = as_day(value)
+    return day.strftime("%d-%m-%Y") if day else "no date"
 
 
 def factsheet(facts, info, peers):
@@ -123,6 +140,7 @@ def factsheet(facts, info, peers):
         found.append(finding("S31", "The toilet is not marked as completed"))
     if any(peers["photos"].get(photo["url"], 0) > 1 for photo in facts.get("photos", [])):
         found.append(finding("S32", "The same photo is used for another household"))
+    found += other_entry("S35", info.get("other"))
     if facts.get("number_inside") and facts["number_inside"] != facts.get("house"):
         found.append(finding("S33", "The factsheet says house {}, the household is {}".format(
             facts["number_inside"], facts.get("house"))))
@@ -142,9 +160,21 @@ def monitoring(facts, info, today):
     if day and day > today:
         found.append(finding("S42", "The visit date is in the future"))
     for phase, given in sorted((info.get("given") or {}).items()):
-        if phase in facts.get("phases", []) and given and day and day < as_day(given):
-            found.append(finding("S43", "Ticks {} but is dated before it was given ({})".format(
-                PHASE_WORDS.get(phase, phase), as_day(given).strftime("%d-%m-%Y"))))
+        if phase not in facts.get("phases", []) or not given or not day or day >= as_day(given):
+            continue
+        updated = as_day(info.get("updated"))
+        change = form_history.change_since(phase, given, info.get("updated") or "", info.get("known"))
+        if change:
+            found.append(finding("S46", "Visit of {} ticks {}, given later ({}); the form was updated on {} ({}). "
+                                        "Check that the photos show it".format(
+                                            day.strftime("%d-%m-%Y"), PHASE_WORDS.get(phase, phase),
+                                            as_day(given).strftime("%d-%m-%Y"), updated.strftime("%d-%m-%Y"),
+                                            form_history.WORDS[change])))
+        else:
+            again = "; the form was saved again on {}, but nothing in it changed".format(
+                updated.strftime("%d-%m-%Y")) if updated and updated >= as_day(given) else ""
+            found.append(finding("S43", "Ticks {} but is dated before it was given ({}){}".format(
+                PHASE_WORDS.get(phase, phase), as_day(given).strftime("%d-%m-%Y"), again)))
     answers = facts.get("answers") or {}
     if answers.get("Is any repair required?") == "Yes":
         found.append(finding("S44", "Repair required{}".format(": " + answers["Issue details"] if answers.get("Issue details") else "")))
