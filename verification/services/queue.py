@@ -66,6 +66,13 @@ def first_order(item, cache):
     return chain[0].order if chain else item.step_order
 
 
+def on_phase(item, phase):
+    """Challans by their phase, monitoring visits by the phases they covered; other papers have no phase."""
+    if not phase or item.kind not in (CHALLAN, MONITORING):
+        return True
+    return phase == item.phase if item.kind == CHALLAN else phase in (item.facts.get("phases") or [])
+
+
 def matches(status, parts, todo, cache=None, sent_back=None):
     head = parts[0]
     if status == "todo":
@@ -131,6 +138,8 @@ def build(user, tab, filters):
     for name, group in groups.items():
         counts[name] = 0
         for head, parts in group:
+            if not on_phase(head, filters.get("phase")):
+                continue
             todo = sum(1 for part in parts if for_me(part, mine, cache, passed, sent_back))
             counts[name] += 1 if todo else 0
             if name != tab:

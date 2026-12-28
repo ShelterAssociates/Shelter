@@ -79,12 +79,21 @@ class AlreadyServedTests(SimpleTestCase):
 
 
 class SameNumberTests(SimpleTestCase):
-    def test_the_same_number_in_the_slum_ignoring_case_and_outer_spaces(self):
+    def test_the_same_number_and_phase_in_the_slum_ignoring_case_and_outer_spaces(self):
         others = [challan("ch-2", number=" ab12 ")]
-        self.assertEqual(rules.same_number(others, "ch-1", "AB12"),
-                         "Challan number AB12 is already entered for this slum. Please check!!!")
-        self.assertIsNotNone(rules.same_number([challan("ch-2", number="AB12")], "ch-1", "ab12"))
+        self.assertEqual(rules.same_number(others, "ch-1", "AB12", "Phase 1"),
+                         "Challan number AB12 is already entered for Phase 1 in this slum. Please check!!!")
+        self.assertIsNotNone(rules.same_number([challan("ch-2", number="AB12")], "ch-1", "ab12", "Phase 1"))
+
+    def test_the_same_number_for_another_phase_is_fine(self):
+        # 2026-12-24: one paper challan can carry two phases; it is entered once per phase
+        others = [challan("ch-2", number="0366", phase="Phase 2", materials=("Tiles",))]
+        self.assertIsNone(rules.same_number(others, "ch-1", "0366", "Phase 1"))
+        self.assertIsNotNone(rules.same_number(others, "ch-1", "0366", "Phase 2"))
+
+    def test_without_a_phase_nothing_is_compared(self):
+        self.assertIsNone(rules.same_number([challan("ch-2", number="0366")], "ch-1", "0366", None))
 
     def test_its_own_number_a_different_number_and_a_voided_challan_are_fine(self):
         others = [challan("ch-1", number="0366"), challan("ch-2", number="366"), challan("ch-3", number="0366", voided=True)]
-        self.assertIsNone(rules.same_number(others, "ch-1", "0366"))
+        self.assertIsNone(rules.same_number(others, "ch-1", "0366", "Phase 1"))

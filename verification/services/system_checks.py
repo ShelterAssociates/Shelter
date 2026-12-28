@@ -28,7 +28,7 @@ def number_key(number):
 
 
 def challan(facts, peers, today):
-    """peers: {numbers: {number: count}, photos: {url: count}, households: int}."""
+    """peers: {numbers: {(number key, phase): count}, photos: {url: count}, households: int}."""
     found = []
     number = (facts.get("number") or "").strip()
     groups = re.findall(r"\d+", number)
@@ -43,8 +43,8 @@ def challan(facts, peers, today):
         found.append(finding("S3", "No delivery date"))
     elif day > today:
         found.append(finding("S3", "The delivery date is in the future"))
-    if number and peers["numbers"].get(number_key(number), 0) > 1:
-        found.append(finding("S4", "Another challan in this slum has the same number"))
+    if number and peers["numbers"].get((number_key(number), facts.get("phase")), 0) > 1:
+        found.append(finding("S4", "Another challan in this slum has the same number for the same phase"))
     if any(peers["photos"].get(photo["url"], 0) > 1 for photo in facts.get("photos", [])):
         found.append(finding("S5", "The same photo is attached to another challan"))
     if not facts.get("phase"):

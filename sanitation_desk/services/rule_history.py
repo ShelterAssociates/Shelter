@@ -17,11 +17,11 @@ from sanitation_desk.services import days, register
 
 FORM_RULES = ("validationRule", "decisionRule", "visitScheduleRule", "editFormRule", "checklistsRule", "taskScheduleRule")
 
-# Fingerprints of the AVNI rules the desk's Python checks were copied from (production, 2026-12-17).
+# Fingerprints of the AVNI rules the desk's Python checks were copied from (production, 2026-12-17; save rule 2026-12-24).
 # Change these only after re-reading the rule in AVNI and updating the Python copy.
 PORTED = {
     register.FORM_UUID: {
-        "form:validationRule": "d762bfda521a1844c3cc07cc32d44f92cdc24ccdcb8568ebfe00bdc0c7efca0a",
+        "form:validationRule": "843a44081ad6920cb6ab7081f9d43c894085339c64558caa1ed5f63e8c1bf04c",   # E6 per phase + E7 no comma, 2026-12-24
         "question:885b1901-93f4-44ff-8495-73c3e0607a81": "9ea496a7562f8e14d1befe825a13f3d2921e56154a62c5cf1da6113ecc2b54ee",
         "question:b87af9ef-c9b3-4f58-930d-060defc240d9": "47c8dfe151a11f3a915d825efccc4acf8212375251467ae92cb6c4496a6e7803",
         "question:7f153327-8ded-47f7-9820-60d9832c28a8": "51a255e050d8653166f934d1f307fe8d6093158b4debe29031712a417c9336a7",

@@ -42,6 +42,10 @@
     return $.ajax({ url: url, method: "POST", data: JSON.stringify(body || {}), contentType: "application/json", dataType: "json" });
   }
   function plural(count, one, many) { return count + " " + (count === 1 ? one : many); }
+  // One paper challan with two phases is entered once per phase (same number): name the other phase(s).
+  function alsoFor(row) {
+    return (row.also_for || []).length ? '<div class="sd-muted">also entered for ' + esc(row.also_for.join(", ")) + "</div>" : "";
+  }
   function dayText(iso) {
     /* YYYY-MM-DD as the desk writes every date: DD-MM-YYYY */
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
@@ -230,7 +234,7 @@
         unnamed ? unnamed + " not in the web app's copy yet" : ""].filter(Boolean).join(" + ");
       return '<tr class="sd-click' + (S.ticked[row.uuid] ? " is-ticked" : "") + '" data-uuid="' + esc(row.uuid) + '">' +
         '<td class="sd-tick"><input type="checkbox" class="sd-tick-one" aria-label="Tick challan ' + esc(row.number) + '"' + (S.ticked[row.uuid] ? " checked" : "") + "></td>" +
-        "<td><strong>" + esc(row.number || "(no number)") + "</strong></td>" +
+        "<td><strong>" + esc(row.number || "(no number)") + "</strong>" + alsoFor(row) + "</td>" +
         '<td><span class="vf-record" data-vf-record="' + esc(row.uuid) + '"></span></td>' +
         "<td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +
         "<td>" + (row.materials.length ? esc(row.materials.join(", ")) : '<span class="sd-muted">—</span>') + "</td>" +
@@ -493,6 +497,7 @@
     var history = (card.history || []).map(function (h) { return '<li><a href="' + esc(h.url) + '">' + esc(h.when) + "</a> " + esc(h.who) + ": " + esc(h.reason) + ' <span class="sd-muted">' + esc(h.result) + "</span></li>"; }).join("");
     return '<div class="sd-card" data-card="' + index + '">' +
       '<div class="sd-card-head"><h3>Challan ' + esc(d.number || "(no number)") + '</h3><span class="sd-muted">' + esc(d.phase || "no phase") +
+      ((d.also_for || []).length ? " · also entered for " + esc(d.also_for.join(", ")) : "") +
       (d.day_shown ? " · delivered " + esc(d.day_shown) : " · no delivery date") +
       " · last changed in AVNI " + esc(d.modified_shown) + " " + esc(d.modified_by) + " · " + plural(d.photos, "photo", "photos") + " (view only)</span>" + latestButton("sd-card-latest", card.uuid, card.readAt, card.reading) + "</div>" +
       '<div class="vf-record vf-record--big" data-vf-record="' + esc(card.uuid) + '"></div>' +

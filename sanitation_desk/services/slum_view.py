@@ -357,11 +357,12 @@ def challan_rows(slum, found=None, challans=None):
     """{"rows": [...newest first], "challans": [records], "households": the copy}. `challans` default: our copy."""
     found = households(slum) if found is None else found
     challans = copy_challans(slum) if challans is None else challans
+    # Keyed by number AND phase: since 2026-12-24 one paper challan with two phases is entered once per phase.
     exact, loose = {}, {}
     for challan in challans:
-        number = live.number(challan)
-        exact.setdefault(number.lower(), []).append(challan)
-        loose.setdefault((normalize_household_number(number) or "").lower(), []).append(challan)
+        number, phase = live.number(challan), (challan.get("observations") or {}).get(register.PHASE) or ""
+        exact.setdefault((number.lower(), phase), []).append(challan)
+        loose.setdefault(((normalize_household_number(number) or "").lower(), phase), []).append(challan)
     listed = {uuid for challan in challans for uuid in register.as_list((challan.get("observations") or {}).get(register.HOUSEHOLDS))}
     voided = dict(Record.objects.filter(kind="subject", subject_type__in=HOUSEHOLD_SUBJECT_TYPES, is_voided=True,
                                         external_id__in=list(listed - set(found))).values_list("external_id", "household_number"))
@@ -395,10 +396,10 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
         flags.append("House {} is listed twice".format(found[uuid]["number"] if uuid in found else uuid))
     if not number:
         pass        # nothing to compare: "No number" says it
-    elif len(exact.get(number.lower(), [])) > 1:
+    elif len(exact.get((number.lower(), phase), [])) > 1:
         flags.append("Same number as another challan")
     else:
-        alike = [live.number(other) for other in loose.get((normalize_household_number(number) or "").lower(), [])
+        alike = [live.number(other) for other in loose.get(((normalize_household_number(number) or "").lower(), phase), [])
                  if other.get("ID") != challan.get("ID")]
         flags.extend("Looks like {}".format(other) for other in sorted(set(alike)))
     if concept and not materials:
@@ -420,7 +421,17 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
         "comments": observations.get(register.COMMENTS) or "",
         "modified": live.modified(challan), "modified_shown": days.show(live.modified(challan)),
         "modified_by": live.modified_by(challan), "flags": flags,
+        # the other phases this paper challan is entered for (same number, another phase: allowed since 2026-12-24)
+        "also_for": also_for(challan, challans, number, phase),
     }
+
+
+def also_for(challan, challans, number, phase):
+    if not number:
+        return []
+    phases = {(other.get("observations") or {}).get(register.PHASE) or "" for other in challans
+              if other.get("ID") != challan.get("ID") and not other.get("Voided") and live.number(other).lower() == number.lower()}
+    return sorted(phases - {phase, ""})
 
 
 def needing_attention(challan, challans, found, phase, materials, uuids):

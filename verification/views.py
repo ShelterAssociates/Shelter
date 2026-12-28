@@ -20,7 +20,7 @@ from verification.models import (
     REJECTED, WITHDRAWN, Clearance, Event, Gap, Item, MonitoringLink,
 )
 from verification.permissions import city_ids, in_cities, view_required
-from verification.services import decide, figures, monitoring, photos, present, queue, readiness, refresh, report, scope, steps
+from verification.services import all_challans, decide, figures, monitoring, photos, present, queue, readiness, refresh, report, scope, steps
 
 logger = logging.getLogger(__name__)
 DECISIONS = ("verified", "verified_exception", "rejected", "reopened")
@@ -79,7 +79,7 @@ def page_context(request, active, trail=()):
 @view_required
 @require_GET
 def workbench(request):
-    return render(request, "verification/workbench.html", page_context(request, "workbench"))
+    return render(request, "verification/workbench.html", dict(page_context(request, "workbench"), phases=PHASE_NAMES.items()))
 
 
 @view_required
@@ -87,10 +87,12 @@ def workbench(request):
 def queue_json(request):
     tab = request.GET.get("tab")
     tab = tab if tab in queue.TABS else CHALLAN
-    filters = {key: request.GET.get(key, "") for key in ("city", "slum", "status", "q", "page")}
+    filters = {key: request.GET.get(key, "") for key in ("city", "slum", "phase", "status", "q", "page")}
     for key in ("city", "slum", "page"):
         if filters[key] and not filters[key].isdigit():
             filters[key] = ""
+    if filters["phase"] not in PHASE_NAMES:
+        filters["phase"] = ""
     data = queue.build(request.user, tab, filters)
     data.update(tab=tab, fresh=freshness())
     return JsonResponse(data)
@@ -662,6 +664,42 @@ def city_report(request, city_id):
 
 
 # -- overview -----------------------------------------------------------------
+
+CHALLAN_FILTERS = ("q", "slum", "city", "phase", "sponsor", "vendor", "check", "bill")
+
+
+@view_required
+@require_GET
+def challans(request):
+    """Every challan of the user's cities with its check and bill; search by number, filters for the rest."""
+    from invoices.access import is_accounts
+    from sanitation_desk.permissions import can_open
+
+    filters = {key: (request.GET.get(key) or "").strip()[:200] for key in CHALLAN_FILTERS}
+    every = all_challans.rows_for(request.user)
+    not_given = [(all_challans.NOT_GIVEN, "Not given")]
+    city_names = City.objects.filter(pk__in={row["city_id"] for row in every}).order_by("name__city_name").values_list(
+        "id", "name__city_name")
+    choices = (
+        ("city", "City", "Every city", [(str(pk), name) for pk, name in city_names]),
+        ("phase", "Phase", "Every phase", PHASE_NAMES.items()),
+        ("sponsor", "Sponsor", "Every sponsor", not_given + [(name, name) for name in sorted({n for row in every for n in row["sponsors"]})]),
+        ("vendor", "Vendor", "Every vendor", not_given + [(name, name) for name in sorted({n for row in every for n in row["vendors"]})]),
+        ("check", "Check", "Any status", all_challans.CHECKS),
+        ("bill", "Bill", "Billed or not", all_challans.BILLS),
+    )
+    keep = request.GET.copy()
+    keep.pop("page", None)
+    context = page_context(request, "challans", [("All challans", "")])
+    context.update(
+        filters=filters, filtered=any(filters.values()), total=len(every), keep=keep.urlencode(),
+        slum_names=sorted({row["slum"] for row in every}),
+        selects=[{"name": name, "label": label, "every": blank, "options": options, "value": filters[name]}
+                 for name, label, blank, options in choices],
+        pager=Paginator(all_challans.narrowed(every, filters), 50).get_page(request.GET.get("page")),
+        opens_bills=is_accounts(request.user), opens_desk=can_open(request.user))
+    return render(request, "verification/challans.html", context)
+
 
 def missing_filters(request):
     """The Missing page's filters from the address: city, slum (id or name search), house, kind."""

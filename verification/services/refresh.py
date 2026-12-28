@@ -88,8 +88,26 @@ def refresh_slum(slum, setting, now=None):
 def build(picture, today):
     """{(kind, record uuid, household uuid): Draft} for everything in scope in the slum."""
     challans, houses, toilets = picture["challans"], picture["houses"], picture["toilets"]
-    numbers = Counter(system_checks.number_key(challan["number"]) for challan in challans)
-    challan_photos = Counter(photo["url"] for challan in challans for photo in challan["photos"])
+    # One paper challan with two phases is entered once per phase (same number, often the same photo) since
+    # 2026-12-24: such entries are one challan, not a repeat. S4 counts by number AND phase.
+    key_of = {challan["uuid"]: system_checks.number_key(challan["number"]) for challan in challans}
+    numbers = Counter((key_of[challan["uuid"]], challan["phase"]) for challan in challans)
+    on_photo = defaultdict(list)
+    for challan in challans:
+        for photo in challan["photos"]:
+            on_photo[photo["url"]].append(challan)
+
+    def same_paper(one, other):
+        return bool(key_of[one["uuid"]]) and key_of[one["uuid"]] == key_of[other["uuid"]] and one["phase"] != other["phase"]
+
+    def photo_counts(challan):
+        """{url: entries carrying it}, leaving out the other phases of the same paper challan (S5)."""
+        return {photo["url"]: len([other for other in on_photo[photo["url"]] if not same_paper(challan, other)])
+                for photo in challan["photos"]}
+
+    def same_challan(challan):
+        """Phase names of the other entries of this paper challan."""
+        return sorted({other["phase_name"] or "no phase" for other in challans if same_paper(challan, other)})
     on_phase = defaultdict(list)
     for challan in challans:
         for uuid in challan["households"]:
@@ -113,8 +131,9 @@ def build(picture, today):
             "comment": challan["comment"], "households": len(challan["households"]), "source": challan["uuid"],
             "modified_by": challan["modified_by"], "modified_on": reader.iso(challan["modified_on"]),
             "shared_with": picture.get("elsewhere", {}).get(challan["uuid"], []),
+            "same_challan": same_challan(challan),
         }
-        peers = {"numbers": numbers, "photos": challan_photos, "households": len(challan["households"])}
+        peers = {"numbers": numbers, "photos": photo_counts(challan), "households": len(challan["households"])}
         add(Draft(CHALLAN, challan["uuid"], "", "", challan["phase"], short("Challan {}".format(number)), facts, info,
                   system_checks.challan(facts, peers, today), challan["by"], challan["on"]))
         for uuid in challan["households"]:
@@ -133,6 +152,7 @@ def build(picture, today):
                 "agreement_day": reader.iso(toilet["agreement"]) if toilet else None,
                 "agreement_cancelled": bool(toilet and toilet["is_cancelled"]),
                 "shifted": bool(toilet and toilet["shifted"]),
+                "comment": challan["comment"], "same_challan": same_challan(challan),
             }
             others = [other["number"] or "(no number)" for other in on_phase[(uuid, challan["phase"])]
                       if other["uuid"] != challan["uuid"]]

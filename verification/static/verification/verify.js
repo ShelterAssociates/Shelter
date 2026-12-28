@@ -233,6 +233,7 @@
         ["Phase", item.phase_name || "none"]);
       if (facts.materials && facts.materials.length) { rows.push(["Materials", facts.materials.join(", ")]); }
       if (info.comment) { rows.push(["Comment in AVNI", info.comment]); }
+      if (info.same_challan && info.same_challan.length) { rows.push(["Same challan also entered for", info.same_challan.join(", ")]); }
       if (info.shared_with && info.shared_with.length) { rows.push(["Also entered in", info.shared_with.join("; ") + " (one challan for several slums)"]); }
     } else if (item.kind === "challan_house") {
       rows.push(["House", facts.house || "not known"], ["Head of household", facts.head || "not recorded"],
@@ -240,6 +241,8 @@
         ["Phase", item.phase_name || "none"],
         ["Toilet form", facts.form_day ? "given on " + day(facts.form_day) : "not marked as given"],
         ["Agreement", info.agreement_day ? day(info.agreement_day) : "none recorded"]);
+      if (info.same_challan && info.same_challan.length) { rows.push(["Same challan also entered for", info.same_challan.join(", ")]); }
+      if (info.comment) { rows.push(["Comment in AVNI", info.comment]); }
     } else if (item.kind === "agreement") {
       rows.push(["House", facts.house], ["Head of household", facts.head || "not recorded"],
         ["Agreement date", day(facts.day) || "no date"]);
@@ -1085,14 +1088,14 @@
 
   var params = new URLSearchParams(window.location.search);
   var view = {
-    tab: params.get("tab") || "challan", city: params.get("city") || "", slum: params.get("slum") || "",
+    tab: params.get("tab") || "challan", city: params.get("city") || "", slum: params.get("slum") || "", phase: params.get("phase") || "",
     status: params.get("status") || bench.getAttribute("data-default-status") || "todo", q: params.get("q") || "", page: Number(params.get("page")) || 1,
     item: params.get("item") || "", rows: [], bundle: null, steps: []
   };
 
   function address() {
     var query = new URLSearchParams();
-    ["tab", "city", "slum", "status", "q", "item"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
+    ["tab", "city", "slum", "phase", "status", "q", "item"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
     if (view.page > 1) { query.set("page", view.page); }
     window.history.replaceState(null, "", "?" + query.toString());
   }
@@ -1104,7 +1107,7 @@
     if (!view.rows.length) { byId("vf-list").innerHTML = skeleton("row", 5); }
     byId("vf-list").setAttribute("aria-busy", "true");
     var query = new URLSearchParams();
-    ["tab", "city", "slum", "status", "q", "page"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
+    ["tab", "city", "slum", "phase", "status", "q", "page"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
     return api("GET", URLS.queue + "?" + query.toString()).then(function (data) {
       if (ticket !== asked.queue) { return; }
       byId("vf-list").removeAttribute("aria-busy");
@@ -1259,6 +1262,13 @@
     }
   }
 
+  /* Agreements and factsheets are not given per phase, so the phase cannot be chosen there. */
+  function phaseSelect() {
+    var off = view.tab === "agreement" || view.tab === "factsheet";
+    byId("vf-phase").disabled = off;
+    byId("vf-phase").title = off ? "Only challans and monitoring visits have a phase" : "";
+  }
+
   function filtered() { view.page = 1; view.item = ""; address(); loadQueue(false); }
 
   Array.prototype.forEach.call(bench.querySelectorAll("[data-tab]"), function (tab) {
@@ -1266,10 +1276,15 @@
     tab.addEventListener("click", function () {
       view.tab = tab.getAttribute("data-tab");
       Array.prototype.forEach.call(bench.querySelectorAll("[data-tab]"), function (other) { other.classList.toggle("is-active", other === tab); });
+      phaseSelect();
       filtered();
     });
   });
   byId("vf-city").value = view.city;
+  byId("vf-phase").value = view.phase;
+  if (byId("vf-phase").selectedIndex < 0) { view.phase = ""; byId("vf-phase").value = ""; }
+  phaseSelect();
+  byId("vf-phase").addEventListener("change", function () { view.phase = this.value; filtered(); });
   byId("vf-status").value = view.status;
   byId("vf-q").value = view.q;
   byId("vf-city").addEventListener("change", function () { view.city = this.value; view.slum = ""; filtered(); });

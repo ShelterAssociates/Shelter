@@ -160,6 +160,19 @@ class ChallanRowTests(SlumCase):
         rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
         self.assertIn("Same number as another challan", rows[0]["flags"])
 
+    def test_the_same_number_for_another_phase_is_not_flagged_and_each_names_the_other(self):
+        challans = [support.challan("ch-1", number="0366", households=("hh-1",)),
+                    support.challan("ch-2", number="0366", phase="Phase 2", materials=("Tiles",), households=("hh-1",))]
+        rows = {row["uuid"]: row for row in slum_view.challan_rows(self.slum, challans=challans)["rows"]}
+        self.assertNotIn("Same number as another challan", rows["ch-1"]["flags"])
+        self.assertEqual((rows["ch-1"]["also_for"], rows["ch-2"]["also_for"]), (["Phase 2"], ["Phase 1"]))
+
+    def test_a_number_alike_for_another_phase_is_not_flagged(self):
+        challans = [support.challan("ch-1", number="0366", households=("hh-1",)),
+                    support.challan("ch-2", number="366", phase="Phase 2", materials=("Tiles",), households=("hh-1",))]
+        rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
+        self.assertEqual([flag for row in rows for flag in row["flags"] if flag.startswith("Looks like")], [])
+
     def test_the_challan_list_comes_from_our_own_copy_without_asking_avni(self):
         self.copy_challan("ch-1", "0366", households=("hh-1", "hh-2"))
         self.copy_challan("ch-9", "0999", voided=True)

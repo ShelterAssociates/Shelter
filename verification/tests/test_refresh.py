@@ -116,6 +116,27 @@ class SystemCheckTests(Case):
         self.refresh()
         self.assertTrue({"S4", "S5"} <= self.codes(self.item(CHALLAN, "ch-a")))
 
+    def test_one_challan_entered_for_two_phases_is_not_flagged_and_each_names_the_other(self):
+        # 2026-12-24: one paper challan with two phases is entered once per phase, with the same number and photo
+        self.toilet(p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 5))
+        first = self.challan("ch-a", number="351", houses=("hh-42",))
+        second = self.challan("ch-b", number=" 0351 ", phase="Phase 2", houses=("hh-42",), comment="Phase 1 and 2 on one challan")
+        self.replace(second, facts.CHALLAN_PHOTO, first.answers.get(question__name=facts.CHALLAN_PHOTO).value_text)
+        self.refresh()
+        for uuid in ("ch-a", "ch-b"):
+            self.assertFalse({"S4", "S5"} & self.codes(self.item(CHALLAN, uuid)))
+        self.assertEqual(self.item(CHALLAN, "ch-a").info["same_challan"], ["Phase 2"])
+        self.assertEqual(self.item(CHALLAN, "ch-b").info["same_challan"], ["Phase 1"])
+        house = self.item(CHALLAN_HOUSE, "ch-b", "hh-42")
+        self.assertEqual((house.info["same_challan"], house.info["comment"]), (["Phase 1"], "Phase 1 and 2 on one challan"))
+
+    def test_the_same_number_for_the_same_phase_is_still_flagged(self):
+        self.challan("ch-a", number="351")
+        self.challan("ch-b", number="351", photos=("b",))
+        self.refresh()
+        self.assertIn("S4", self.codes(self.item(CHALLAN, "ch-a")))
+        self.assertNotIn("S5", self.codes(self.item(CHALLAN, "ch-a")))
+
     def test_the_same_challan_in_another_slum_is_shown_not_flagged(self):
         from verification.tests.support import make_slum
         from survey.models import Record

@@ -1,4 +1,4 @@
-"""The Material Delivery Register's checks, copied from the AVNI form rules (production, 2026-12-17).
+"""The Material Delivery Register's checks, copied from the AVNI form rules (production, 2026-12-17; E6 per phase 2026-12-24).
 
 The wording is the form's own, so the data team reads on the desk what the field
 team reads in the app. On the desk none of these blocks a change: each is a
@@ -73,14 +73,21 @@ def already_served(challans, own_uuid, phase, materials):
     return served
 
 
-def same_number(challans, own_uuid, number):
-    """The form's message when another live challan of the slum carries this number."""
+def same_number(challans, own_uuid, number, phase):
+    """The form's message when another live challan of the slum carries this number for the same phase.
+
+    Since 2026-12-24 one paper challan may carry two phases and is entered once per phase, so the same
+    number for another phase is fine (AVNI save rule E6).
+    """
     wanted = "".join(str(number or "").split()).lower()       # spaces anywhere do not make another number
-    if not wanted:
+    if not wanted or not phase:
         return None
     for other in challans:
         if other.get("Voided") or other.get("ID") == own_uuid:
             continue
-        if "".join(str((other.get("observations") or {}).get(register.NUMBER) or "").split()).lower() == wanted:
-            return "Challan number {} is already entered for this slum. Please check!!!".format(str(number).strip())
+        observations = other.get("observations") or {}
+        if observations.get(register.PHASE) != phase:
+            continue
+        if "".join(str(observations.get(register.NUMBER) or "").split()).lower() == wanted:
+            return "Challan number {} is already entered for {} in this slum. Please check!!!".format(str(number).strip(), phase)
     return None

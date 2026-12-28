@@ -127,6 +127,20 @@ class NumberAndDateTests(PlanTestCase):
         self.challans.append(support.challan("ch-2", number="0367"))
         self.assertEqual(self.codes(self.plan({"number": "0367"})), ["W8"])
 
+    def test_a_number_used_in_the_slum_for_another_phase_is_fine(self):
+        self.challans.append(support.challan("ch-2", number="0367", phase="Phase 2", materials=("Tiles",)))
+        self.assertEqual(self.codes(self.plan({"number": "0367"})), [])
+
+    def test_moving_a_challan_onto_a_phase_its_number_already_has_is_a_warning(self):
+        self.challans.append(support.challan("ch-2", number="0366", phase="Phase 3 (door)", materials=()))
+        plan = self.plan({"phase": "Phase 3 (door)"})
+        self.assertEqual([w["text"] for w in plan.warnings if w["code"] == "W8"],
+                         ["Challan number 0366 is already entered for Phase 3 (door) in this slum. Please check!!!"])
+
+    def test_a_comma_in_the_number_is_refused(self):
+        self.assertIn("A challan number cannot contain a comma. Enter one challan number per entry.",
+                      self.plan({"number": "0367,0368"}).errors)
+
     def test_a_date_change_moves_the_lock_with_it_and_warns(self):
         plan = self.plan({"date": "2026-12-14"})
         self.assertEqual(plan.changes, {"Delivery date": "2026-12-14", "Delivery date (locked)": "2026-12-14"})
