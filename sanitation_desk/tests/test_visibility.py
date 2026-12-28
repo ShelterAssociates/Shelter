@@ -81,6 +81,23 @@ class RuleTextTests(SimpleTestCase):
         self.assertEqual(visibility.condition_of(outer), "has('A','x')")
         self.assertIsNone(visibility.condition_of(outer.replace("const original", "if (early) return null;\n  const original")))
 
+    def test_the_old_date_wrapper_around_the_master_update_wrapper_is_seen_through(self):
+        # As tools/gen-old-date-flag.mjs writes it (2026-12-28): the whole earlier rule, unchanged, inside `const original = (...)`.
+        inner = "({params, imports}) => {" + HELPERS + "  " + SHOW + "\n  return statusBuilder.build();\n}"
+        master = "({params, imports}) => {\n  // 2026-12-11 MasterUpdate(sanitation) wrapper\n  const original = (\n" + inner + \
+            "\n  );\n  const result = original({params, imports});\n  return result;\n}"
+        def old_date(rule):
+            return ("'use strict';\n({params, imports}) => {\n  // Old-date flag (2026-12-28) (tools/gen-old-date-flag.mjs): while "
+                    "\"Old-date limits lifted until\" is today or later, this rule sees the entry\n  const original = (\n" + rule + "\n  );\n"
+                    "  let on = false;\n  try {\n    const until = params.entity.getObservationValue(\"Old-date limits lifted until\");\n"
+                    "    on = !!until;\n  } catch (e) { on = false; }\n  if (!on) return original({params, imports});\n"
+                    "  const result = original({params: Object.assign({}, params, {entity: seen}), imports});\n  return result;\n};")
+        self.assertEqual(visibility.condition_of(old_date(master)), "has('A','x')")
+        self.assertEqual(visibility.condition_of(old_date(inner)), "has('A','x')")
+        self.assertIsNone(visibility.condition_of(old_date(master.replace("const original", "if (early) return null;\n  const original"))))
+        # a show line that is not inside the innermost rule is not the original's
+        self.assertIsNone(visibility.condition_of(old_date(master).replace("  let on = false;", "  " + SHOW + "\n  let on = false;")))
+
     def test_a_helper_that_means_something_else_is_not_followed(self):
         self.assertIsNone(self.condition("  " + SHOW, helpers="\n  const has = (c, a) => !cond().when.valueInEncounter(c).containsAnswerConceptName(a).matches();\n"))
 

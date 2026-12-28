@@ -24,6 +24,7 @@ urlpatterns = [
     url(r"^link/(?P<pk>\d+)/remove\.json$", views.unlink_json, name="unlink_json"),
     url(r"^slum/(?P<slum_id>\d+)/$", views.slum_register, name="slum"),
     url(r"^tasks/$", views.tasks, name="tasks"),
+    url(r"^challans/$", views.challans, name="challans"),
     url(r"^missing/$", views.missing, name="missing"),
     url(r"^missing/accept/$", views.missing_accept, name="missing_accept"),
     url(r"^overview/$", views.overview, name="overview"),

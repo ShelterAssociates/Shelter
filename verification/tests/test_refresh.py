@@ -2,13 +2,13 @@
 
 import datetime
 
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
 from verification.models import (
     AGREEMENT, CHALLAN, CHALLAN_HOUSE, CHANGED, FACTSHEET, REJECTED, SENT_AGAIN, VERIFIED, WAITING, WITHDRAWN, Gap,
     Item,
 )
-from verification.services import decide, facts
+from verification.services import decide, facts, system_checks
 from verification.tests.support import DAY, NOW, Case
 
 
@@ -115,6 +115,49 @@ class SystemCheckTests(Case):
         self.replace(second, facts.CHALLAN_PHOTO, url)
         self.refresh()
         self.assertTrue({"S4", "S5"} <= self.codes(self.item(CHALLAN, "ch-a")))
+
+    def test_one_challan_entered_for_two_phases_is_not_flagged_and_each_names_the_other(self):
+        # 2026-12-24: one paper challan with two phases is entered once per phase, with the same number and photo
+        self.toilet(p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 5))
+        first = self.challan("ch-a", number="351", houses=("hh-42",))
+        second = self.challan("ch-b", number=" 0351 ", phase="Phase 2", houses=("hh-42",), comment="Phase 1 and 2 on one challan")
+        self.replace(second, facts.CHALLAN_PHOTO, first.answers.get(question__name=facts.CHALLAN_PHOTO).value_text)
+        self.refresh()
+        for uuid in ("ch-a", "ch-b"):
+            self.assertFalse({"S4", "S5"} & self.codes(self.item(CHALLAN, uuid)))
+        self.assertEqual(self.item(CHALLAN, "ch-a").info["same_challan"], ["Phase 2"])
+        self.assertEqual(self.item(CHALLAN, "ch-b").info["same_challan"], ["Phase 1"])
+        house = self.item(CHALLAN_HOUSE, "ch-b", "hh-42")
+        self.assertEqual((house.info["same_challan"], house.info["comment"]), (["Phase 1"], "Phase 1 and 2 on one challan"))
+
+    def test_a_placeholder_number_for_two_phases_is_not_one_challan(self):
+        # "0000", "NA", "-": no digit other than zero, so not a paper challan's number; S5 stays, no other phase named
+        for index, placeholder in enumerate(("0000", "NA", "-", "0")):
+            first = self.challan("ch-a{}".format(index), number=placeholder)
+            second = self.challan("ch-b{}".format(index), number=placeholder, phase="Phase 2")
+            self.replace(second, facts.CHALLAN_PHOTO, first.answers.get(question__name=facts.CHALLAN_PHOTO).value_text)
+        self.refresh()
+        for index in range(4):
+            for uuid in ("ch-a{}".format(index), "ch-b{}".format(index)):
+                self.assertIn("S5", self.codes(self.item(CHALLAN, uuid)), uuid)
+                self.assertEqual(self.item(CHALLAN, uuid).info["same_challan"], [], uuid)
+
+    def test_one_challan_for_two_phases_matches_the_number_whole(self):
+        # leading zeros, spaces and case do not count; 3510 is another number, never "the same" as 351
+        self.challan("ch-a", number="A-0351")
+        self.challan("ch-b", number=" a-351 ", phase="Phase 2", photos=("b",))
+        self.challan("ch-c", number="3510", phase="Phase 2", photos=("c",))
+        self.refresh()
+        self.assertEqual(self.item(CHALLAN, "ch-a").info["same_challan"], ["Phase 2"])
+        self.assertEqual(self.item(CHALLAN, "ch-b").info["same_challan"], ["Phase 1"])
+        self.assertEqual(self.item(CHALLAN, "ch-c").info["same_challan"], [])
+
+    def test_the_same_number_for_the_same_phase_is_still_flagged(self):
+        self.challan("ch-a", number="351")
+        self.challan("ch-b", number="351", photos=("b",))
+        self.refresh()
+        self.assertIn("S4", self.codes(self.item(CHALLAN, "ch-a")))
+        self.assertNotIn("S5", self.codes(self.item(CHALLAN, "ch-a")))
 
     def test_the_same_challan_in_another_slum_is_shown_not_flagged(self):
         from verification.tests.support import make_slum
@@ -358,3 +401,20 @@ class GapTests(Case):
         line = self.item(CHALLAN_HOUSE)
         decide.verify(self.data, line.pk, line.fingerprint, line.step_order, seen=["S13"])
         self.assertEqual(Gap.objects.get(kind="date_mismatch").closed_as, "excepted")
+
+
+class PaperNumberTests(SimpleTestCase):
+    """One rule for "the same paper challan" on the desk, the check list and All challans."""
+
+    def test_a_real_number_has_a_digit_other_than_zero(self):
+        for number in ("351", "0351", "A-0351", "10", "७", " 1 "):
+            self.assertTrue(system_checks.is_real_number(number), number)
+        for number in ("", None, "0", "0000", " 00 ", "No", "NA", "-", "n/a", "०००"):
+            self.assertFalse(system_checks.is_real_number(number), number)
+
+    def test_the_paper_key_is_the_whole_number_or_none(self):
+        self.assertEqual(system_checks.same_paper_key(" A 0351 "), system_checks.same_paper_key("a351"))
+        self.assertNotEqual(system_checks.same_paper_key("351"), system_checks.same_paper_key("3510"))
+        self.assertNotEqual(system_checks.same_paper_key("351"), system_checks.same_paper_key("1351"))
+        self.assertIsNone(system_checks.same_paper_key("0000"))
+        self.assertIsNone(system_checks.same_paper_key("NA"))

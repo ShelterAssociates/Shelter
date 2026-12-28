@@ -27,8 +27,22 @@ def number_key(number):
     return re.sub(r"(?<![0-9])0+(?=[0-9])", "", squeezed)
 
 
+def is_real_number(number):
+    """A challan number that can name one paper challan: it holds a digit other than zero.
+
+    "0000", "0", "No", "NA", "-" or nothing are what the field team types when the paper has no number, so two
+    entries carrying one are never taken as the same paper challan entered for two phases.
+    """
+    return any(char.isdecimal() and int(char) != 0 for char in str(number or ""))
+
+
+def same_paper_key(number):
+    """number_key of a real challan number, else None: entries with the same key are one paper challan."""
+    return number_key(number) if is_real_number(number) else None
+
+
 def challan(facts, peers, today):
-    """peers: {numbers: {number: count}, photos: {url: count}, households: int}."""
+    """peers: {numbers: {(number key, phase): count}, photos: {url: count}, households: int}."""
     found = []
     number = (facts.get("number") or "").strip()
     groups = re.findall(r"\d+", number)
@@ -43,8 +57,8 @@ def challan(facts, peers, today):
         found.append(finding("S3", "No delivery date"))
     elif day > today:
         found.append(finding("S3", "The delivery date is in the future"))
-    if number and peers["numbers"].get(number_key(number), 0) > 1:
-        found.append(finding("S4", "Another challan in this slum has the same number"))
+    if number and peers["numbers"].get((number_key(number), facts.get("phase")), 0) > 1:
+        found.append(finding("S4", "Another challan in this slum has the same number for the same phase"))
     if any(peers["photos"].get(photo["url"], 0) > 1 for photo in facts.get("photos", [])):
         found.append(finding("S5", "The same photo is attached to another challan"))
     if not facts.get("phase"):

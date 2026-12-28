@@ -13,9 +13,11 @@ from sanitation_desk.services import daily_rules, days, live, register, register
 from survey.models import Answer, Record, SlumAlias
 from survey.window import HOUSEHOLD_SUBJECT_TYPES
 from survey.versions import current_version
+from verification.services import system_checks
 
 PROVIDER = "avni"
-TRACKING_QUESTIONS = (register.STATUS, register.GIVEN) + tuple(register.ITEMS.values()) + tuple(register.PHASE_DATE.values())
+TRACKING_QUESTIONS = (register.STATUS, register.GIVEN, register.SHIFTED) + tuple(register.ITEMS.values()) + tuple(
+    register.PHASE_DATE.values())
 MULTI = (register.GIVEN,) + tuple(register.ITEMS.values())
 # The household's forms the desk can correct, by the visit type the synced copy stores them under.
 ENTRY_KINDS = {register.TRACKING: "tracking", "Daily Reporting": "daily", "Family factsheet": "factsheet"}
@@ -250,6 +252,8 @@ def missing_challans(slum, challans, found=None):
             day = phase_days.get(phase)
             if day is None:
                 continue
+            if tracking is not None and register_rules.came_by_shifting(tracking["observations"], phase):
+                continue        # it came by shifting: it is on the giving household's challan (W11)
             rows.append({
                 "uuid": uuid, "number": row["number"], "phase": phase, "day": day.isoformat(), "day_shown": days.show(day),
                 "summary": summary(tracking, phase) if tracking else "from daily reporting: {} {}".format(phase, days.show(day)),
@@ -357,11 +361,12 @@ def challan_rows(slum, found=None, challans=None):
     """{"rows": [...newest first], "challans": [records], "households": the copy}. `challans` default: our copy."""
     found = households(slum) if found is None else found
     challans = copy_challans(slum) if challans is None else challans
+    # Keyed by number AND phase: since 2026-12-24 one paper challan with two phases is entered once per phase.
     exact, loose = {}, {}
     for challan in challans:
-        number = live.number(challan)
-        exact.setdefault(number.lower(), []).append(challan)
-        loose.setdefault((normalize_household_number(number) or "").lower(), []).append(challan)
+        number, phase = live.number(challan), (challan.get("observations") or {}).get(register.PHASE) or ""
+        exact.setdefault((number.lower(), phase), []).append(challan)
+        loose.setdefault(((normalize_household_number(number) or "").lower(), phase), []).append(challan)
     listed = {uuid for challan in challans for uuid in register.as_list((challan.get("observations") or {}).get(register.HOUSEHOLDS))}
     voided = dict(Record.objects.filter(kind="subject", subject_type__in=HOUSEHOLD_SUBJECT_TYPES, is_voided=True,
                                         external_id__in=list(listed - set(found))).values_list("external_id", "household_number"))
@@ -382,6 +387,8 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
     flags = []
     if not number:
         flags.append("No number")
+    elif "," in number:        # AVNI save rule E7 (2026-12-24): the app refuses to save such an entry
+        flags.append("Comma in the number: the app refuses it; enter one challan number per entry")
     if not phase:
         flags.append("No phase")
     if not uuids:
@@ -395,10 +402,10 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
         flags.append("House {} is listed twice".format(found[uuid]["number"] if uuid in found else uuid))
     if not number:
         pass        # nothing to compare: "No number" says it
-    elif len(exact.get(number.lower(), [])) > 1:
+    elif len(exact.get((number.lower(), phase), [])) > 1:
         flags.append("Same number as another challan")
     else:
-        alike = [live.number(other) for other in loose.get((normalize_household_number(number) or "").lower(), [])
+        alike = [live.number(other) for other in loose.get(((normalize_household_number(number) or "").lower(), phase), [])
                  if other.get("ID") != challan.get("ID")]
         flags.extend("Looks like {}".format(other) for other in sorted(set(alike)))
     if concept and not materials:
@@ -420,7 +427,22 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
         "comments": observations.get(register.COMMENTS) or "",
         "modified": live.modified(challan), "modified_shown": days.show(live.modified(challan)),
         "modified_by": live.modified_by(challan), "flags": flags,
+        # the other phases this paper challan is entered for (same number, another phase: allowed since 2026-12-24)
+        "also_for": also_for(challan, challans, number, phase),
     }
+
+
+def also_for(challan, challans, number, phase):
+    """The other phases of this paper challan: the same number for another phase, compared as data verification
+    compares it (system_checks.number_key: case, spaces and leading zeros do not count). A placeholder number
+    ("0000", "NA", "-") is not a paper challan, so it names none."""
+    key = system_checks.same_paper_key(number)
+    if key is None:
+        return []
+    phases = {(other.get("observations") or {}).get(register.PHASE) or "" for other in challans
+              if other.get("ID") != challan.get("ID") and not other.get("Voided")
+              and system_checks.same_paper_key(live.number(other)) == key}
+    return sorted(phases - {phase, ""})
 
 
 def needing_attention(challan, challans, found, phase, materials, uuids):

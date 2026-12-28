@@ -393,8 +393,9 @@ HOME_EXCLUDED_FUNDERS = ["SBM Toilets"]
 # phases delivered earlier show "Not required" instead of "Due" (unless a visit was made anyway).
 MASTERSHEET_MONITORING_FROM = "2026-10-31"
 
-# Monitoring by billing cycle (/monitoring/): nothing given before this day is listed (start of the cycle holding 1 Dec 2026).
-MONITORING_LIST_FROM = "2026-11-21"
+# Monitoring by billing cycle (/monitoring/, its mail and the AVNI dashboard card): nothing given before this day is listed.
+# Owner, 28-12-2026: only material delivered on or after 1 Dec 2026 is monitored (was 21 Nov 2026).
+MONITORING_LIST_FROM = "2026-12-01"
 # Monitoring page, "Sync latest from AVNI": minutes a city must wait after its last sync finished.
 MONITORING_SYNC_COOLDOWN_MINUTES = 10
 

@@ -37,8 +37,8 @@ from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD
 from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
-from sanitation_desk.services import (batching, budget, copy_sync, daily_rules, days, entries, live, register, rule_history,
-                                      safe_write, slum_view, tracking, tracking_plan, visibility)
+from sanitation_desk.services import (batching, budget, copy_sync, daily_rules, days, entries, live, old_date, old_date_upload,
+                                      register, rule_history, safe_write, slum_view, tracking, tracking_plan, visibility)
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +177,12 @@ def desk_config(request, slum=None):
         "max_records": int(getattr(settings, "SANITATION_DESK_MAX_RECORDS", 100)),
         "urls": {"home": reverse("sanitation_desk:home"), "confirm": reverse("sanitation_desk:confirm"),
                  "changes": reverse("sanitation_desk:changes")},
+        "old_date": {"flag": old_date.FLAG, "kinds": list(old_date.KINDS), "min": old_date.MIN_DAYS, "max": old_date.MAX_DAYS,
+                     "default": old_date.DEFAULT_DAYS, "category": old_date.CATEGORY},
     }
+    if config["can_save"]:       # the file upload is offered only to those who can save
+        config["urls"].update({"old_date": reverse("sanitation_desk:old_date"), "old_date_check": reverse("sanitation_desk:old_date_check"),
+                               "old_date_apply": reverse("sanitation_desk:old_date_apply")})
     if slum is not None:
         config["slum"] = place(slum)
         config["urls"].update({
@@ -619,6 +624,7 @@ def entry_json(request, slum_id, kind, uuid):
         "modified_by": live.modified_by(fetched), "voided": bool(fetched.get("Voided")),
         "cancelled": bool(fetched.get("Cancel date time")), "busy": holder.username if holder else "",
         "history": [dict(set_row(item.change_set), result=item.get_status_display()) for item in history],
+        "old_date": old_date.state(fetched) if kind in old_date.KINDS else None, "today": days.today().isoformat(),
     })
 
 
@@ -811,3 +817,54 @@ def note_done(request, pk):
         note.status, note.closed_by, note.closed_on = "done", request.user, timezone.now()
         note.save(update_fields=["status", "closed_by", "closed_on"])
     return JsonResponse({"note": note_row(note)})
+
+
+# -- old-date corrections from a file ----------------------------------------------------
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_GET
+def old_date_page(request):
+    """Allow old-date corrections for many entries at once: upload, preview every row, then apply."""
+    return render(request, "sanitation_desk/old_date.html", {
+        "slum_index": slum_index(request.user), "config": dict(desk_config(request), apply_batch=old_date_upload.APPLY_BATCH),
+        "title": "Old-date corrections", "max_rows": old_date_upload.MAX_ROWS, "min_days": old_date.MIN_DAYS,
+        "max_days": old_date.MAX_DAYS, "min_reason": MIN_REASON_LENGTH,
+    })
+
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_POST
+def old_date_check(request):
+    """Every row of the uploaded file with what was found for it. Reads the web app's copy only; writes nothing."""
+    upload = request.FILES.get("file")
+    if upload is None:
+        return problem("Choose a CSV or XLSX file.", 400)
+    if upload.size > old_date_upload.MAX_BYTES:
+        return problem("This file is larger than 2 MB. Split it into smaller files.", 400)
+    try:
+        rows = old_date_upload.read_upload(upload.name, upload.read())
+    except ValueError as exc:
+        return problem(str(exc), 400)
+    checked = old_date_upload.check(request.user, rows)
+    return JsonResponse({"rows": checked, "counts": old_date_upload.counts(checked), "dry_run": not safe_write.writes_enabled(request.user)})
+
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_POST
+@answering_avni
+def old_date_apply(request):
+    """Check a few rows again and save each ready one as its own logged change (the page sends the file in batches)."""
+    rows = body_of(request).get("rows")
+    try:
+        if not isinstance(rows, list) or not rows:
+            raise ValueError
+        cleaned = [old_date_upload.clean_raw(row) for row in rows]
+    except ValueError:
+        return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
+    if len(cleaned) > old_date_upload.APPLY_BATCH:
+        return problem("At most {} rows are applied in one request.".format(old_date_upload.APPLY_BATCH), 400)
+    done = old_date_upload.apply(request.user, cleaned, api=api())
+    return JsonResponse({"rows": done, "dry_run": not safe_write.writes_enabled(request.user)})

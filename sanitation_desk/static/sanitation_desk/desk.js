@@ -42,6 +42,10 @@
     return $.ajax({ url: url, method: "POST", data: JSON.stringify(body || {}), contentType: "application/json", dataType: "json" });
   }
   function plural(count, one, many) { return count + " " + (count === 1 ? one : many); }
+  // One paper challan with two phases is entered once per phase (same number): name the other phase(s).
+  function alsoFor(row) {
+    return (row.also_for || []).length ? '<div class="sd-muted">also entered for ' + esc(row.also_for.join(", ")) + "</div>" : "";
+  }
   function dayText(iso) {
     /* YYYY-MM-DD as the desk writes every date: DD-MM-YYYY */
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
@@ -102,6 +106,104 @@
       window.location.reload();
     }).fail(function (xhr) { idle($button, "Check against AVNI again"); $button.after('<div class="sd-error">' + esc(message(xhr)) + "</div>"); });
   });
+
+  /* ---- old-date corrections from a file: check every row, then apply the ready ones in small batches ---- */
+  if ($("#sd-olddate-page").length) {
+    var O = { rows: [], dryRun: false, applying: false };
+    var PILLS = { ready: 1, verified: 1, dry_run: 1, unchanged: 1, written: 1, unverified: 1, failed: 1, conflict: 1, not_applied: 1, unknown: 1, not_sent: 1 };
+    var oldPill = function (row) {
+      var cls = PILLS[row.state] ? row.state : "not_ready";
+      return '<span class="sd-status sd-status--' + esc(cls) + '">' + esc(row.state_label || row.state) + "</span>";
+    };
+    var oldRowHtml = function (row) {
+      var result = row.state === "applying" ? '<span class="sd-muted">Saving…</span>' + bar(70) : oldPill(row) +
+        (row.message ? '<div class="sd-muted">' + esc(row.message) + "</div>" : "") + (row.url ? '<div><a href="' + esc(row.url) + '">See the change</a></div>' : "");
+      return '<tr data-line="' + esc(row.line) + '"><td>' + esc(row.line) + "</td><td>" + esc(row.slum_name || row.raw.slum) + "</td><td>" + esc(row.number) + "</td>" +
+        "<td>" + esc(row.form_label) + (row.entry_day ? '<div class="sd-muted">entry of ' + esc(row.entry_day) + "</div>" : "") + "</td>" +
+        "<td>" + esc(row.until_shown || "") + "</td><td>" + esc(row.reason.length > 90 ? row.reason.slice(0, 90) + "…" : row.reason) + "</td><td>" + result + "</td></tr>";
+    };
+    var oldRender = function () {
+      $("#sd-olddate-rows").html(O.rows.map(oldRowHtml).join(""));
+      var ready = O.rows.filter(function (row) { return row.state === "ready"; }).length;
+      var notReady = O.rows.filter(function (row) { return row.checked !== "ready"; }).length;
+      $("#sd-olddate-counts").text(plural(O.rows.length, "row", "rows") + " in the file: " + plural(O.checkedReady, "row", "rows") +
+        " ready to apply, " + plural(notReady, "row", "rows") + " not ready (left out, nothing is sent for them)." +
+        (O.dryRun ? " Saving is switched off on this server: applying is a dry run, checked and logged, with nothing sent to AVNI." : ""));
+      $("#sd-olddate-apply").prop("disabled", !ready || O.applying).removeClass("sd-busy")
+        .text(O.applying ? "Applying…" : ready ? (O.dryRun ? "Dry run: check " : "Apply to ") + plural(ready, "entry", "entries") : "Nothing to apply");
+    };
+    var oldError = function (text) { $("#sd-olddate-error").text(text || "").prop("hidden", !text); };
+    $(window).on("beforeunload", function (event) { if (O.applying) { event.preventDefault(); event.originalEvent.returnValue = ""; } });
+    $("#sd-olddate-file").on("change", function () { oldError(""); $("#sd-olddate-check").prop("disabled", !this.files || !this.files.length || O.applying); });
+    $("#sd-olddate-check").on("click", function () {
+      var file = $("#sd-olddate-file")[0].files[0];
+      if (!file || O.applying) return;
+      var $button = busy($(this), "Reading the file…"), data = new FormData();
+      data.append("file", file);
+      oldError(""); $("#sd-olddate-summary").text("");
+      $("#sd-olddate-preview").prop("hidden", false); $("#sd-olddate-title").text("Rows in the file");
+      $("#sd-olddate-counts").html(bar(60)); $("#sd-olddate-rows").html(skeletonRows(7, 6)); $("#sd-olddate-apply").prop("disabled", true);
+      $.ajax({ url: urls.old_date_check, method: "POST", data: data, processData: false, contentType: false, dataType: "json",
+               headers: { "X-Requested-With": "XMLHttpRequest" } }).done(function (answer) {
+        O.rows = answer.rows; O.dryRun = answer.dry_run; O.checkedReady = answer.counts.ready;
+        O.rows.forEach(function (row) { row.checked = row.state; });
+        oldRender();
+      }).fail(function (xhr) {
+        $("#sd-olddate-preview").prop("hidden", true); oldError(message(xhr));
+      }).always(function () { idle($button, "Check the file"); });
+    });
+    $("#sd-olddate-apply").on("click", function () {
+      var todo = O.rows.filter(function (row) { return row.state === "ready"; });
+      if (!todo.length || O.applying) return;
+      var what = (O.dryRun ? "Check as a dry run " : "Allow old-date corrections in AVNI for ") + plural(todo.length, "entry", "entries") +
+        "? Each is saved as its own change with its row's reason.";
+      if (!window.confirm(what)) return;
+      O.applying = true;
+      $("#sd-olddate-check, #sd-olddate-file").prop("disabled", true);
+      var size = config.apply_batch || 5, at = 0, tally = {};
+      var finish = function (problem) {
+        O.applying = false;
+        $("#sd-olddate-file").prop("disabled", false);
+        $("#sd-olddate-check").prop("disabled", !$("#sd-olddate-file")[0].files.length);
+        oldRender();
+        var parts = Object.keys(tally).map(function (label) { return plural(tally[label], "entry", "entries") + ": " + label.toLowerCase(); });
+        $("#sd-olddate-title").text(problem ? "Stopped, with problems" : "Finished");
+        $("#sd-olddate-summary").html(esc((problem ? problem + " " : "") + parts.join(" · ")) + ' · <a href="' + esc(urls.changes) + '">Change log</a>');
+      };
+      var next = function () {
+        if (at >= todo.length) { finish(""); return; }
+        var batch = todo.slice(at, at + size);
+        batch.forEach(function (row) { row.state = "applying"; });
+        oldRender();
+        busy($("#sd-olddate-apply"), "Applying " + Math.min(at + batch.length, todo.length) + " of " + todo.length + "… keep this page open");
+        postJSON(urls.old_date_apply, { rows: batch.map(function (row) { return row.raw; }) }).done(function (answer) {
+          var byLine = {};
+          answer.rows.forEach(function (row) { byLine[row.line] = row; });
+          batch.forEach(function (row) {
+            var done = byLine[row.line] || { state: "unknown", state_label: "Outcome unknown", message: "" };
+            row.state = done.state; row.state_label = done.state_label; row.message = done.message; row.url = done.url || "";
+            if (done.until_shown) row.until_shown = done.until_shown;
+            tally[row.state_label] = (tally[row.state_label] || 0) + 1;
+          });
+          at += batch.length;
+          next();
+        }).fail(function (xhr) {
+          var known = nothingSent(xhr);
+          batch.forEach(function (row) {
+            row.state = known ? "not_sent" : "unknown"; row.state_label = known ? "Not sent" : "Outcome unknown";
+            row.message = known ? message(xhr) : "The server did not answer. Look in the change log before trying this row again.";
+            tally[row.state_label] = (tally[row.state_label] || 0) + 1;
+          });
+          todo.slice(at + batch.length).forEach(function (row) {
+            row.state = "not_sent"; row.state_label = "Not sent"; row.message = "Not sent: the apply stopped before this row.";
+            tally[row.state_label] = (tally[row.state_label] || 0) + 1;
+          });
+          finish("The apply stopped (" + message(xhr, true) + ").");
+        });
+      };
+      next();
+    });
+  }
 
   var $page = $("#sd-slum");
   if (!$page.length) return;
@@ -230,7 +332,7 @@
         unnamed ? unnamed + " not in the web app's copy yet" : ""].filter(Boolean).join(" + ");
       return '<tr class="sd-click' + (S.ticked[row.uuid] ? " is-ticked" : "") + '" data-uuid="' + esc(row.uuid) + '">' +
         '<td class="sd-tick"><input type="checkbox" class="sd-tick-one" aria-label="Tick challan ' + esc(row.number) + '"' + (S.ticked[row.uuid] ? " checked" : "") + "></td>" +
-        "<td><strong>" + esc(row.number || "(no number)") + "</strong></td>" +
+        "<td><strong>" + esc(row.number || "(no number)") + "</strong>" + alsoFor(row) + "</td>" +
         '<td><span class="vf-record" data-vf-record="' + esc(row.uuid) + '"></span></td>' +
         "<td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +
         "<td>" + (row.materials.length ? esc(row.materials.join(", ")) : '<span class="sd-muted">—</span>') + "</td>" +
@@ -493,6 +595,7 @@
     var history = (card.history || []).map(function (h) { return '<li><a href="' + esc(h.url) + '">' + esc(h.when) + "</a> " + esc(h.who) + ": " + esc(h.reason) + ' <span class="sd-muted">' + esc(h.result) + "</span></li>"; }).join("");
     return '<div class="sd-card" data-card="' + index + '">' +
       '<div class="sd-card-head"><h3>Challan ' + esc(d.number || "(no number)") + '</h3><span class="sd-muted">' + esc(d.phase || "no phase") +
+      ((d.also_for || []).length ? " · also entered for " + esc(d.also_for.join(", ")) : "") +
       (d.day_shown ? " · delivered " + esc(d.day_shown) : " · no delivery date") +
       " · last changed in AVNI " + esc(d.modified_shown) + " " + esc(d.modified_by) + " · " + plural(d.photos, "photo", "photos") + " (view only)</span>" + latestButton("sd-card-latest", card.uuid, card.readAt, card.reading) + "</div>" +
       '<div class="vf-record vf-record--big" data-vf-record="' + esc(card.uuid) + '"></div>' +
@@ -723,7 +826,7 @@
     /* A large change is reviewed in batches and shown as one review; each batch is its own logged change with the
        same reason. The server sizes the batches by the AVNI calls each will make (about a minute each), from its
        synced copy, so no request holds the page for minutes. */
-    S.review = { source: source, done: after.done, reopen: after.reopen };
+    S.review = { source: source, done: after.done, reopen: after.reopen, doneLabel: after.doneLabel };
     S.preview = null; S.resultShown = false; lock();
     $("#sd-review-title").text("Reading from AVNI…"); $("#sd-review-body").html(skeletonBlocks(Math.min(items.length, 3)));
     $("#sd-review-foot").empty(); $("#sd-review-panel").prop("hidden", false);
@@ -880,7 +983,7 @@
     $("#sd-review-foot").html('<a class="ph-btn" href="' + esc(data.url) + '">See this change in the log</a><span class="sd-grow"></span>' +
       (data.dry_run ? '<button type="button" class="ph-btn" id="sd-review-back">Back to my changes</button>' :
         bad ? '<button type="button" class="ph-btn" id="sd-result-edit">Open these again</button>' : "") +
-      '<button type="button" class="ph-btn ph-btn--primary" id="sd-result-done">Back to the slum</button>');
+      '<button type="button" class="ph-btn ph-btn--primary" id="sd-result-done">' + esc((S.review && S.review.doneLabel) || "Back to the slum") + "</button>");
   }
 
   /* After a save, an open grid or entry forgets what was saved, so a second review is not judged against the old values. */
@@ -1172,6 +1275,7 @@
     if (!T.mode) T.returnFocus = document.activeElement;
     T.mode = mode; T.typed = typed || {}; T.row = row || null; T.pasteNote = ""; T.pushed = !!push;
     T.quick = { phase: 0, materials: {}, date: "", challan: "", bill: "", note: "" };
+    T.oldDays = undefined; T.oldError = "";
     if (kind && H.forms[kind]) useForm(kind);
     T.entries = uuids.map(function (uuid) { return { uuid: uuid, data: null, error: "" }; });
     try { T.chosen = JSON.parse(window.localStorage.getItem("sd-grid-questions-" + T.kind) || "[]"); } catch (e) { T.chosen = []; }
@@ -1230,6 +1334,7 @@
     var d = entry.data, page = "", closed = d.voided || d.cancelled, html = formTabs() + entryPicker();
     if (entry.latestError) html += '<div class="sd-error">' + esc(entry.latestError) + "</div>";
     if (entry.restored) html += '<div class="ac-result ac-result--warn">' + esc(entry.restored) + "</div>";
+    html += oldDateHtml(entry);
     if (!closed) html += quickHtml(entry);
     if (d.busy) html += '<div class="sd-error">' + esc(d.busy) + " is saving this entry right now.</div>";
     if (closed) html += '<div class="sd-error">This entry is ' + (d.voided ? "voided" : "cancelled") + " in AVNI and cannot be changed.</div>";
@@ -1251,6 +1356,64 @@
     var history = (d.history || []).map(function (h) { return '<li><a href="' + esc(h.url) + '">' + esc(h.when) + "</a> " + esc(h.who) + ": " + esc(h.reason) + ' <span class="sd-muted">' + esc(h.result) + "</span></li>"; }).join("");
     if (history) html += '<div class="sd-page-title">Earlier desk changes to this entry</div><ul class="sd-warnings">' + history + "</ul>";
     return html;
+  }
+  /* ---- old-date corrections on one entry: the day until which the field team may correct it although it is old ---- */
+  function oldDays(text) {
+    /* a whole number of days within the allowed range, or 0 */
+    var od = config.old_date, value = String(text === undefined || text === null ? "" : text).trim();
+    if (!/^\d+$/.test(value)) return 0;
+    var count = Number(value);
+    return count >= od.min && count <= od.max ? count : 0;
+  }
+  function addDays(iso, count) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+    return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + count)).toISOString().slice(0, 10) : "";
+  }
+  function oldUntilText(today, count) {
+    var od = config.old_date;
+    return count ? "until " + dayText(addDays(today, count)) + " (that day included)" : "Write a whole number of days from " + od.min + " to " + od.max + ".";
+  }
+  function oldDateHtml(entry) {
+    var d = entry.data, od = config.old_date, st = d.old_date;
+    if (!od || !st || od.kinds.indexOf(T.kind) < 0) return "";
+    var closed = d.voided || d.cancelled;
+    var html = '<div class="sd-olddate' + (st.active ? " is-on" : "") + '" role="group" aria-label="Old-date corrections">';
+    if (st.active) {
+      html += '<div class="sd-olddate-title">Old-date corrections allowed until ' + esc(st.until_shown) + "</div>" +
+        '<div class="sd-muted">Until that day (India time, included) the field team can correct this entry in the app although it is old. After it, the entry is locked as before.</div>';
+    } else {
+      html += '<div class="sd-olddate-title">Old-date corrections</div><div class="sd-muted">' +
+        (st.ended ? "They were allowed until " + esc(st.until_shown) + "; that day has passed. " : "") +
+        "The app's time limits and locks apply to this entry. Allow corrections for a few days when the field team must correct it although it is old.</div>";
+    }
+    if (config.can_save && !closed) {
+      var typed = T.oldDays === undefined ? String(od["default"]) : T.oldDays, count = oldDays(typed);
+      html += '<div class="sd-olddate-row"><label for="sd-olddate-days">' + (st.active ? "Change to" : "Allow for") + "</label>" +
+        '<input type="number" class="ph-input" id="sd-olddate-days" min="' + od.min + '" max="' + od.max + '" step="1" value="' + esc(typed) + '"> days' +
+        '<span class="sd-muted" id="sd-olddate-until">' + esc(oldUntilText(d.today, count)) + "</span>" +
+        '<button type="button" class="ph-btn ph-btn--sm" id="sd-olddate-allow"' + (count ? "" : " disabled") + ">" +
+        (st.active ? "Change the day…" : "Allow old-date corrections…") + "</button>" +
+        (st.active ? '<button type="button" class="ph-btn ph-btn--sm" id="sd-olddate-end">End early…</button>' : "") + "</div>" +
+        (T.oldError ? '<div class="sd-error">' + esc(T.oldError) + "</div>" : "");
+    }
+    return html + "</div>";
+  }
+  function startOldDate(wanted, $button) {
+    /* Saved on its own through the usual review: reason, change log, read back from AVNI. */
+    var entry = T.entries[0];
+    if (S.reviewing || !entry || !entry.data) return;
+    if (trackItems().length) {
+      T.oldError = "Save or discard the corrections typed on this entry first: allowing old-date corrections is saved on its own.";
+      renderTracking(); return;
+    }
+    T.oldError = "";
+    busy($button, "Reading from AVNI…");
+    var kind = T.kind, row = T.row;
+    var reopen = function () { S.loaded.changes = false; S.stale = true; openTracking([entry.uuid], "one", false, kind, row, {}); };
+    startReview(kind, [{ uuid: entry.uuid, seen: entry.data.modified, wanted: wanted }], { done: reopen, reopen: reopen, doneLabel: "Back to the entry" }).always(function () {
+      if (S.preview && S.preview.token) { $("#sd-category").val(config.old_date.category); updateSave(); }
+      renderTracking();
+    });
   }
   /* What the one-entry editor says beside an answer: what it was, or that an emptied box changes nothing. */
   function wasText(q, cur, state) {
@@ -1527,6 +1690,20 @@
     if (T.entries[0] && T.entries[0].uuid === uuid) return;
     if (trackItems().length && !window.confirm("Open another entry? The corrections typed here are kept on this computer until you discard them.")) return;
     openTracking([uuid], "one", false, T.kind, T.row);
+  });
+  $("#sd-track-body").on("input change", "#sd-olddate-days", function () {
+    var entry = T.entries[0], count = oldDays(this.value);
+    T.oldDays = this.value;
+    $("#sd-olddate-until").text(oldUntilText(entry && entry.data ? entry.data.today : "", count));
+    $("#sd-olddate-allow").prop("disabled", !count);
+  }).on("click", "#sd-olddate-allow", function () {
+    var entry = T.entries[0], count = oldDays(T.oldDays === undefined ? config.old_date["default"] : T.oldDays);
+    if (!count || !entry || !entry.data) return;
+    var wanted = { set: {} };
+    wanted.set[config.old_date.flag] = addDays(entry.data.today, count);
+    startOldDate(wanted, $(this));
+  }).on("click", "#sd-olddate-end", function () {
+    startOldDate({ clear: [config.old_date.flag] }, $(this));
   });
   $("#sd-track-body").on("change", "#sd-quick-phase", function () { T.quick.phase = Number(this.value); T.quick.materials = {}; T.quick.note = ""; renderTracking(); })
     .on("change", ".sd-quick-material", function () { T.quick.materials[this.value] = this.checked; $(this).closest(".sd-choice").toggleClass("is-on", this.checked); })

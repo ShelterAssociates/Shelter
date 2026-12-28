@@ -19,7 +19,11 @@
           <option value="">Every city</option>
           {% for city in cities %}<option value="{{ city.id }}">{{ city.name }}</option>{% endfor %}
         </select>
-        <select class="ph-select" id="vf-status" aria-label="Show">
+        <select class="ph-select" id="vf-phase" aria-label="Phase">
+          <option value="">Every phase</option>
+          {% for key, name in phases %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
+        </select>
+        <select class="ph-select vf-wide" id="vf-status" aria-label="Show">
           <option value="todo">Waiting for me</option>
           <option value="unchecked">Not checked yet</option>
           <option value="recheck">Uploaded again, to re-check</option>

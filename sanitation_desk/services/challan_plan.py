@@ -107,7 +107,7 @@ def build(fetched, wanted, context):
         judge_households(plan, judged, new_phase, new_materials, new_day, context, numbers, today)
     else:
         plan.warn("N2", "This challan has no valid phase, so the household checks cannot run.")
-    same_number(plan, new_day, context, today)
+    same_number(plan, observations, new_phase, new_day, context, today)
     if register.items_concept(new_phase) and not new_materials:
         plan.warn("N1", "This challan has no materials recorded, so the per-material checks cannot run.")
     recently_changed(plan, fetched, context)
@@ -120,10 +120,10 @@ def back_in_use(plan, fetched, context):
     today = context.get("today") or days.today()
     day = days.to_day(observations.get(register.DATE))
     number = str(observations.get(register.NUMBER) or "").strip()
-    duplicate = register_rules.same_number(context.get("challans") or [], plan.record_uuid, number) if number else None
+    phase = observations.get(register.PHASE)
+    duplicate = register_rules.same_number(context.get("challans") or [], plan.record_uuid, number, phase) if number else None
     if duplicate:
         plan.warn("W8", duplicate)
-    phase = observations.get(register.PHASE)
     if phase in register.PHASES:
         concept = register.items_concept(phase)
         materials = register.as_list(observations.get(concept)) if concept else []
@@ -155,6 +155,8 @@ def plan_number(plan, observations, wanted):
         plan.errors.append("The challan number cannot be removed.")
     elif len(new) > MAX_NUMBER:
         plan.errors.append("A challan number has at most {} characters.".format(MAX_NUMBER))
+    elif "," in new:        # AVNI save rule E7 (2026-12-24): one challan number per entry
+        plan.errors.append("A challan number cannot contain a comma. Enter one challan number per entry.")
     elif new != old:
         plan.top_level[register.NUMBER] = new
         plan.field(NUMBER_LABEL, old, new, "set")
@@ -289,12 +291,14 @@ def judge_households(plan, uuids, phase, materials, day, context, numbers, today
         plan.warn(code, "{}: {}".format(numbers.of(uuid), text), household=uuid, blocks_phone=blocks_phone)
 
 
-def same_number(plan, day, context, today):
-    """The form's check that a challan number is entered once per slum, when the number changes."""
+def same_number(plan, observations, phase, day, context, today):
+    """The form's check that a challan number is entered once per phase in a slum, when the number or the phase changes."""
     number = plan.top_level.get(register.NUMBER)
+    if not number and register.PHASE in plan.changes:
+        number = str(observations.get(register.NUMBER) or "").strip()
     if not number:
         return
-    duplicate = register_rules.same_number(context.get("challans") or [], plan.record_uuid, number)
+    duplicate = register_rules.same_number(context.get("challans") or [], plan.record_uuid, number, phase)
     if duplicate:
         plan.warn("W8", duplicate, blocks_phone=day is not None and (today - day).days <= FIELD_TEAM_DAYS)
 

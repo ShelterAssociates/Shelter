@@ -368,3 +368,8 @@ a.vf-missing-tab:hover, a.vf-missing-tab.is-active { background: #2c5078; border
 /* Verify all: every paper listed with a switch, all on */
 .vf-pick { list-style: none; margin: 6px 0 10px; padding: 0; max-height: 220px; overflow: auto; }
 .vf-pick li { margin: 0; }
+body.vf-body .vf-challan-filter .ph-input, body.vf-body .vf-challan-filter .ph-select { min-width: 0; width: 100%; height: 36px !important; min-height: 36px !important; padding: 6px 10px; font-size: 13px; font-weight: 500; }
+body.vf-body .vf-challan-filter .ph-select { padding-right: 26px; background-position: right 8px center; text-overflow: ellipsis; }
+.vf-challan-filter label { flex: 1 1 200px; max-width: 250px; margin: 0; }
+.vf-challan-filter .ph-btn { height: 36px; padding: 0 14px; }
+.vf-nowrap { white-space: nowrap; }

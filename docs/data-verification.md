@@ -37,7 +37,7 @@ the paper cannot be verified as it is: it is sent back, or passed as an exceptio
 | S1 (stops) | Challan | No photo |
 | S2 | Challan | The number has no digits in it (a name), or holds two numbers ("008,003") |
 | S3 | Challan | No delivery date, or a date in the future |
-| S4 / S5 | Challan | Another challan of the slum has the same number / the same photo |
+| S4 / S5 | Challan | Another challan of the slum has the same number for the same phase / the same photo (the entries of one paper challan entered once per phase are not flagged; each names the other phase. The number is compared whole, without case, spaces or leading zeros; a number with no digit other than zero, such as 0000, NA or -, is never taken as one paper challan) |
 | S6, S7 (stop) | Challan | No phase / no household |
 | S10 (stops) | Household on a challan | Household not in the synced copy, voided, or of another slum |
 | S11 | Household on a challan | No agreement, or the agreement is cancelled |
@@ -57,7 +57,7 @@ the paper cannot be verified as it is: it is sent back, or passed as an exceptio
 One challan often covers households of several slums, and each slum's register has its own entry for it. When
 the same number on the same day, or the same photo, is entered in another slum of the city, the challan shows
 **Also entered in** with those slums. This is information, not a remark: nothing needs ticking and nothing is held
-up. The same number twice in **one** slum is still a remark (S4).
+up. The same number twice in **one** slum for the **same phase** is still a remark (S4); since 24-12-2026 one paper challan with two phases is entered once per phase, with the same number.
 
 ### Things that are missing
 
@@ -123,7 +123,7 @@ phase") and is dated on or after the day the phase was given; one visit can cove
 ## Using it
 
 **Check** (`/verification/`): the list of what waits for you on the left (Challans, Agreements,
-Monitoring, Factsheets; filter by city and state), the selected paper on the right: the challan photo and a card per
+Monitoring, Factsheets; filter by city, state and, for challans and monitoring visits, phase), the selected paper on the right: the challan photo and a card per
 household with its agreement's photos and where its line and agreement stand. The list counts a challan while it or one of its houses waits
 for you; a house of a challan that is sent back waits for the challan to come again and is not counted, overdue or
 waiting anywhere (lists, Overview, emails). *Waiting
@@ -150,6 +150,15 @@ R reject, L remarks seen, N note, + − 0 T zoom and turn, Esc close.
 
 Photos are signed by AVNI a few at a time (`VERIFICATION_PHOTO_CALLS_PER_MINUTE`, 60 across all
 users); each tile shows a loader, and a tile that fails offers *Try again*. Nothing waits for a photo.
+
+**All challans** (`/verification/challans/`): every challan of your cities in one list, newest delivery first, also
+those from before verification started (*Not in verification*). Search by challan number; filter by slum, city,
+phase, sponsor, vendor, check and bill. Each row shows its houses, where the check stands (with the level it waits
+at and how many of its houses are verified) and the bill it is on. **Open** shows the photos and history; a challan
+outside verification opens in the Sanitation desk for those who may use it. Sponsor and vendor are not written on a
+challan: they come from the toilet tracking form of its houses (Daily Reporting when there is none; the vendor
+from the bill when neither names one), so a challan can have several. *Not given* finds the challans where a house
+has no sponsor, or no vendor is named. Trial and cancelled bills, and bills of the old invoice screen, are not shown.
 
 **Household file** (`/verification/household/<slum>/<house>/`): what the household still needs before a
 donor, every paper with its photos, what is missing, donor allocations and the full history.

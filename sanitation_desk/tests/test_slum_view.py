@@ -78,6 +78,22 @@ class HouseholdTests(SlumCase):
         self.assertEqual(first["tracking"]["observations"][register.GIVEN], ["Phase 1"])
         self.assertIsNone(found["hh-4"]["tracking"])
 
+    def test_the_tracking_copy_carries_the_shifted_material_record(self):
+        record = Record.objects.get(external_id="trk-hh-1")
+        stored = '{"ph":{"Phase 1":{"d":"2026-12-16"}},"v":1}'
+        self.answer(record, register.SHIFTED, stored)
+        found = slum_view.households(self.slum)
+        self.assertEqual(found["hh-1"]["tracking"]["observations"][register.SHIFTED], stored)
+        self.assertNotIn(register.SHIFTED, found["hh-2"]["tracking"]["observations"])
+
+    def test_a_household_whose_phase_came_by_shifting_needs_attention(self):
+        self.answer(Record.objects.get(external_id="trk-hh-1"), register.SHIFTED, '{"ph":{"Phase 1":{"d":"2026-12-16"}},"v":1}')
+        challan = support.challan(materials=("Bricks", "Cement"), households=("hh-4",))
+        found = slum_view.candidates(self.slum, challan, [challan])
+        self.assertEqual({row["number"]: row["reason"] for row in found["attention"]}["0578"],
+                         "Phase 1 came by shifting from another household (it is in that household's challan)")
+        self.assertEqual(found["fits"], [])
+
     def test_voided_households_are_left_out(self):
         self.subject("hh-9", "0999", voided=True)
         self.assertNotIn("hh-9", slum_view.households(self.slum))
@@ -160,6 +176,52 @@ class ChallanRowTests(SlumCase):
         rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
         self.assertIn("Same number as another challan", rows[0]["flags"])
 
+    def test_the_same_number_for_another_phase_is_not_flagged_and_each_names_the_other(self):
+        challans = [support.challan("ch-1", number="0366", households=("hh-1",)),
+                    support.challan("ch-2", number="0366", phase="Phase 2", materials=("Tiles",), households=("hh-1",))]
+        rows = {row["uuid"]: row for row in slum_view.challan_rows(self.slum, challans=challans)["rows"]}
+        self.assertNotIn("Same number as another challan", rows["ch-1"]["flags"])
+        self.assertEqual((rows["ch-1"]["also_for"], rows["ch-2"]["also_for"]), (["Phase 2"], ["Phase 1"]))
+
+    def test_the_other_phase_is_named_as_data_verification_matches_the_number(self):
+        # leading zeros, spaces and case do not count; 3670 is another number
+        challans = [support.challan("ch-1", number="0367", households=("hh-1",)),
+                    support.challan("ch-2", number=" 367 ", phase="Phase 2", materials=("Tiles",), households=("hh-1",)),
+                    support.challan("ch-3", number="3670", phase="Septic tank", materials=(), households=("hh-1",)),
+                    support.challan("ch-4", number="a-0012", households=("hh-2",)),
+                    support.challan("ch-5", number="A-12", phase="Phase 2", materials=("Tiles",), households=("hh-2",))]
+        rows = {row["uuid"]: row for row in slum_view.challan_rows(self.slum, challans=challans)["rows"]}
+        self.assertEqual({uuid: row["also_for"] for uuid, row in rows.items()},
+                         {"ch-1": ["Phase 2"], "ch-2": ["Phase 1"], "ch-3": [], "ch-4": ["Phase 2"], "ch-5": ["Phase 1"]})
+        self.assertNotIn("Same number as another challan", rows["ch-1"]["flags"])
+
+    def test_a_placeholder_number_names_no_other_phase(self):
+        for placeholder in ("0000", "0", "NA", "No", "-"):
+            challans = [support.challan("ch-1", number=placeholder, households=("hh-1",)),
+                        support.challan("ch-2", number=placeholder, phase="Phase 2", materials=("Tiles",), households=("hh-1",))]
+            rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
+            self.assertEqual([row["also_for"] for row in rows], [[], []], placeholder)
+
+    def test_a_voided_entry_names_no_other_phase(self):
+        challans = [support.challan("ch-1", number="0366", households=("hh-1",)),
+                    support.challan("ch-2", number="366", phase="Phase 2", materials=("Tiles",), voided=True)]
+        rows = {row["uuid"]: row for row in slum_view.challan_rows(self.slum, challans=challans)["rows"]}
+        self.assertEqual(rows["ch-1"]["also_for"], [])
+
+    def test_a_comma_in_the_number_is_flagged(self):
+        comma = "Comma in the number: the app refuses it; enter one challan number per entry"
+        challans = [support.challan("ch-1", number="0366,0367", households=("hh-1",)),
+                    support.challan("ch-2", number="0368", households=("hh-1",))]
+        rows = {row["uuid"]: row for row in slum_view.challan_rows(self.slum, challans=challans)["rows"]}
+        self.assertIn(comma, rows["ch-1"]["flags"])
+        self.assertNotIn(comma, rows["ch-2"]["flags"])
+
+    def test_a_number_alike_for_another_phase_is_not_flagged(self):
+        challans = [support.challan("ch-1", number="0366", households=("hh-1",)),
+                    support.challan("ch-2", number="366", phase="Phase 2", materials=("Tiles",), households=("hh-1",))]
+        rows = slum_view.challan_rows(self.slum, challans=challans)["rows"]
+        self.assertEqual([flag for row in rows for flag in row["flags"] if flag.startswith("Looks like")], [])
+
     def test_the_challan_list_comes_from_our_own_copy_without_asking_avni(self):
         self.copy_challan("ch-1", "0366", households=("hh-1", "hh-2"))
         self.copy_challan("ch-9", "0999", voided=True)
@@ -186,3 +248,12 @@ class MissingChallanTests(SlumCase):
         found = slum_view.missing_challans(self.slum, challans)
         self.assertEqual([(row["number"], row["phase"], row["day_shown"]) for row in found], [("0578", "Phase 1", "16-12-2026")])
         self.assertEqual([c["number"] for c in found[0]["fits"]], ["0366"])
+
+    def test_a_phase_that_came_by_shifting_is_not_suggested(self):
+        # it is on the giving household's challan; a Phase 1 date changed since the shift is suggested again
+        record = Record.objects.get(external_id="trk-hh-1")
+        self.answer(record, register.SHIFTED, '{"ph":{"Phase 1":{"d":"2026-12-16"}},"v":1}')
+        challans = [support.challan("ch-1", number="0366", materials=("Bricks", "Cement"), households=("hh-2",))]
+        self.assertEqual(slum_view.missing_challans(self.slum, challans), [])
+        record.answers.filter(question__name=register.SHIFTED).update(value_text='{"ph":{"Phase 1":{"d":"2026-12-10"}},"v":1}')
+        self.assertEqual([row["number"] for row in slum_view.missing_challans(self.slum, challans)], ["0578"])

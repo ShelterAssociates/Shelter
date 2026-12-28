@@ -21,6 +21,7 @@ REASON_CATEGORIES = (
     ("wrong_number", "Wrong number"),
     ("duplicate_cleanup", "Duplicate clean-up"),
     ("undo", "Undo an earlier change"),
+    ("old_date", "Allow old-date corrections"),
     ("other", "Other"),
 )
 SET_STATUSES = (

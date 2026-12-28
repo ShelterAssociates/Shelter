@@ -4,7 +4,7 @@ from collections import Counter
 
 from avni.models import AvniForm
 from avni_console.services.locks import TRACKING as FORM_UUID
-from sanitation_desk.services import register
+from sanitation_desk.services import old_date, register
 
 ENCOUNTER_TYPE = register.TRACKING
 CITY = "Choose City ?"
@@ -33,7 +33,7 @@ def form():
 
 def read_only_names(tracking_form):
     """Questions the form fills by itself: lock fields, the delivery history, anything marked not editable."""
-    names = set()
+    names = {old_date.ACCEPTED}       # written only by the phone, whatever the form cache says
     for group in (tracking_form.definition or {}).get("formElementGroups") or ():
         for element in group.get("formElements") or ():
             for pair in element.get("keyValues") or ():

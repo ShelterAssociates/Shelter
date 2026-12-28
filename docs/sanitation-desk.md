@@ -36,6 +36,13 @@ House and challan numbers are compared whole everywhere (search, pasting, notes,
 leading zeros do not count and letters are compared in capitals, so 42 is 0042 and never 142 or 420; a short
 letter typed apart belongs to the number before it (12 A is 12A). Every date is shown DD-MM-YYYY.
 
+One paper challan with two phases is entered once per phase with the same number (since 24-12-2026). The
+challan list and the card name the other phase ("also entered for Phase 2"), comparing the number as data
+verification does (0367 and 367 are one paper); a number with no digit other than zero (0000, NA, -) names none.
+A number with a comma is flagged: the app refuses to save it, one challan number goes in each entry. A household
+whose phase came by shifting from another household is not eligible for a challan of that phase (W11, the form's
+check of 18-12-2026): that phase is on the giving household's challan.
+
 ## What is guaranteed
 
 - A challan is fetched from AVNI just before the write. If it changed since the review, nothing is written.
@@ -179,6 +186,39 @@ apply on the desk. No checks of the factsheet form are copied.
 - **From the new mastersheet:** a household's drawer has "Correct in the Sanitation desk", for those who can
   open the desk.
 - Previews that were never confirmed are dropped after a day.
+
+## Old-date corrections (since 2026-12-28)
+
+Tracking, Daily reporting and the Family factsheet each have a read-only AVNI question "Old-date limits lifted until"
+(concept `208713de-5fce-4697-8a2c-48fda3dfb2c2`, same uuids on UAT and production; the forms' rules are built by
+`avni-form-mcp/tools/gen-old-date-flag.mjs`). While that day is today or later (India time, included), the field team
+can correct the entry in the app although it is old: on Tracking and Daily reporting the time limits and the "saved
+on an earlier day" locks are lifted and the locked copies are written again from the corrected values on save; on the
+factsheet the 3-month lock is lifted (copied answers are not copied again: what was saved is kept). After that day the
+entry is locked as before. While the flag is on, the phone fills the read-only question "Old-date accepted values"
+(Text, concept `24ee7f7d-baaf-4211-b7a7-e6ee0b347473`, Tracking and Daily reporting) with the old dates it accepted;
+the desk never writes or clears it, and every desk write carries it through unchanged.
+
+- **One entry:** open the house; the box "Old-date corrections" on the entry says whether they are allowed and until
+  when. "Allow old-date corrections…" takes a number of days (1 to 30, 7 by default) and sets today + days; while it
+  is on, "Change the day…" and "End early…" (removes the day). Each goes through the usual review with the reason
+  "Allow old-date corrections" and a written reason, and is logged like every other change (who, when, why, before
+  and after, read back from AVNI). It is saved on its own, never together with other corrections.
+- **Many entries:** the page "Old-date corrections" (desk header; only for those who can save) takes a CSV or XLSX
+  with the columns slum (name or id), household number, form (tracking, daily or factsheet), days, reason. Every row
+  is checked against the web app's copy first and shown (ready, slum or household not found, several households
+  with the number, several entries, no entry, invalid days, unknown form, reason too short, repeated row); nothing is
+  sent until "Apply" is confirmed. Ready rows are then saved five at a time, each as its own logged change with its
+  row's reason. A row whose live reading has a warning (for example a change in AVNI in the last 24 hours) or an
+  error is not written; allow it from the entry, where the warning can be read and ticked. House numbers are matched
+  as everywhere on the desk (whole numbers; leading zeros, spaces and case ignored).
+- The write does not need the form cache to know the new question: the entry is sent back whole with the answer
+  under its concept name and the read-back compares it as a day. Writes off (`SANITATION_DESK_WRITES_ENABLED`) makes
+  both a dry run, as for every other save.
+- The forms' rules were wrapped once more for this flag (marker "Old-date flag v2 (2026-12-28)"); the desk's reading
+  of which questions the app hides sees through every wrapper (checked against the production and UAT exports of
+  2026-12-28 for all three forms: the same conditions before and after). The copied-rule fingerprints
+  (`rule_history.PORTED`) cover only the Material Delivery Register, so nothing there changed.
 
 ## Who may save, and the switch
 

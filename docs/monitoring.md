@@ -28,8 +28,8 @@ When the closing day is a Friday the mails go on Monday and Tuesday. The pure da
 ## What is listed
 
 One line per household and phase (Phase 1, Phase 2, Door/phase 3; the septic tank is never monitored). A phase is on
-the list when its material was given on or after **21 Nov 2026** (`settings.MONITORING_LIST_FROM`, the start of the
-cycle that holds 1 Dec) and no monitoring visit ticking that phase was made on or after the day it was given.
+the list when its material was given on or after **1 Dec 2026** (`settings.MONITORING_LIST_FROM`; owner, 28-12-2026; it was
+21 Nov 2026, the start of the cycle that holds 1 Dec; the AVNI dashboard card uses the same day) and no monitoring visit ticking that phase was made on or after the day it was given.
 
 - A visit waiting for the data team's check counts as done; a visit the checker sent back does not.
 - A visit the data team linked to the household, and a "no monitoring" exception accepted on the desk, count as done.

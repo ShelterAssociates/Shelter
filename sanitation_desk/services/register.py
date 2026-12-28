@@ -26,6 +26,9 @@ PHASE_DATE = {
     "Septic tank": "Date on which septic tank is given",
 }
 GIVEN = "Material given so far"
+# Written by the tracking form when a phase came to the household by shifting from another one (2026-12-18):
+# JSON {"v": 1, "ph": {phase: {"d": the original delivery day YYYY-MM-DD, ...}}}.
+SHIFTED = "Shifted material (locked)"
 STATUS = "Construction status"
 CANCELLED = "Agreement cancelled"
 WINDOW_DAYS = 30

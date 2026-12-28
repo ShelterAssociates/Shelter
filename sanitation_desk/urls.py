@@ -29,4 +29,7 @@ urlpatterns = [
     url(r"^changes/record/(?P<pk>[0-9]+)/recheck\.json$", views.recheck, name="recheck"),
     url(r"^changes/record/(?P<pk>[0-9]+)/revert\.json$", views.revert, name="revert"),
     url(r"^rules/$", views.rules, name="rules"),
+    url(r"^old-date/$", views.old_date_page, name="old_date"),
+    url(r"^old-date/check\.json$", views.old_date_check, name="old_date_check"),
+    url(r"^old-date/apply\.json$", views.old_date_apply, name="old_date_apply"),
 ]

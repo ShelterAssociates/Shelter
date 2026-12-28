@@ -54,6 +54,13 @@ class RuleTests(MonitoringCase):
         self.build()
         self.assertEqual(list(Entry.objects.values_list("phase", flat=True)), ["p2"])
 
+    def test_material_given_before_1_dec_2026_is_not_listed(self):
+        # owner, 28-12-2026: only material delivered on or after 1 Dec 2026 is monitored (page, mail and card)
+        self.toilet(p1=DAY(2026, 11, 30), p2=DAY(2026, 12, 1))
+        self.refresh()
+        self.build()
+        self.assertEqual(list(Entry.objects.values_list("phase", flat=True)), ["p2"])
+
     def test_a_phase_cleared_in_avni_leaves_the_list_and_the_row_is_kept(self):
         record = self.toilet(p1=DAY(2026, 12, 8))
         self.refresh()
