@@ -15,6 +15,7 @@ BUNDLED_FONTS = (
     ("Roboto Bold", "Roboto.ttf", "Bold"),
     ("Roboto Condensed Bold", "Roboto.ttf", "Condensed Bold"),
 )
+# india_post_logo.eps next to the PNG is the vector original, kept for print vendors; plates are drawn from the PNG.
 BUNDLED_ASSETS = (
     ("DIGIPIN symbol", "digipin_symbol", "digipin_symbol.png", True),
     ("India Post logo", "india_post_logo", "india_post_logo.png", False),
