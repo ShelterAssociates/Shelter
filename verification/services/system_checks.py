@@ -142,7 +142,15 @@ def monitoring(facts, info, today):
     if day and day > today:
         found.append(finding("S42", "The visit date is in the future"))
     for phase, given in sorted((info.get("given") or {}).items()):
-        if phase in facts.get("phases", []) and given and day and day < as_day(given):
+        if phase not in facts.get("phases", []) or not given or not day or day >= as_day(given):
+            continue
+        updated = as_day(info.get("updated"))
+        if updated and updated >= as_day(given):
+            found.append(finding("S46", "Visit of {} ticks {}, given later ({}); the form was updated on {}. "
+                                        "Check that the photos show it".format(
+                                            day.strftime("%d-%m-%Y"), PHASE_WORDS.get(phase, phase),
+                                            as_day(given).strftime("%d-%m-%Y"), updated.strftime("%d-%m-%Y"))))
+        else:
             found.append(finding("S43", "Ticks {} but is dated before it was given ({})".format(
                 PHASE_WORDS.get(phase, phase), as_day(given).strftime("%d-%m-%Y"))))
     answers = facts.get("answers") or {}

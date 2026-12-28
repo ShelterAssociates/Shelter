@@ -51,6 +51,7 @@ the paper cannot be verified as it is: it is sent back, or passed as an exceptio
 | S40 (stops) | Monitoring visit | No photo |
 | S41 | Monitoring visit | No phase ticked (link it to the phases it covered) |
 | S42, S43 | Monitoring visit | Dated in the future; ticks a phase but is dated before that phase was given |
+| S46 | Monitoring visit | An earlier visit's form, updated after the phase it ticks was given: do the photos show it? |
 | S44, S45 | Monitoring visit | Repair required (with the issue); toilet not in use |
 | S31–S34 | Factsheet | Toilet not completed; photo reused; house number inside differs; head of family differs from the registration |
 
@@ -104,6 +105,13 @@ through Accounts' **Check now**.
 Every phase of material given (Phase 1, Phase 2, the door) needs a toilet monitoring visit. The septic tank is
 not asked on the Monitoring Form, so it needs none. A visit **covers** a phase when it ticks it ("1st / 2nd / 3rd
 phase") and is dated on or after the day the phase was given; one visit can cover several phases.
+
+An **earlier form that was updated** counts too, for any phase: when the team opens the form of an earlier visit again and
+ticks the phase given since, AVNI keeps the first visit's date, so the day the form was last updated is read as well. The
+form must tick the phase and have been updated on or after the day it was given. The visit comes back to the checker
+(its ticks changed) with remark S46, because the photos may still be the old ones; reject it when they do not show the
+phase. A form from before the start day is read when it was updated for a phase given on or after it. A phase ticked in
+advance on a form never updated afterwards still needs a visit (S43).
 
 - **Not a condition of verifying a challan:** Data and Accounts verify a challan whether or not its houses are
   monitored (the level setting *needs monitoring* still exists in admin, off by default, and would hold a challan
@@ -165,7 +173,8 @@ donor, every paper with its photos, what is missing, donor allocations and the f
 **Missing and to check** (the yellow button beside the breadcrumb on every Data verification page, with the number
 of households missing papers and of papers to check; `/verification/missing/`): opens on everything missing,
 household by household (each household's missing papers with what the city team must do). Search by city, slum
-name, house and kind of paper. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
+name, house and kind of paper. **Export to Excel** downloads everything the filters show, all pages, one line per paper
+(also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
 them as exceptions in one go: each is its own decision with the same rules as one at a time (the first level of
 household checks; a reason of 10 characters or more). *To check* lists every paper waiting for a check, each
 with *Open*.

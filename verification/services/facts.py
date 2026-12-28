@@ -263,13 +263,19 @@ def picture(slum_id, start):
     return {
         "challans": challans, "houses": houses, "toilets": toilets, "factsheets": factsheets, "listed": listed_anywhere,
         "elsewhere": elsewhere_in_city(slum_id, [challan for challan in challans if challan["in_scope"]], number_key),
-        "monitoring": monitoring_visits(base, houses, start),
+        "monitoring": monitoring_visits(base, houses, start, toilets),
         "missing": missing_households(served - set(houses), slum_id),
     }
 
 
-def monitoring_visits(base, houses, start):
-    """{household uuid: [toilet monitoring visit]} on or after the start day, newest first. Cup (MHM) visits are left out."""
+def updated_for_later_phase(phases, updated, dates, start):
+    """True when a form was updated on or after the day a phase it ticks was given, that day being in scope."""
+    return updated is not None and any(dates.get(phase) and start <= dates[phase] <= updated for phase in phases)
+
+
+def monitoring_visits(base, houses, start, toilets):
+    """{household uuid: [toilet monitoring visit]} on or after the start day, newest first. Cup (MHM) visits are left out.
+    An older visit is kept when its form was updated later for a phase given on or after the start day."""
     rows = list(base.filter(kind="encounter", encounter_type=MONITORING_FORM, subject_external_id__in=list(houses),
                             cancel_datetime__isnull=True).values(*RECORD_FIELDS))
     answers = read([row["id"] for row in rows], MONITOR_QUESTIONS)
@@ -277,11 +283,16 @@ def monitoring_visits(base, houses, start):
     for row in rows:
         day = visits.visit_day(row["record_datetime"])
         own = answers[row["id"]]
-        if day is None or day < start or text(own, MONITOR_PROJECT) == "MHM":
+        if day is None or text(own, MONITOR_PROJECT) == "MHM":
+            continue
+        phases = sorted({MONITOR_TICKS[value] for value in texts(own, MONITOR_PHASES) if value in MONITOR_TICKS})
+        updated = visits.visit_day(row["last_modified_at"])
+        dates = toilets.get(row["subject_external_id"], {}).get("dates", {})
+        if day < start and not updated_for_later_phase(phases, updated, dates, start):
             continue
         found[row["subject_external_id"]].append({
             "uuid": row["external_id"], "day": day, "project": text(own, MONITOR_PROJECT),
-            "phases": sorted({MONITOR_TICKS[value] for value in texts(own, MONITOR_PHASES) if value in MONITOR_TICKS}),
+            "phases": phases, "updated": updated,
             "photos": photos(own, (MONITOR_PHOTO,)),
             "answers": {name: text(own, name) for name in MONITOR_ANSWERS if text(own, name)},
             "by": row["created_by"] or "", "on": row["created_at"],

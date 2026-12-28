@@ -49,8 +49,10 @@ GAP_TODO = {
                       "चलन आणि टॉयलेट फॉर्ममधील तारीख एकसारखी करा"),
     "no_photo": ("Upload the missing photo in the same entry", "त्याच नोंदीत राहिलेला फोटो अपलोड करा"),
     "no_factsheet": ("Fill the family factsheet with its photos", "फोटोसह फॅमिली फॅक्टशीट भरा"),
-    "no_monitoring": ("Do the toilet monitoring visit for this phase and fill the monitoring form",
-                      "या फेजसाठी मॉनिटरिंग भेट करून मॉनिटरिंग फॉर्म भरा"),
+    "no_monitoring": ("Do the toilet monitoring visit for this phase and fill the monitoring form; if you update the "
+                      "earlier form instead, tick this phase and add its new photo",
+                      "या फेजसाठी मॉनिटरिंग भेट करून मॉनिटरिंग फॉर्म भरा; आधीचाच फॉर्म अपडेट करत असाल तर "
+                      "त्यात हा फेज टिक करा आणि नवीन फोटो जोडा"),
 }
 
 

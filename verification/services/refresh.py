@@ -191,7 +191,8 @@ def build(picture, today):
                 "house": house["number"], "head": house["head"], "day": reader.iso(visit["day"]), "phases": visit["phases"],
                 "photos": visit["photos"], "answers": visit["answers"],
             }
-            info = {"given": {phase: day for phase, day in given.items() if day}, "project": visit["project"]}
+            info = {"given": {phase: day for phase, day in given.items() if day}, "project": visit["project"],
+                    "updated": reader.iso(visit["updated"])}
             label = short("Monitoring, house {}, {}".format(house["number"], visit["day"].strftime("%d-%m-%Y")))
             add(Draft(MONITORING, visit["uuid"], uuid, house["number"], "", label, facts, info,
                       system_checks.monitoring(facts, info, today), visit["by"], visit["on"]))

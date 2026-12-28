@@ -13,7 +13,9 @@
     <datalist id="vf-slum-names">{% for name in slum_names %}<option value="{{ name }}">{% endfor %}</datalist>
     <label>House<input class="ph-input vf-input-short" type="search" name="house" value="{{ filters.house }}" placeholder="e.g. 415" autocomplete="off"></label>
     {% if filters.view == "missing" %}<label>What is missing<select class="ph-select" name="kind" data-vf-autosubmit><option value="">Everything</option>{% for key, label in kinds %}<option value="{{ key }}"{% if filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
+    {% if filters.slum and not filters.q %}<input type="hidden" name="slum" value="{{ filters.slum }}">{% endif %}
     <button class="ph-btn ph-btn--primary">Search</button>
+    <button class="ph-btn" name="format" value="xlsx" title="Everything these filters show, all pages, as an Excel file">Export to Excel</button>
     {% if filters.city or filters.q or filters.house or filters.kind or filters.slum %}<a class="ph-btn" href="?view={{ filters.view }}">Clear</a>{% endif %}
   </form>
 

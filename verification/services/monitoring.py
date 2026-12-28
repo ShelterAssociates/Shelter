@@ -12,8 +12,16 @@ COVERED = (OK, EXCEPTION, WAITING)
 
 
 def covers(visit, phase, given, linked):
-    """A visit covers a phase when the form ticks it on or after the day it was given, or the data team linked it."""
-    return linked or (phase in visit["phases"] and visit["day"] >= given)
+    """A visit covers a phase when the form ticks it on or after the day it was given, or the data team linked it.
+    The team often opens the earlier visit's form again and ticks the new phase; AVNI keeps the first visit's date, so
+    the day the form was last updated counts too (the checker sees remark S46)."""
+    return linked or (phase in visit["phases"] and (visit["day"] >= given or (visit.get("updated") or "") >= given))
+
+
+def updated_for(visit, phase, given):
+    """The day a visit's form was updated, when only that update (not the visit's date) covers the phase; else ""."""
+    day, updated = visit.facts.get("day") or "", visit.info.get("updated") or ""
+    return updated if phase in (visit.facts.get("phases") or []) and day < given <= updated else ""
 
 
 def cover(phase, given, visits, links):
@@ -58,7 +66,8 @@ def by_household(slum_id, start, uuids=None):
         own = list(visits[uuid]) + [linked_items[visit] for visit in links[uuid] if visit in linked_items
                                     and linked_items[visit].household_uuid != uuid]
         shaped = [{"id": item.record_uuid, "item": item, "day": item.facts.get("day") or "", "status": item.status,
-                   "exception": item.exception, "phases": item.facts.get("phases") or []} for item in own]
+                   "exception": item.exception, "phases": item.facts.get("phases") or [],
+                   "updated": item.info.get("updated") or ""} for item in own]
         shaped.sort(key=lambda visit: visit["day"])
         found[uuid] = {}
         for phase, day in sorted(phases.items()):
@@ -67,6 +76,7 @@ def by_household(slum_id, start, uuids=None):
             if state in (MISSING, REJECTED_STATE) and gap is not None and gap.closed_as == "excepted":
                 state = EXCEPTION
             found[uuid][phase] = {"state": state, "given": day, "visit": visit["item"] if visit else None,
+                                  "updated": updated_for(visit["item"], phase, day) if visit else "",
                                   "gap": gap, "label": "{} monitoring".format(PHASE_NAMES[phase])}
     return found
 
@@ -79,7 +89,10 @@ def detail(entry):
         return "Accepted without a visit"
     if entry["state"] == REJECTED_STATE:
         return "The visit of {} was sent back".format(day_text(visit.facts.get("day")))
-    return "Visit of {}".format(day_text(visit.facts.get("day"))) if visit else ""
+    if visit is None:
+        return ""
+    updated = ", form updated {}".format(day_text(entry["updated"])) if entry.get("updated") else ""
+    return "Visit of {}{}".format(day_text(visit.facts.get("day")), updated)
 
 
 def day_text(value):
@@ -95,7 +108,8 @@ def wanted_gaps(picture, links, start):
         if house is None:
             continue
         visits = [{"id": visit["uuid"], "day": visit["day"].isoformat(), "phases": visit["phases"], "status": "waiting",
-                   "exception": False} for visit in picture.get("monitoring", {}).get(uuid, [])]
+                   "updated": visit["updated"].isoformat() if visit["updated"] else "", "exception": False}
+                  for visit in picture.get("monitoring", {}).get(uuid, [])]
         for visit_uuid in links.get(uuid, {}):
             if all(visit["id"] != visit_uuid for visit in visits):
                 visits.append({"id": visit_uuid, "day": "", "phases": [], "status": "waiting", "exception": False})
