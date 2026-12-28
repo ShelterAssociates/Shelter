@@ -5,11 +5,12 @@ import tempfile
 from pathlib import Path
 
 from django.contrib.auth.models import Group
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 
-from invoices import bills, compose, desk, setup
+from invoices import bills, compose, desk, setup, sources
 from invoices.models import AvniCount, AvniVendorName, Material, SetupChange, Vendor, VendorRate
 from invoices.tests.seed_support import OldBills
 from invoices.tests.support import DAY, add_rate, make_city, make_user
@@ -72,6 +73,41 @@ class VendorTests(DashboardCase):
         self.assertIn("Navkar H/W", setup.avni_names_waiting(self.city))
         self.assertEqual(list(SetupChange.objects.filter(kind="vendor", object_id=self.navkar.pk).values_list("before", "after")),
                          [("Navkar H/W", ""), ("", "Navkar H/W")])
+
+    @mock.patch("invoices.sources.avni_vendor_names", return_value={"Navkar hardware"})
+    def test_one_avni_name_stands_for_a_vendor_in_each_city(self, names):
+        thane = make_city("Thane")
+        twin = Vendor.objects.create(name="Navkar Hardware", city=thane, gst_mode="none")
+        self.assertEqual(setup.avni_names_waiting(self.city), [])
+        self.assertEqual(setup.avni_names_waiting(thane), ["Navkar hardware"], "matched in Navi Mumbai only")
+        row = setup.map_name(self.admin, twin, "Navkar hardware")
+        found = sources.vendors_by_city()
+        self.assertEqual((found[self.city.id]["Navkar hardware"], found[thane.id]["Navkar hardware"]), (self.navkar, twin))
+        self.assertEqual(setup.avni_names_waiting(thane), [])
+        second = Vendor.objects.create(name="Other", city=thane)
+        with self.assertRaises(bills.Refused) as refused:
+            setup.map_name(self.admin, second, "Navkar hardware")
+        self.assertIn("already stands for Navkar Hardware", refused.exception.message)
+        with self.assertRaises(ValidationError):
+            AvniVendorName(avni_name="Navkar hardware", vendor=second).full_clean()
+        setup.unmap_name(self.admin, row)
+        self.assertEqual(sources.vendors_by_city()[self.city.id]["Navkar hardware"], self.navkar, "the other city keeps its own")
+        self.assertEqual(setup.avni_names_waiting(thane), ["Navkar hardware"])
+
+    def test_the_vendor_of_another_city_does_not_take_the_houses(self):
+        thane = make_city("Thane")
+        twin = Vendor.objects.create(name="Krupa Thane", city=thane)
+        name = self.vendor.avni_names.get()
+        AvniVendorName.objects.filter(pk=name.pk).update(vendor=twin)
+        self.assertFalse(any(self.vendor.id in ids for house in sources.houses(self.slum.id).values()
+                             for ids in house["vendors"].values()))
+        AvniVendorName.objects.create(avni_name=name.avni_name, vendor=self.vendor, confirmed_by=self.admin,
+                                      confirmed_on=name.confirmed_on)
+        houses = sources.houses(self.slum.id).values()
+        self.assertTrue(any(self.vendor.id in ids for house in houses for ids in house["vendors"].values()))
+        self.assertFalse(any(twin.id in ids for house in houses for ids in house["vendors"].values()))
+        card = next(card for card in desk.build_cards(self.city, TODAY) if card["vendor"] == self.vendor)
+        self.assertEqual(card["state"], "ready")
 
     @mock.patch("invoices.sources.avni_vendor_names", return_value={"Om traders"})
     def test_vendor_pages(self, names):
@@ -176,13 +212,14 @@ class VersionTests(DashboardCase):
         add_rate(self.vendor, self.cement, "374", "18", DAY(2026, 12, 5), self.admin)
         item = next(entry for entry in rates.versions(self.vendor, TODAY) if entry["material"] == self.cement)
         self.assertEqual(item["state"], "in_use")
-        self.assertEqual((item["current"]["number"], item["current"]["change"], item["current"]["big"], item["current"]["previous"]),
-                         (2, D("10.0"), True, 1))
-        first = item["versions"][-1]["row"]
+        self.assertEqual((item["current"]["number"], item["current"]["change"], item["current"]["big"], item["current"]["previous"].rate),
+                         (None, D("10.0"), True, D("340")))
+        rates.lock_card(self.accounts, self.vendor, rates.open_stamp(self.vendor))
+        first = item["entries"][-1]["row"]
         setup.reuse_rate(self.accounts, self.vendor, {"row": first.pk, "valid_from": "2026-12-10"})
         item = next(entry for entry in rates.versions(self.vendor, TODAY) if entry["material"] == self.cement)
         current = item["current"]
-        self.assertEqual((current["number"], current["same_as"], current["row"].rate, current["change"]), (3, 1, D("340"), D("-9.1")))
+        self.assertEqual((current["number"], current["same_as"], current["row"].rate, current["change"]), (None, 1, D("340"), D("-9.1")))
         self.assertEqual(compose.rate_card(self.vendor, TODAY)[self.cement].rate, D("340"))
         self.assertEqual(compose.rate_card(self.vendor, DAY(2026, 12, 6))[self.cement].rate, D("374"))
 
@@ -200,7 +237,7 @@ class VersionTests(DashboardCase):
         add_rate(self.vendor, self.pan, "520", "18", DAY(2026, 12, 30), self.admin)
         items = {entry["material"]: entry for entry in rates.versions(self.vendor, TODAY)}
         self.assertEqual(items[self.cement]["state"], "stopped")
-        self.assertEqual(items[self.cement]["last_rate"]["number"], 1)
+        self.assertEqual(items[self.cement]["last_rate"]["row"].rate, 340)
         self.assertEqual(len(items[self.pan]["later"]), 1)
         self.assertEqual(items[self.pan]["state"], "in_use")
 
@@ -209,15 +246,15 @@ class VersionTests(DashboardCase):
         url = reverse("invoices:rates_vendor", args=[self.vendor.pk])
         page = self.client.get(url)
         self.assertContains(page, "Rates in use today (3)")
-        self.assertContains(page, "First version")
+        self.assertContains(page, "First rate")
         self.assertContains(page, "+ Add a material")
         cement = VendorRate.objects.get(vendor=self.vendor, material=self.cement)
         self.client.post(url, {"action": "change", "material": self.cement.pk, "rate": "357", "gst_percent": "18", "valid_from": "2026-12-01"})
         page = self.client.get(url)
         self.assertContains(page, "▲ 5.0%")
-        self.assertContains(page, "Use v1 again")
+        self.assertContains(page, "Use ₹340.00 again")
         self.client.post(url, {"action": "reuse", "row": cement.pk, "valid_from": "2026-12-02"})
-        self.assertContains(self.client.get(url), "same as v1")
+        self.assertContains(self.client.get(url), "Earlier version used again")
 
 
 class VendorsNowTests(TestCase):

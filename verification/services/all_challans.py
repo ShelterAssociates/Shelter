@@ -29,6 +29,9 @@ BILLS = (("none", "Not on a bill"), ("bill", "On a bill"), ("paid", "Bill paid")
 CHALLAN_QUESTIONS = (facts.NUMBER, facts.DELIVERY_DATE, facts.PHASE, facts.SERVED, facts.CHALLAN_COMMENT)
 
 
+SLUM_CITY = "slum__electoral_ward__administrative_ward__city_id"
+
+
 def in_current_version(rows):
     """The records of each slum's current data version."""
     starts = {row["slum_id"]: [] for row in rows}
@@ -42,11 +45,11 @@ def in_current_version(rows):
 def sponsors_and_vendors(house_uuids):
     """{household uuid: {sponsor: name, vendors: {phase: names}}} from the newest tracking form, else Daily Reporting."""
     from invoices import sources
-    from invoices.models import AvniSponsorName, AvniVendorName
+    from invoices.models import AvniSponsorName
 
     rows = Record.objects.filter(
         kind="program_encounter", encounter_type__in=(visits.TRACKING, visits.DAILY_REPORTING), is_voided=False,
-        slum__isnull=False, subject_external_id__in=house_uuids).values("version", "slum_id", *facts.RECORD_FIELDS)
+        slum__isnull=False, subject_external_id__in=house_uuids).values("version", "slum_id", SLUM_CITY, *facts.RECORD_FIELDS)
     by_house = defaultdict(list)
     for row in in_current_version(list(rows)):
         by_house[row["subject_external_id"]].append(row)
@@ -61,10 +64,11 @@ def sponsors_and_vendors(house_uuids):
     for (record_id, *_), (question, name) in zip(answers, resolved):
         if name:
             names[record_id][question].append(name)
-    vendor_map, sponsor_map = sources.mapped(AvniVendorName, "vendor"), sources.mapped(AvniSponsorName, "sponsor")
+    city_vendors, sponsor_map = sources.vendors_by_city(), sources.mapped(AvniSponsorName, "sponsor")
     found = {}
     for uuid, row in chosen.items():
         own = names[row["id"]]
+        vendor_map = city_vendors.get(row[SLUM_CITY], {})
         sponsor = (own.get(sources.SPONSOR_QUESTION) or [""])[0]
         found[uuid] = {
             "sponsor": sponsor_map[sponsor].organization_name if sponsor in sponsor_map else sponsor,

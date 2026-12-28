@@ -219,6 +219,15 @@
       "pick_when_new": true
     },
     {
+      "id": "invoices-city-kits",
+      "label": "Invoices: add Navi Mumbai's Phase 2 and door kits (quantity per house) and match AVNI's \"New Alfa traders\" to New Alfa, start the late-typed rates of Navkar, New Alfa and M S Buildpro on 1 Oct 2026",
+      "args": [
+        "seed_city_kits"
+      ],
+      "when": "Once, after migrate of invoices (it stops and writes nothing before that). Safe to run again: a kit row, a match or a rate day already set, also by hand, is kept.",
+      "pick_when_new": true
+    },
+    {
       "id": "invoices-seed-proposal",
       "label": "Invoices: write the setup workbook (vendors per city, GST setting, AVNI vendor name matches) to /tmp/invoices-seed-proposal.xlsx",
       "args": [

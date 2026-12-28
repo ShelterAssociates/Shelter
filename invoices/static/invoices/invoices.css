@@ -519,6 +519,13 @@ select.ws-input { height: auto; min-height: 38px; line-height: 1.3; padding: 7px
 .rt-mat span { color: var(--inv-muted); font-size: 12px; }
 .rt-rate strong { font-size: 17px; }
 .rt-v { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--ws-blue-soft); color: #3d6a96; font-size: 12px; font-weight: 700; }
+.rt-open { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--ws-warn-soft); color: var(--ws-warn); font-size: 12px; font-weight: 700; }
+.rt-lock-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+.rt-lock-row .rt-title { flex: 1 1 320px; }
+.rt-card-version { border-top: 1px solid var(--ws-line-soft); padding: 8px 4px; }
+.rt-card-version summary { cursor: pointer; }
+.rt-later { border-top: 1px solid var(--ws-line-soft); }
+.rt-row--later { grid-template-columns: minmax(180px, 1.4fr) minmax(200px, 2fr) auto; }
 .rt-up { color: var(--ws-bad); font-weight: 700; }
 .rt-down { color: var(--ws-ok); font-weight: 700; }
 .rt-up.is-big, .rt-down.is-big { padding: 1px 6px; border-radius: 4px; background: var(--ws-warn-soft); }

@@ -15,7 +15,7 @@ from django.test import SimpleTestCase, TestCase
 from avni.models import AvniForm, AvniFormQuestion
 from invoices import money, seeding
 from invoices.models import (AvniCount, AvniSponsorName, AvniVendorName, CitySetting, CitySettingChange, Invoice,
-                             InvoiceHouse, InvoiceLine, KitItem, Material, Vendor, VendorRate)
+                             InvoiceHouse, InvoiceLine, KitItem, Material, RateVersion, Vendor, VendorRate)
 from invoices.tests import plain_money
 from invoices.tests.seed_support import OldBills
 from invoices.tests.support import DAY, NOW, Case, add_kit, add_rate, make_slum, make_user
@@ -356,6 +356,8 @@ class RateAndKitEdgeTests(Case):
     def test_append_only_rows_are_refused_one_by_one(self):
         rate = add_rate(self.vendor, self.bricks, "8.50", "5", DAY(2026, 12, 1), self.admin)
         kit = add_kit(self.city, "A", "p2", self.trap, "1", DAY(2026, 12, 1), self.admin)
+        rate.version = RateVersion.objects.create(vendor=self.vendor, number=1, locked_by=self.admin)
+        rate.save()
         for row in (rate, kit):
             self.assertRaises(AppendOnlyError, row.save)
             self.assertRaises(AppendOnlyError, row.delete)

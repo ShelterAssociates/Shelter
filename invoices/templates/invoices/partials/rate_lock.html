@@ -1,0 +1,18 @@
+{% load invoice_money %}
+<section class="inv-card rt-lock">
+  <div class="rt-lock-row">
+    <div class="rt-title"><h3>{% if card_versions %}Rate card: Version {{ card_versions.0.version.number }}{% else %}Rate card: no version yet{% endif %}</h3>
+      <p class="inv-muted">{% if open_count %}<strong class="rt-open">{{ open_count }} rate{{ open_count|pluralize }} not locked yet.</strong> Bills use them already. Correct or remove them until you lock; Lock keeps the whole card as Version {{ next_version }}.{% elif card_versions %}All rates are locked. A change adds a new rate, which goes into Version {{ next_version }}.{% else %}Add the rates first, then lock the card as Version 1.{% endif %}</p></div>
+    {% if open_count %}<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="lock"><input type="hidden" name="seen" value="{{ open_stamp }}">
+      <button class="inv-btn inv-btn--primary" data-confirm="Lock {{ open_count }} rate{{ open_count|pluralize }} of {{ vendor.name }} as Version {{ next_version }}? Locked rates can no longer be corrected or removed; a later change goes into the next version.">Lock as Version {{ next_version }}</button></form>{% endif %}
+  </div>
+  {% for card in card_versions %}
+  <details class="rt-card-version"><summary><strong>Version {{ card.version.number }}</strong> · locked {{ card.version.locked_on|date:"d-M-Y H:i" }} by {{ card.version.locked_by.get_full_name|default:card.version.locked_by.username }} · {{ card.added }} rate{{ card.added|pluralize }} new or changed</summary>
+    <table class="inv-table"><thead><tr><th>Material</th><th>Phase</th><th class="num">Rate</th><th class="num">GST %</th><th>From</th><th></th></tr></thead><tbody>
+    {% for entry in card.rows %}<tr><td>{{ entry.row.material.name }}</td><td>{{ entry.row.material.get_phase_display }}</td>
+      {% if entry.row.stops %}<td colspan="2">Stopped</td>{% else %}<td class="num">{{ entry.row.rate|rate }}</td><td class="num">{{ entry.row.gst_percent|floatformat:"-2" }}</td>{% endif %}
+      <td>{{ entry.row.valid_from|date:"d-M-Y" }}</td><td>{% if entry.new %}<span class="inv-muted">new in this version</span>{% endif %}</td></tr>{% endfor %}
+    </tbody></table>
+  </details>
+  {% endfor %}
+</section>

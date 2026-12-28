@@ -3,6 +3,7 @@ import re
 import unicodedata
 
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.db import DatabaseError, models, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -163,13 +164,25 @@ class Confirmed(models.Model):
 
 
 class AvniVendorName(Confirmed):
+    """One supplier can work in several cities, with a vendor row in each: a name stands for one vendor per city."""
+
+    avni_name = models.CharField("Name in AVNI", max_length=200)
     vendor = models.ForeignKey(Vendor, null=True, blank=True, on_delete=models.SET_NULL, related_name="avni_names")
 
     class Meta(Confirmed.Meta):
         verbose_name = "AVNI vendor name"
+        unique_together = (("avni_name", "vendor"),)
 
     def target(self):
         return self.vendor_id
+
+    def clean(self):
+        if self.vendor is None:
+            return
+        taken = AvniVendorName.objects.filter(avni_name=self.avni_name, vendor__city=self.vendor.city).exclude(
+            pk=self.pk).exclude(vendor=self.vendor).select_related("vendor").first()
+        if taken:
+            raise ValidationError("{} already stands for {} in {}".format(self.avni_name, taken.vendor, self.vendor.city))
 
 
 class AvniSponsorName(Confirmed):
@@ -234,8 +247,27 @@ class KitItem(AppendOnly):
         return {material: qty for material, qty in latest.items() if qty > 0}
 
 
+class RateVersion(AppendOnly):
+    """A vendor's whole rate card as locked on a day: Version 1, 2…; its rows no longer change."""
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    vendor = models.ForeignKey(Vendor, on_delete=models.PROTECT, related_name="rate_versions")
+    number = models.PositiveIntegerField()
+    locked_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    locked_on = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("vendor", "-number")
+        unique_together = (("vendor", "number"),)
+
+    def __str__(self):
+        return "{} Version {}".format(self.vendor, self.number)
+
+
 class VendorRate(AppendOnly):
-    """A vendor's rate and GST % for a material from a day; a new rate is a new row."""
+    """A vendor's rate and GST % for a material from a day. Used on bills at once; it can be corrected or removed until
+    the card is locked, after that a new rate is a new row."""
 
     objects = AppendOnlyQuerySet.as_manager()
 
@@ -250,6 +282,8 @@ class VendorRate(AppendOnly):
     stops = models.BooleanField(default=False, help_text="From this day the vendor no longer supplies this material")
     based_on = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
                                  help_text="The earlier version this row uses again")
+    version = models.ForeignKey(RateVersion, null=True, blank=True, on_delete=models.PROTECT, related_name="rows",
+                                help_text="The version it was locked in; empty while it is not locked")
 
     class Meta:
         verbose_name = "vendor rate row"
@@ -262,6 +296,18 @@ class VendorRate(AppendOnly):
 
     def __str__(self):
         return "{} {}: {} from {}".format(self.vendor, self.material, self.rate, self.valid_from)
+
+    def refuse_locked(self):
+        if self.pk and VendorRate.objects.filter(pk=self.pk, version__isnull=False).exists():
+            raise AppendOnlyError("A locked rate is never changed or deleted")
+
+    def save(self, *args, **kwargs):
+        self.refuse_locked()
+        models.Model.save(self, *args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        self.refuse_locked()
+        return models.Model.delete(self, *args, **kwargs)
 
     @classmethod
     def on(cls, vendor, material, day):
