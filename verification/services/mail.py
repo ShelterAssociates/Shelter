@@ -22,7 +22,7 @@ from verification.models import (
     CheckPoint,
     Clearance, Event, Gap, Item,
 )
-from verification.services import figures, readiness, scope, steps
+from verification.services import figures, form_history, readiness, scope, steps
 from verification.services.present import person, shown_day, shown_moment
 
 DAILY, STATUS = "verification_daily", "verification_status"
@@ -49,9 +49,15 @@ GAP_TODO = {
                       "चलन आणि टॉयलेट फॉर्ममधील तारीख एकसारखी करा"),
     "no_photo": ("Upload the missing photo in the same entry", "त्याच नोंदीत राहिलेला फोटो अपलोड करा"),
     "no_factsheet": ("Fill the family factsheet with its photos", "फोटोसह फॅमिली फॅक्टशीट भरा"),
-    "no_monitoring": ("Do the toilet monitoring visit for this phase and fill the monitoring form",
-                      "या फेजसाठी मॉनिटरिंग भेट करून मॉनिटरिंग फॉर्म भरा"),
+    "no_monitoring": ("Do the toilet monitoring visit for this phase and fill the monitoring form; if you update the "
+                      "earlier form instead, tick this phase and add its new photo",
+                      "या फेजसाठी मॉनिटरिंग भेट करून मॉनिटरिंग फॉर्म भरा; आधीचाच फॉर्म अपडेट करत असाल तर "
+                      "त्यात हा फेज टिक करा आणि नवीन फोटो जोडा"),
 }
+
+
+SAVED_AGAIN = (". You saved it on {}, but what is checked did not change",
+               ". तुम्ही {} रोजी ही नोंद सेव्ह केली, पण तपासली जाणारी माहिती किंवा फोटो बदललेले नाहीत")
 
 
 def team_purpose(city_name):
@@ -246,6 +252,7 @@ def rejected_rows(city_id):
             "wrong_mr": [text_mr or text for text, text_mr in wrong], "comment": event.comment if event else "",
             "on": shown_moment(item.rejected_on)[:10], "times": item.reminder_count, "new": item.reminded_on is None,
             "days": (now - item.rejected_on).days if item.rejected_on else 0,
+            "saved_again": shown_moment(form_history.saved_again(item))[:10],
         })
     rows.sort(key=lambda row: -row["days"])
     return rows
@@ -287,15 +294,18 @@ def todo_rows(city_name, rejected, gaps):
     rows = []
     for row in rejected:
         reasons = "; ".join(row["wrong"]) or row["comment"]
+        again, again_mr = [text.format(row["saved_again"]) if row.get("saved_again") else "" for text in SAVED_AGAIN]
         rows.append([row["slum"], city_name, row["house"],
-                     "Open this entry in the AVNI app and correct it: {}".format(reasons),
-                     "AVNI ॲपमध्ये ही नोंद उघडून दुरुस्त करा: {}".format("; ".join(row["wrong_mr"]) or row["comment"]),
+                     "Open this entry in the AVNI app and correct it: {}{}".format(reasons, again),
+                     "AVNI ॲपमध्ये ही नोंद उघडून दुरुस्त करा: {}".format("; ".join(row["wrong_mr"]) or row["comment"]) + again_mr,
                      row["what"], row["phase"], "Sent back after checking", row["comment"], row["on"], row["days"],
                      "New" if row["new"] else "From before", row["times"]])
     for group in gaps:
         todo, todo_mr = GAP_TODO.get(group["kind"], (group["en"], group["mr"]))
         for row in group["rows"]:
-            rows.append([row["slum"], city_name, row["house"], todo, todo_mr,
+            notes = [form_history.note(row["gap"].detail, shown_day, language) for language in (0, 1)]
+            rows.append([row["slum"], city_name, row["house"], ". ".join(filter(None, (todo, notes[0]))),
+                         ". ".join(filter(None, (todo_mr, notes[1]))),
                          "Challan {}".format(row["challan"]) if row["challan"] else row["label"], row["phase"],
                          group["en"], "", row["on"], row["days"], "New" if row["new"] else "From before",
                          row["gap"].reminder_count])

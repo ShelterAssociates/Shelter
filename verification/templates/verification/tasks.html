@@ -72,7 +72,7 @@
             <td>{{ item.uploaded_by|default:"Not recorded" }}</td>
             <td><span class="vf-state vf-state--{{ item.status }}"><i></i>{{ item.status_name }}</span>{% if item.exception %}<br><span class="vf-state vf-state--exception"><i></i>Exception</span>{% endif %}</td>
             <td>{% if item.level %}{{ item.level.name }}{% endif %}</td>
-            <td>{% if tab == "sent_back" %}{{ item.rejected_on }}{% else %}{{ item.waiting_days }} day{{ item.waiting_days|pluralize }}{% if item.overdue %} <span class="vf-word vf-word--late">overdue</span>{% endif %}{% endif %}</td>
+            <td>{% if tab == "sent_back" %}{{ item.rejected_on }}{% if item.saved_again %}<br><span class="vf-word vf-word--look">Saved again in AVNI on {{ item.saved_again }}, but nothing that is checked changed</span>{% endif %}{% else %}{{ item.waiting_days }} day{{ item.waiting_days|pluralize }}{% if item.overdue %} <span class="vf-word vf-word--late">overdue</span>{% endif %}{% endif %}</td>
             <td><button type="button" class="ph-btn ph-btn--sm{% if item.can.decide %} ph-btn--primary{% endif %}" data-vf-review="{{ item.id }}">{% if item.can.decide %}Check{% else %}Open{% endif %}</button></td></tr>
       {% empty %}<tr><td colspan="8" class="vf-muted">Nothing here.</td></tr>
       {% endfor %}

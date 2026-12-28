@@ -514,6 +514,9 @@
   // A paper uploaded again after it was sent back: why it went back, and what the field team changed.
   function recheckHtml(item) {
     var again = item.recheck;
+    if (item.saved_again) {
+      return '<p class="vf-remark">Saved again in AVNI on ' + esc(item.saved_again) + ", but nothing that is checked changed.</p>";
+    }
     if (!again) { return ""; }
     return '<div class="vf-recheck"><b>Re-check.</b> Sent back on ' + esc(again.sent_back_on) + " by " + esc(again.by) +
       (again.wrong.length ? ": " + esc(again.wrong.join("; ")) : "") + (again.comment ? ". " + esc(again.comment) : "") + "." +

@@ -17,7 +17,7 @@
   <tr>
     <td><strong>{{ row.what }}</strong>{% if row.phase %}<br><span class="muted">{{ row.phase }}</span>{% endif %}</td>
     <td>{{ row.slum }}</td>
-    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}</td>
+    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}{% if row.saved_again %}<br><strong>{{ row.saved_again }} रोजी नोंद सेव्ह केली, पण तपासली जाणारी माहिती किंवा फोटो बदललेले नाहीत. / Saved again on {{ row.saved_again }}, but what is checked did not change.</strong>{% endif %}</td>
     <td>{{ row.on }}</td>
   </tr>
   {% endfor %}
@@ -31,7 +31,7 @@
   <tr>
     <td><strong>{{ row.what }}</strong>{% if row.phase %}<br><span class="muted">{{ row.phase }}</span>{% endif %}</td>
     <td>{{ row.slum }}</td>
-    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}</td>
+    <td>{% if row.wrong_mr %}काय चुकले: {{ row.wrong_mr|join:"; " }}<br>What is wrong: {{ row.wrong|join:"; " }}<br>{% endif %}{{ row.comment }}{% if row.saved_again %}<br><strong>{{ row.saved_again }} रोजी नोंद सेव्ह केली, पण तपासली जाणारी माहिती किंवा फोटो बदललेले नाहीत. / Saved again on {{ row.saved_again }}, but what is checked did not change.</strong>{% endif %}</td>
     <td>{{ row.days }} day{{ row.days|pluralize }} since {{ row.on }}<br><span class="muted">in {{ row.times }} email{{ row.times|pluralize }} so far</span></td>
   </tr>
   {% endfor %}

@@ -51,7 +51,9 @@ the paper cannot be verified as it is: it is sent back, or passed as an exceptio
 | S40 (stops) | Monitoring visit | No photo |
 | S41 | Monitoring visit | No phase ticked (link it to the phases it covered) |
 | S42, S43 | Monitoring visit | Dated in the future; ticks a phase but is dated before that phase was given |
+| S46 | Monitoring visit | An earlier visit's form, updated after the phase it ticks was given: do the photos show it? |
 | S44, S45 | Monitoring visit | Repair required (with the issue); toilet not in use |
+| S25, S35 | Agreement, factsheet | The house has another, older entry of the form that was saved later and says something else. The newest entry is the one read; correct it, or void the wrong one |
 | S31–S34 | Factsheet | Toilet not completed; photo reused; house number inside differs; head of family differs from the registration |
 
 One challan often covers households of several slums, and each slum's register has its own entry for it. When
@@ -104,6 +106,21 @@ through Accounts' **Check now**.
 Every phase of material given (Phase 1, Phase 2, the door) needs a toilet monitoring visit. The septic tank is
 not asked on the Monitoring Form, so it needs none. A visit **covers** a phase when it ticks it ("1st / 2nd / 3rd
 phase") and is dated on or after the day the phase was given; one visit can cover several phases.
+
+An **earlier form that was updated** counts too, for any phase, when something in it **really changed** on or after the day
+the phase was given: the phase was ticked, a photo was added or an answer changed (`services/form_history.py`). AVNI only
+says when a form was last saved, so each nightly reading is compared with the one before and the day of each change is kept.
+The checker sees remark S46, which says what changed; reject it when the photos do not show the phase.
+
+| The form was saved again and | Result |
+|---|---|
+| the phase was ticked, or a photo or answer changed | counts, with remark S46 |
+| nothing changed | still missing; the list says "saved again, but its ticks, photos and answers did not change" |
+| the phase is not ticked | still missing; the list says "updated, but this phase is not ticked in it" |
+| we hold no version from before the phase was given | counts, with remark S46 "what changed then is not known" |
+
+The notes show on the Missing page, in its Excel and in the team's Excel. A form from before the start day is read when it
+was updated for a phase given on or after it.
 
 - **Not a condition of verifying a challan:** Data and Accounts verify a challan whether or not its houses are
   monitored (the level setting *needs monitoring* still exists in admin, off by default, and would hold a challan
@@ -165,7 +182,11 @@ donor, every paper with its photos, what is missing, donor allocations and the f
 **Missing and to check** (the yellow button beside the breadcrumb on every Data verification page, with the number
 of households missing papers and of papers to check; `/verification/missing/`): opens on everything missing,
 household by household (each household's missing papers with what the city team must do). Search by city, slum
-name, house and kind of paper. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
+name, house and kind of paper, and by date: pick a **billing cycle** (6th to 20th, 21st to 5th) or **Custom dates** with
+From, To or both. The date is the day the material was given, or the date on the paper (a house on a challan has the
+challan's date, a missing factsheet the day the toilet was completed). The counts, the pages and the Excel all follow the
+same filters. **Export to Excel** downloads everything the filters show, all pages, one line per paper
+(also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
 them as exceptions in one go: each is its own decision with the same rules as one at a time (the first level of
 household checks; a reason of 10 characters or more). *To check* lists every paper waiting for a check, each
 with *Open*.
@@ -189,6 +210,7 @@ each paper with what was checked:
 |---|---|---|
 | Waiting, nobody decided | changed | Updated quietly |
 | Sent back | changed (a new photo) | **Re-check**, first level: the review says when and why it was sent back, when it first came again and everything that changed since (the *Uploaded again, to re-check* filter lists them). Its houses, held while it was sent back, are due from that day and go back to the first level |
+| Sent back | saved again, nothing we check changed | Stays sent back. *Saved again in AVNI on …, but nothing that is checked changed* shows on the paper, in Tasks → Sent back, and in the team's email and Excel |
 | Verified or part-way | changed | **Changed**, first level, with before → after |
 | Any | voided, taken off the challan, out of scope | **Withdrawn** |
 | Withdrawn | back, unchanged | Its earlier decisions stand |

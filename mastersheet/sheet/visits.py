@@ -17,6 +17,7 @@ HOUSEHOLD_TYPES = ("Household", "Structure", "Detailed Socio Economic Survey")
 FIELDS = (
     "id", "external_id", "subject_external_id", "kind", "subject_type", "program", "encounter_type",
     "household_number", "record_datetime", "cancel_datetime", "exit_datetime", "slum_id",
+    "last_modified_at",
 )
 
 
