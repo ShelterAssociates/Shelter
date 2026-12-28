@@ -2,7 +2,7 @@ from decimal import Decimal as D
 
 from django.db import IntegrityError, transaction
 
-from invoices.models import AvniCount, AvniSponsorName, AvniVendorName, CitySetting, KitItem, Vendor, VendorRate
+from invoices.models import AvniCount, AvniSponsorName, AvniVendorName, CitySetting, KitItem, RateVersion, Vendor, VendorRate
 from invoices.tests.support import DAY, NOW, Case, add_kit, add_rate, make_city, make_vendor
 from verification.models import AppendOnlyError
 
@@ -27,8 +27,10 @@ class RateCardTests(Case):
         add_rate(self.vendor, self.pan, "300", "18", DAY(2026, 4, 1), self.admin)
         self.assertIsNone(VendorRate.on(self.vendor, self.bricks, DAY(2026, 5, 1)))
 
-    def test_rate_rows_are_never_changed_or_deleted(self):
+    def test_locked_rate_rows_are_never_changed_or_deleted(self):
         row = add_rate(self.vendor, self.bricks, "8.00", "5", DAY(2026, 4, 1), self.admin)
+        row.version = RateVersion.objects.create(vendor=self.vendor, number=1, locked_by=self.admin)
+        row.save()
         row.rate = D("9")
         self.assertRaises(AppendOnlyError, row.save)
         self.assertRaises(AppendOnlyError, row.delete)

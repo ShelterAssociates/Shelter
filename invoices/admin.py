@@ -96,7 +96,12 @@ class MappingAdmin(PlainTextAdminMixin, SuperuserOnly):
 
 @admin.register(AvniVendorName)
 class AvniVendorNameAdmin(MappingAdmin):
-    list_display = ("avni_name", "vendor", "confirmed_by", "confirmed_on")
+    list_display = ("avni_name", "vendor", "city", "confirmed_by", "confirmed_on")
+    list_filter = ("vendor__city",)
+    list_select_related = ("vendor__city__name", "confirmed_by")
+
+    def city(self, obj):
+        return obj.vendor.city if obj.vendor else ""
 
 
 @admin.register(AvniSponsorName)
@@ -165,7 +170,7 @@ class KitItemAdmin(ReadOnly):
 
 @admin.register(VendorRate)
 class VendorRateAdmin(ReadOnly):
-    list_display = ("vendor", "material", "rate", "gst_percent", "valid_from", "source", "created_by")
+    list_display = ("vendor", "material", "rate", "gst_percent", "valid_from", "version", "source", "created_by")
     list_filter = ("vendor", "source")
     search_fields = ("vendor__name", "material__name")
 

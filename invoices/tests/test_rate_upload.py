@@ -53,7 +53,7 @@ class CheckTests(DashboardCase):
             ["Bricks-230 Phase-1", "", "", 8.5, None, 5, None],
         ])
         cement, door, bricks = plan
-        self.assertEqual((cement["action"], cement["version"], cement["change"], cement["big"]), ("new_version", 2, D("10.0"), True))
+        self.assertEqual((cement["action"], cement["change"], cement["big"]), ("change", D("10.0"), True))
         self.assertEqual((door["action"], door["rate"], door["since"], door["phase_name"]), ("new_material", D("1000.0000"), TODAY, "Phase 3 (door)"))
         self.assertEqual(bricks["action"], "same")
 
@@ -129,7 +129,7 @@ class PageTests(DashboardCase):
         self.client.post(self.url, {"action": "upload", "file": upload([["Cement-4 Bags Phase-1", "", "", 374, None, 18, None]])})
         page = self.client.get(self.url)
         self.assertContains(page, "Check before saving: rates.xlsx")
-        self.assertContains(page, "New version v2")
+        self.assertContains(page, "New rate · ")
         self.assertContains(page, "▲ 10.0%")
         self.client.post(self.url, {"action": "upload_save"})
         self.assertEqual(VendorRate.on(self.vendor, self.cement, datetime.date.today()).rate, D("374"))

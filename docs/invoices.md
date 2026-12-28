@@ -233,9 +233,9 @@ vendor opens everything about it, in tabs:
 
 | Tab | What it does |
 |---|---|
-| Rates | The rates in use today: one row per material with its **version** (v1, v2… by start day), GST, since when and the change from the version before (▲ up, ▼ down, highlighted at 10 % or more). Per material **Change rate** (rate before GST, or the price with GST; saved as the next version from a day), **Versions** (every version; **Use vN again** from a day adds a version marked *same as vN*), **Stop** (from today or later; bills already saved keep it). **Download Excel** / **Upload Excel** for many materials at once (columns Material, Phase, Unit for a new material, Rate before GST or Price with GST, GST %, From; every row is shown before saving, a file with any problem saves nothing; only `.xlsx`, at most 500 rows). **+ Add a material** for one. *Coming later* and *Stopped* below. A new vendor opens here with a popup offering the Excel. |
+| Rates | One row per material: rate, GST, since when, and the change from the rate before (▲ up, ▼ down, highlighted at 10 % or more). Every material has its own start day. **Not locked** rates are used on bills at once and can be corrected with **Edit** (rate, GST %, start day, older days too) or removed. **Lock as Version N** closes the whole card under one number; a locked rate stays as it is, and the next changes make Version N+1. The versions are listed on top, each with its full card, who locked it and when. **Change rate** adds a new rate from a day (with a later rate already there, the message says until which day it counts), **History** shows every rate of the material with *Use again*, **Stop** starts today or later. To correct a locked rate, use **Change rate** with the same start day: the newer one counts. Bills already saved keep their amounts. **Download Excel** / **Upload Excel** for many materials at once (columns Material, Phase, Unit for a new material, Rate before GST or Price with GST, GST %, From; every row is shown before saving, a file with any problem saves nothing; only `.xlsx`, at most 500 rows). **+ Add a material** for one. *Coming later* and *Stopped* below. A new vendor opens here with a popup offering the Excel. |
 | Details | Name, GST number, GST setting, phone, email, **on/off** (a switched-off vendor gets no new bills and shows as *Switched off* on New invoice; its bills stay). *No GST added* is refused while current rates carry GST |
-| AVNI names | The names AVNI uses for this vendor; match one AVNI uses in the city, or take one off |
+| AVNI names | The names AVNI uses for this vendor; match one AVNI uses in the city, or take one off. A supplier who works in several cities is a vendor in each city, with its own rates there; match the same AVNI name once in each city |
 | Bills | The vendor's latest 100 bills |
 | History | Every change made to the vendor, its names and its rates |
 
@@ -359,7 +359,10 @@ rate only to the vendor who supplies it, or stop it for the other.
    and the morning job copies its new bills every day.
 3. Deploy menu: **invoices-materials-in-use** (switches on the materials bought in the last 12 months). On Vendors:
    switch vendors on or off, match the AVNI names left, upload each vendor's rates in Excel. On Materials and kits:
-   switch on or add any other material, add the kits per city.
+   switch on or add any other material, add the kits per city. **invoices-city-kits** adds Navi Mumbai's Phase 2 and
+   door kits (from 1 Dec 2026, every case) and matches AVNI's "New Alfa traders" to New Alfa there, and starts the
+   rates of Navkar, New Alfa and M S Buildpro that were typed with a late December day on 1 Oct 2026 (Accounts corrects
+   the day with **Edit**); what is already there or corrected is kept. Without a kit, a vendor of items AVNI does not count never shows as ready.
 4. Put the Accounts users in the city groups and in the Accounts level group of Data verification (Admin →
    Verification → Levels) so *Check now* works for them; add their address as To on `invoices_accounts_daily`.
 5. `deploy/MORNING_DIGEST.sh` runs `invoices_copy`, `invoices_daily` and on Mondays `invoices_weekly`;

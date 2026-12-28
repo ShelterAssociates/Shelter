@@ -704,14 +704,14 @@ const flows = {
     out.withGst = squash(await page.textContent(panel + " [data-with-gst]"));
     await page.click(panel + " .rt-price summary");
     await page.fill(panel + " input[name=price_with_gst]", "360");
-    await Promise.all([page.waitForNavigation(), page.click(panel + " button:has-text('Save as')")]);
+    await Promise.all([page.waitForNavigation(), page.click(panel + " button:has-text('Save the new rate')")]);
     out.bothWays = await page.$$eval(".messagelist li", (n) => n.map((p) => p.textContent.trim()));
     await shot(page, "rates-both");
     await page.click("[data-toggle='" + panel + "']");
     await page.click(panel + " .rt-price summary");
     await page.fill(panel + " input[name=price_with_gst]", "360");
     await page.selectOption(panel + " select[name=gst_percent]", "18");
-    await Promise.all([page.waitForNavigation(), page.click(panel + " button:has-text('Save as')")]);
+    await Promise.all([page.waitForNavigation(), page.click(panel + " button:has-text('Save the new rate')")]);
     out.rateSaved = await page.$$eval(".messagelist li", (n) => n.map((p) => p.textContent.trim()));
     out.rateRows = await page.$$eval(".rt-item .rt-row", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
     await shot(page, "rates");
@@ -796,7 +796,7 @@ const flows = {
     out.inUseTitle = (await page.$$eval(".rt-main h3", (n) => n.map((h) => h.textContent.replace(/\s+/g, " ").trim())))
       .find((text) => text.startsWith("Rates in use today"));
     out.stoppedTitle = squash(await page.textContent(".rt-main section:last-of-type h3"));
-    await click(page, ".rt-item .rt-actions button:has-text('Versions')");
+    await click(page, ".rt-item .rt-actions button:has-text('History')");
     out.versions = await page.$$eval(".rt-panel:not([hidden]) .rt-versions tbody tr", (n) => n.map((r) => r.textContent.replace(/\s+/g, " ").trim()));
     await shot(page, "rates", true);
   },

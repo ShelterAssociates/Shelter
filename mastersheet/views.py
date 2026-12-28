@@ -785,6 +785,20 @@ level_data = {
     },
 }
 
+def houses_dated(keys, field, start_date, end_date):
+    """Toilet construction rows of the slums whose own date for this stage falls in the period; cancelled left out."""
+    return ToiletConstruction.objects.filter(
+        **{"slum__id__in": keys, field + "__range": [start_date, end_date]}
+    ).exclude(agreement_cancelled=True)
+
+
+def add_counts(table, houses, tag, column):
+    """Adds the number of houses per level of the report as a column of table."""
+    for row in houses.annotate(**level_data[tag]).values("level", "level_id", "city_name").annotate(
+            **{column: Count("level_id")}).order_by("city_name"):
+        table[row["level_id"]].update(row)
+
+
 """ Mastersheet Report Tab Methods"""
 
 
@@ -830,96 +844,22 @@ def give_report_table_numbers(request):  # view for toilet construction
 
         """Report table data object for response"""
         report_table_data = defaultdict(dict)
-        for query_field in query_on.keys():
-            """ "Case :-1 phase_one_material_date not null"""
-            if query_field in [
-                "agreement_date",
-                "phase_one_material_date",
-                "phase_two_material_date",
-                "phase_three_material_date",
-                "completion_date",
-                "septic_tank_date",
-                "use_of_toilet",
-                "toilet_connected_to",
-                "factsheet_done",
-            ]:
-                filter_field = {
-                    "slum__id__in": keys,
-                    "phase_one_material_date__range": [start_date, end_date],
-                    query_field + "__isnull": False,
-                }
-            else:
-                filter_field = {
-                    "slum__id__in": keys,
-                    query_field + "__range": [start_date, end_date],
-                    query_field + "__isnull": False,
-                }
-            count_field = {query_on[query_field]: Count("level_id")}
-            tc_result = (
-                ToiletConstruction.objects.filter(**filter_field)
-                .exclude(Q(agreement_cancelled=True) | Q(status="7"))
-                .annotate(**level_data[tag])
-                .values("level", "level_id", "city_name")
-                .annotate(**count_field)
-                .order_by("city_name")
+        for query_field, column in query_on.items():
+            add_counts(
+                report_table_data,
+                houses_dated(keys, query_field, start_date, end_date).exclude(status="7"),
+                tag,
+                column,
             )
 
-            for tc_obj in tc_result:
-                report_table_data[tc_obj["level_id"]].update(tc_obj)
-
-            """"Case :-2 phase_one_material_date is null. In this case we are going to query on phase_two_material_date"""
-            if query_field != "phase_one_material_date":
-                filter_field = {
-                    "slum__id__in": keys,
-                    "phase_two_material_date__range": [start_date, end_date],
-                    query_field + "__isnull": False,
-                }
-                filter_field["phase_one_material_date__isnull"] = True
-                count_field = {query_on[query_field]: Count("level_id")}
-                tc_result_one = (
-                    ToiletConstruction.objects.filter(**filter_field)
-                    .exclude(Q(agreement_cancelled=True) | Q(status="7"))
-                    .annotate(**level_data[tag])
-                    .values("level", "level_id", "city_name")
-                    .annotate(**count_field)
-                    .order_by("city_name")
-                )
-                if tc_result_one.count() > 0:
-                    for tc_obj in tc_result_one:
-                        if tc_obj["level_id"] in report_table_data:
-                            if (
-                                query_on[query_field]
-                                in report_table_data[tc_obj["level_id"]]
-                            ):
-                                report_table_data[tc_obj["level_id"]][
-                                    query_on[query_field]
-                                ] += tc_obj[query_on[query_field]]
-                            else:
-                                report_table_data[tc_obj["level_id"]][
-                                    query_on[query_field]
-                                ] = tc_obj[query_on[query_field]]
-                        else:
-                            report_table_data[tc_obj["level_id"]].update(tc_obj)
-
-            """Here we are checking the write off cases ..."""
+            """Here we are checking the write off cases ... they have no date of their own, so the phase one date counts"""
             if query_field == "factsheet_done":
-                count_field = {"status": Count("level_id")}
-                filter_field = {
-                    "slum__id__in": keys,
-                    "phase_one_material_date__range": [start_date, end_date],
-                    "status": "7",
-                }
-                toilet_data = (
-                    ToiletConstruction.objects.filter(**filter_field)
-                    .exclude(agreement_cancelled=True)
-                    .annotate(**level_data[tag])
-                    .values("level", "level_id", "city_name")
-                    .annotate(**count_field)
-                    .order_by("city_name")
+                add_counts(
+                    report_table_data,
+                    houses_dated(keys, "phase_one_material_date", start_date, end_date).filter(status="7"),
+                    tag,
+                    "write_off_cases",
                 )
-                toilet_data = {obj_ad["level_id"]: obj_ad for obj_ad in toilet_data}
-                for level_id, data in toilet_data.items():
-                    report_table_data[level_id].update({"write_off_cases": data["status"]})
             level_data_tag = {
                 "city": {"level_id": "slum__electoral_ward__administrative_ward__city__id"},
                 "admin_ward": {"level_id": "slum__electoral_ward__administrative_ward__id"},
@@ -935,41 +875,16 @@ def give_report_table_numbers(request):  # view for toilet construction
                         "factsheet_done" in report_table_data[level_id]
                         and report_table_data[level_id]["factsheet_done"] > 0
                     ):
-                        """Query filter for toilet construction data"""
-                        query_field_TC = Q(
-                            **{level_data_tag[tag]["level_id"]: level_id}
-                        ) & (
-                            Q(
-                                **{
-                                    "phase_one_material_date__range": [
-                                        start_date,
-                                        end_date,
-                                    ],
-                                    "factsheet_done__isnull": False,
-                                }
-                            )
-                            | (
-                                Q(
-                                    **{
-                                        "phase_one_material_date__isnull": True,
-                                        "phase_two_material_date__range": [
-                                            start_date,
-                                            end_date,
-                                        ],
-                                        "factsheet_done__isnull": False,
-                                    }
-                                )
-                            )
-                        )
-
-                        # query_field_TC = {level_data_tag[tag]['level_id'] : l, 'phase_one_material_date__range':[start_date, end_date], 'factsheet_done__isnull' : False}
                         """Query filter for Sponsor data"""
                         query_field_sponsor = {
                             level_data_tag[tag]["level_id"]: level_id,
                         }
-                        T_Housenum = ToiletConstruction.objects.filter(
-                            query_field_TC
-                        ).values_list("household_number", "slum_id")
+                        T_Housenum = (
+                            houses_dated(keys, "factsheet_done", start_date, end_date)
+                            .exclude(status="7")
+                            .filter(**query_field_sponsor)
+                            .values_list("household_number", "slum_id")
+                        )
                         Spsr_Housecode = (
                             SponsorProjectDetails.objects.filter(**query_field_sponsor)
                             .exclude(sponsor__id=10)
@@ -1247,58 +1162,13 @@ def give_report_table_numbers_accounts(request):
         "phase_three_material_date": "total_date_phase_3",
     }
     report_table_accounts_data = defaultdict(dict)
-    for query_field in query_on.keys():
-        """ "Case :-1 phase_one_material_date not null"""
-        filter_field = {
-            "slum__id__in": keys,
-            "phase_one_material_date__range": [start_date, end_date],
-            query_field + "__isnull": False,
-        }
-        count_field = {query_on[query_field]: Count("level_id")}
-        tc_result = (
-            ToiletConstruction.objects.filter(**filter_field)
-            .exclude(agreement_cancelled=True)
-            .annotate(**level_data[tag])
-            .values("level", "level_id", "city_name")
-            .annotate(**count_field)
-            .order_by("city_name")
+    for query_field, column in query_on.items():
+        add_counts(
+            report_table_accounts_data,
+            houses_dated(keys, query_field, start_date, end_date),
+            tag,
+            column,
         )
-        for tc_obj in tc_result:
-            report_table_accounts_data[tc_obj["level_id"]].update(tc_obj)
-
-        """"Case :-2 phase_one_material_date is null. In this case we are going to query on phase_two_material_date"""
-        if query_field != "phase_one_material_date":
-            filter_field = {
-                "slum__id__in": keys,
-                "phase_two_material_date__range": [start_date, end_date],
-                query_field + "__isnull": False,
-            }
-            filter_field["phase_one_material_date__isnull"] = True
-            count_field = {query_on[query_field]: Count("level_id")}
-            tc_result_one = (
-                ToiletConstruction.objects.filter(**filter_field)
-                .exclude(agreement_cancelled=True)
-                .annotate(**level_data[tag])
-                .values("level", "level_id", "city_name")
-                .annotate(**count_field)
-                .order_by("city_name")
-            )
-            if tc_result_one.count() > 0:
-                for tc_obj in tc_result_one:
-                    if tc_obj["level_id"] in report_table_accounts_data:
-                        if (
-                            query_on[query_field]
-                            in report_table_accounts_data[tc_obj["level_id"]]
-                        ):
-                            report_table_accounts_data[tc_obj["level_id"]][
-                                query_on[query_field]
-                            ] += tc_obj[query_on[query_field]]
-                        else:
-                            report_table_accounts_data[tc_obj["level_id"]][
-                                query_on[query_field]
-                            ] = tc_obj[query_on[query_field]]
-                    else:
-                        report_table_accounts_data[tc_obj["level_id"]].update(tc_obj)
 
     """ Filter field for Invoice data"""
     filter_field = {

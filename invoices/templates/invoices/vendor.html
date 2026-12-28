@@ -35,7 +35,7 @@
 
 {% elif tab == "names" %}
 <section class="inv-card vd-card">
-  <p class="inv-muted">The names the field team picks in AVNI for this vendor. A house is billed to {{ vendor.name }} only when AVNI picks one of these.</p>
+  <p class="inv-muted">The names the field team picks in AVNI for this vendor. A house is billed to {{ vendor.name }} only when AVNI picks one of these. A supplier who works in several cities is a vendor in each, and the same AVNI name is matched in each.</p>
   <ul class="inv-plain-list">{% for row in names %}<li><span>{{ row.avni_name }}{% if not row.confirmed_on %} <span class="inv-muted">(not confirmed)</span>{% endif %}</span>
     <form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="unmap"><input type="hidden" name="name_id" value="{{ row.pk }}"><button class="inv-link-btn" data-confirm="Take {{ row.avni_name }} off {{ vendor.name }}? Houses with this AVNI name can then not be billed until it is matched again.">Take off</button></form></li>
   {% empty %}<li class="inv-muted">No AVNI name stands for this vendor yet.</li>{% endfor %}</ul>

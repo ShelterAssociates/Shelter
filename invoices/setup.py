@@ -13,6 +13,7 @@ from django.utils import timezone
 from invoices import bills
 from invoices.models import (GST_MODES, PHASES, AvniCount, AvniVendorName, InvoiceLine, KitItem, Material, SetupChange,
                              Vendor, VendorRate, clean_gstin, plain)
+from master.models import City
 from mastersheet.models import UNITS
 
 PHONE = re.compile(r"^\+?[0-9 ]{7,15}$")
@@ -38,7 +39,7 @@ def log(user, kind, obj, before, after):
     for field, value in after.items():
         if shown(before.get(field), field) != shown(value, field):
             SetupChange.objects.create(kind=kind, object_id=obj.pk if obj is not None else None, label=str(obj)[:300],
-                                       field=LABELS.get(field, field), before=shown(before.get(field), field),
+                                       field=LABELS.get(field, field)[:40], before=shown(before.get(field), field),
                                        after=shown(value, field), user=user, at=timezone.now())
 
 
@@ -123,11 +124,11 @@ def change_vendor(user, vendor, values):
 
 
 def avni_names_waiting(city):
-    """AVNI vendor names the field team picks in this city's synced AVNI data, not matched to a vendor yet."""
+    """AVNI vendor names the field team picks in this city's synced AVNI data, not matched to a vendor of the city yet."""
     from invoices import sources
 
     named = sources.avni_vendor_names(city)
-    known = set(AvniVendorName.objects.exclude(vendor=None).exclude(confirmed_on=None).values_list("avni_name", flat=True))
+    known = set(sources.vendors_by_city().get(city.id, {}))
     return sorted((name for name in named - known if not UUID.match(name)), key=str.lower)
 
 
@@ -140,9 +141,12 @@ def map_name(user, vendor, avni_name):
     if not user.is_superuser and avni_name not in sources_names(vendor.city):
         raise bills.Refused(400, "{} is not a name AVNI uses for {}".format(avni_name, vendor.city))
     with transaction.atomic():
-        row, made = AvniVendorName.objects.select_for_update().get_or_create(avni_name=avni_name)
+        City.objects.select_for_update().get(pk=vendor.city_id)
+        rows = list(AvniVendorName.objects.select_for_update().filter(avni_name=avni_name).order_by("id"))
+        row = next((row for row in rows if row.vendor is not None and row.vendor.city_id == vendor.city_id), None) \
+            or next((row for row in rows if row.vendor is None), None) or AvniVendorName(avni_name=avni_name)
         old = row.vendor
-        if old is not None and old.pk != vendor.pk and (row.confirmed_on or not bills.can_bill(user, old.city)):
+        if old is not None and old.pk != vendor.pk and row.confirmed_on:
             raise bills.Refused(409, "{} already stands for {} ({}). Take it off there first.".format(avni_name, old, old.city))
         row.vendor, row.confirmed_by, row.confirmed_on = vendor, user, timezone.now()
         row.save()
@@ -274,22 +278,23 @@ def stop_rate(user, vendor, material, values):
 
 
 def reuse_rate(user, vendor, values):
-    """An earlier version of a vendor's rate used again from a day: a new version with the same rate and GST."""
+    """An earlier version of a vendor's rate used again from a day: a new row with the same rate and GST."""
     from invoices.access import as_id
-    from invoices.rates import day
+    from invoices.rates import day, put_rate
 
     if not bills.can_bill(user, vendor.city):
         raise bills.Refused(403, "You do not keep rates for this vendor's city")
     earlier = VendorRate.objects.filter(pk=as_id(values.get("row")) or 0, vendor=vendor, stops=False).select_related("material").first()
     if earlier is None:
-        raise bills.Refused(400, "Pick a version of this vendor's rates")
+        raise bills.Refused(400, "Pick one of this vendor's rates")
     if not earlier.material.is_active:
         raise bills.Refused(409, "{} is switched off under Materials".format(earlier.material.name))
     if vendor.gst_mode == "none" and earlier.gst_percent:
-        raise bills.Refused(409, "{} is set to No GST added; this version has {} % GST".format(vendor.name, earlier.gst_percent.normalize()))
+        raise bills.Refused(409, "{} is set to No GST added; this rate has {} % GST".format(vendor.name, earlier.gst_percent.normalize()))
     since = day(values.get("valid_from"))
-    row = VendorRate.objects.create(vendor=vendor, material=earlier.material, rate=earlier.rate, gst_percent=earlier.gst_percent,
-                                    valid_from=since, created_by=user, source="reused", based_on=earlier)
+    if since == earlier.valid_from:
+        raise bills.Refused(409, "This rate already starts on that day")
+    row = put_rate(user, vendor, earlier.material, earlier.rate, earlier.gst_percent, since, source="reused", based_on=earlier)
     log(user, "rate", vendor, {earlier.material.name: ""}, {earlier.material.name: "rate {} used again from {}".format(
         money_text(earlier.rate), since.strftime("%d-%b-%Y"))})
     return row
