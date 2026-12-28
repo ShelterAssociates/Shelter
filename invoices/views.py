@@ -103,8 +103,8 @@ def request_action(request, pk, action):
 
 
 UPLOAD_KEY = "invoices_rate_upload_{}"
-RATE_DONE = {"add": "Rate added.", "change": "New rate saved; the earlier one stays as a version.", "reuse": "Earlier version used again.",
-             "stop": "Stopped."}
+RATE_DONE = {"add": "Rate added.", "change": "New rate saved; the earlier one stays in the history.", "reuse": "Earlier rate used again.",
+             "stop": "Stopped.", "edit": "Rate corrected.", "remove": "Rate removed."}
 
 
 @accounts_required
@@ -116,20 +116,32 @@ def rates_page(request, vendor_id=None):
 
 
 def rates_post(request, vendor):
-    """Add a material, change a rate, use an earlier version again, stop supplying: then back to the Rates tab."""
+    """Add, change, correct, remove or reuse a rate, stop supplying, lock the card: then back to the Rates tab."""
     from invoices import rates, setup
     from invoices.models import Material
 
-    action = request.POST.get("action", "add")
+    action, row = request.POST.get("action") or "add", None
+    done = RATE_DONE.get(action)
     try:
-        if action == "stop":
+        if action == "lock":
+            done = "Locked as Version {}.".format(rates.lock_card(request.user, vendor, request.POST.get("seen")).number)
+        elif action == "remove":
+            rates.remove_rate(request.user, vendor, request.POST)
+        elif action == "edit":
+            row = rates.edit_rate(request.user, vendor, request.POST)
+        elif action == "stop":
             material = get_object_or_404(Material, pk=as_id(request.POST.get("material")) or 0)
             setup.stop_rate(request.user, vendor, material, request.POST)
         elif action == "reuse":
-            setup.reuse_rate(request.user, vendor, request.POST)
+            row = setup.reuse_rate(request.user, vendor, request.POST)
         else:
-            rates.add_rate(request.user, vendor, request.POST)
-        messages.success(request, RATE_DONE.get(action, RATE_DONE["add"]))
+            row = rates.add_rate(request.user, vendor, request.POST)
+        after = rates.next_row(row) if row is not None else None
+        if after is not None:
+            done += " It counts for bills dated {} to {}; the next entry starts on {}.".format(
+                rates.day_text(row.valid_from), rates.day_text(after.valid_from - datetime.timedelta(days=1)),
+                rates.day_text(after.valid_from))
+        messages.success(request, done)
     except bills.Refused as problem:
         messages.error(request, problem.message)
     return redirect(reverse("invoices:rates_vendor", args=[vendor.pk]))
@@ -141,12 +153,15 @@ def rates_context(request, vendor):
 
     today = datetime.date.today()
     items = rates.versions(vendor, today)
+    locked = rates.card_versions(vendor)
     in_use = [item for item in items if item["state"] == "in_use"]
     taken = {item["material"].pk for item in in_use}
     found = {
         "in_use": in_use, "stopped": [item for item in items if item["state"] == "stopped"],
         "later": [item for item in items if item["later"]],
         "new_materials": Material.objects.filter(is_active=True).exclude(pk__in=taken).order_by("phase", "display_order", "name"),
+        "card_versions": locked, "open_count": rates.open_rows(vendor).count(), "open_stamp": rates.open_stamp(vendor),
+        "next_version": locked[0]["version"].number + 1 if locked else 1,
         "today": today, "gst_rates": GST_RATES, "welcome": request.GET.get("added") == "1",
     }
     if request.session.get(UPLOAD_KEY.format(vendor.pk)):
@@ -299,7 +314,7 @@ def vendor_page(request, pk, default_tab="rates"):
         action = request.POST.get("action", "")
         if action.startswith("upload"):
             return rates_upload(request, vendor)
-        if action in ("add", "change", "reuse", "stop", ""):
+        if action in RATE_DONE or action in ("lock", ""):
             return rates_post(request, vendor)
         tab = "names" if action in ("map", "unmap") else "details"
         try:

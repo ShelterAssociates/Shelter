@@ -105,6 +105,14 @@ def mapped(model, field):
     return {row.avni_name: getattr(row, field) for row in model.objects.select_related(field) if row.is_mapped}
 
 
+def vendors_by_city():
+    """{city id: {AVNI name: vendor}} for confirmed names; the same name can stand for another vendor in another city."""
+    found = defaultdict(dict)
+    for row in AvniVendorName.objects.exclude(vendor=None).exclude(confirmed_on=None).select_related("vendor"):
+        found[row.vendor.city_id][row.avni_name] = row.vendor
+    return found
+
+
 def vendor_names_of(record_type, names):
     """{phase: set of AVNI vendor names} from a tracking record or a Daily Reporting record."""
     found = defaultdict(set)
@@ -144,7 +152,7 @@ def houses(slum_id, uuids=None, city_id=None):
 
         city_id = Slum.objects.filter(pk=slum_id).values_list("electoral_ward__administrative_ward__city_id", flat=True).first()
     counts_to = count_materials(city_id)
-    vendors_map = mapped(AvniVendorName, "vendor")
+    vendors_map = vendors_by_city().get(city_id, {})
     sponsors_map = mapped(AvniSponsorName, "sponsor")
     result = {}
     for uuid, row in house_rows.items():

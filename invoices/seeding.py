@@ -619,13 +619,26 @@ def load_materials(rows):
     return total, materials
 
 
+def row_to_load(rows, field, target):
+    """The row of an AVNI name to load a target into. A vendor name has a row per city, so another city's is left alone;
+    a blank target clears the name only while it stands in one place."""
+    if field != "vendor" or target is None:
+        return rows[0] if rows else None
+    same_city = [row for row in rows if row.vendor is not None and row.vendor.city_id == target.city_id]
+    return next(iter(same_city or [row for row in rows if row.vendor is None]), None)
+
+
 def load_mapping(model, field, rows, user, now):
     """rows of (AVNI name, target or None, ok); a mapping counts as confirmed only when it has a target and ok."""
-    current = {obj.avni_name: obj for obj in model.objects.all()}
+    current = defaultdict(list)
+    for obj in model.objects.order_by("id"):
+        current[obj.avni_name].append(obj)
     total = (0, 0)
     for name, target, ok in rows:
         confirm = target is not None and ok
-        obj = current.get(name)
+        if target is None and len(current[name]) > 1:
+            continue
+        obj = row_to_load(current[name], field, target)
         if obj is None:
             model.objects.create(avni_name=name, **{field: target}, confirmed_by=user if confirm else None,
                                  confirmed_on=now if confirm else None)

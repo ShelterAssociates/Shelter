@@ -12,7 +12,7 @@ from invoices import seeding
 from invoices.models import (AvniCount, AvniSponsorName, AvniVendorName, CitySetting, CitySettingChange, KitItem, Material,
                              Vendor, VendorRate)
 from invoices.tests.seed_support import OldBills
-from invoices.tests.support import DAY, NOW, make_user
+from invoices.tests.support import DAY, NOW, make_city, make_user
 
 
 def edit(path, sheet, where, **values):
@@ -120,6 +120,16 @@ class LoadTests(TestCase):
         self.load("--apply")
         self.assertEqual(list(CitySettingChange.objects.values_list("field", "before", "after")), [("stage", "", "1")])
         self.assertFalse(AvniVendorName.objects.get(avni_name="Navkar hardware").is_mapped)
+
+    def test_load_leaves_the_same_name_in_another_city_alone(self):
+        self.load("--apply")
+        twin = Vendor.objects.create(name="Navkar Thane", city=make_city("Thane"))
+        AvniVendorName.objects.create(avni_name="Navkar hardware", vendor=twin, confirmed_by=self.admin, confirmed_on=NOW)
+        before = list(AvniVendorName.objects.order_by("id").values_list("avni_name", "vendor"))
+        self.load("--apply")
+        edit(self.path, "AVNI vendors", {"avni_name": "Navkar hardware"}, old_vendor_id=None, ok=None)
+        self.load("--apply")
+        self.assertEqual(list(AvniVendorName.objects.order_by("id").values_list("avni_name", "vendor")), before)
 
     def test_load_confirms_only_rows_marked_ok(self):
         self.load("--apply")

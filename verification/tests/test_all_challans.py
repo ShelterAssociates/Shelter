@@ -86,6 +86,11 @@ class AllChallansTests(Base):
         AvniVendorName.objects.create(avni_name="Navkar hardware", vendor=vendor, confirmed_by=self.data, confirmed_on=NOW)
         self.assertEqual(self.numbers(vendor="Navkar Hardware Stores"), ["351", "77"])
 
+    def test_vendor_matched_in_another_city_keeps_the_avni_name(self):
+        vendor = Vendor.objects.create(name="Navkar Pune", city=make_city("Pune"))
+        AvniVendorName.objects.create(avni_name="Navkar hardware", vendor=vendor, confirmed_by=self.data, confirmed_on=NOW)
+        self.assertEqual(self.numbers(vendor="Navkar hardware"), ["351", "77"])
+
     def test_bill_and_its_filter(self):
         bill = self.bill()
         self.assertEqual(self.numbers(bill="bill"), ["351"])

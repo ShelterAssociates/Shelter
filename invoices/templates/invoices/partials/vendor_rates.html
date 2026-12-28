@@ -9,7 +9,7 @@
         <tr><th>Unit</th><td>Nos, Bags or Tempo/Piago. Only for a new material.</td></tr>
         <tr><th>Rate before GST</th><td>Or fill Price with GST instead (one of the two)</td></tr>
         <tr><th>GST %</th><td>0, 5, 12, 18, 28… (0 when the vendor adds no GST)</td></tr>
-        <tr><th>From</th><td>The day the rate starts, DD-MM-YYYY. Blank: today.</td></tr>
+        <tr><th>From</th><td>The day the rate starts, DD-MM-YYYY; an older day too. Blank: today.</td></tr>
       </tbody></table>
     </details>
   </div>
@@ -31,9 +31,9 @@
         <td>{% if entry.since %}{{ entry.since|date:"d-M-Y" }}{% endif %}</td>
         <td>{% if entry.problem %}<span class="rt-up">{{ entry.problem }}</span>
           {% elif entry.action == "same" %}<span class="inv-muted">No change</span>
-          {% elif entry.action == "new_material" %}New material ({{ entry.phase_name }}), saved as v1
-          {% elif entry.action == "new_rate" %}First rate, saved as v1
-          {% else %}New version v{{ entry.version }}{% if entry.change is not None %} · {% if entry.change > 0 %}<span class="rt-up{% if entry.big %} is-big{% endif %}">▲ {{ entry.change }}%</span>{% elif entry.change < 0 %}<span class="rt-down{% if entry.big %} is-big{% endif %}">▼ {{ entry.change|stringformat:"s"|slice:"1:" }}%</span>{% else %}same rate, GST changed{% endif %}{% endif %}{% endif %}</td></tr>
+          {% elif entry.action == "new_material" %}New material ({{ entry.phase_name }})
+          {% elif entry.action == "new_rate" %}{% if entry.until %}Rate for earlier days{% else %}First rate{% endif %}
+          {% else %}New rate{% if entry.change is not None %} · {% if entry.change > 0 %}<span class="rt-up{% if entry.big %} is-big{% endif %}">▲ {{ entry.change }}%</span>{% elif entry.change < 0 %}<span class="rt-down{% if entry.big %} is-big{% endif %}">▼ {{ entry.change|stringformat:"s"|slice:"1:" }}%</span>{% else %}same rate{% endif %}{% endif %}{% endif %}{% if entry.until and not entry.problem and entry.action != "same" %} <span class="inv-muted">counts until {{ entry.until|date:"d-M-Y" }}, then the later rate</span>{% endif %}</td></tr>
       {% endfor %}</tbody></table>
       <div class="rt-buttons">
         {% if not upload.problems and upload.saving %}<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="upload_save"><button class="inv-btn inv-btn--primary">Save {{ upload.saving }} rate{{ upload.saving|pluralize }}</button></form>{% endif %}
@@ -54,26 +54,30 @@
       <p class="inv-muted">A material that is not in the list: add it under Materials first.</p>
     </section>
 
+    {% include "invoices/partials/rate_lock.html" %}
+
     <section class="inv-card">
       <div class="rt-title"><h3>Rates in use today ({{ in_use|length }})</h3>
-        <p class="inv-muted">A bill takes the version in use on its bill date. Changing a rate adds a new version; bills already entered keep theirs.</p></div>
+        <p class="inv-muted">A bill takes the rate that has started on its bill date. Edit corrects a rate that is not locked; Change rate gives a new rate from a day. Bills already saved keep their amounts.</p></div>
       {% for item in in_use %}{% with current=item.current row=item.current.row key=item.material.pk %}
       <article class="rt-item">
         <div class="rt-row">
           <div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }} · {{ item.material.get_unit_display }}</span></div>
-          <div class="rt-rate"><strong>{{ row.rate|rate }}</strong><span class="rt-v" title="Version {{ current.number }} of {{ item.versions|length }}">v{{ current.number }}</span>
-            <span class="inv-muted">GST {{ row.gst_percent|floatformat:"-2" }}% · since {{ row.valid_from|date:"d-M-Y" }}{% if current.same_as %} · same as v{{ current.same_as }}{% endif %}</span></div>
-          <div class="rt-change">{% if current.change is None %}<span class="inv-muted">First version</span>{% elif current.change > 0 %}<span class="rt-up{% if current.big %} is-big{% endif %}" title="Up from v{{ current.previous }}">▲ {{ current.change }}%</span> <span class="inv-muted">from v{{ current.previous }}</span>{% elif current.change < 0 %}<span class="rt-down{% if current.big %} is-big{% endif %}" title="Down from v{{ current.previous }}">▼ {{ current.change|stringformat:"s"|slice:"1:" }}%</span> <span class="inv-muted">from v{{ current.previous }}</span>{% else %}<span class="inv-muted">Same as v{{ current.previous }}</span>{% endif %}</div>
+          <div class="rt-rate"><strong>{{ row.rate|rate }}</strong>{% include "invoices/partials/rate_state.html" with number=current.number %}
+            <span class="inv-muted">GST {{ row.gst_percent|floatformat:"-2" }}% · since {{ row.valid_from|date:"d-M-Y" }}{% if current.same_as %} · same as in V{{ current.same_as }}{% endif %}</span></div>
+          <div class="rt-change">{% if current.change is None %}<span class="inv-muted">First rate</span>{% elif current.change > 0 %}<span class="rt-up{% if current.big %} is-big{% endif %}" title="Up from {{ current.previous.rate|rate }}">▲ {{ current.change }}%</span> <span class="inv-muted">from {{ current.previous.rate|rate }}</span>{% elif current.change < 0 %}<span class="rt-down{% if current.big %} is-big{% endif %}" title="Down from {{ current.previous.rate|rate }}">▼ {{ current.change|stringformat:"s"|slice:"1:" }}%</span> <span class="inv-muted">from {{ current.previous.rate|rate }}</span>{% else %}<span class="inv-muted">Same as v{{ current.previous }}</span>{% endif %}</div>
           <div class="rt-actions">
+            {% if not current.number %}<button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-edit-{{ row.pk }}" data-group="rt-{{ key }}" aria-expanded="false">Edit</button>{% endif %}
             <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-change-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">Change rate</button>
-            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-versions-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">Versions ({{ item.versions|length }})</button>
+            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-versions-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">History ({{ item.entries|length }})</button>
             <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-stop-{{ key }}" data-group="rt-{{ key }}" aria-expanded="false">Stop</button>
           </div>
         </div>
+        {% if not current.number %}<div class="rt-panel" id="rt-edit-{{ row.pk }}" hidden>{% include "invoices/partials/rate_edit.html" %}</div>{% endif %}
         <div class="rt-panel" id="rt-change-{{ key }}" hidden>
           <form method="post" class="rt-form">{% csrf_token %}<input type="hidden" name="action" value="change"><input type="hidden" name="material" value="{{ key }}">
             {% include "invoices/partials/rate_fields.html" with gst=row.gst_percent %}
-            <div class="rt-buttons"><button class="inv-btn inv-btn--primary">Save as v{{ item.versions|length|add:"1" }}</button></div>
+            <div class="rt-buttons"><button class="inv-btn inv-btn--primary">Save the new rate</button></div>
           </form>
         </div>
         <div class="rt-panel" id="rt-versions-{{ key }}" hidden>{% include "invoices/partials/rate_versions.html" %}</div>
@@ -94,24 +98,28 @@
     <section class="inv-card">
       <div class="rt-title"><h3>Coming later ({{ later|length }})</h3><p class="inv-muted">Saved with a start day still to come.</p></div>
       {% for item in later %}{% for entry in item.later %}
-      <div class="rt-row rt-row--plain"><div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }}</span></div>
-        <div class="rt-rate">{% if entry.stop %}<strong>Stops</strong>{% else %}<strong>{{ entry.row.rate|rate }}</strong><span class="rt-v">v{{ entry.number }}</span>{% endif %}<span class="inv-muted">from {{ entry.row.valid_from|date:"d-M-Y" }}</span></div></div>
+      <article class="rt-later"><div class="rt-row rt-row--later"><div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }}</span></div>
+        <div class="rt-rate">{% if entry.stop %}<strong>Stops</strong>{% else %}<strong>{{ entry.row.rate|rate }}</strong>{% endif %}{% include "invoices/partials/rate_state.html" with number=entry.number %}<span class="inv-muted">from {{ entry.row.valid_from|date:"d-M-Y" }}</span></div>
+        <div class="rt-actions">{% if not entry.number %}{% if entry.stop %}{% include "invoices/partials/rate_remove.html" with row=entry.row words="Remove the stop" %}{% else %}<button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-edit-{{ entry.row.pk }}" aria-expanded="false">Edit</button>{% endif %}{% endif %}</div></div>
+        {% if not entry.number and not entry.stop %}<div class="rt-panel" id="rt-edit-{{ entry.row.pk }}" hidden>{% include "invoices/partials/rate_edit.html" with row=entry.row %}</div>{% endif %}
+      </article>
       {% endfor %}{% endfor %}
     </section>
     {% endif %}
 
     {% if stopped %}
     <section class="inv-card">
-      <div class="rt-title"><h3>Stopped ({{ stopped|length }})</h3><p class="inv-muted">{{ vendor.name }} no longer supplies these. Start again with the last version, or give a new rate under + Add a material.</p></div>
+      <div class="rt-title"><h3>Stopped ({{ stopped|length }})</h3><p class="inv-muted">{{ vendor.name }} no longer supplies these. Start again with the last rate, or give a new rate under + Add a material.</p></div>
       {% for item in stopped %}{% with key=item.material.pk %}
       <article class="rt-item">
         <div class="rt-row">
           <div class="rt-mat"><strong>{{ item.material.name }}</strong><span>{{ item.material.get_phase_display }}</span></div>
-          <div class="rt-rate"><span class="inv-muted">Stopped from {{ item.current.row.valid_from|date:"d-M-Y" }}{% if item.last_rate %} · last v{{ item.last_rate.number }} {{ item.last_rate.row.rate|rate }}{% endif %}</span></div>
-          <div class="rt-change"></div>
+          <div class="rt-rate"><span class="inv-muted">Stopped from {{ item.current.row.valid_from|date:"d-M-Y" }}{% if item.last_rate %} · last {{ item.last_rate.row.rate|rate }}{% endif %}</span></div>
+          <div class="rt-change">{% include "invoices/partials/rate_state.html" with number=item.current.number %}</div>
           <div class="rt-actions">
-            {% if item.last_rate %}<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="reuse"><input type="hidden" name="row" value="{{ item.last_rate.row.pk }}"><input type="hidden" name="valid_from" value="{{ today|date:'Y-m-d' }}"><button class="inv-btn inv-btn--small">Start again with v{{ item.last_rate.number }}</button></form>{% endif %}
-            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-versions-{{ key }}" aria-expanded="false">Versions ({{ item.versions|length }})</button>
+            {% if not item.current.number %}{% include "invoices/partials/rate_remove.html" with row=item.current.row words="Remove the stop" %}{% endif %}
+            {% if item.last_rate %}<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="reuse"><input type="hidden" name="row" value="{{ item.last_rate.row.pk }}"><input type="hidden" name="valid_from" value="{{ today|date:'Y-m-d' }}"><button class="inv-btn inv-btn--small">Start again at {{ item.last_rate.row.rate|rate }}</button></form>{% endif %}
+            <button type="button" class="inv-btn inv-btn--small" data-toggle="#rt-versions-{{ key }}" aria-expanded="false">History ({{ item.entries|length }})</button>
           </div>
         </div>
         <div class="rt-panel" id="rt-versions-{{ key }}" hidden>{% include "invoices/partials/rate_versions.html" %}</div>

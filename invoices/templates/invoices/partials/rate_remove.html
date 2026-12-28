@@ -1,0 +1,2 @@
+<form method="post" class="inv-inline">{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="row" value="{{ row.pk }}">
+  <button class="inv-link-btn" data-confirm="{{ words }}: {{ row.material.name }}, from {{ row.valid_from|date:'d-M-Y' }}?">{{ words }}</button></form>

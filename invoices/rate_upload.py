@@ -1,5 +1,5 @@
 """A vendor's rates from an Excel file: the format to download (filled with the rates in use), reading and checking an
-upload row by row, and saving it as new versions (and new materials) in one go."""
+upload row by row, and saving it as new rates (and new materials) in one go."""
 
 import datetime
 import io
@@ -22,15 +22,15 @@ PHASE_WORDS = dict([(label.lower(), key) for key, label in PHASES] + [(key, key)
     ("3", "p3")])
 UNIT_WORDS = dict([(label.lower(), key) for key, label in UNITS] + [("nos", "3"), ("bag", "2"), ("tempo", "1")])
 READ_ME = (
-    ("What this file is", "The rates of one vendor. Each row is a material and its rate. Saving adds a new version for each "
-                          "rate that changed; earlier versions stay, so bills already entered keep their rates."),
+    ("What this file is", "The rates of one vendor. Each row is a material and its rate. Saving adds each new or changed "
+                          "rate from its day. The rates can be used at once and corrected until you lock the card on the page."),
     ("Material", "The name as in the sheet Materials. A name that is not there is added as a new material: then give its "
                  "Phase and Unit."),
     ("Phase", "Phase 1, Phase 2, Septic tank or Phase 3."),
     ("Unit", "Nos, Bags or Tempo/Piago. Needed only for a new material."),
     ("Rate before GST / Price with GST", "Give one of the two. From the price with GST the rate before GST is worked out."),
     ("GST %", "One of " + ", ".join(str(rate) for rate in GST_RATES) + ". 0 for a vendor with No GST added."),
-    ("From", "The day the rate starts (DD-MM-YYYY). Blank: today."),
+    ("From", "The day the rate starts (DD-MM-YYYY), older days too. Blank: today."),
     ("Rows you leave as they are", "Show as No change and are not saved again. Delete rows you do not want to touch."),
 )
 
@@ -145,6 +145,12 @@ def check(vendor, rows, today):
     return plan
 
 
+def until(vendor, material, since):
+    """The last day the rate counts when another one starts later, else None."""
+    after = rates.next_row(VendorRate(vendor=vendor, material=material, valid_from=since))
+    return after.valid_from - datetime.timedelta(days=1) if after else None
+
+
 def plan_row(vendor, row, today):
     name = row["material"]
     if not name or len(name) > 200:
@@ -189,19 +195,18 @@ def plan_row(vendor, row, today):
              "phase_name": phase_label(new["phase"] if new else material.phase), "row_values": {
         "rate": row["rate"], "price_with_gst": row["price"], "gst_percent": str(gst), "valid_from": since.isoformat()}}
     if material is None:
-        return dict(found, action="new_material", version=1, change=None)
+        return dict(found, action="new_material", change=None)
     earlier = [item for item in VendorRate.objects.filter(vendor=vendor, material=material, valid_from__lte=since)
                .order_by("valid_from", "id")]
     latest = earlier[-1] if earlier else None
     if latest is not None and not latest.stops and latest.rate == rate and latest.gst_percent == gst:
-        return dict(found, action="same", version=None, change=None)
+        return dict(found, action="same", change=None)
     previous = next((item for item in reversed(earlier) if not item.stops), None)
     change = None
     if previous is not None and previous.rate:
         change = ((rate - previous.rate) / previous.rate * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    versions = VendorRate.objects.filter(vendor=vendor, material=material, stops=False).count()
-    return dict(found, action="new_version" if versions else "new_rate", version=versions + 1, change=change,
-                big=change is not None and abs(change) >= rates.BIG_CHANGE)
+    return dict(found, action="new_rate" if previous is None else "change", change=change,
+                until=until(vendor, material, since), big=change is not None and abs(change) >= rates.BIG_CHANGE)
 
 
 def save(user, vendor, rows, today):
