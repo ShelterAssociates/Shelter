@@ -44,6 +44,13 @@
         <p>Tick the households, choose the questions, and type the corrections in a grid like a spreadsheet.</p>
         <p class="sd-where">Households tab, then “Edit ticked in the grid”.</p>
       </div>
+      {% if config.can_save %}
+      <div class="sd-task">
+        <h3>Let the field team correct an old entry</h3>
+        <p>Lift the app's time limits and locks on a tracking, daily reporting or factsheet entry for 1 to 30 days.</p>
+        <p class="sd-where">On the entry, or for many entries from a file: <a href="{% url 'sanitation_desk:old_date' %}">Old-date corrections</a>.</p>
+      </div>
+      {% endif %}
     </div>
   </section>
 

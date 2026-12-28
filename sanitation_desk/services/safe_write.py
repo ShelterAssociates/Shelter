@@ -23,7 +23,7 @@ from avni_console.services import payload, values
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, ChangeSet, FieldChange, HouseholdNote,
                                     RecordChange)
-from sanitation_desk.services import budget, challan_io, days, entries, live, register, rule_history
+from sanitation_desk.services import budget, challan_io, days, entries, live, old_date, register, rule_history
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +284,7 @@ def settle(record, handler, before, after, changes, top_level):
 def compare(form, before, after, changes, top_level):
     """What differs between the read-back and (the record before + the planned changes). Empty when it matches."""
     questions = payload.QuestionMap(form)
-    dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
+    dates = date_names(form)
     differences = []
 
     def check(concept, wanted, held):
@@ -316,6 +316,11 @@ def compare(form, before, after, changes, top_level):
         else:
             check(concept, questions.group_by_name(was.get(concept)), questions.group_by_name(now.get(concept)))
     return differences
+
+
+def date_names(form):
+    """The form's date questions by name, and the old-date flag, which is a day even before the form cache knows it."""
+    return set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True)) | {old_date.FLAG}
 
 
 def same(wanted, held, is_date):
@@ -388,7 +393,7 @@ def revert_item(record):
     form = HANDLERS[change_set.source].form()
     names = [field.concept_name for field in record.fields.filter(automatic=False)]
     was = payload.current_values(form, before, names)
-    dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
+    dates = date_names(form)
     wanted = {"set": {}, "clear": []}
     for name in names:
         if was.get(name) is None:
@@ -414,7 +419,7 @@ def finish_undo(undone, handler, fetched, plan):
     an undo with a shortened delivery history. When nothing was changed since, the earlier text is the true one.
     """
     form = handler.form()
-    dates = set(form.questions.filter(data_type="Date").values_list("concept_name", flat=True))
+    dates = date_names(form)
     if undone.change_set.source == "challan":
         was, left = undone.before.get("observations") or {}, undone.after.get("observations") or {}
         names = sorted(name for name in set(was) | set(left) if was.get(name) != left.get(name) and not name.endswith("(locked)"))

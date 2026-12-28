@@ -14,6 +14,7 @@
     <nav class="sd-links" aria-label="Sanitation desk">
       <a href="{% url 'sanitation_desk:changes' %}">Change log</a>
       <a href="{% url 'sanitation_desk:rules' %}">Form rules</a>
+      {% if config.can_save %}<a href="{% url 'sanitation_desk:old_date' %}">Old-date corrections</a>{% endif %}
     </nav>
   </div>
 </div>

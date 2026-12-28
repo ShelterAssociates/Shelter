@@ -1,0 +1,58 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}{{ title }} | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" with current=title %}{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page" id="sd-olddate-page">
+  {% include "sanitation_desk/partials/header.html" with title=title sub="Let the field team correct old entries in the app for a few days." %}
+
+  <section class="sd-block">
+    <h2 class="sd-h2">What this does</h2>
+    <p>For each entry you allow, the app lets the field team correct it although it is old, until the day you set
+      (today plus {{ min_days }} to {{ max_days }} days, India time, that day included). On Tracking and Daily reporting the
+      time limits and the “saved on an earlier day” locks are lifted; on the Family factsheet the 3-month lock is lifted.
+      After that day the entry is locked as before.</p>
+    <p class="sd-muted">For one entry, open the slum, click the house, and use “Allow old-date corrections” on the entry.
+      Every change is saved through the desk's usual checks and kept in the change log with your name and the row's reason.</p>
+  </section>
+
+  <section class="sd-block" aria-labelledby="sd-olddate-file-label">
+    <h2 class="sd-h2" id="sd-olddate-file-label">Many entries from a file</h2>
+    <p>A CSV or XLSX file with one row per entry and these columns: <strong>slum, household number, form, days, reason</strong>.</p>
+    <ul class="sd-list sd-plain-list">
+      <li><strong>slum</strong>: the slum's name as on the desk, or its id.</li>
+      <li><strong>household number</strong>: matched as a whole number; leading zeros, spaces and capitals do not matter (42 is 0042, never 142).</li>
+      <li><strong>form</strong>: tracking, daily or factsheet.</li>
+      <li><strong>days</strong>: a whole number from {{ min_days }} to {{ max_days }}.</li>
+      <li><strong>reason</strong>: at least {{ min_reason }} characters; it is kept in the change log.</li>
+    </ul>
+    <p class="sd-muted">At most {{ max_rows }} rows per file. Every row is shown first; nothing is sent to AVNI until you apply.</p>
+    <div class="sd-note-form">
+      <input type="file" class="ph-input sd-grow" id="sd-olddate-file" accept=".csv,.xlsx,.xlsm" aria-label="CSV or XLSX file">
+      <button type="button" class="ph-btn ph-btn--primary" id="sd-olddate-check" disabled>Check the file</button>
+    </div>
+    <div class="sd-error" id="sd-olddate-error" hidden></div>
+  </section>
+
+  <section class="sd-block" id="sd-olddate-preview" hidden aria-live="polite">
+    <h2 class="sd-h2" id="sd-olddate-title">Rows in the file</h2>
+    <p id="sd-olddate-counts"></p>
+    <table class="ph-table sd-table sd-plain">
+      <thead><tr><th>Line</th><th>Slum</th><th>House</th><th>Form</th><th>Allowed until</th><th>Reason</th><th>Result</th></tr></thead>
+      <tbody id="sd-olddate-rows"></tbody>
+    </table>
+    <div class="sd-actions">
+      <span class="sd-summary" id="sd-olddate-summary"></span>
+      <span class="sd-grow"></span>
+      <button type="button" class="ph-btn ph-btn--primary" id="sd-olddate-apply" disabled>Apply</button>
+    </div>
+  </section>
+</div>
+{% endblock %}

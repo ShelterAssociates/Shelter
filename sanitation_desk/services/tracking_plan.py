@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from dateutil import parser
 
 from avni_console.services import locks, payload, values
-from sanitation_desk.services import days, live, tracking, visibility
+from sanitation_desk.services import days, live, old_date, tracking, visibility
 from sanitation_desk.services.challan_plan import RECENT_HOURS, Plan
 
 PHONE_LINE = "The field team will not be able to save this entry in the app until this is corrected."
@@ -48,6 +48,14 @@ def build(fetched, wanted, context):
             if key not in question_map.name_by_concept_uuid and key not in by_name:
                 plan.errors.append("This entry holds an answer in “{}” that the form cache cannot name ({}). Refresh the AVNI "
                                    "form cache, then open it again.".format(group, key))
+    if old_date.asks(wanted):       # "allow old-date corrections": the flag alone, read-only for the field team
+        if not plan.errors:
+            old_date.build(plan, fetched, wanted, context)
+        if not plan.is_empty:
+            plan.household_uuids = [household] if household else []
+            plan.household_numbers = [number] if number else []
+            recently_changed(plan, fetched, context)
+        return plan
     asked = {}
     for concept, raw in (wanted.get("set") or {}).items():
         row = questions.get(concept)

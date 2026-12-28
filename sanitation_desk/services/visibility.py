@@ -190,7 +190,9 @@ def condition_of(rule):
     if not match or rule[match.end():match.end() + 1] != ";":
         return None
     before = code[:at]
-    top = 2 if WRAPPED.search(before) else 1       # the MasterUpdate wrapper only clears errors; what is shown is the original's
+    # Each wrapper around the rule (MasterUpdate 2026-12-11, old-date flag 2026-12-28) only changes errors or what the
+    # rule reads of the locks; what is shown is the innermost original's, one level deeper per wrapper.
+    top = 1 + len(WRAPPED.findall(before))
     depth, returned = 0, False
     for token in re.finditer(r"[{}]|\breturn\b", before):
         if token.group(0) == "return":

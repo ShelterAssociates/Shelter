@@ -241,3 +241,13 @@ body.ph-body .sd-quick .ph-input, body.ph-body .sd-quick .ph-select { width: aut
 .sd-hint { display: inline-block; margin-left: 8px; font-size: 12px; color: #7a4b00; }
 .sd-chip-why { font-size: 11px; color: var(--ph-red); margin-left: 4px; }
 .sd-entrytabs { align-items: center; gap: 6px; }
+/* Old-date corrections: on one entry, and the upload page */
+.sd-olddate { border: 1px solid var(--ph-line-soft); border-left: 4px solid var(--ph-amber); border-radius: 4px; background: #fff; padding: 10px 14px; margin-bottom: 16px; }
+.sd-olddate.is-on { border-left-color: var(--ph-green); background: var(--ph-green-soft); }
+.sd-olddate-title { font-size: 14px; font-weight: 660; }
+.sd-olddate-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+body.ph-body .sd-olddate .ph-input { width: 72px; padding: 5px 8px; }
+.sd-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+.sd-plain-list li { padding: 4px 0; border-bottom: 0; }
+.sd-status--ready { background: var(--ph-green-soft); color: var(--ph-green); }
+.sd-status--not_ready, .sd-status--not_applied { background: var(--ph-red-soft); color: var(--ph-red); }
