@@ -11,7 +11,7 @@ from verification.tests.qa_support import Base
 from verification.tests.support import make_city, make_slum
 
 
-class MissingExportTests(Base):
+class ExportCase(Base):
     def setUp(self):
         super().setUp()
         Gap.objects.all().delete()
@@ -38,6 +38,8 @@ class MissingExportTests(Base):
         rows = self.client.get(reverse("verification:missing"), query).context["pager"].paginator.object_list
         return sorted((row["slum"].name, row["house"], gap["kind_name"], gap["phase_name"]) for row in rows for gap in row["gaps"])
 
+
+class MissingExportTests(ExportCase):
     def test_every_filter_gives_the_papers_the_page_shows(self):
         for query in ({}, {"kind": "no_challan"}, {"q": "quiet"}, {"house": "42"}, {"slum": self.quiet.pk},
                       {"city": self.city.pk}, {"city": self.city.pk, "kind": "no_challan", "q": self.slum.name, "house": "42"},
@@ -93,3 +95,69 @@ class MissingExportTests(Base):
         self.assertIn('name="slum" value="{}"'.format(self.quiet.pk), html)
         self.client.logout()
         self.assertEqual(self.client.get(reverse("verification:missing"), {"format": "xlsx"}).status_code, 302)
+
+
+class DateFilterTests(ExportCase):
+    """Billing cycle and custom dates, the same on the page, in its counts and in the file."""
+
+    def setUp(self):
+        super().setUp()
+        self.gap("no_challan", "50", "p1", detail={"given": "2026-12-05"})
+        self.gap("no_challan", "51", "p1", detail={"given": "2026-12-06"})
+        self.gap("date_mismatch", "52", "p1", detail={"challan_day": "2026-12-20", "form_day": "2026-12-22"})
+        self.gap("no_factsheet", "53", detail={"completed": "2026-12-21"})
+
+    def houses(self, **query):
+        page = self.client.get(reverse("verification:missing"), query)
+        self.assertEqual(page.status_code, 200)
+        shown = [row["house"] for row in page.context["pager"].paginator.object_list for gap in row["gaps"]]
+        self.assertEqual(sorted(shown), sorted(row[2] for row in self.lines(**query)), "the page and the file differ")
+        self.assertEqual(page.context["missing_total"], len(shown))
+        return set(shown)
+
+    def test_a_cycle_shows_its_first_to_its_last_day(self):
+        self.assertEqual(self.houses(cycle="2026-11-21"), {"50"})
+        self.assertEqual(self.houses(cycle="2026-12-06"), {"42", "51", "52"})
+        self.assertEqual(self.houses(cycle="2026-12-06", kind="no_challan", house="51"), {"51"})
+
+    def test_custom_dates_with_one_end_or_both(self):
+        self.assertEqual(self.houses(cycle="custom", **{"from": "2026-12-06", "to": "2026-12-09"}), {"51", "42"})
+        self.assertEqual(self.houses(cycle="custom", **{"from": "2026-12-20"}), {"52", "53"})
+        self.assertEqual(self.houses(cycle="custom", to="2026-12-05"), {"50"})
+        self.assertEqual(self.houses(cycle="custom", **{"from": "2026-12-09", "to": "2026-12-06"}), {"51", "42"})
+
+    def test_dates_that_mean_nothing_filter_nothing(self):
+        every = self.houses()
+        for query in ({"cycle": "custom"}, {"cycle": "abc"}, {"cycle": "9999-12-21"}, {"cycle": "2026-12-07"},
+                      {"cycle": "custom", "from": "2026-13-45", "to": "\x00"}, {"cycle": "", "from": "2026-12-20"}):
+            with self.subTest(query=query):
+                self.assertEqual(self.houses(**query), every)
+
+    def test_a_missing_photo_has_the_date_of_its_paper(self):
+        paper = self.item("challan")
+        self.gap("no_photo", "60", detail={"what": "challan", "label": paper.label}).__class__.objects.filter(
+            household_number="60").update(record_uuid=paper.record_uuid, household_uuid=paper.household_uuid)
+        self.assertEqual(self.houses(cycle="2026-11-21"), {"50", "60"})
+
+    def test_papers_to_check_follow_the_dates(self):
+        every = self.lines(view="check")
+        columns = [cell.value for cell in self.book(view="check").worksheets[0][1]]
+        days = [row[columns.index("Paper date")] for row in every]
+        self.assertTrue(all(days), days)
+        for query, wanted in (({"cycle": "2026-11-21"}, lambda day: "2026-11-21" <= day <= "2026-12-05"),
+                              ({"cycle": "custom", "from": "2026-12-06"}, lambda day: day >= "2026-12-06")):
+            found = [day for day in days if wanted("-".join(reversed(day.split("-"))))]
+            self.assertEqual(len(self.lines(view="check", **query)), len(found))
+            page = self.client.get(reverse("verification:missing"), dict(query, view="check"))
+            self.assertEqual(page.context["check_total"], len(found))
+
+    def test_the_dates_stay_in_the_links_and_are_written_in_the_file(self):
+        page = self.client.get(reverse("verification:missing"), {"cycle": "custom", "from": "2026-12-06"})
+        self.assertIn("from=2026-12-06", page.context["keep"])
+        self.assertIn("from=2026-12-06", page.context["filtered"])
+        self.assertContains(page, 'type="date" name="from" value="2026-12-06"')
+        self.assertNotContains(self.client.get(reverse("verification:missing")), 'type="date"')
+        for query, words in (({"cycle": "2026-12-06"}, "6-20 Dec 2026"), ({}, "Every date"),
+                             ({"cycle": "custom", "from": "2026-12-06", "to": "2026-12-09"}, "from 06-12-2026 to 09-12-2026")):
+            used = dict(self.book(**query)["Filters used"].iter_rows(min_row=2, values_only=True))
+            self.assertEqual(used["Dates"], words)

@@ -1,3 +1,5 @@
+from django.test import override_settings
+
 from mastersheet.models import ToiletConstruction
 from monitoring.models import Entry
 from monitoring.tests.support import DAY, MonitoringCase, at, monitoring_visit
@@ -91,6 +93,7 @@ class LegacyTests(MonitoringCase):
         self.assertEqual(entries[("hh-42", "p2")].state, "missing")
         self.assertEqual(entries[("hh-42", "p2")].challan_state, "n/a")
 
+    @override_settings(MONITORING_LIST_FROM="2026-11-21")
     def test_days_before_verification_started_are_read_the_old_way_in_a_city_that_has_it(self):
         self.toilet(p2=DAY(2026, 12, 3))
         ToiletConstruction.objects.create(slum=self.slum, household_number="42", phase_one_material_date=DAY(2026, 11, 27))

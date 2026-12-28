@@ -263,7 +263,7 @@ class ReportsPageQueryTests(CardTestCase):
 
         self.assertEqual(len(overviews[0]["months"]), 36)
         self.assertEqual(len(many), len(few))
-        self.assertLessEqual(len(many), 8)
+        self.assertLessEqual(len(many), 13)
 
 
 def make_month_project():

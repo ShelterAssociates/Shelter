@@ -8,11 +8,14 @@ from django.core.paginator import Paginator
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from master.models import City, Slum
 from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.legacy import normalize_household_number
+from monitoring import cycles
+from monitoring.services import build
 from notification.models import JobRun
 from verification.models import (
     AGREEMENT, CHALLAN, CHALLAN_HOUSE, EVENT_NAMES, EXCEPTION_CATEGORIES, FACTSHEET, KIND_NAMES, MONITORING, OPEN_STATUSES,
@@ -702,12 +705,17 @@ def challans(request):
 
 
 def missing_filters(request):
-    """The Missing page's filters from the address: city, slum (id or name search), house, kind."""
+    """The Missing page's filters from the address: city, slum (id or name search), house, kind, dates."""
     def value(key):
         return (request.GET.get(key) or "").strip()[:100]
 
-    return {"city": value("city"), "slum": value("slum"), "q": value("q"), "house": value("house"), "kind": value("kind"),
-            "view": "check" if value("view") == "check" else "missing"}
+    found = {"city": value("city"), "slum": value("slum"), "q": value("q"), "house": value("house"), "kind": value("kind"),
+             "view": "check" if value("view") == "check" else "missing"}
+    return dict(found, **missing_list.date_filter(value("cycle"), value("from"), value("to"), missing_cycles()))
+
+
+def missing_cycles():
+    return cycles.cycles_from(build.floor_day(), timezone.localdate())
 
 
 def narrowed(rows, filters):
@@ -726,7 +734,7 @@ def narrowed(rows, filters):
 @require_GET
 def missing(request):
     """Everything missing, household by household (what the header button counts), and the papers still to check;
-    filters for city, slum (search), house and kind; missing papers can be accepted as exceptions several at a time.
+    filters for city, slum (search), house, kind and dates (billing cycle or custom); missing papers can be accepted as exceptions several at a time.
     `format=xlsx` downloads everything the filters show, not only the page on screen."""
     from verification.models import GAP_KINDS
 
@@ -735,6 +743,8 @@ def missing(request):
     gaps = narrowed(in_cities(Gap.objects.filter(closed_on__isnull=True).select_related("slum", "city__name"), request.user), filters)
     if filters["kind"] in dict(GAP_KINDS):
         gaps = gaps.filter(kind=filters["kind"])
+    items = missing_list.within(items, missing_list.item_days, filters["start"], filters["end"])
+    gaps = missing_list.within(gaps, missing_list.gap_days, filters["start"], filters["end"])
     if request.GET.get("format") == "xlsx":
         return missing_xlsx(filters, items, gaps)
     every_gap = in_cities(Gap.objects.filter(closed_on__isnull=True), request.user)
@@ -748,6 +758,7 @@ def missing(request):
     filtered = keep.urlencode()
     keep["view"] = filters["view"]
     context.update(filters=filters, kinds=GAP_KINDS, keep=keep.urlencode(), filtered=filtered,
+                   cycle_options=[(cycle.start.isoformat(), cycles.label(cycle)) for cycle in missing_cycles()],
                    city_options=City.objects.filter(pk__in=city_ids_with).select_related("name").order_by("name__city_name"),
                    slum_names=sorted(set(every_gap.values_list("slum__name", flat=True)) |
                                      set(every_item.values_list("slum__name", flat=True))),

@@ -182,7 +182,10 @@ donor, every paper with its photos, what is missing, donor allocations and the f
 **Missing and to check** (the yellow button beside the breadcrumb on every Data verification page, with the number
 of households missing papers and of papers to check; `/verification/missing/`): opens on everything missing,
 household by household (each household's missing papers with what the city team must do). Search by city, slum
-name, house and kind of paper. **Export to Excel** downloads everything the filters show, all pages, one line per paper
+name, house and kind of paper, and by date: pick a **billing cycle** (6th to 20th, 21st to 5th) or **Custom dates** with
+From, To or both. The date is the day the material was given, or the date on the paper (a house on a challan has the
+challan's date, a missing factsheet the day the toilet was completed). The counts, the pages and the Excel all follow the
+same filters. **Export to Excel** downloads everything the filters show, all pages, one line per paper
 (also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
 them as exceptions in one go: each is its own decision with the same rules as one at a time (the first level of
 household checks; a reason of 10 characters or more). *To check* lists every paper waiting for a check, each
