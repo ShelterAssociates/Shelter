@@ -57,6 +57,41 @@ class HouseholdReasonTests(SimpleTestCase):
         self.assertIsNone(reason(tracking(day="2026-11-15T18:30:00.000Z")))
 
 
+SHIFTED_TEXT = "Phase 1 came by shifting from another household (it is in that household's challan)"
+
+
+def shifted(phase="Phase 1", on="2026-12-16", **changes):
+    """A tracking entry whose phase came by shifting, as the tracking form stores it (2026-12-18)."""
+    record = '{"v":1,"ph":{"' + phase + '":{"d":"' + on + '","sole":true,"src":[{"u":"hh-9","n":"0043"}]}}}'
+    return tracking(extra={"Shifted material (locked)": record}, **changes)
+
+
+class ShiftedMaterialTests(SimpleTestCase):
+    def test_a_phase_that_came_by_shifting_is_not_eligible(self):
+        # the entry's Phase 1 date (the India day 16-12-2026, stored as its UTC instant) is the original delivery day
+        self.assertEqual(reason(shifted()), ("W11", SHIFTED_TEXT))
+
+    def test_the_bare_day_counts_like_the_stored_instant(self):
+        self.assertEqual(reason(shifted(day="2026-12-16")), ("W11", SHIFTED_TEXT))
+
+    def test_it_comes_after_a_cancelled_agreement_and_before_every_other_check(self):
+        self.assertEqual(reason(shifted(status="Agreement cancelled")), ("W2", "agreement cancelled"))
+        self.assertEqual(reason(shifted(given=())), ("W11", SHIFTED_TEXT))
+        self.assertEqual(reason(shifted(items=())), ("W11", SHIFTED_TEXT))
+
+    def test_a_phase_date_changed_since_the_shift_is_judged_as_usual(self):
+        self.assertIsNone(reason(shifted(day="2026-12-14")))
+        self.assertEqual(reason(shifted(day=None)), ("W6", "Phase 1 date is missing in its tracking entry"))
+
+    def test_another_phase_shifted_does_not_count(self):
+        self.assertIsNone(reason(shifted(phase="Phase 2")))
+
+    def test_a_record_that_cannot_be_read_counts_as_no_shift(self):
+        for text in ("", "null", "not json", "[]", "5", '{"ph":null}', '{"ph":"Phase 1"}', '{"ph":{"Phase 1":"2026-12-16"}}',
+                     '{"ph":{"Phase 1":{"d":20261216}}}', '{"ph":{"Phase 1":{"d":""}}}', '{"ph":{"Phase 1":{}}}'):
+            self.assertIsNone(reason(tracking(extra={"Shifted material (locked)": text})), text)
+
+
 class AlreadyServedTests(SimpleTestCase):
     def test_another_challan_with_a_shared_material(self):
         others = [challan("ch-2", number="0364", materials=("Cement", "Sanala"), households=("hh-9",))]

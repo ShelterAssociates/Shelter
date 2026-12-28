@@ -2,12 +2,14 @@
 
 from django.contrib.auth.models import User
 from django.db import connection
+from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from invoices.models import AvniVendorName, Invoice, InvoiceLine, Material, Vendor
 from survey.models import Record
 from verification.models import CHALLAN
+from verification.services.all_challans import name_other_phases
 from verification.tests.qa_support import Base
 from verification.tests.support import DAY, NOW, make_city, make_slum
 
@@ -142,3 +144,19 @@ class PhaseFilterTests(Base):
         self.assertEqual(self.rows("monitoring", status="all", phase="p2"), [])
         self.assertEqual(self.rows("agreement", status="all", phase="p2"), self.rows("agreement", status="all"))
         self.assertContains(self.client.get(reverse("verification:workbench")), 'id="vf-phase"')
+
+
+class OtherPhasesTests(SimpleTestCase):
+    @staticmethod
+    def named(*rows):
+        rows = [{"slum_id": slum, "number": number, "phase_name": phase} for slum, number, phase in rows]
+        name_other_phases(rows)
+        return [row["also_for"] for row in rows]
+
+    def test_the_number_is_compared_whole_in_one_slum(self):
+        found = self.named((1, "0367", "Phase 1"), (1, " 367 ", "Phase 2"), (1, "3670", "Phase 2"), (2, "367", "Septic tank"))
+        self.assertEqual(found, [["Phase 2"], ["Phase 1"], [], []])
+
+    def test_a_placeholder_number_names_no_other_phase(self):
+        for placeholder in ("0000", "0", "NA", "No", "-", ""):
+            self.assertEqual(self.named((1, placeholder, "Phase 1"), (1, placeholder, "Phase 2")), [[], []], placeholder)

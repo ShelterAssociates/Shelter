@@ -259,6 +259,7 @@ offer to fix it, and never blocks an unrelated correction.
 | W8 | Another challan in the slum has the same number (compared without case and spaces). |
 | W9 | Changing the delivery date of a saved challan. |
 | W10 | A delivery date in the future, or (for a date being changed) more than 2 days back at the time of entry is **not** checked: that window is a field-team lock. |
+| W11 | The challan's phase came to the household by shifting from another household (it is in that household's challan). Form rule of 2026-12-18: "Shifted material (locked)" of the newest tracking entry names the phase with its original delivery day, and the entry's date of that phase is still that day. Checked after W2, before W3. |
 
 A warning is raised only for what the change touches: households being **added**, or every household when the
 phase, materials or date change. Households already on the challan and untouched are not re-judged, so an old

@@ -36,6 +36,13 @@ House and challan numbers are compared whole everywhere (search, pasting, notes,
 leading zeros do not count and letters are compared in capitals, so 42 is 0042 and never 142 or 420; a short
 letter typed apart belongs to the number before it (12 A is 12A). Every date is shown DD-MM-YYYY.
 
+One paper challan with two phases is entered once per phase with the same number (since 24-12-2026). The
+challan list and the card name the other phase ("also entered for Phase 2"), comparing the number as data
+verification does (0367 and 367 are one paper); a number with no digit other than zero (0000, NA, -) names none.
+A number with a comma is flagged: the app refuses to save it, one challan number goes in each entry. A household
+whose phase came by shifting from another household is not eligible for a challan of that phase (W11, the form's
+check of 18-12-2026): that phase is on the giving household's challan.
+
 ## What is guaranteed
 
 - A challan is fetched from AVNI just before the write. If it changed since the review, nothing is written.

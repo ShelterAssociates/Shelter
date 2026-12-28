@@ -159,16 +159,21 @@ def rows_for(user):
 
 
 def name_other_phases(rows):
-    """`also_for`: the other phases a paper challan is entered for (same number in the slum; allowed since 2026-12-24)."""
-    from verification.services.system_checks import number_key
+    """`also_for`: the other phases a paper challan is entered for (same number in the slum; allowed since 2026-12-24).
+
+    A placeholder number ("0000", "NA", "-") is not a paper challan, so it names no other phase.
+    """
+    from verification.services.system_checks import same_paper_key
 
     phases = defaultdict(set)
     for row in rows:
-        if number_key(row["number"]):
-            phases[(row["slum_id"], number_key(row["number"]))].add(row["phase_name"] or "no phase")
+        key = same_paper_key(row["number"])
+        if key is not None:
+            phases[(row["slum_id"], key)].add(row["phase_name"] or "no phase")
     for row in rows:
+        key = same_paper_key(row["number"])
         own = row["phase_name"] or "no phase"
-        row["also_for"] = sorted(phases[(row["slum_id"], number_key(row["number"]))] - {own}) if number_key(row["number"]) else []
+        row["also_for"] = sorted(phases[(row["slum_id"], key)] - {own}) if key is not None else []
 
 
 def bill_key(row):

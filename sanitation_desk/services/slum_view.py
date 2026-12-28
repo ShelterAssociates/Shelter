@@ -13,9 +13,11 @@ from sanitation_desk.services import daily_rules, days, live, register, register
 from survey.models import Answer, Record, SlumAlias
 from survey.window import HOUSEHOLD_SUBJECT_TYPES
 from survey.versions import current_version
+from verification.services import system_checks
 
 PROVIDER = "avni"
-TRACKING_QUESTIONS = (register.STATUS, register.GIVEN) + tuple(register.ITEMS.values()) + tuple(register.PHASE_DATE.values())
+TRACKING_QUESTIONS = (register.STATUS, register.GIVEN, register.SHIFTED) + tuple(register.ITEMS.values()) + tuple(
+    register.PHASE_DATE.values())
 MULTI = (register.GIVEN,) + tuple(register.ITEMS.values())
 # The household's forms the desk can correct, by the visit type the synced copy stores them under.
 ENTRY_KINDS = {register.TRACKING: "tracking", "Daily Reporting": "daily", "Family factsheet": "factsheet"}
@@ -250,6 +252,8 @@ def missing_challans(slum, challans, found=None):
             day = phase_days.get(phase)
             if day is None:
                 continue
+            if tracking is not None and register_rules.came_by_shifting(tracking["observations"], phase):
+                continue        # it came by shifting: it is on the giving household's challan (W11)
             rows.append({
                 "uuid": uuid, "number": row["number"], "phase": phase, "day": day.isoformat(), "day_shown": days.show(day),
                 "summary": summary(tracking, phase) if tracking else "from daily reporting: {} {}".format(phase, days.show(day)),
@@ -383,6 +387,8 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
     flags = []
     if not number:
         flags.append("No number")
+    elif "," in number:        # AVNI save rule E7 (2026-12-24): the app refuses to save such an entry
+        flags.append("Comma in the number: the app refuses it; enter one challan number per entry")
     if not phase:
         flags.append("No phase")
     if not uuids:
@@ -427,10 +433,15 @@ def challan_row(challan, challans, found, exact, loose, voided=None):
 
 
 def also_for(challan, challans, number, phase):
-    if not number:
+    """The other phases of this paper challan: the same number for another phase, compared as data verification
+    compares it (system_checks.number_key: case, spaces and leading zeros do not count). A placeholder number
+    ("0000", "NA", "-") is not a paper challan, so it names none."""
+    key = system_checks.same_paper_key(number)
+    if key is None:
         return []
     phases = {(other.get("observations") or {}).get(register.PHASE) or "" for other in challans
-              if other.get("ID") != challan.get("ID") and not other.get("Voided") and live.number(other).lower() == number.lower()}
+              if other.get("ID") != challan.get("ID") and not other.get("Voided")
+              and system_checks.same_paper_key(live.number(other)) == key}
     return sorted(phases - {phase, ""})
 
 

@@ -37,7 +37,7 @@ the paper cannot be verified as it is: it is sent back, or passed as an exceptio
 | S1 (stops) | Challan | No photo |
 | S2 | Challan | The number has no digits in it (a name), or holds two numbers ("008,003") |
 | S3 | Challan | No delivery date, or a date in the future |
-| S4 / S5 | Challan | Another challan of the slum has the same number for the same phase / the same photo (the entries of one paper challan entered once per phase are not flagged; each names the other phase) |
+| S4 / S5 | Challan | Another challan of the slum has the same number for the same phase / the same photo (the entries of one paper challan entered once per phase are not flagged; each names the other phase. The number is compared whole, without case, spaces or leading zeros; a number with no digit other than zero, such as 0000, NA or -, is never taken as one paper challan) |
 | S6, S7 (stop) | Challan | No phase / no household |
 | S10 (stops) | Household on a challan | Household not in the synced copy, voided, or of another slum |
 | S11 | Household on a challan | No agreement, or the agreement is cancelled |
