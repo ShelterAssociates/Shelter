@@ -51,6 +51,8 @@ exec >>"$LOG_FILE" 2>&1
 
 trap 'echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - FAILED at line $LINENO running: $BASH_COMMAND"' ERR
 
+# First, so a night whose sync fails still renews the certificate.
+sudo bash /srv/Shelter/deploy/auto_ssl_renew.sh || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - auto_ssl_renew failed"
 echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync starting =========="
 "$VENV_DIR/bin/python" manage.py run_job avni_daily_sync --trigger cron
 echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync finished =========="
@@ -58,5 +60,3 @@ echo "========== $(date "+%Y-%m-%d %H:%M:%S") : avni daily sync finished =======
 # Donor cards take their numbers from what was just synced (does nothing while DONOR_CARD_AUTOFILL is False).
 # They send no email; a failure shows in the job console.
 "$VENV_DIR/bin/python" manage.py run_job donor_cards --trigger cron --no-email || echo "[ERROR] $(date "+%Y-%m-%d %H:%M:%S") - donor_cards failed"
-
-sudo bash /srv/Shelter/deploy/auto_ssl_renew.sh
