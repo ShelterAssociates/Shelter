@@ -1,0 +1,174 @@
+{
+  "preset_key": "pluscode_plate_5_5x2",
+  "name": "Plus Code plate 5.5 x 2 in",
+  "plate_type": "pluscode",
+  "output_kind": "plate",
+  "width_mm": 139.7,
+  "height_mm": 50.8,
+  "dpi": 600,
+  "mode": "designed",
+  "background": {
+    "fill": "solid",
+    "colours": [
+      "#4B42A8"
+    ],
+    "gradient_angle": 0,
+    "grid": {
+      "on": false,
+      "opacity": 0.094118,
+      "major": 0.5,
+      "divisions": 4
+    },
+    "border": {
+      "on": false,
+      "inset": 0.037778,
+      "radius": 0.051111,
+      "width": 0.005556,
+      "colour": "#FFFFFF",
+      "opacity": 1
+    },
+    "strip": {
+      "on": false,
+      "position": "bottom",
+      "height": 0.03,
+      "colours": [
+        "#F58220",
+        "#FFFFFF",
+        "#138808"
+      ]
+    }
+  },
+  "elements": [
+    {
+      "id": "qr",
+      "type": "qr",
+      "box": [
+        0.5861,
+        0.0292,
+        0.3424,
+        0.9417
+      ],
+      "z": 1,
+      "source": "link",
+      "fg": "#2A2468",
+      "bg": "#FFFFFF",
+      "quiet_zone": 2
+    },
+    {
+      "id": "badge",
+      "type": "badge",
+      "box": [
+        0.0715,
+        0.0775,
+        0.1333,
+        0.3667
+      ],
+      "z": 4,
+      "fill": "#FFFFFF",
+      "ring_colour": "#FFFFFF",
+      "ring_width": 0.0147,
+      "gap": 0.0147,
+      "gap_colour": "#2A2468",
+      "child": {
+        "asset": "auto:maps_logo",
+        "recolour": null,
+        "size": 0.65
+      }
+    },
+    {
+      "id": "title",
+      "type": "text",
+      "box": [
+        0.2185,
+        0.2013,
+        0.3314,
+        0.119
+      ],
+      "z": 7,
+      "source": "fixed",
+      "text": "PLUS CODE",
+      "font": "Merriweather Bold",
+      "max_size": 0.1292,
+      "min_size": 0.0969,
+      "letter_spacing": 0.16,
+      "colour": "#FFFFFF",
+      "align": "left",
+      "valign": "top",
+      "wrap": "never",
+      "max_lines": 1,
+      "uppercase": false,
+      "padding": 0
+    },
+    {
+      "id": "code",
+      "type": "text",
+      "box": [
+        0.0715,
+        0.4942,
+        0.4933,
+        0.18
+      ],
+      "z": 8,
+      "source": "pluscode",
+      "font": "Liberation Sans Bold",
+      "max_size": 0.2042,
+      "min_size": 0.1045,
+      "letter_spacing": 0,
+      "colour": "#FFFFFF",
+      "align": "left",
+      "valign": "top",
+      "wrap": "never",
+      "max_lines": 1,
+      "uppercase": true,
+      "padding": 0
+    },
+    {
+      "id": "slum",
+      "type": "text",
+      "box": [
+        0.0715,
+        0.7242,
+        0.4933,
+        0.1983
+      ],
+      "z": 9,
+      "source": "slum",
+      "font": "Liberation Sans Bold",
+      "max_size": 0.0833,
+      "min_size": 0.0442,
+      "letter_spacing": 0.04,
+      "colour": "#FFFFFF",
+      "align": "left",
+      "valign": "top",
+      "wrap": "words",
+      "max_lines": 2,
+      "uppercase": false,
+      "padding": 0,
+      "line_spacing": 1.15
+    }
+  ],
+  "holes": {
+    "on": false,
+    "diameter_mm": 4.5,
+    "edge_mm": 4.5,
+    "position": "sides",
+    "fill": "#FFFFFF",
+    "outline": "#2A2468",
+    "marker": true
+  },
+  "side_panel": {
+    "on": false,
+    "side": "right",
+    "width_mm": 19.1,
+    "style": "labelled",
+    "fields": [
+      "house_no",
+      "slum"
+    ],
+    "cut_line": true
+  },
+  "qr_link_pattern": "https://www.google.com/maps/place/{lat},{long}",
+  "qr_caption": "",
+  "slum_suffix": ", IMC",
+  "is_default": false
+}
