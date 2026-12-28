@@ -5,7 +5,7 @@ from collections import Counter
 from django.conf import settings
 from django.utils import timezone
 
-from verification.models import CHALLAN_HOUSE, Gap
+from verification.models import CHALLAN_HOUSE, MONITORING, Gap
 
 NO_PHOTO_CODES = ("S1", "S20", "S30")
 ON_LINE = ("challan_no_delivery", "date_mismatch")
@@ -46,7 +46,9 @@ def sync(slum, city_id, picture, drafts, start, now=None):
 
     now = now or timezone.now()
     needed = wanted(picture, drafts, start, timezone.localtime(now).date())
-    for (uuid, phase), (number, detail) in monitoring.wanted_gaps(picture, monitoring.active_links(slum.id), start).items():
+    known = {draft.record_uuid: draft.info.get("known") for draft in drafts.values() if draft.kind == MONITORING}
+    for (uuid, phase), (number, detail) in monitoring.wanted_gaps(
+            picture, monitoring.active_links(slum.id), start, known).items():
         needed[("no_monitoring", uuid, phase, "")] = (number, detail)
     counts = Counter()
     open_gaps, excepted = {}, set()

@@ -5,6 +5,7 @@ from collections import defaultdict
 
 from mastersheet.sheet.challans import PHASE_NAMES
 from verification.models import AGREEMENT, MONITORING, REJECTED, VERIFIED, WITHDRAWN, Gap, Item, MonitoringLink
+from verification.services import form_history
 from verification.services.facts import MONITORED_PHASES
 
 OK, EXCEPTION, WAITING, REJECTED_STATE, MISSING, NOT_DUE = "ok", "exception", "waiting", "rejected", "missing", "not_due"
@@ -14,14 +15,17 @@ COVERED = (OK, EXCEPTION, WAITING)
 def covers(visit, phase, given, linked):
     """A visit covers a phase when the form ticks it on or after the day it was given, or the data team linked it.
     The team often opens the earlier visit's form again and ticks the new phase; AVNI keeps the first visit's date, so
-    the day the form was last updated counts too (the checker sees remark S46)."""
-    return linked or (phase in visit["phases"] and (visit["day"] >= given or (visit.get("updated") or "") >= given))
+    a real change in the form since that day counts too (remark S46); saving it again with nothing changed does not."""
+    return linked or (phase in visit["phases"] and (visit["day"] >= given or bool(
+        form_history.change_since(phase, given, visit.get("updated"), visit.get("known")))))
 
 
 def updated_for(visit, phase, given):
     """The day a visit's form was updated, when only that update (not the visit's date) covers the phase; else ""."""
     day, updated = visit.facts.get("day") or "", visit.info.get("updated") or ""
-    return updated if phase in (visit.facts.get("phases") or []) and day < given <= updated else ""
+    if phase not in (visit.facts.get("phases") or []) or day >= given:
+        return ""
+    return updated if form_history.change_since(phase, given, updated, visit.info.get("known")) else ""
 
 
 def cover(phase, given, visits, links):
@@ -67,7 +71,8 @@ def by_household(slum_id, start, uuids=None):
                                     and linked_items[visit].household_uuid != uuid]
         shaped = [{"id": item.record_uuid, "item": item, "day": item.facts.get("day") or "", "status": item.status,
                    "exception": item.exception, "phases": item.facts.get("phases") or [],
-                   "updated": item.info.get("updated") or ""} for item in own]
+                   "updated": item.info.get("updated") or "",
+                   "known": item.info.get("known")} for item in own]
         shaped.sort(key=lambda visit: visit["day"])
         found[uuid] = {}
         for phase, day in sorted(phases.items()):
@@ -100,15 +105,27 @@ def day_text(value):
     return "-".join(reversed(parts)) if len(parts) == 3 else ""
 
 
-def wanted_gaps(picture, links, start):
-    """{(household uuid, phase): (number, detail)} of phases given on or after `start` that no visit covers."""
+def why_not(phase, given, visits):
+    """{why, visit, saved} of the newest form saved again since the phase was given that still does not cover it."""
+    for visit in sorted(visits, key=lambda row: row.get("updated") or "", reverse=True):
+        if (visit.get("updated") or "") >= given and visit["day"] < given:
+            why = form_history.UNCHANGED if phase in visit["phases"] else form_history.UNTICKED
+            return {"why": why, "visit": visit["day"], "saved": visit["updated"]}
+    return {}
+
+
+def wanted_gaps(picture, links, start, known=None):
+    """{(household uuid, phase): (number, detail)} of phases given on or after `start` that no visit covers. `known`:
+    {visit uuid: what changed in its form and when}."""
+    known = known or {}
     found = {}
     for uuid, toilet in picture["toilets"].items():
         house = picture["houses"].get(uuid)
         if house is None:
             continue
         visits = [{"id": visit["uuid"], "day": visit["day"].isoformat(), "phases": visit["phases"], "status": "waiting",
-                   "updated": visit["updated"].isoformat() if visit["updated"] else "", "exception": False}
+                   "updated": visit["updated"].isoformat() if visit["updated"] else "",
+                   "known": known.get(visit["uuid"]), "exception": False}
                   for visit in picture.get("monitoring", {}).get(uuid, [])]
         for visit_uuid in links.get(uuid, {}):
             if all(visit["id"] != visit_uuid for visit in visits):
@@ -119,7 +136,7 @@ def wanted_gaps(picture, links, start):
                 continue
             state, _ = cover(phase, day.isoformat(), visits, links.get(uuid, {}))
             if state == MISSING:
-                found[(uuid, phase)] = (house["number"], {"given": day.isoformat()})
+                found[(uuid, phase)] = (house["number"], dict(why_not(phase, day.isoformat(), visits), given=day.isoformat()))
     return found
 
 

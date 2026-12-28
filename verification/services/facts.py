@@ -169,7 +169,30 @@ def toilet_of(row, found, legacy):
         "photos": photos(found, AGREEMENT_PHOTOS),
         "by": (row or {}).get("created_by") or "",
         "on": (row or {}).get("created_at"),
+        "saved": (row or {}).get("last_modified_at"),
     }
+
+
+def later_saved(chosen, rows):
+    """The other entries of the same house saved after the one that is read (the newest by visit date), last saved first."""
+    if chosen is None or chosen["last_modified_at"] is None:
+        return []
+    found = [row for row in rows if row["id"] != chosen["id"] and row["cancel_datetime"] is None
+             and row["last_modified_at"] and row["last_modified_at"] > chosen["last_modified_at"]]
+    return sorted(found, key=lambda row: row["last_modified_at"], reverse=True)
+
+
+def other_entry(row, form, fields):
+    """An entry that is not read although it was saved later, and what it says differently."""
+    return {"form": form, "day": iso(visits.visit_day(row["record_datetime"])), "saved": iso(visits.visit_day(row["last_modified_at"])),
+            "fields": fields}
+
+
+def toilet_differences(toilet, found):
+    """Names of the dates another entry of the house gives that differ from the ones that are read."""
+    read_days = [("agreement date", AGREEMENT_DATE, toilet["agreement"]), ("completion date", COMPLETED_DATE, toilet["completed"])]
+    read_days += [("{} date".format(PHASE_NAMES[phase]), question, toilet["dates"].get(phase)) for phase, question in PHASE_DATES.items()]
+    return [name for name, question, used in read_days if day_of(found, question) and day_of(found, question) != used]
 
 
 def picture(slum_id, start):
@@ -237,6 +260,14 @@ def picture(slum_id, start):
         if uuid in served or late:
             toilets[uuid] = toilet
     houses = {uuid: house for uuid, house in houses.items() if uuid in toilets}
+    ignored = {uuid: later_saved(chosen.get(uuid), by_house[uuid]) for uuid in toilets if len(by_house.get(uuid, ())) > 1}
+    ignored_answers = read([row["id"] for rows in ignored.values() for row in rows], TOILET_QUESTIONS)
+    for uuid, rows in ignored.items():
+        for row in rows:
+            fields = toilet_differences(toilets[uuid], ignored_answers[row["id"]])
+            if fields:
+                toilets[uuid]["other"] = other_entry(row, FORM_NAMES[row["encounter_type"]], fields)
+                break
 
     sheet_rows = list(base.filter(
         kind="program_encounter", encounter_type=FACTSHEET_FORM, subject_external_id__in=set(houses)
@@ -257,7 +288,18 @@ def picture(slum_id, start):
             "photos": photos(found, FACTSHEET_PHOTOS),
             "by": row["created_by"] or "",
             "on": row["created_at"],
+            "saved": row["last_modified_at"],
         }
+    ignored = {uuid: later_saved(latest[uuid], rows) for uuid, rows in sheets_by_house.items() if len(rows) > 1}
+    ignored_answers = read([row["id"] for rows in ignored.values() for row in rows], FACTSHEET_QUESTIONS)
+    for uuid, rows in ignored.items():
+        used = sheet_answers[latest[uuid]["id"]]
+        for row in rows:
+            own = ignored_answers[row["id"]]
+            fields = [name for name in FACTSHEET_QUESTIONS if texts(own, name) and texts(own, name) != texts(used, name)]
+            if fields:
+                factsheets[uuid]["other"] = other_entry(row, "Family factsheet", fields)
+                break
     from verification.services.system_checks import number_key
 
     return {
@@ -292,7 +334,7 @@ def monitoring_visits(base, houses, start, toilets):
             continue
         found[row["subject_external_id"]].append({
             "uuid": row["external_id"], "day": day, "project": text(own, MONITOR_PROJECT),
-            "phases": phases, "updated": updated,
+            "phases": phases, "updated": updated, "saved": row["last_modified_at"],
             "photos": photos(own, (MONITOR_PHOTO,)),
             "answers": {name: text(own, name) for name in MONITOR_ANSWERS if text(own, name)},
             "by": row["created_by"] or "", "on": row["created_at"],

@@ -46,7 +46,7 @@ def missing_lines(households):
             detail = gap["detail"] or {}
             day = detail.get("given") or detail.get("challan_day") or detail.get("completed")
             yield [row["slum"].name, str(row["city"]), row["house"], gap["kind_name"], gap["phase_name"],
-                   present.shown_day(day), gap["todo"], gap["since"], gap["days"]]
+                   present.shown_day(day), ". ".join(filter(None, (gap["todo"], gap["note"]))), gap["since"], gap["days"]]
 
 
 def check_lines(rows):

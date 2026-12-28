@@ -45,7 +45,7 @@
           <td>{% if row.house %}<a class="vf-link" href="{% url 'verification:household' row.slum.id row.house %}"><strong>{{ row.house }}</strong></a>{% else %}—{% endif %}</td>
           <td><ul class="vf-gap-list">{% for gap in row.gaps %}<li>{% if can_accept %}<label class="vf-tick"><input type="checkbox" name="gap" value="{{ gap.id }}">{% endif %}
             <strong>{{ gap.kind_name }}</strong>{% if gap.phase_name %} · {{ gap.phase_name }}{% endif %} <span class="vf-muted">({{ gap.days }} day{{ gap.days|pluralize }})</span>{% if can_accept %}</label>{% endif %}
-            <br><span class="vf-muted">{{ gap.todo }}</span></li>{% endfor %}</ul></td>
+            <br><span class="vf-muted">{{ gap.todo }}</span>{% if gap.note %}<br><span class="vf-word vf-word--look">{{ gap.note }}</span>{% endif %}</li>{% endfor %}</ul></td>
           <td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
         {% empty %}<tr><td colspan="4" class="vf-muted">Nothing missing{% if filters.city or filters.q or filters.house or filters.kind %} for this search{% endif %}.</td></tr>{% endfor %}
         </tbody>

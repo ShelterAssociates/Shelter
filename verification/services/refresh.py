@@ -15,7 +15,7 @@ from verification.models import (
     WAITING, WITHDRAWN, Event, Item,
 )
 from verification.services import facts as reader
-from verification.services import gaps, scope, steps, system_checks
+from verification.services import form_history, gaps, scope, steps, system_checks
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +137,7 @@ def build(picture, today):
         info = {
             "comment": challan["comment"], "households": len(challan["households"]), "source": challan["uuid"],
             "modified_by": challan["modified_by"], "modified_on": reader.iso(challan["modified_on"]),
+            "saved": reader.iso(challan["modified_on"]),
             "shared_with": picture.get("elsewhere", {}).get(challan["uuid"], []),
             "same_challan": other_phases,
         }
@@ -159,7 +160,7 @@ def build(picture, today):
                 "agreement_day": reader.iso(toilet["agreement"]) if toilet else None,
                 "agreement_cancelled": bool(toilet and toilet["is_cancelled"]),
                 "shifted": bool(toilet and toilet["shifted"]),
-                "comment": challan["comment"], "same_challan": list(other_phases),
+                "comment": challan["comment"], "same_challan": list(other_phases), "saved": reader.iso(challan["modified_on"]),
             }
             others = [other["number"] or "(no number)" for other in on_phase[(uuid, challan["phase"])]
                       if other["uuid"] != challan["uuid"]]
@@ -176,10 +177,10 @@ def build(picture, today):
         info = {
             "form": toilet["form"], "source": toilet["uuid"], "completed": reader.iso(toilet["completed"]),
             "phases": {phase: reader.iso(day) for phase, day in toilet["dates"].items()},
-            "is_cancelled": toilet["is_cancelled"],
+            "is_cancelled": toilet["is_cancelled"], "saved": reader.iso(toilet["saved"]), "other": toilet.get("other"),
         }
         add(Draft(AGREEMENT, uuid, uuid, house["number"], "", "Agreement, house {}".format(house["number"]), facts,
-                  info, system_checks.agreement(facts, {"photos": agreement_photos}, today), toilet["by"], toilet["on"]))
+                  info, system_checks.agreement(facts, {"photos": agreement_photos, "other": toilet.get("other")}, today), toilet["by"], toilet["on"]))
 
     for uuid, visits_of in picture.get("monitoring", {}).items():
         house, toilet = houses.get(uuid), toilets.get(uuid)
@@ -192,7 +193,7 @@ def build(picture, today):
                 "photos": visit["photos"], "answers": visit["answers"],
             }
             info = {"given": {phase: day for phase, day in given.items() if day}, "project": visit["project"],
-                    "updated": reader.iso(visit["updated"])}
+                    "updated": reader.iso(visit["updated"]), "saved": reader.iso(visit["saved"])}
             label = short("Monitoring, house {}, {}".format(house["number"], visit["day"].strftime("%d-%m-%Y")))
             add(Draft(MONITORING, visit["uuid"], uuid, house["number"], "", label, facts, info,
                       system_checks.monitoring(facts, info, today), visit["by"], visit["on"]))
@@ -205,7 +206,7 @@ def build(picture, today):
         }
         info = {
             "registered_head": house["head"], "day": reader.iso(sheet["day"]), "source": sheet["uuid"],
-            "completed": reader.iso(toilet["completed"]),
+            "completed": reader.iso(toilet["completed"]), "saved": reader.iso(sheet["saved"]), "other": sheet.get("other"),
         }
         add(Draft(FACTSHEET, uuid, uuid, house["number"], "", "Factsheet, house {}".format(house["number"]), facts,
                   info, system_checks.factsheet(facts, info, {"photos": sheet_photos}), sheet["by"], sheet["on"]))
@@ -239,6 +240,15 @@ def log(item, kind, now, changes=None, comment=""):
     )
 
 
+def compare_visits(drafts, existing, today):
+    """Note on each monitoring visit what changed since it was last read, and word its remarks by that."""
+    for key, draft in list(drafts.items()):
+        if draft.kind != MONITORING:
+            continue
+        info = dict(draft.info, known=form_history.visit_history(existing.get(key), draft.facts, draft.info["updated"] or ""))
+        drafts[key] = draft._replace(info=info, findings=system_checks.monitoring(draft.facts, info, today))
+
+
 def apply(slum, city_id, drafts, now):
     """Create, update, send back or withdraw the slum's items so they match the drafts."""
     cache = steps.chains()
@@ -247,6 +257,7 @@ def apply(slum, city_id, drafts, now):
     existing = {(item.kind, item.record_uuid, item.household_uuid): item
                 for item in Item.objects.select_for_update().filter(Q(slum=slum) | Q(record_uuid__in=records))}
     counts, again = Counter(), set()
+    compare_visits(drafts, existing, timezone.localtime(now).date())
     for key, draft in drafts.items():
         item = existing.get(key)
         print_of = reader.fingerprint(draft.facts)
