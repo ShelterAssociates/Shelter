@@ -1,5 +1,5 @@
 from django.shortcuts import render, get_object_or_404
-from django.http import HttpResponse, JsonResponse, HttpResponseForbidden
+from django.http import HttpResponse, JsonResponse, HttpResponseForbidden, StreamingHttpResponse
 from django.contrib.auth.decorators import login_required, user_passes_test, permission_required
 from utils.utils_permission import has_mastersheet_access
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -2039,7 +2039,15 @@ def AnalyseGisTabData(slum_id):
         )
         slum_funder = SponsorProjectDetails.objects.filter(
             slum=slum_code[0][0]
-        ).exclude(sponsor__id=10)
+        ).exclude(sponsor__id=10).select_related("sponsor_project")
+        funder_codes = [
+            (
+                {normalize_household_number(code) for code in funder.household_code},
+                funder.sponsor_project.name,
+            )
+            for funder in slum_funder
+            if funder.household_code is not None
+        ]
         Toilet_data = ToiletConstruction.objects.filter(
             slum=slum_code[0][0], phase_one_material_date__isnull=False
         ).exclude(agreement_cancelled=True)
@@ -2170,17 +2178,9 @@ def AnalyseGisTabData(slum_id):
                 if hh in toiletdict:
                     dct.update(toiletdict[hh])
                 # Adding Funder project data .....
-                if len(slum_funder) != 0:  # Adding funder project name.
-                    for funder in slum_funder:
-                        if funder.household_code is not None:
-                            normalized_codes = [
-                                normalize_household_number(code)
-                                for code in funder.household_code
-                            ]
-                            if hh in normalized_codes:
-                                dct.update(
-                                    {"sponsor_project": funder.sponsor_project.name}
-                                )
+                for codes, project_name in funder_codes:
+                    if hh in codes:
+                        dct["sponsor_project"] = project_name
                 # Adding Activity Attend count ...
                 if hh in activity_count:
                     dct.update({"activity_count": activity_count[hh]})
@@ -2194,18 +2194,71 @@ def AnalyseGisTabData(slum_id):
     except Exception as e:
         logger.error(e)
         raise
-    
+
+
+CSV_ROWS_PER_CHUNK = 500
+
+
+def csv_chunks(columns, rows):
+    """CSV text in pieces, so a large download is never held in memory."""
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, columns)
+    writer.writeheader()
+    try:
+        for number, row in enumerate(rows, 1):
+            writer.writerow(row)
+            if number % CSV_ROWS_PER_CHUNK == 0:
+                yield buffer.getvalue()
+                buffer.seek(0)
+                buffer.truncate()
+    except Exception:
+        # The 200 has already been sent: say so in the file itself.
+        logger.exception("CSV download stopped part way")
+        buffer.write("DOWNLOAD STOPPED: THIS FILE IS INCOMPLETE. Please download it again.\r\n")
+    yield buffer.getvalue()
+
+
+def gis_selection(request):
+    """(slum, city, error) of a GIS download; exactly one of slum and city is set when error is empty."""
+    slum_id = (request.POST.get("gisdata_slumname") or "").strip()
+    city_id = (request.POST.get("gisdata_cityname") or "").strip()
+    if not slum_id and not city_id:
+        return None, None, "Select a slum or a city."
+    if slum_id and city_id:
+        return None, None, "Select either a slum or a city, not both."
+    model, pk = (Slum, slum_id) if slum_id else (City, city_id)
+    found = model.objects.filter(pk=int(pk)).first() if pk.isdecimal() and len(pk) < 10 else None
+    if found is None:
+        return None, None, "This slum or city was not found."
+    return (found, None, "") if slum_id else (None, found, "")
+
+
+def can_download_gis(user, slum, city):
+    """Same groups as the Download GIS Data button, and the user's own cities."""
+    if user.is_superuser:
+        return True
+    if not user.groups.filter(name__in=("GIS", "Data")).exists():
+        return False
+    if slum:
+        return slum.has_permission(user)
+    groups = user.groups.values_list("name", flat=True)
+    return city.name.city_name.strip() in [name.split(":")[-1].strip() for name in groups]
+
+
 # For Gis Tab
 @login_required(login_url="/accounts/login/")
 @permission_required("mastersheet.can_view_mastersheet", raise_exception=True)
 def gisDataDownload(request):
-    slum_id = request.POST.get("gisdata_slumname")
-    city_id = request.POST.get("gisdata_cityname")
-    if not city_id:
-        response_data, columns_lst, slum_name = AnalyseGisTabData(slum_id)
+    slum, city, error = gis_selection(request)
+    if error:
+        return HttpResponse(error, status=400, content_type="text/plain")
+    if not can_download_gis(request.user, slum, city):
+        raise PermissionDenied
+    if slum:
+        response_data, columns_lst, slum_name = AnalyseGisTabData(slum.id)
         filename = remove_invalid_char(str(slum_name)) + ".csv"
     else:
-        exportClassObj = exportMethods(city_id)
+        exportClassObj = exportMethods(city.id)
         response_data, city_name = exportClassObj.cityWiseRhsData()
         columns_lst = [
             "Household_id",
@@ -2274,11 +2327,8 @@ def gisDataDownload(request):
             "Floor Type",
         ]
         filename = remove_invalid_char(str(city_name)) + ".csv"
-    response = HttpResponse(content_type="text/csv")
+    response = StreamingHttpResponse(csv_chunks(columns_lst, response_data), content_type="text/csv")
     response["Content-Disposition"] = "attachment; filename=" + filename
-    writer = csv.DictWriter(response, columns_lst)
-    writer.writeheader()
-    writer.writerows(response_data)
     return response
 
 
