@@ -220,8 +220,7 @@ class CityWiseRhsDataTests(SimpleTestCase):
         export.toilet_data.filter.return_value.exclude.return_value.values_list.return_value = [
             ("22A", "6", 5)
         ]
-        households = MagicMock(count=MagicMock(return_value=1))
-        households.__iter__.return_value = [
+        households = [
             SimpleNamespace(
                 id=1, household_number="0022A", slum_id=5,
                 submission_date=datetime.datetime(2026, 1, 1),
@@ -229,7 +228,9 @@ class CityWiseRhsDataTests(SimpleTestCase):
             )
         ]
         export.household_data = MagicMock()
-        export.household_data.filter.return_value = households
+        found = export.household_data.filter.return_value
+        found.order_by.return_value.values_list.return_value.distinct.return_value = [5]
+        found.only.return_value.order_by.return_value.iterator.return_value = households
         followups = [{
             "household_number": "22A", "slum_id": 5,
             "submission_date": datetime.datetime(2026, 1, 2),
@@ -237,8 +238,9 @@ class CityWiseRhsDataTests(SimpleTestCase):
         }]
 
         with patch("graphs.export_data.FollowupData") as followup_model:
-            followup_model.objects.filter.return_value.values.return_value = followups
+            followup_model.objects.filter.return_value.values.return_value.iterator.return_value = followups
             rows, city_name = export.cityWiseRhsData()
+            rows = list(rows)
 
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["Household number"], "22A")

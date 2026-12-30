@@ -158,7 +158,8 @@ class AnalyseGisTabDataTests(SimpleTestCase):
     def run_with(self, households, toilets):
         patches = {
             "Slum": {"objects.filter.return_value.values_list.return_value": [SLUM]},
-            "SponsorProjectDetails": {"objects.filter.return_value.exclude.return_value": []},
+            "SponsorProjectDetails": {
+                "objects.filter.return_value.exclude.return_value.select_related.return_value": []},
             "ToiletConstruction": {"objects.filter.return_value.exclude.return_value": toilets},
             "HouseholdData": {"objects.filter.return_value": households},
             "FollowupData": {"objects.filter.return_value.values.return_value": []},
