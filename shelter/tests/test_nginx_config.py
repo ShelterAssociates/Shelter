@@ -77,6 +77,16 @@ class NginxSiteTests(SimpleTestCase):
                 if re.search(r"listen\s+443;", body) and "try_files" in body:
                     self.assertIn("root /nonexistent;", top_level, "%s: %s" % (site, body[:120]))
 
+    def test_proxy_timeouts_sit_beside_proxy_pass(self):
+        # In a location that only hands over with try_files they are ignored: nginx then waits 60 s.
+        for site in SITES:
+            text = without_comment_lines(open(site).read())
+            locations = re.findall(r"location\s+[^{]+\{([^{}]*)\}", text)
+            self.assertEqual(sum("proxy_pass" in body for body in locations), 3, site)
+            for body in locations:
+                self.assertEqual("proxy_read_timeout" in body, "proxy_pass" in body, "%s: %s" % (site, body[:120]))
+            self.assertRegex(text, r"location @proxy_to_app \{\s+proxy_read_timeout 3000;")
+
     def test_snippet_covers_nginx_pages_and_names_nothing(self):
         snippet = open("deploy/nginx/error-pages.conf").read()
         codes = set(re.findall(r"\b\d{3}\b", " ".join(re.findall(r"^error_page ([^;]*);", snippet, re.M))))
