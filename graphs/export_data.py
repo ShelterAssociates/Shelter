@@ -12,6 +12,10 @@ from photos.utils import normalize_household_number
 
 logger = logging.getLogger(__name__)
 
+# City GIS download: slums read together, and rows fetched at a time.
+SLUMS_PER_BATCH = 10
+ROWS_PER_FETCH = 500
+
 
 class exportMethods:
 
@@ -309,7 +313,27 @@ class exportMethods:
         return final_data_lst, self.city_name
 
     def cityWiseRhsData(self):
+        """(rows, city name). Rows come one at a time: a whole city does not fit in memory."""
         logger.info("cityWiseRhsData called for city_id=%s", self.city)
+        return self.city_rhs_rows(), self.city_name
+
+    def city_rhs_rows(self):
+        slum_name_dict = self.SlumNameLst()
+        slum_ids = list(
+            self.household_data.filter(city_id=self.city, rhs_data__isnull=False)
+            .order_by("slum_id")
+            .values_list("slum_id", flat=True)
+            .distinct()
+        )
+        total = 0
+        for start in range(0, len(slum_ids), SLUMS_PER_BATCH):
+            batch = slum_ids[start:start + SLUMS_PER_BATCH]
+            for row in self.slum_rhs_rows(batch, slum_name_dict):
+                total += 1
+                yield row
+        logger.info("cityWiseRhsData completed for city_id=%s; total=%s", self.city, total)
+
+    def slum_rhs_rows(self, slum_ids, slum_name_dict):
         question = {
             "rhs_uuid": "Avni UUID",
             "Date_of_survey": "Survey Date",
@@ -348,16 +372,11 @@ class exportMethods:
             "floor_type": "Floor Type",
         }
 
-        """ Creating a dictionary with slum names."""
-        slum_name_dict = self.SlumNameLst()
+        city_slum_ids = [slum_id for slum_id in slum_ids if slum_id in slum_name_dict]
         construction_data = (
-            self.toilet_data.filter(slum_id__in=list(slum_name_dict.keys()))
+            self.toilet_data.filter(slum_id__in=city_slum_ids)
             .exclude(agreement_cancelled=True)
             .values_list("household_number", "status", "slum_id")
-        )
-        logger.debug(
-            "cityWiseRhsData: fetched %s construction_data rows for city_id=%s",
-            len(construction_data), self.city,
         )
         """ Create groupby object of construction_data for mapping."""
         construction_data_dct = defaultdict(dict)
@@ -374,14 +393,10 @@ class exportMethods:
         """ Here we are creating slum wise group of hh who has toilet construction data (for mapping)"""
         """Extracting Followup data and sorting data as per the last modified date."""
         cod_data = FollowupData.objects.filter(
-            slum_id__in=list(slum_name_dict.keys())
+            slum_id__in=city_slum_ids
         ).values("household_number", "followup_data", "submission_date", "slum_id")
-        logger.debug(
-            "cityWiseRhsData: fetched %s followup_data rows for city_id=%s",
-            len(cod_data), self.city,
-        )
         followup_data = {}
-        for followup_record in cod_data:
+        for followup_record in cod_data.iterator(chunk_size=ROWS_PER_FETCH):
             hh = normalize_household_number(followup_record["household_number"])
             if followup_record["slum_id"] in followup_data:
                 followup_data_slum = followup_data[followup_record["slum_id"]]
@@ -409,12 +424,12 @@ class exportMethods:
             "cityWiseRhsData: followup_data built for %s slums", len(followup_data)
         )
         """Extracting City wise household data."""
-        householdData = self.household_data.filter(
-            city_id=self.city, rhs_data__isnull=False
-        )
-        logger.debug(
-            "cityWiseRhsData: fetched %s household rows with rhs_data for city_id=%s",
-            householdData.count(), self.city,
+        householdData = (
+            self.household_data.filter(
+                city_id=self.city, slum_id__in=slum_ids, rhs_data__isnull=False
+            )
+            .only("id", "household_number", "slum_id", "submission_date", "rhs_data")
+            .order_by("slum_id", "id")
         )
 
         def check_rhs_data(record):
@@ -530,15 +545,8 @@ class exportMethods:
             return data
 
         """Iterating household data and selecting question for response data."""
-        formdict = list(map(check_rhs_data, householdData))
-        logger.info(
-            "cityWiseRhsData: built base rhs data for %s households in city_id=%s",
-            len(formdict), self.city,
-        )
+        formdict = map(check_rhs_data, householdData.iterator(chunk_size=ROWS_PER_FETCH))
         """Adding Followup data and Construction data in this city wise data."""
-        followup_merge_count = 0
-        construction_merge_count = 0
-        error_count = 0
         for rhs_data in formdict:
             hh = rhs_data["Household number"]
             """If the followup data is available then this block will run."""
@@ -581,7 +589,6 @@ class exportMethods:
                             temp[key_lst[key]] = data[key]
                     if temp != {}:
                         rhs_data.update(temp)
-                        followup_merge_count += 1
             """ If the household has construction data then this block will run."""
             try:
                 exclude_lst = {
@@ -600,10 +607,9 @@ class exportMethods:
                     1285: ["35"],
                     1348: ["131"],
                 }
-                if rhs_data["slum_id"] in construction_data:
-                    if rhs_data["slum_id"] in exclude_lst:
-                        if hh in exclude_lst[rhs_data["slum_id"]]:
-                            continue
+                if rhs_data["slum_id"] in construction_data and hh not in exclude_lst.get(
+                    rhs_data["slum_id"], []
+                ):
                     slum_construction_data = construction_data[rhs_data["slum_id"]]
                     if hh in slum_construction_data:
                         rhs_data["Final_Status"] = (
@@ -611,18 +617,9 @@ class exportMethods:
                                 int(slum_construction_data[hh])
                             )
                         )
-                        construction_merge_count += 1
             except Exception:
-                error_count += 1
                 logger.exception(
                     "Error merging construction data for slum_id=%s, household=%s",
                     rhs_data.get("slum_id"), rhs_data.get("Household number"),
                 )
-
-        logger.info(
-            "cityWiseRhsData completed for city_id=%s; total=%s, followup_merged=%s, "
-            "construction_merged=%s, errors=%s",
-            self.city, len(formdict), followup_merge_count,
-            construction_merge_count, error_count,
-        )
-        return formdict, self.city_name
+            yield rhs_data

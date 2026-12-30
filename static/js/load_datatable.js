@@ -628,11 +628,12 @@ $(document).ready(function () {
 
   // when we submit  GIS data download tab we check if slum is selected or not.
   $("#downloadGIS").on("click", function () {
-    if (
-      $("#gisdata_slumname").val() == "" &&
-      $("#gisdata_cityname").val() == ""
-    ) {
+    var slum = $("#id_gisdata_slumname").val();
+    var city = $("#gisdata_cityname").val();
+    if (!slum && !city) {
       alert("Please select any option for slum/city !!");
+    } else if (slum && city) {
+      alert("Please select either a slum or a city, not both. Clear one of them.");
     } else {
       $("#GISModal_selection").submit();
     }

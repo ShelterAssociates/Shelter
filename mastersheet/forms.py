@@ -187,14 +187,14 @@ class gis_tab(forms.Form):
         self.fields["gisdata_slumname"].widget.attrs.update(
             {"name": "gisdata_slumname", "id": "id_gisdata_slumname"}
         )
-        self.fields["gisdata_slumname"].label = "Select slum"
+        self.fields["gisdata_slumname"].label = "One slum"
         self.fields["gisdata_cityname"].widget.attrs.update(
             {"class": "customized-form"}
         )
         self.fields["gisdata_cityname"].widget.attrs.update(
             {"name": "gisdata_cityname", "id": "gisdata_cityname"}
         )
-        self.fields["gisdata_cityname"].label = "Select city"
+        self.fields["gisdata_cityname"].label = "Or a whole city (leave the slum empty)"
 
     class Meta:
         raw_id_fields = ("gisdata_slumname",)
