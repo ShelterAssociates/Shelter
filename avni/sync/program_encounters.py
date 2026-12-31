@@ -46,6 +46,8 @@ SHIFTED_TO = {
     "st_material_shifted_to": "House numbers of houses where Septic Tank is given",
 }
 
+OLD_FORM_EXTRA = "old_form_houses"
+
 STATUS_AGREEMENT_CANCELLED = 2
 STATUS_MATERIAL_NOT_GIVEN = 3
 STATUS_UNDER_CONSTRUCTION = 5
@@ -98,14 +100,31 @@ def sync_daily_reporting(from_date=None, api=None):
     return sync_program_encounters(DAILY_REPORTING, from_date, api)
 
 
-def save_daily_reporting(observations, slum_name, household_number, source_uuid=None):
-    """Upsert the ToiletConstruction row from one Daily Reporting encounter.
+def on_tracking(slum_id, household_number, subject_uuid=None):
+    """Whether the house has a live Tracking entry. A voided one does not count, so voiding it brings the old form back."""
+    from survey.models import Record
+    from survey.versions import current_version
+
+    entries = Record.objects.filter(kind="program_encounter", encounter_type=TRACKING, version=current_version(slum_id))
+    if subject_uuid and entries.filter(subject_external_id=subject_uuid, is_voided=False, cancel_datetime__isnull=True).exists():
+        return True
+    filled_from = ToiletConstruction.objects.filter(
+        slum_id=slum_id, household_number=household_number, source_form=ToiletConstruction.FORM_TRACKING,
+    ).values_list("source_uuid", flat=True)
+    return any(not entries.filter(external_id=uuid, is_voided=True).exists() for uuid in filled_from)
+
+
+def save_daily_reporting(observations, slum_name, household_number, source_uuid=None, subject_uuid=None):
+    """Upsert the ToiletConstruction row from one Daily Reporting encounter, unless the house is on the Tracking form.
 
     `source_uuid` is the AVNI program encounter id; the Kobo path passes None.
     """
     slum_id, city_id = slum_and_city_ids(slum_name)
     fields = toilet_construction_fields(observations)
     if fields is None or len(observations) <= 1:
+        return False
+    if on_tracking(slum_id, household_number, subject_uuid):
+        reporting.note_slum(OLD_FORM_EXTRA, "{} {}".format(slum_name.replace(", ", " / "), household_number))
         return False
     fields["source_form"] = ToiletConstruction.FORM_DAILY_REPORTING
     rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
@@ -243,7 +262,8 @@ def save_program_encounter(record, household):
         save_family_factsheet(record, household)
         return True
     if encounter_type in DAILY_REPORTING_TYPES:
-        return save_daily_reporting(record["observations"], household.slum, household.number, record.get("ID"))
+        return save_daily_reporting(record["observations"], household.slum, household.number, record.get("ID"),
+                                    record.get("Subject ID"))
     if encounter_type == TRACKING:
         return save_tracking(record["observations"], household.slum, household.number, record.get("ID"))
     raise LookupError("Program encounter type {} has no handler".format(encounter_type))
