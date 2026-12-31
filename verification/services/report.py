@@ -8,9 +8,10 @@ from openpyxl.styles import Font
 
 from mastersheet.sheet.challans import PHASE_NAMES
 from verification.models import (
-    EVENT_NAMES, EXCEPTION_NAMES, GAP_NAMES, KIND_NAMES, PASSES, STATUS_NAMES, Clearance, Event, Gap, Item,
+    EVENT_NAMES, EXCEPTION_NAMES, KIND_NAMES, PASSES, STATUS_NAMES, Clearance, Event, Gap, Item,
 )
 from verification.services import readiness
+from verification.services.gaps import IN_DAILY, SHOWN_NAMES, shown_kinds
 from verification.services.present import person, shown_day, shown_moment
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -76,12 +77,14 @@ def workbook(city):
     sheet(book, "History", ["When", "What happened", "Paper", "Slum", "House", "Level", "Who", "Exception reason", "Comment"],
           rows, (16, 22, 30, 28, 8, 16, 22, 26, 60))
 
-    rows = [[GAP_NAMES[gap.kind], gap.slum.name, gap.household_number, PHASE_NAMES.get(gap.phase, ""),
+    city_gaps = list(Gap.objects.filter(city=city).select_related("slum", "excepted_by").order_by("closed_on", "slum__name", "household_number"))
+    shown = shown_kinds(city_gaps)
+    rows = [[SHOWN_NAMES[shown[gap.pk]], gap.slum.name, gap.household_number, PHASE_NAMES.get(gap.phase, ""),
              shown_day(gap.detail.get("given") or gap.detail.get("challan_day") or gap.detail.get("completed")),
-             shown_moment(gap.first_seen), "Open" if gap.closed_on is None else "Exception" if gap.closed_as == "excepted" else "Corrected",
+             shown_moment(gap.first_seen), "Came in the old form" if shown[gap.pk] == IN_DAILY else "Open" if gap.closed_on is None else "Exception" if gap.closed_as == "excepted" else "Corrected",
              shown_moment(gap.closed_on), person(gap.excepted_by) if gap.excepted_by_id else "",
              EXCEPTION_NAMES.get(gap.exception_category, ""), gap.exception_reason, gap.reminder_count or ""]
-            for gap in Gap.objects.filter(city=city).select_related("slum", "excepted_by").order_by("closed_on", "slum__name", "household_number")]
+            for gap in city_gaps]
     sheet(book, "Missing", ["What", "Slum", "House", "Phase", "Date", "Since", "State", "Closed", "Accepted by", "Why",
                             "Reason", "Reminders"], rows, (34, 28, 8, 14, 12, 16, 12, 16, 22, 24, 50, 10))
 

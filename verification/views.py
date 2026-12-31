@@ -24,6 +24,7 @@ from verification.models import (
 from verification.permissions import city_ids, in_cities, view_required
 from verification.services import missing as missing_list
 from verification.services import all_challans, decide, figures, monitoring, photos, present, queue, readiness, refresh, report, scope, steps
+from verification.services.gaps import IN_DAILY, SHOWN_KINDS, in_daily, still_missing
 
 logger = logging.getLogger(__name__)
 DECISIONS = ("verified", "verified_exception", "rejected", "reopened")
@@ -64,7 +65,7 @@ def item_for(user, pk):
 
 def page_context(request, active, trail=()):
     return {
-        "missing_count": in_cities(Gap.objects.filter(closed_on__isnull=True), request.user).order_by().values(
+        "missing_count": still_missing(in_cities(Gap.objects.filter(closed_on__isnull=True), request.user)).order_by().values(
             "slum_id", "household_number").distinct().count(),
         "check_count": in_cities(Item.objects.filter(status__in=OPEN_STATUSES), request.user).count(),
         "active": active,
@@ -338,7 +339,7 @@ def household(request, slum_id, house):
         row["challan"] = present.item(challan, request.user, cache, points) if challan else None
         shown.append(row)
     entry = readiness.households(slum.id, {uuid}).get(uuid, {"lines": [], "ready": False, "exception": False})
-    gaps = [present.gap(gap) for gap in Gap.objects.filter(slum=slum, household_uuid=uuid).order_by("closed_on", "-first_seen")]
+    gaps = present.gaps(Gap.objects.filter(slum=slum, household_uuid=uuid).order_by("closed_on", "-first_seen"))
     texts = present.point_texts()
     ids = [item.pk for item in items] + [challan.pk for challan in challans.values()]
     history = [dict(present.event(event, texts), label=event.item.label)
@@ -601,8 +602,9 @@ def tasks(request):
         rows = task_rows(list(items.filter(exception=True).order_by("-decided_on")), user, cache, one)
     elif tab == "gaps":
         closed = request.GET.get("closed") == "1"
-        rows = [dict(present.gap(gap), slum=gap.slum.name, slum_id=gap.slum_id)
-                for gap in gaps.filter(closed_on__isnull=not closed).order_by("first_seen")]
+        found = gaps.filter(closed_on__isnull=not closed).order_by("first_seen")
+        found = list(found if closed else still_missing(found))
+        rows = [dict(view, slum=gap.slum.name, slum_id=gap.slum_id) for gap, view in zip(found, present.gaps(found))]
         context["closed"] = closed
     else:
         events = Event.objects.filter(item__in=items).select_related("user", "item", "item__slum").order_by("-id")
@@ -736,13 +738,16 @@ def missing(request):
     """Everything missing, household by household (what the header button counts), and the papers still to check;
     filters for city, slum (search), house, kind and dates (billing cycle or custom); missing papers can be accepted as exceptions several at a time.
     `format=xlsx` downloads everything the filters show, not only the page on screen."""
-    from verification.models import GAP_KINDS
-
     filters = missing_filters(request)
     items = narrowed(in_cities(Item.objects.filter(status__in=OPEN_STATUSES).select_related("slum", "city__name"), request.user), filters)
     gaps = narrowed(in_cities(Gap.objects.filter(closed_on__isnull=True).select_related("slum", "city__name"), request.user), filters)
-    if filters["kind"] in dict(GAP_KINDS):
-        gaps = gaps.filter(kind=filters["kind"])
+    came_in_daily = in_daily(gaps)
+    if filters["kind"] == IN_DAILY:
+        gaps = gaps.filter(pk__in=came_in_daily)
+    else:
+        gaps = gaps.exclude(pk__in=came_in_daily)
+        if filters["kind"] in dict(SHOWN_KINDS):
+            gaps = gaps.filter(kind=filters["kind"])
     items = missing_list.within(items, missing_list.item_days, filters["start"], filters["end"])
     gaps = missing_list.within(gaps, missing_list.gap_days, filters["start"], filters["end"])
     if request.GET.get("format") == "xlsx":
@@ -757,12 +762,13 @@ def missing(request):
     keep.pop("view", None)
     filtered = keep.urlencode()
     keep["view"] = filters["view"]
-    context.update(filters=filters, kinds=GAP_KINDS, keep=keep.urlencode(), filtered=filtered,
+    context.update(filters=filters, kinds=SHOWN_KINDS, keep=keep.urlencode(), filtered=filtered,
                    cycle_options=[(cycle.start.isoformat(), cycles.label(cycle)) for cycle in missing_cycles()],
                    city_options=City.objects.filter(pk__in=city_ids_with).select_related("name").order_by("name__city_name"),
                    slum_names=sorted(set(every_gap.values_list("slum__name", flat=True)) |
                                      set(every_item.values_list("slum__name", flat=True))),
-                   missing_total=gaps.count(), check_total=items.count(), can_accept=steps.accepts_gaps(request.user))
+                   missing_total=gaps.count(), check_total=items.count(), can_accept=steps.accepts_gaps(request.user), can_note=steps.notes_gaps(request.user),
+                   came_in_daily=len(came_in_daily), showing_daily=filters["kind"] == IN_DAILY)
     if filters["view"] == "check":
         rows = missing_list.check_rows(items)
         context["pager"] = Paginator(rows, 100).get_page(request.GET.get("page"))
@@ -786,34 +792,49 @@ def missing_xlsx(filters, items, gaps):
     return response
 
 
-@view_required
-@require_POST
-def missing_accept(request):
-    """Accept the ticked missing papers as exceptions, each with the same category and reason, one decision each."""
+def for_ticked_gaps(request, act, done_words):
+    """Run `act(gap id)` on every ticked missing paper, one decision each, say what was done and go back to the list."""
     from django.contrib import messages
     from django.shortcuts import redirect
 
     ids = [value for value in request.POST.getlist("gap") if value.isdecimal() and len(value) <= 9][:500]
-    category, reason = request.POST.get("category", ""), request.POST.get("reason", "")
     done, refusals = 0, []
     for pk in ids:
         gap = in_cities(Gap.objects.all(), request.user).filter(pk=int(pk)).first()
         if gap is None:
             continue
         try:
-            decide.accept_gap(request.user, gap.pk, category, reason)
+            act(gap.pk)
             done += 1
         except decide.Refused as error:
             refusals.append("house {}: {}".format(gap.household_number or "-", error))
     if not ids:
         messages.error(request, "Tick at least one missing paper first.")
     if done:
-        messages.success(request, "{} accepted as exception{}.".format(done, "" if done == 1 else "s"))
+        messages.success(request, done_words(done))
     if refusals:
-        messages.error(request, "Not accepted: " + "; ".join(refusals[:5]) + (" and {} more".format(len(refusals) - 5)
-                                                                              if len(refusals) > 5 else ""))
+        messages.error(request, "Not saved: " + "; ".join(refusals[:5]) + (" and {} more".format(len(refusals) - 5)
+                                                                           if len(refusals) > 5 else ""))
     back = request.POST.get("back", "")
     return redirect(reverse("verification:missing") + ("?" + back if back and "//" not in back and "\\" not in back else ""))
+
+
+@view_required
+@require_POST
+def missing_accept(request):
+    """Accept the ticked missing papers as exceptions, each with the same category and reason."""
+    category, reason = request.POST.get("category", ""), request.POST.get("reason", "")
+    return for_ticked_gaps(request, lambda pk: decide.accept_gap(request.user, pk, category, reason),
+                           lambda done: "{} accepted as exception{}.".format(done, "" if done == 1 else "s"))
+
+
+@view_required
+@require_POST
+def missing_note(request):
+    """Write the same note to the city team on every ticked missing paper."""
+    text = request.POST.get("reason", "")
+    return for_ticked_gaps(request, lambda pk: decide.note_gap(request.user, pk, text),
+                           lambda done: "Note saved on {} paper{}. It goes in the city team's next mail.".format(done, "" if done == 1 else "s"))
 
 
 @view_required

@@ -4,9 +4,10 @@ from django.utils import timezone
 
 from mastersheet.sheet.challans import PHASE_NAMES
 from verification.models import (
-    EVENT_NAMES, EXCEPTION_NAMES, GAP_NAMES, KIND_NAMES, REJECTED, SENT_AGAIN, STATUS_NAMES, CheckPoint,
+    EVENT_NAMES, EXCEPTION_NAMES, KIND_NAMES, REJECTED, SENT_AGAIN, STATUS_NAMES, CheckPoint,
 )
 from verification.services import decide, form_history, steps
+from verification.services.gaps import SHOWN_NAMES, notes_of, shown_kinds
 
 FIELD_NAMES = {
     "number": "Challan number", "day": "Date", "phase": "Phase", "materials": "Materials", "photos": "Photos",
@@ -185,15 +186,33 @@ def item(row, user, cache=None, points=None, history=False, sent_back=None):
     return data
 
 
+def gaps(rows):
+    """Several gaps as the screens show them, in the order given."""
+    rows = list(rows)
+    kinds, notes = shown_kinds(rows), notes_of(rows)
+    return [gap_row(row, kinds[row.pk], notes[row.pk]) for row in rows]
+
+
 def gap(row):
+    return gaps([row])[0]
+
+
+def gap_note(row, note):
+    told = row.reminded_on is not None and row.reminded_on >= note.created_on
+    state = "sent to the team on " + shown_moment(row.reminded_on)[:10] if told else "goes in the team's next mail"
+    return {"text": note.text, "who": person(note.user), "when": shown_moment(note.created_on), "state": "" if row.closed_on else state}
+
+
+def gap_row(row, kind, notes):
     return {
         "id": row.pk,
-        "kind": row.kind,
-        "kind_name": GAP_NAMES[row.kind],
+        "kind": kind,
+        "kind_name": SHOWN_NAMES[kind],
         "house": row.household_number,
         "phase_name": PHASE_NAMES.get(row.phase, ""),
         "detail": row.detail,
         "note": form_history.note(row.detail, shown_day),
+        "team_notes": [gap_note(row, note) for note in notes],
         "since": shown_moment(row.first_seen),
         "days": (timezone.now() - row.first_seen).days,
         "closed": shown_moment(row.closed_on),

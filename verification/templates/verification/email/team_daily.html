@@ -42,7 +42,7 @@
 <table class="data">
   <tr><th>Slum</th><th>House</th><th>Phase</th><th>Date</th><th>Open for</th></tr>
   {% for row in group.rows %}
-  <tr><td>{{ row.slum }}{% if row.new %}<br><span class="muted">new</span>{% endif %}</td><td>{{ row.house|default:row.label }}</td><td>{{ row.phase }}{% if row.challan %}<br><span class="muted">challan {{ row.challan }}</span>{% endif %}</td><td>{{ row.on }}</td><td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
+  <tr><td>{{ row.slum }}{% if row.new %}<br><span class="muted">new</span>{% endif %}</td><td>{{ row.house|default:row.label }}{% if row.note %}<br><strong>डेटा टीम / Data team: {{ row.note }}</strong>{% endif %}</td><td>{{ row.phase }}{% if row.challan %}<br><span class="muted">challan {{ row.challan }}</span>{% endif %}</td><td>{{ row.on }}</td><td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
   {% endfor %}
 </table>
 {% endfor %}

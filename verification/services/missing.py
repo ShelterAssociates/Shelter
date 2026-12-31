@@ -10,12 +10,13 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.legacy import normalize_household_number
 from monitoring import cycles
-from verification.models import GAP_NAMES, KIND_NAMES, Item
+from verification.models import KIND_NAMES, Item
 from verification.services import present, report
+from verification.services.gaps import SHOWN_NAMES
 from verification.services.mail import GAP_TODO, house_order
 
 MISSING_COLUMNS = (("Slum", 32), ("City", 14), ("House", 10), ("What is missing", 30), ("Phase", 16), ("Material given or paper date", 18),
-                   ("What to do", 70), ("Missing since", 17), ("Days", 8))
+                   ("What to do", 70), ("Missing since", 17), ("Days", 8), ("Note to the team", 60))
 CHECK_COLUMNS = (("Slum", 32), ("City", 14), ("House", 10), ("Paper", 24), ("Details", 40), ("Phase", 16), ("Paper date", 14), ("Where it stands", 22),
                  ("Uploaded by", 26), ("Uploaded on", 17), ("Days", 8))
 
@@ -77,12 +78,12 @@ def iso_day(text):
 
 def missing_households(gaps):
     """One row per household with its missing papers, by slum and house number."""
-    households, gaps = {}, gaps.order_by("slum__name", "first_seen", "id")
+    households, gaps = {}, list(gaps.order_by("slum__name", "first_seen", "id"))
     days = gap_days(gaps)
-    for gap in gaps:
+    for gap, view in zip(gaps, present.gaps(gaps)):
         row = households.setdefault((gap.slum_id, normalize_household_number(gap.household_number)),
                                     {"slum": gap.slum, "city": gap.city, "house": gap.household_number, "gaps": [], "days": 0})
-        shown = dict(present.gap(gap), todo=GAP_TODO.get(gap.kind, ("", ""))[0], day=days[gap.pk])
+        shown = dict(view, todo=GAP_TODO.get(view["kind"], ("", ""))[0], day=days[gap.pk])
         row["gaps"].append(shown)
         row["days"] = max(row["days"], shown["days"])
     return sorted(households.values(), key=lambda row: (row["slum"].name, house_order(row["house"] or "")))
@@ -101,7 +102,7 @@ def missing_lines(households):
     for row in households:
         for gap in row["gaps"]:
             yield [row["slum"].name, str(row["city"]), row["house"], gap["kind_name"], gap["phase_name"],
-                   present.shown_day(gap["day"]), ". ".join(filter(None, (gap["todo"], gap["note"]))), gap["since"], gap["days"]]
+                   present.shown_day(gap["day"]), ". ".join(filter(None, (gap["todo"], gap["note"]))), gap["since"], gap["days"], "\n".join(note["text"] for note in gap["team_notes"])]
 
 
 def check_lines(rows):
@@ -116,7 +117,7 @@ def filter_lines(filters, city, total, fresh):
     lines = [["List", "To check" if checking else "Missing"], ["City", city or "Every city"], ["Slum", filters["q"] or "Every slum"],
              ["House", filters["house"] or "Every house"], ["Dates", filters["dates"] or "Every date"]]
     if not checking:
-        lines.append(["What is missing", GAP_NAMES.get(filters["kind"], "Everything")])
+        lines.append(["What is missing", SHOWN_NAMES.get(filters["kind"], "Everything")])
     return lines + [["Papers", total], ["Downloaded", present.shown_moment(timezone.now())], ["AVNI copy of", fresh or "Not known"]]
 
 

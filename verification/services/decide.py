@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from verification.models import (
-    CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, FACTSHEET, MONITORING, OPEN_STATUSES, REJECTED, VERIFIED, WAITING, WITHDRAWN, CheckPoint, Event, Gap,
+    CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, FACTSHEET, MONITORING, OPEN_STATUSES, REJECTED, VERIFIED, WAITING, WITHDRAWN, CheckPoint, Event, Gap, GapNote,
     Item,
 )
 from verification.services import gaps, steps, system_checks
@@ -300,6 +300,22 @@ def accept_gap(user, gap_id, category, reason):
         raise Refused("Write the reason for the exception ({} characters or more)".format(MIN_REASON))
     gaps.accept(gap, user, category, reason)
     return gap
+
+
+@transaction.atomic
+def note_gap(user, gap_id, text):
+    """Tell the city team something about a missing paper; it goes in their next email with that paper."""
+    gap = Gap.objects.select_for_update().select_related("slum").filter(pk=gap_id).first()
+    if gap is None:
+        raise Refused("This no longer exists", 404)
+    if gap.closed_on is not None:
+        raise Refused("This was already closed. The page shows how it stands now.", 409)
+    if not gap.slum.has_permission(user) or not steps.notes_gaps(user):
+        raise Refused("Only the data team can write to the city team about a missing paper", 403)
+    text = clean(text)[:500]
+    if not text:
+        raise Refused("Write the note first")
+    return GapNote.objects.create(gap=gap, user=user, text=text)
 
 
 def may_link(user, slum, city_id):

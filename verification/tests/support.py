@@ -88,6 +88,19 @@ class Case(TestCase):
             self.answer(entry, facts.CHALLAN_COMMENT, comment)
         return entry
 
+    def daily_house(self, number, photo_phases=()):
+        """A house on Daily Reporting with Phase 1 and Phase 2 given, no register challan, and these challan photos."""
+        house = "hh-" + number
+        self.household(house, number)
+        entry = self.toilet(house, form=facts.DAILY)
+        self.toilet_row(number, agreement_date=DAY(2026, 12, 2), phase_one_material_date=DAY(2026, 12, 5),
+                        phase_two_material_date=DAY(2026, 12, 9))
+        names = {"p1": "Chalan Photo(s) Phase 1",
+                 "p2": "Chalan Photo(s) Phase 2– Upload multiple photos if there are multiple chalans."}
+        for phase in photo_phases:
+            self.answer(entry, names[phase], "https://s3.ap-south-1.amazonaws.com/media/{}-{}.jpg".format(house, phase))
+        return entry
+
     def factsheet(self, house="hh-42", head="Sunita Pawar", number="42", photos=facts.FACTSHEET_PHOTOS):
         entry = self.record("program_encounter", "ff-" + house, subject=house, encounter_type=facts.FACTSHEET_FORM)
         self.answer(entry, facts.FACTSHEET_HEAD, head)

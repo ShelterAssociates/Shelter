@@ -20,6 +20,11 @@ def accepts_gaps(user, cache=None):
                for (kind, city), levels in cache.items())
 
 
+def notes_gaps(user):
+    """Whether the user may write to the city team about a missing paper: those who accept one, and superusers."""
+    return user.is_superuser or accepts_gaps(user)
+
+
 def chain(kind, city_id, cache=None):
     """A city with levels of its own uses those; every other city uses the levels of no city."""
     cache = cache if cache is not None else chains()

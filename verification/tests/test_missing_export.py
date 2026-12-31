@@ -8,7 +8,8 @@ from openpyxl import load_workbook
 
 from verification.models import Gap, Item, OPEN_STATUSES
 from verification.tests.qa_support import Base
-from verification.tests.support import make_city, make_slum
+from verification.services import decide
+from verification.tests.support import DAY, make_city, make_slum
 
 
 class ExportCase(Base):
@@ -95,6 +96,118 @@ class MissingExportTests(ExportCase):
         self.assertIn('name="slum" value="{}"'.format(self.quiet.pk), html)
         self.client.logout()
         self.assertEqual(self.client.get(reverse("verification:missing"), {"format": "xlsx"}).status_code, 302)
+
+
+class CameInDailyTests(ExportCase):
+    """A challan whose photo is in the old Daily Reporting form is shown under its own name, not as missing."""
+
+    NAME = "Challan came in the old Daily Reporting form"
+
+    def setUp(self):
+        super().setUp()
+        self.daily_house("50", ("p1", "p2"))
+        self.daily_house("51", ("p1",))
+        self.refresh()
+
+    def test_it_is_marked_and_leaves_the_missing_list_phase_by_phase(self):
+        challans = {(row[2], row[4]) for row in self.lines() if row[2] in ("50", "51") and row[3] == "Material given, no challan"}
+        self.assertEqual(challans, {("51", "Phase 2")})
+        self.assertNotIn(self.NAME, {row[3] for row in self.lines()})
+        page = self.client.get(reverse("verification:missing"))
+        self.assertContains(page, "3 challans came in the old Daily Reporting form")
+        self.assertEqual(page.context["missing_total"], len(self.lines()))
+        self.assertEqual(page.context["missing_count"], len({row[2] for row in self.lines()}), "the header counts the same houses")
+        tasks = self.client.get(reverse("verification:tasks"), {"tab": "gaps"})
+        self.assertNotContains(tasks, self.NAME)
+        self.assertEqual(self.client.get(reverse("verification:overview")).status_code, 200)
+
+    def test_the_marked_ones_have_a_list_and_a_file_of_their_own(self):
+        row = self.lines(house="50", kind="in_daily")[0]
+        self.assertIn("already in Daily Reporting", row[6])
+        page = self.client.get(reverse("verification:missing"), {"house": "50", "kind": "in_daily"})
+        self.assertContains(page, "<i></i>" + self.NAME)
+
+    def test_each_filter_shows_only_its_own(self):
+        self.assertEqual({(row[2], row[4]) for row in self.lines(kind="in_daily")},
+                         {("50", "Phase 1"), ("50", "Phase 2"), ("51", "Phase 1")})
+        self.assertNotIn("50", {row[2] for row in self.lines(kind="no_challan")})
+        self.assertEqual(self.client.get(reverse("verification:missing"), {"kind": "in_daily"}).context["missing_total"], 3)
+        used = dict(self.book(kind="in_daily")["Filters used"].iter_rows(min_row=2, values_only=True))
+        self.assertEqual(used["What is missing"], self.NAME)
+
+    def test_the_household_file_says_so_and_it_is_still_not_ready(self):
+        page = self.client.get(reverse("verification:household", args=[self.slum.pk, "50"]))
+        self.assertContains(page, "<i></i>Came in the old form")
+        self.assertNotIn("Accept as an exception</button>", page.content.decode("utf-8").split(self.NAME)[1].split("</tr>")[0])
+        slum = self.client.get(reverse("verification:slum", args=[self.slum.pk]))
+        self.assertContains(slum, "<i></i>Came in the old form", count=3)
+        self.assertNotContains(page, "Material given, no challan")
+        self.assertFalse(page.context["entry"]["ready"], "nobody has checked that photo")
+
+    def test_it_closes_once_the_register_lists_the_house(self):
+        self.challan("ch-50", number="900", houses=("hh-50",))
+        self.refresh()
+        self.assertEqual({row[4] for row in self.lines(house="50", kind="in_daily")}, {"Phase 2"})
+
+    def move_to_tracking(self):
+        self.toilet("hh-50", uuid="tracking-50", p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 9))
+        self.refresh()
+
+    def test_after_the_move_to_tracking_it_is_still_known_and_closes_with_the_register(self):
+        first = set(Gap.objects.filter(household_uuid="hh-50", kind="no_challan").values_list("pk", flat=True))
+        self.move_to_tracking()
+        gaps = Gap.objects.filter(household_uuid="hh-50", kind="no_challan")
+        self.assertEqual({gap.detail["form"] for gap in gaps}, {"Tracking form"})
+        self.assertEqual({row[4] for row in self.lines(house="50", kind="in_daily")}, {"Phase 1", "Phase 2"})
+        self.challan("ch-50", number="900", houses=("hh-50",))
+        self.challan("ch-51", number="901", phase="Phase 2", day=DAY(2026, 12, 9), houses=("hh-50",))
+        self.refresh()
+        self.assertEqual(self.lines(house="50", kind="in_daily"), [])
+        self.assertEqual(set(gaps.values_list("pk", "closed_as")), {(pk, "corrected") for pk in first})
+
+    def test_an_exception_accepted_before_the_move_stands_after_it(self):
+        gap = Gap.objects.get(household_uuid="hh-50", kind="no_challan", phase="p1")
+        decide.accept_gap(self.data, gap.pk, "paper_lost", "The paper was lost in the flood")
+        self.move_to_tracking()
+        self.assertEqual({row[4] for row in self.lines(house="50", kind="in_daily")}, {"Phase 2"})
+        self.assertEqual(Gap.objects.filter(household_uuid="hh-50", kind="no_challan", phase="p1").count(), 1)
+
+
+class NoteTests(ExportCase):
+    """A note to the city team on missing papers, from the same bar as accepting them."""
+
+    def note(self, gaps, text="Please ask the vendor for this challan"):
+        return self.client.post(reverse("verification:missing_note"), {"gap": [gap.pk for gap in gaps], "reason": text,
+                                                                       "back": "view=missing"}, follow=True)
+
+    def test_one_note_on_every_ticked_paper_shows_on_the_page_and_in_the_file(self):
+        gaps = list(Gap.objects.filter(household_number="42"))
+        page = self.note(gaps, "<b>Ask</b> the vendor")
+        self.assertContains(page, "Note saved on {} papers.".format(len(gaps)))
+        self.assertContains(page, "Note to the team: &lt;b&gt;Ask&lt;/b&gt; the vendor")
+        shown = page.context["pager"].paginator.object_list
+        self.assertEqual({note["state"] for row in shown for gap in row["gaps"] for note in gap["team_notes"]},
+                         {"goes in the team's next mail"})
+        self.assertEqual([row[9] for row in self.lines(house="42")], ["<b>Ask</b> the vendor"] * len(gaps))
+        self.assertEqual(Gap.objects.filter(pk__in=[gap.pk for gap in gaps], closed_on=None).count(), len(gaps),
+                         "a note closes nothing")
+
+    def test_who_may_write_and_what_is_refused(self):
+        gap = Gap.objects.filter(household_number="42").first()
+        self.as_user(self.user("reader", "Thane"))
+        self.assertContains(self.note([gap]), "Only the data team can write")
+        self.assertNotContains(self.client.get(reverse("verification:missing")), "Tell the team</button>")
+        self.as_user(self.user("checker", "Data", "Pune"))
+        self.note([gap])
+        self.assertEqual(gap.notes.count(), 0)
+        self.as_user(self.user("boss", superuser=True))
+        self.assertContains(self.note([gap], "   "), "Write the note first")
+        page = self.note([gap])
+        self.assertEqual(gap.notes.count(), 1)
+        self.assertNotContains(page, "Accept ticked as exceptions")
+        Gap.objects.filter(pk=gap.pk).update(closed_on=timezone.now(), closed_as="corrected")
+        self.assertContains(self.note([gap]), "already closed")
+        self.assertEqual(self.client.get(reverse("verification:missing_note")).status_code, 405)
 
 
 class DateFilterTests(ExportCase):

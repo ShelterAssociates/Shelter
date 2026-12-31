@@ -265,6 +265,21 @@ class Gap(models.Model):
         return (self.kind, self.household_uuid, self.phase, self.record_uuid)
 
 
+class GapNote(AppendOnly):
+    """What the data team tells the city team about a missing paper; it goes in the team's email with that paper."""
+
+    gap = models.ForeignKey(Gap, on_delete=models.PROTECT, related_name="notes")
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_on = models.DateTimeField(default=timezone.now)
+    text = models.TextField()
+
+    class Meta:
+        ordering = ("id",)
+
+    def __str__(self):
+        return "Note on {}".format(self.gap_id)
+
+
 class MonitoringLink(models.Model):
     """The data team's word that a monitoring visit covers phases of a household the form did not tick for it
     (two phases on one visit, a phase forgotten, the visit entered under another house). Removed, never deleted."""

@@ -61,6 +61,15 @@ the same number on the same day, or the same photo, is entered in another slum o
 **Also entered in** with those slums. This is information, not a remark: nothing needs ticking and nothing is held
 up. The same number twice in **one** slum for the **same phase** is still a remark (S4); since 24-12-2026 one paper challan with two phases is entered once per phase, with the same number.
 
+### Moving Daily Reporting to the Tracking form
+
+A challan photo in Daily Reporting keeps counting as *Challan came in the old Daily Reporting form* after the house has a
+Tracking entry. Notes and accepted exceptions stay (they belong to the household and the phase). The row closes by
+itself the night the Material Delivery Register has a challan for that phase with the house on it; that challan is then
+checked like any other. Order of the move: register challans first, then the Tracking entries, and void the Daily
+Reporting entries last. A voided entry's photo does not count, so voiding first would put the house back under
+*Material given, no challan* and in the team's email.
+
 ### Things that are missing
 
 A **gap** is something that should exist and does not. Gaps open by themselves, close by themselves
@@ -97,7 +106,7 @@ to the email purpose's To contacts. `seed_verification` names the first ones on 
 yet, and puts them in the level's group: Pratik and Anita (data@) on every Data team level, Sunita
 (sunita@) on Accounts. A level is checked only by people in its group (Data or Account); being a superuser is not enough. A superuser
 outside both groups sees every page and list (the check screen opens on *Open* instead of *Waiting for me*) but is
-offered no Verify, Reject, Exception, Reopen, Accept-as-exception or Link button, and the server refuses them. Only
+offered no Verify, Reject, Exception, Reopen, Accept-as-exception or Link button, and the server refuses them. They can write a note to the city team on a missing paper. Only
 the first level of household checks (Data) accepts a missing paper. Nobody checks two levels of the same paper, also
 through Accounts' **Check now**.
 
@@ -186,7 +195,7 @@ name, house and kind of paper, and by date: pick a **billing cycle** (6th to 20t
 From, To or both. The date is the day the material was given, or the date on the paper (a house on a challan has the
 challan's date, a missing factsheet the day the toilet was completed). The counts, the pages and the Excel all follow the
 same filters. **Export to Excel** downloads everything the filters show, all pages, one line per paper
-(also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), pick why and write a reason to accept
+(also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), write a note and press **Tell the team**: the note goes in the city team's next email with each ticked paper (people who may accept a missing paper, and superusers; the paper stays open). The page, its Excel, the household file and Tasks show who wrote what and whether it was sent. Or pick why and write a reason to accept
 them as exceptions in one go: each is its own decision with the same rules as one at a time (the first level of
 household checks; a reason of 10 characters or more). *To check* lists every paper waiting for a check, each
 with *Open*.
@@ -263,7 +272,7 @@ table lines as inline styles, so mail apps show them as designed.
 |---|---|---|
 | **Waiting to check**, daily, on: per city one email for each level's people (Accounts get only the challans the data team passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for Accounts / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the responsible people of the level (Anita and Pratik at data@ for the Data team, Sunita for Accounts), CC developer. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
 | **Weekly overview**, on: every city's challans and agreements of the week (came in, checked by the data team, verified, with exception, sent back, waiting, with the field team, verified so far), what waits at each level, **sent back most** by who filled it and by slum with the reasons given most, exceptions, households held back, changed after going to a donor | `verification_weekly`, Mondays | Purpose `verification_status`: developer, dhana, data |
-| **Upload again**, daily, one per city, **only when something came in since the last one** (a paper sent back or something found missing; nothing new, no email, the older items were in the earlier one): what to do today (sent back since the last email, and still to correct from before with the days waited and how many emails listed it), a thank-you count of papers already uploaded again and back with the data team, a gentle line on who filled most of the papers to correct and where most of them are (only with 3 or more, and 2 or more by the same person or in the same slum), then missing challans and other gaps (Marathi and English). Every email carries the Excel **to-do-<city>-<date>.xlsx**, and opens by pointing to it: one sheet *To do* with every paper still to do, new and from before, sent back and missing, one row each, by slum and house number, with the columns Slum, City, Household number, What to update, काय करायचे, Paper, Phase, Why it is listed, Checker's comment, Date, Days waiting, New or from before, In emails so far (a challan names its households). The email body shows the first 15 of each list. A paper uploaded again leaves the list once the nightly sync sees the new photo; it goes back to the data team as *Re-check* | `verification_daily`, step `team_corrections` | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer, data and the city's checkers in CC |
+| **Upload again**, daily, one per city, **only when something came in since the last one** (a paper sent back or something found missing; nothing new, no email, the older items were in the earlier one): what to do today (sent back since the last email, and still to correct from before with the days waited and how many emails listed it), a thank-you count of papers already uploaded again and back with the data team, a gentle line on who filled most of the papers to correct and where most of them are (only with 3 or more, and 2 or more by the same person or in the same slum), then missing challans and other gaps (Marathi and English). Every email carries the Excel **to-do-<city>-<date>.xlsx**, and opens by pointing to it: one sheet *To do* with every paper still to do, new and from before, sent back and missing, one row each, by slum and house number, with the columns Slum, City, Household number, What to update, काय करायचे, Paper, Phase, Why it is listed, Checker's comment, Date, Days waiting, New or from before, In emails so far (a challan names its households). A challan whose photo is in Daily Reporting for that phase (*Chalan Photo(s) Phase 1, 2, 3*) is not listed as missing: the team already uploaded it. It is marked by itself as **Came in the old form** (green) on the slum page, the household file and the report, and is left out of the Missing list, its Excel, Tasks and every count of missing papers; the Missing page says how many there are and lists them under *Challan came in the old Daily Reporting form*. Nobody has checked that photo, so the household is not ready for a donor and its bill waits until a register challan lists the house; Daily Reporting with no photo for the phase is listed. A note the data team wrote on a missing paper (Missing page) is in the email and in the Excel's *Checker's comment*, makes the paper count as new once, and also lists a paper that is otherwise left out. The email body shows the first 15 of each list. A paper uploaded again leaves the list once the nightly sync sees the new photo; it goes back to the data team as *Re-check* | `verification_daily`, step `team_corrections` | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer, data and the city's checkers in CC |
 
 An email with nobody to go to is not sent and fails that city on the run (shown in the 9 AM job status).
 A paper sent back and listed in `VERIFICATION_ESCALATE_AFTER` (5, a working week) team emails without a

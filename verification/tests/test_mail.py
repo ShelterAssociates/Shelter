@@ -222,6 +222,44 @@ class WeeklyTests(MailCase):
         self.assertIn("09-12-2026", html)
         self.assertNotIn("Sunita", html, "house numbers only, no names")
 
+    def listed(self):
+        return {(row["house"], row["gap"].phase) for group in mail.gap_groups(self.city.id)
+                if group["kind"] == "no_challan" for row in group["rows"]}
+
+    def test_a_challan_photo_in_daily_reporting_is_left_out_phase_by_phase(self):
+        self.daily_house("50", ("p1", "p2"))
+        self.daily_house("51", ("p1",))
+        self.daily_house("52")
+        self.refresh()
+        self.assertEqual(Gap.objects.filter(kind="no_challan", closed_on=None).count(), 7, "still open for donors and bills")
+        self.assertEqual(self.listed(), {("42", "p2"), ("51", "p2"), ("52", "p1"), ("52", "p2")})
+        self.on("verification-team-thane")
+        message, = self.team_mails()
+        houses = {row[2] for row in self.excel_rows(message)[1][1:] if row[7] == "Material given, no challan"}
+        self.assertEqual(houses, {"42", "51", "52"})
+        self.assertEqual(Gap.objects.filter(household_uuid="hh-50", reminder_count__gt=0).exclude(kind="no_monitoring").count(), 0)
+
+    def test_a_note_reaches_the_team_once_as_new_and_stays_with_its_paper(self):
+        self.daily_house("50", ("p1", "p2"))
+        self.refresh()
+        self.on("verification-team-thane")
+        self.assertNotIn("Data team: ", self.html(self.team_mails()[0]))
+        self.assertEqual(self.team_mails(), [], "nothing new, no email")
+        gap = Gap.objects.get(household_uuid="hh-50", kind="no_challan", phase="p1")
+        decide.note_gap(self.data, gap.pk, "=Vendor <name> is not on it")
+        message, = self.team_mails()
+        self.assertIn("Data team: =Vendor &lt;name&gt; is not on it", self.html(message))
+        row, = [row for row in self.excel_rows(message)[1] if row[2] == "50" and row[7].startswith("Challan came in Daily Reporting")]
+        self.assertEqual((row[6], row[8], row[11]), ("Phase 1", "'=Vendor <name> is not on it", "New"))
+        self.assertEqual(self.team_mails(), [], "the note was told already")
+
+    def test_a_photo_in_a_voided_daily_entry_does_not_count(self):
+        entry = self.daily_house("50", ("p1", "p2"))
+        self.refresh()
+        entry.is_voided = True
+        entry.save()
+        self.assertIn(("50", "p1"), self.listed())
+
     def test_reminders_are_counted_and_then_escalated(self):
         self.on("verification-team-thane")
         self.reject_challan()
