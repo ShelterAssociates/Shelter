@@ -11,6 +11,7 @@ from colorfield.fields import ColorField
 from component.models import Component
 from django.contrib.contenttypes.fields import GenericRelation
 from django.core.exceptions import ValidationError
+from utils.dated import Dated, Updated
 
 FACTSHEET_PHOTO = "factsheet/"
 SHELTER_PHOTO = "ShelterPhotos/"
@@ -38,7 +39,7 @@ class CityReference(models.Model):
         return str(self.city_name)
 
 
-class City(models.Model):
+class City(Updated):
     """Shelter City Database"""
 
     name = models.ForeignKey(CityReference, on_delete=models.CASCADE)
@@ -98,7 +99,7 @@ class Survey(models.Model):
         verbose_name_plural = "Surveys"
 
 
-class AdministrativeWard(models.Model):
+class AdministrativeWard(Dated):
     """Administrative Ward Database"""
 
     city = models.ForeignKey(City, related_name="admin_ward", on_delete=models.CASCADE)
@@ -121,7 +122,7 @@ class AdministrativeWard(models.Model):
         verbose_name_plural = "Administrative Wards"
 
 
-class ElectoralWard(models.Model):
+class ElectoralWard(Dated):
     """Electoral Ward Database"""
 
     administrative_ward = models.ForeignKey(
@@ -159,7 +160,7 @@ ODF_CHOICES = (
 )
 
 
-class Slum(models.Model):
+class Slum(Dated):
     """Slum Database"""
 
     electoral_ward = models.ForeignKey(

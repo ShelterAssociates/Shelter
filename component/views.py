@@ -53,7 +53,8 @@ from django.utils import timezone
 from mastersheet.models import ToiletConstruction
 from xml.sax.saxutils import escape
 from component.models import Component, ComponentChange, ComponentMetric
-from component import changes as component_changes
+from component import boundaries, changes as component_changes
+from component.layer_dates import layer_dates
 from component.services.helper import (
     _get_ward_children,
     _get_ward_wise_data,
@@ -317,6 +318,31 @@ def build_slum_search_index(user):
     ]
 
 
+def boundary_plan(parser, slum, update_both, confirmed):
+    """What an upload will do to the slum's boundary, or None when the file has none.
+
+    Raises BoundaryNeedsConfirmation when the new outline is far from one it
+    replaces and the user has not confirmed it yet.
+    """
+    shapes = parser.shapes_of(boundaries.BOUNDARY_CODE) if slum else []
+    if not shapes:
+        return None
+    outline, reason = boundaries.single_outline(shapes) if update_both else (None, "")
+    if not confirmed:
+        replaced = [boundaries.layer_shapes(slum), [slum.shape] if outline and slum.shape else []]
+        warnings = [boundaries.far_apart(slum.name, old, shapes) for old in replaced]
+        warnings = [warning for warning in warnings if warning][:1]
+        if warnings:
+            raise boundaries.BoundaryNeedsConfirmation(warnings)
+    if outline:
+        note = "Boundary updated on the overall map and in the slum-wise layer."
+    elif update_both:
+        note = "Boundary updated in the slum-wise layer only: {}.".format(reason)
+    else:
+        note = "Boundary updated in the slum-wise layer only."
+    return {"outline": outline, "note": note, "old": boundaries.old_outlines(slum)}
+
+
 @staff_member_required
 @permission_required("component.can_upload_KML", raise_exception=True)
 def kml_upload(request):
@@ -335,7 +361,20 @@ def kml_upload(request):
                 data = form.cleaned_data["City"]
             try:
                 objKML = KMLParser(docFile, data, form.cleaned_data["delete_flag"])
-                parsed_data = objKML.other_components()
+                boundary = boundary_plan(
+                    objKML,
+                    data if form.cleaned_data["level"] == "Slum" else None,
+                    form.cleaned_data["update_both"],
+                    request.POST.get("confirmed") == "true",
+                )
+                target = data if form.cleaned_data["level"] == "Slum" else None
+                layers_before = set(
+                    target.components.values_list("metadata__code", flat=True).distinct()
+                ) if target else set()
+                with transaction.atomic():
+                    parsed_data = objKML.other_components()
+                    if boundary and boundary["outline"]:
+                        boundaries.save_overall(data, boundary["outline"])
                 context_data["parsed"] = [
                     k for k, v in parsed_data.items() if v == True
                 ]
@@ -434,8 +473,9 @@ def kml_upload(request):
                         and metadata.id not in existing_metric_ids
                     ]
 
-                # Only a real, fully-saved upload is recorded for the 9 AM email.
-                if upload_ok:
+                # Every upload that saved something is recorded, for the layer dates.
+                # "partial" ones stay out of the 9 AM email, unless they replaced a boundary.
+                if context_data["parsed"]:
                     component_changes.record(
                         ComponentChange.UPLOAD,
                         request.user,
@@ -446,8 +486,13 @@ def kml_upload(request):
                         reason=(metric_info or {}).get("reason", ""),
                         details={
                             "parsed": context_data["parsed"],
+                            "new": [c for c in context_data["parsed"] if slum and c not in layers_before],
+                            "partial": not (upload_ok or boundary),
                             "metric": metric_info,
                             "replaced": bool(form.cleaned_data.get("delete_flag")),
+                            "boundary": boundary and {
+                                "note": boundary["note"], "old": [boundary["old"]],
+                            },
                         },
                     )
 
@@ -460,8 +505,15 @@ def kml_upload(request):
                             "unparsed": context_data["unparsed"],
                             "needs_metric": needs_metric,
                             "object_id": slum.id if slum else None,
+                            "boundary_note": boundary["note"] if boundary else "",
                         }
                     )
+            except boundaries.BoundaryNeedsConfirmation as far:
+                if is_ajax:
+                    return JsonResponse(
+                        {"success": False, "needs_confirm": True, "warnings": far.warnings}
+                    )
+                messages.error(request, "Nothing was saved. {}".format(far))
             except KMLValidationError as ve:
                 summary = "KML upload rejected — {} issue(s) found. Nothing was saved.".format(
                     len(ve.errors)
@@ -1298,9 +1350,14 @@ def get_component_list(request):
         }
         line_metadata_names = _get_line_only_metadata_names(slum)
 
+    # This address has no login check: dates and user names are for staff only.
+    dates = layer_dates(slum, metadata_list) if slum and request.user.is_staff else {}
+
     data = []
     for i, metadata in enumerate(metadata_list):
         row = {"id": i + 1, "name": metadata.name}
+        if metadata.id in dates:
+            row["dates"] = dates[metadata.id]
         if metadata.show_metric:
             manual = manual_metrics.get(metadata.id)
             if manual:
