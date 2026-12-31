@@ -64,13 +64,24 @@ OCCUPANCY = "Type_of_structure_occupancy"
 HOME_WITH_SHOP = "Individual home + shop"
 
 # Cities where a household that refused consent at registration has its own filter in
-# "Type of structure occupancy" and is not counted as "Data Not Available". 19 = Ichalkaranji.
+# "Type of structure occupancy" and is not counted as "Occupied house" or "Data Not Available". 19 = Ichalkaranji.
 CONSENT = "Are you willing to share the household information ?"
 CONSENT_CITY_IDS = [19]
+OCCUPIED = "Occupied house"
+OCCUPIED_NO_CONSENT = "Occupied house, consent refused"
 
 
 def consent_refused(record, city_id):
     return city_id in CONSENT_CITY_IDS and record.get(CONSENT) == "No"
+
+
+def filter_answers(options):
+    """The answers a filter stands for. One that groups occupied houses with others ("Houses") also takes
+    those without consent: they are houses. The plain "Occupied house" filter does not."""
+    answers = options.split("|,|")
+    if OCCUPIED in answers and len(answers) > 1:
+        answers.append(OCCUPIED_NO_CONSENT)
+    return answers
 
 
 def occupancy_values(record):
@@ -654,6 +665,8 @@ def get_household_analysis_data(city, slum_code, question_fields, kobo_survey=""
         for field in question_fields:
             if field == OCCUPANCY and field in record and record[field] == record[field]:
                 for val in occupancy_values(record):
+                    if val == OCCUPIED and consent_refused(record, city):
+                        val = OCCUPIED_NO_CONSENT
                     houses = output.setdefault(field, {}).setdefault(val, [])
                     if household_no_key not in houses:
                         houses.append(household_no_key)
