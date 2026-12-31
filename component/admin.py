@@ -12,6 +12,7 @@ from django.contrib import admin
 
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.models import User
+from utils.dated import DatedAdminMixin
 from utils.validators import PlainTextAdminMixin
 from utils.uploads import file_extension, inspect_photo, validate_spreadsheet
 from . import heat_map
@@ -66,7 +67,7 @@ class MetadataInline(PlainTextAdminMixin, admin.TabularInline):
     can_delete = False
 
 
-class SectionAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class SectionAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     inlines = [MetadataInline]
     search_fields = ["name"]
 
@@ -74,7 +75,7 @@ class SectionAdmin(PlainTextAdminMixin, admin.ModelAdmin):
 admin.site.register(Section, SectionAdmin)
 
 
-class MetadataAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class MetadataAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ("name", "section_name", "type", "visible", "show_metric", "show_zoom_list")
     search_fields = ["name"]
     ordering = ["name", "section__name", "type", "visible"]
@@ -129,7 +130,7 @@ class LevelListFilter(admin.SimpleListFilter):
             return queryset.filter(content_type__model=self.value().lower())
 
 
-class ComponentAdmin(admin.ModelAdmin):
+class ComponentAdmin(DatedAdminMixin, admin.ModelAdmin):
     formfield_overrides = {gis_models.GeometryField: {"widget": CspMapWidget}}
     list_display = ("name", "content_type", "component_name", "number", "shape_type")
     search_fields = [

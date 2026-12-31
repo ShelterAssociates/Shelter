@@ -95,6 +95,10 @@ class SlumForm(forms.ModelForm):
     """Slum Form"""
 
     shape = forms.CharField(widget=LocationWidget())
+    update_both = forms.BooleanField(
+        required=False, initial=True, label="Also update the slum-wise layer",
+        help_text="Used only when the boundary was changed here.",
+    )
 
     class Meta:
         model = Slum

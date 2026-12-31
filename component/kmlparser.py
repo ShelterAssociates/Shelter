@@ -3,6 +3,7 @@ from .models import Component, Metadata
 from django.contrib.gis.geos import GEOSGeometry
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.utils import timezone
 
 POINT = "Point"
 POLYGON = "Polygon"
@@ -151,6 +152,7 @@ class KMLParser(object):
         self.object_type = object_type
         self.delete_flag = delete_flag
         self.root = parse_kml(docFile)
+        self.checked = None
 
     def component_latlong(self, placemark):
         """Get latlong and data from the placemark object"""
@@ -250,7 +252,7 @@ class KMLParser(object):
             coordinates = component["coordinates"]
             key = key_no = str(component["house_no"])
             for index, pnt in enumerate(coordinates):
-                val = {"shape": pnt}
+                val = {"shape": pnt, "updated_on": timezone.now()}
                 # Create or update in component
                 # obj, created = self.object_type.components.update_or_create(housenumber=key_no, metadata = metadata, defaults=val)
                 # Below code is the replacement for above code as it takes time to execute
@@ -272,16 +274,23 @@ class KMLParser(object):
         if len(create_bulk) > 0:
             Component.objects.bulk_create(create_bulk)
 
-    def other_components(self):
-        """Iterate through each document folder, validate every placemark's
-        geometry first, and only persist anything if the whole file passes.
+    def shapes_of(self, metadata_code):
+        """Every geometry the file holds for one layer; [] when the layer is not in it."""
+        folder_plan, _ = self.validate()
+        return [
+            geometry
+            for code, component_data in folder_plan if code == metadata_code
+            for component in component_data
+            for geometry in component["coordinates"]
+        ]
 
-        This is a two-pass process specifically so a bad placemark late in
-        the file can't leave earlier folders' deletes/creates applied and
-        later ones untouched: nothing is written to the database until
-        every folder and placemark in the file has been parsed and
-        validated.
-        """
+    def validate(self):
+        """Pass 1: read and check the whole file, write nothing. Returns (folder_plan, kml_folder)."""
+        if self.checked is None:
+            self.checked = self.read_folders()
+        return self.checked
+
+    def read_folders(self):
         folders = []
         kml_folder = {}
         try:
@@ -292,7 +301,6 @@ class KMLParser(object):
             "code", flat=True
         )
 
-        # ---- Pass 1: parse + validate everything, write nothing ----
         folder_plan = []
         validation_errors = []
         for folder in folders:
@@ -351,8 +359,18 @@ class KMLParser(object):
 
         if validation_errors:
             raise KMLValidationError(validation_errors)
+        return folder_plan, kml_folder
 
-        # ---- Pass 2: everything validated, now persist ----
+    def other_components(self):
+        """Save the file, layer by layer, once the whole of it has passed validate().
+
+        This is a two-pass process specifically so a bad placemark late in
+        the file can't leave earlier folders' deletes/creates applied and
+        later ones untouched: nothing is written to the database until
+        every folder and placemark in the file has been parsed and
+        validated.
+        """
+        folder_plan, kml_folder = self.validate()
         with transaction.atomic():
             if self.delete_flag:
                 self.object_type.components.all().delete()

@@ -43,6 +43,9 @@ $(document).ready(function () {
             const metricBtnHtml = metric
                 ? `<button class="ku-metric-btn set-metric" type="button" data-current-value="${escapeHtml(metric.value)}" data-current-unit="${escapeHtml(metric.unit)}">${metric.source === "manual" ? "Edit" : "Add"} metric</button>`
                 : "";
+            const datesHtml = comp.dates
+                ? `<span class="ku-layer-dates">${escapeHtml([comp.dates.uploaded, comp.dates.modified].filter(Boolean).join(" · "))}</span>`
+                : "";
             $("#componentList").append(`
                 <div class="ku-component-row component-item" data-component-name="${escapeHtml(comp.name)}">
                     <div class="ku-component-row-main">
@@ -55,6 +58,7 @@ $(document).ready(function () {
                             <svg viewBox="0 0 24 24" width="11" height="11" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>Delete
                         </button>
                     </div>
+                    ${datesHtml}
                 </div>
             `);
         });
@@ -697,8 +701,29 @@ $(document).ready(function () {
 
     // Clear each message as soon as the user fixes that field.
     $(document).on("change", "#id_kml_file", function () {
-        if (this.files && this.files.length) setFieldError($("#kmlFileRequiredError"), null);
+        const file = this.files && this.files[0];
+        if (file) setFieldError($("#kmlFileRequiredError"), null);
+        $("#id_update_both").prop("checked", true);
+        $("#kmlUpdateBoth").hide();
+        hasSlumBoundary(file).then(function (found) { $("#kmlUpdateBoth").toggle(found); });
     });
+
+    /** Whether the KML has a "SlumBoundary" folder, named the way KMLParser reads folder names. */
+    function hasSlumBoundary(file) {
+        return new Promise(function (resolve) {
+            if (!file) return resolve(false);
+            const reader = new FileReader();
+            reader.onerror = function () { resolve(false); };
+            reader.onload = function () {
+                const folders = new DOMParser().parseFromString(reader.result, "text/xml").getElementsByTagNameNS("*", "Folder");
+                resolve(Array.from(folders).some(function (folder) {
+                    const name = Array.from(folder.children).find(function (child) { return child.localName === "name"; });
+                    return !!name && name.textContent.split("(")[0].replace(/ /g, "").trim() === "SlumBoundary";
+                }));
+            };
+            reader.readAsText(file);
+        });
+    }
 
     LOCATION_LEVELS.forEach(function (level) {
         $(document).on("change", level.select, function () {
@@ -712,6 +737,15 @@ $(document).ready(function () {
         if (!validateUploadForm()) return;
 
         const formData = new FormData(this);
+        hasSlumBoundary($("#id_kml_file")[0].files[0]).then(function (found) {
+            if (!found) return true;
+            return BoundaryConfirm.beforeUpload(BoundaryConfirm.SLUM_WISE, $("#id_update_both").is(":checked"));
+        }).then(function (go) {
+            if (go) sendUpload(formData);
+        });
+    });
+
+    function sendUpload(formData) {
         $uploadModalOverlay.addClass("active");
         showUploadStep("loading");
 
@@ -723,8 +757,16 @@ $(document).ready(function () {
             contentType: false,
             dataType: "json",
             success: function (res) {
-                if (res.success) {
+                if (res.needs_confirm) {
+                    $uploadModalOverlay.removeClass("active");
+                    BoundaryConfirm.farAway(res.warnings).then(function (go) {
+                        if (!go) return;
+                        formData.set("confirmed", "true");
+                        sendUpload(formData);
+                    });
+                } else if (res.success) {
                     const detailParts = [];
+                    if (res.boundary_note) detailParts.push(res.boundary_note);
                     if (res.parsed && res.parsed.length) {
                         detailParts.push("Parsed: " + res.parsed.join(", "));
                     }
@@ -756,7 +798,7 @@ $(document).ready(function () {
                 showUploadFailure(xhr.responseJSON, "Failed to upload KML file. Please try again.");
             }
         });
-    });
+    }
 
     $("#kmlUploadModalCloseBtn").on("click", function () {
         $uploadModalOverlay.removeClass("active");
