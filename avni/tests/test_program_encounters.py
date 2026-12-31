@@ -2,14 +2,17 @@
 
 from datetime import date
 
+from django.template.loader import render_to_string
 from django.test import TestCase
+from django.utils import timezone
 
 from avni import paths
 from avni.sync import program_encounters as pe
 from avni.tests.support import FakeApi, make_city, make_slum, page, program_encounter_record, subject_record
 from graphs.models import HouseholdData
 from mastersheet.models import ToiletConstruction
-from notification.services import reporting
+from notification.services import email, reporting
+from survey.models import Record
 
 SINCE = "2026-01-01T00:00:00.000Z"
 
@@ -106,6 +109,77 @@ class DailyReportingSaveTests(TestCase):
     def test_unknown_slum_raises(self):
         with self.assertRaises(LookupError):
             pe.save_daily_reporting({"Date of agreement": "2026-01-05", "x": 1}, "Nowhere", "42")
+
+
+class OldFormAfterTrackingTests(TestCase):
+    """Once a house is on the Tracking form, its Daily Reporting entry no longer changes the toilet row."""
+
+    OLD = {"Date of agreement": "2026-01-05", "Date on which bricks are given": "2026-01-10"}
+
+    def setUp(self):
+        self.slum = make_slum(make_city())
+        self.house = type("Household", (), {"slum": "Lokmanya Nagar", "number": "42"})()
+
+    def tracking_entry(self, uuid="tr-1", subject="sub-1", **fields):
+        return Record.objects.create(provider="avni", kind="program_encounter", external_id=uuid, subject_external_id=subject,
+                                     encounter_type=pe.TRACKING, slum=self.slum, household_number="42", **fields)
+
+    def track(self):
+        pe.save_tracking({"Date of agreement": "2026-02-05", "Phase 2 delivery date (latest)": "2026-02-20"},
+                         "Lokmanya Nagar", "42", "tr-1")
+
+    def save_old(self, observations=None):
+        return pe.save_program_encounter({"Encounter type": pe.DAILY_REPORTING, "ID": "dr-1", "Subject ID": "sub-1",
+                                          "observations": observations or self.OLD}, self.house)
+
+    def row(self):
+        return ToiletConstruction.objects.get(household_number="42", slum=self.slum)
+
+    def test_the_old_entry_leaves_the_row_alone(self):
+        self.tracking_entry()
+        self.track()
+        self.assertFalse(self.save_old())
+        row = self.row()
+        self.assertEqual(row.agreement_date, date(2026, 2, 5))
+        self.assertEqual(row.phase_two_material_date, date(2026, 2, 20))
+        self.assertIsNone(row.phase_one_material_date)
+        self.assertEqual((row.source_form, row.source_uuid), (ToiletConstruction.FORM_TRACKING, "tr-1"))
+
+    def test_a_tracking_entry_not_in_the_store_still_counts(self):
+        self.track()
+        self.assertFalse(self.save_old())
+        self.assertEqual(self.row().source_uuid, "tr-1")
+
+    def test_a_tracking_entry_stored_before_its_row_is_written_counts(self):
+        self.tracking_entry()
+        self.assertFalse(self.save_old())
+        self.assertFalse(ToiletConstruction.objects.exists())
+
+    def test_a_voided_tracking_entry_brings_the_old_form_back(self):
+        self.tracking_entry(is_voided=True)
+        self.track()
+        self.assertTrue(self.save_old())
+        row = self.row()
+        self.assertEqual(row.agreement_date, date(2026, 1, 5))
+        self.assertEqual((row.source_form, row.source_uuid), (ToiletConstruction.FORM_DAILY_REPORTING, "dr-1"))
+
+    def test_a_cancelled_tracking_visit_and_another_house_do_not_count(self):
+        self.tracking_entry(cancel_datetime=timezone.now())
+        self.tracking_entry("tr-2", subject="sub-2")
+        self.assertTrue(self.save_old())
+
+    def test_the_house_is_named_in_the_summary_mail(self):
+        self.tracking_entry()
+        recorder = reporting.start("rhs_sync", trigger="manual")
+        with recorder.step("daily reporting"):
+            self.save_old()
+            self.save_old()
+            self.save_old({"Date of agreement": "2026-01-05"})
+        run = recorder.finish()
+        self.assertEqual(run.steps.get().extras[pe.OLD_FORM_EXTRA], "Lokmanya Nagar 42")
+        self.assertIn("Tracking form): Lokmanya Nagar 42", "\n".join(email.run_lines(run)))
+        payload = email.digest_payload("31 Dec 2026", "OK", [run], [], [], timezone.now(), timezone.now())
+        self.assertIn("Tracking form): Lokmanya Nagar 42", render_to_string("notification/nightly_digest_email.html", payload))
 
 
 class FamilyFactsheetTests(TestCase):

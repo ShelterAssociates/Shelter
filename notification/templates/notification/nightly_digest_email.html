@@ -87,6 +87,9 @@
                           {{ entry.step.records_ok }} synced{% if entry.split %} ({{ entry.split }}){% endif %},
                           {{ entry.step.records_failed }} failed, {{ entry.step.records_skipped }} skipped
                         </div>
+                        {% if entry.old_form_houses %}
+                          <span class="off">Saved in the old Daily Reporting form although the house is on the Tracking form (not used; copy anything new into the Tracking form): {{ entry.old_form_houses }}</span>
+                        {% endif %}
                         {% if entry.sync_off_slums %}
                           <span class="off">Data arrived for slums whose sync is off: {{ entry.sync_off_slums }}</span>
                         {% endif %}
