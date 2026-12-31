@@ -166,6 +166,11 @@ class MeasureTests(TestCase):
         totals = area_summary.measure_totals([answered, sparse])
         self.assertEqual(totals["toilet_block"], {"count": 80, "rate": 0.7, "slums_used": 1})
 
+    def test_a_house_without_consent_still_counts_as_lived_in(self):
+        slum = layers(**{area_summary.OCCUPANCY: households(**{
+            "Occupied house": 70, area_summary.CONSENT_NOT_GIVEN: 10, "Unoccupied house": 20})})
+        self.assertEqual(area_summary.key_number_totals([slum], [])["locked"], 0.2)
+
     def test_map_layers_in_a_section_are_not_answers(self):
         slum = layers(**{area_summary.ELECTRICITY: dict(
             households(**{"Houses with electricity connection": 98, "Houses with no electricity connection": 2}),

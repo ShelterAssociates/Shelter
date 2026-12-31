@@ -772,7 +772,7 @@ def get_component(request, slum_id):
                 if field[0] in rhs_analysis:
                     options = [
                         rhs_analysis[field[0]][option]
-                        for option in field[1].split("|,|")
+                        for option in filter_answers(field[1])
                         if option in rhs_analysis[field[0]]
                     ]
                     component["child"] = list(set(sum(options, [])))
