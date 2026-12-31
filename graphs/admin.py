@@ -8,6 +8,7 @@ from .models import *
 import datetime
 from django.contrib.auth.models import User
 from master.models import Slum
+from utils.dated import DatedAdminMixin
 
 SLUM_FILTER_PARAM = "slum__id__in"
 
@@ -36,7 +37,7 @@ class APICacheAdmin(admin.ModelAdmin):
     expired.short_description = "Expired"
 
 
-class HouseholdDataAdmin(admin.ModelAdmin):
+class HouseholdDataAdmin(DatedAdminMixin, admin.ModelAdmin):
     change_list_template = "admin/graphs/householddata/change_list.html"
     list_filter = ["slum__electoral_ward__administrative_ward__city"]
     list_display = (
@@ -105,7 +106,7 @@ class HouseholdDataAdmin(admin.ModelAdmin):
 admin.site.register(HouseholdData, HouseholdDataAdmin)
 
 
-class FollowupDataAdmin(admin.ModelAdmin):
+class FollowupDataAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_filter = ["slum__electoral_ward__administrative_ward__city"]
     list_display = (
         "household_number",
@@ -136,7 +137,7 @@ class RIMDataAdmin(admin.ModelAdmin):
 admin.site.register(SlumData, RIMDataAdmin)
 
 
-class CovidDataAdmin(admin.ModelAdmin):
+class CovidDataAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_filter = ["slum__electoral_ward__administrative_ward__city", "date_of_survey"]
     list_display = (
         "household_number",
@@ -156,7 +157,7 @@ admin.site.register(CovidData, CovidDataAdmin)
 
 
 @admin.register(MemberData)
-class MemberDataAdmin(admin.ModelAdmin):
+class MemberDataAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_filter = ["slum__electoral_ward__administrative_ward__city"]
     list_display = (
         "member_first_name",

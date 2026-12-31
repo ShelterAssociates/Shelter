@@ -7,6 +7,7 @@ from django.utils import timezone
 from jsonfield import JSONField
 
 from master.models import City, Slum
+from utils.dated import Dated
 
 PHASES = ("p1", "p2", "p3")
 STATES = (("missing", "No visit"), ("rejected", "Visit sent back"), ("waiting", "Visit waiting for check"),
@@ -17,7 +18,7 @@ CHALLAN_STATES = (("no_challan", "No challan"), ("not_checked", "Not checked"), 
 MAIL_KINDS = (("first", "First"), ("second", "Second"), ("update", "Update"))
 
 
-class Holiday(models.Model):
+class Holiday(Dated):
     """A day with no mail. Saturdays and Sundays are never working days; add the other days here."""
 
     date = models.DateField(unique=True)
@@ -30,7 +31,7 @@ class Holiday(models.Model):
         return "{} {}".format(self.date.isoformat(), self.note).strip()
 
 
-class TeamCity(models.Model):
+class TeamCity(Dated):
     """A city assigned to a team leader. A city may have several leaders and a leader several cities; a team leader
     sees every slum of their cities."""
 
