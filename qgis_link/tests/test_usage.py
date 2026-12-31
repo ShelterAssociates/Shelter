@@ -76,6 +76,15 @@ class PanelTests(UsageCase):
             "rows_downloaded": 15, "latest_runs": 2, "latest_failed": 1, "changes_waiting": 2, "changes_accepted": 2,
             "changes_refused": 1, "refused_sign_ins": 1, "personal_downloads": 1, "quiet_people": ["late.gis", "old.gis"]})
 
+    def test_figures_use_no_sql_newer_than_the_server(self):
+        """Production has PostgreSQL 9.3; FILTER (WHERE ...) and WITH ORDINALITY came with 9.4."""
+        self.fill()
+        with CaptureQueriesContext(connection) as queries:
+            for filters in (self.all, self.all._replace(city_id=self.city.pk)):
+                usage.overview(filters, self.now)
+                usage.in_use(filters)
+        self.assertNotRegex(" ".join(query["sql"] for query in queries), r"FILTER \(|ORDINALITY")
+
     def test_query_count_is_fixed(self):
         self.fill()
 

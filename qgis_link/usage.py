@@ -7,7 +7,7 @@ from functools import lru_cache
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Case, Count, F, Max, Q, Sum, When
 from django.utils import timezone
 from django.utils.dateformat import format as date_text
 from django.utils.dateparse import parse_datetime
@@ -55,6 +55,12 @@ Filters.__new__.__defaults__ = (None,) * 5
 SLUM_CITY = "electoral_ward__administrative_ward__city_id"
 
 
+def only(field, condition):
+    """The field where the condition holds, else nothing, for use inside Count, Sum or Max. Their own `filter` becomes
+    FILTER (WHERE ...) in SQL, which production's PostgreSQL 9.3 does not know."""
+    return Case(When(condition, then=F(field)))
+
+
 # -- time ----------------------------------------------------------------------
 
 def iso(moment):
@@ -91,9 +97,9 @@ def narrowed(rows, filters, user_field="user_id", city_field=""):
 
 def last_uses(filters):
     """{person: (last use anywhere, last use in the chosen city)}, one query."""
-    here = Q(city_id=filters.city_id) if filters.city_id else None
+    here = only("happened_on", Q(city_id=filters.city_id)) if filters.city_id else "happened_on"
     rows = narrowed(Activity.objects.filter(kind__in=ACTIVE_KINDS), filters).order_by().values_list(
-        "user_id", "username").annotate(last=Max("happened_on"), here=Max("happened_on", filter=here))
+        "user_id", "username").annotate(last=Max("happened_on"), here=Max(here))
     found = {}
     for user_id, username, last, in_city in rows:
         key = user_id or username
@@ -142,13 +148,13 @@ def overview(filters, now):
     today = at(local_day(now))
     downloads = narrowed(Download.objects.filter(**between("created_on", filters)), filters, "sign_in__user_id",
                          "slum__" + SLUM_CITY).aggregate(
-        slums=Count("slum_id", distinct=True), rows=Sum("rows", filter=Q(kind="data")),
-        personal=Count("id", filter=Q(has_personal=True)))
+        slums=Count("slum_id", distinct=True), rows=Sum(only("rows", Q(kind="data"))),
+        personal=Count(only("id", Q(has_personal=True))))
     answered = Q(**between("sent_on", filters))
     changes = narrowed(ChangeRequest.objects.order_by(), filters, city_field="slum__" + SLUM_CITY).aggregate(
-        waiting=Count("id", filter=Q(state__in=("waiting", "data_changed"))),
-        accepted=Count("id", filter=Q(state__in=("accepted", "done")) & answered),
-        refused=Count("id", filter=Q(state="refused") & answered))
+        waiting=Count(only("id", Q(state__in=("waiting", "data_changed")))),
+        accepted=Count(only("id", Q(state__in=("accepted", "done")) & answered)),
+        refused=Count(only("id", Q(state="refused") & answered)))
     latest_runs, latest_failed = latest_figures(filters)
     return {
         "active_today": sum(moment >= today for moment in here),
