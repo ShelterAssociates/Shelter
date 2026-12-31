@@ -138,6 +138,7 @@ def digest_run(run):
             "split": "{} created, {} updated".format(extras["created"], extras.get("updated", 0))
                      if "created" in extras else "",
             "sync_off_slums": extras.get("sync_off_slums", ""),
+            "old_form_houses": extras.get("old_form_houses", ""),
             "cause": last_line(step.error) if step.error else "",
         })
     return {
@@ -209,6 +210,9 @@ def run_lines(run):
         ))
         if extras.get("sync_off_slums"):
             lines.append("    Data arrived for slums whose sync is off: " + extras["sync_off_slums"])
+        if extras.get("old_form_houses"):
+            lines.append("    Saved in the old Daily Reporting form although the house is on the Tracking form (not used; copy "
+                         "anything new into the Tracking form): " + extras["old_form_houses"])
         lines.extend(city_table(step.city_stats.all(), "    "))
         if step.error:
             lines.append("    Cause: " + last_line(step.error))
