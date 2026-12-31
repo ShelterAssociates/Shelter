@@ -37,6 +37,9 @@ class KMLUpload(forms.Form):
     delete_flag = forms.BooleanField(
         required=False, label="Do you want to deleted previous records?"
     )
+    update_both = forms.BooleanField(
+        required=False, initial=True, label="Also update the overall map"
+    )
     metric_value = forms.DecimalField(
         required=False,
         min_value=0,

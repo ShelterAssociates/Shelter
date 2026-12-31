@@ -130,7 +130,7 @@ def kml_items(since, until):
     from component.models import ComponentChange
 
     rows = ComponentChange.objects.filter(created_on__gte=since, created_on__lt=until).select_related("changed_by")
-    return [kml_item(row) for row in rows.order_by("created_on")]
+    return [kml_item(row) for row in rows.order_by("created_on") if not (row.details or {}).get("partial")]
 
 
 def kml_item(row):
@@ -140,6 +140,9 @@ def kml_item(row):
         what = "Uploaded {}".format(row.component_name or "KML")
         if details.get("replaced"):
             what += " (replaced existing)"
+        boundary = details.get("boundary")
+        if boundary:
+            what += ". {}".format(boundary.get("note"))
         metric = details.get("metric")
         if metric:
             what += "; metric for {}: {} {}".format(metric.get("component"), metric.get("value"), metric.get("unit"))

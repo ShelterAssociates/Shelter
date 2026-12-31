@@ -86,16 +86,16 @@
 
 .ku-grid {
     display: grid;
-    grid-template-columns: minmax(300px, 380px) minmax(420px, 620px) minmax(0, 1fr);
+    grid-template-columns: minmax(300px, 380px) minmax(420px, 620px) minmax(320px, 1fr);
     gap: 28px;
     align-items: start;
 }
 
 /* Two columns: the recent-uploads shortcut drops under the form rather than
-   squeezing the form itself. */
-@media (max-width: 1280px) {
+   squeezing the form or the components list. The side menu takes about 350px. */
+@media (max-width: 1500px) {
     .ku-grid {
-        grid-template-columns: minmax(420px, 620px) minmax(0, 1fr);
+        grid-template-columns: minmax(420px, 620px) minmax(320px, 1fr);
     }
 
     .ku-grid > .ku-card:first-child {
@@ -104,9 +104,9 @@
     }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1130px) {
     .ku-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
@@ -793,6 +793,22 @@ input.ku-input[type='file'] {
     font-size: 11px;
     font-weight: 600;
     color: var(--ku-g600);
+}
+
+/* Its own line under the name and buttons. */
+.component-item {
+    flex-wrap: wrap;
+}
+
+.component-item .ku-component-row-main {
+    flex: 1 1 0;
+}
+
+.ku-layer-dates {
+    flex-basis: 100%;
+    font-size: 11px;
+    color: var(--ku-g600);
+    line-height: 1.45;
 }
 
 .ku-metric-badge.manual {
