@@ -216,7 +216,10 @@ class FlagTests(Perm):
         for name, url in pages.items():
             html = self.client.get(url).content.decode("utf-8")
             for needle in ("data-vf-gap=", "data-vf-link", "data-vf-unlink", 'name="gap"', "ph-btn--primary\" data-vf-review"):
+                if (name, needle) == ("missing", 'name="gap"'):
+                    continue        # ticks are for a note to the team; accepting is still not offered
                 self.assertNotIn(needle, html, (name, needle))
+            self.assertNotIn("Accept ticked as exceptions", html, name)
         direct = self.json_of(self.client.get(reverse("verification:direct_check_json", args=[self.item(CHALLAN, "ch-1").pk])))
         self.assertIn("verify a challan directly", direct["blockers"][0]["text"])
 

@@ -38,7 +38,7 @@
       <thead><tr><th>What</th><th>Slum</th><th>House</th><th>Phase</th><th>Since</th><th>{% if closed %}Closed{% else %}Days{% endif %}</th><th></th></tr></thead>
       <tbody>
       {% for gap in rows %}
-        <tr><td>{{ gap.kind_name }}</td><td><a class="vf-link" href="{% url 'verification:slum' gap.slum_id %}">{{ gap.slum }}</a></td>
+        <tr><td>{{ gap.kind_name }}{% include "verification/partials/gap_notes.html" %}</td><td><a class="vf-link" href="{% url 'verification:slum' gap.slum_id %}">{{ gap.slum }}</a></td>
             <td>{% if gap.house %}<a class="vf-link" href="{% url 'verification:household' gap.slum_id gap.house %}">{{ gap.house }}</a>{% endif %}</td>
             <td>{{ gap.phase_name }}</td><td>{{ gap.since }}</td>
             <td>{% if closed %}{% if gap.closed_as == "excepted" %}Exception: {{ gap.category }}. {{ gap.reason }} ({{ gap.by }}, {{ gap.closed }}){% else %}Corrected {{ gap.closed }}{% endif %}{% else %}{{ gap.days }}{% endif %}</td>

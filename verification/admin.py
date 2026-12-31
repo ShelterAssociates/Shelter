@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from verification.models import CheckPoint, CitySetting, Clearance, Event, Gap, Item, MonitoringLink, Responsible, Step
+from verification.models import CheckPoint, CitySetting, Clearance, Event, Gap, GapNote, Item, MonitoringLink, Responsible, Step
 
 
 class ReadOnly(admin.ModelAdmin):
@@ -78,6 +78,12 @@ class EventAdmin(ReadOnly):
 class GapAdmin(ReadOnly):
     list_display = ("kind", "slum", "household_number", "phase", "first_seen", "closed_on", "closed_as", "reminder_count")
     list_filter = ("kind", "closed_as", "city")
+
+
+@admin.register(GapNote)
+class GapNoteAdmin(ReadOnly):
+    list_display = ("created_on", "gap", "user", "text")
+    date_hierarchy = "created_on"
 
 
 @admin.register(Clearance)

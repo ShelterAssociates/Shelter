@@ -17,12 +17,13 @@ from mastersheet.sheet.challans import PHASE_NAMES
 from notification.models import EmailPurpose
 from notification.services import contacts, reporting
 from verification.models import (
-    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, GAP_KINDS, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, SENT_AGAIN, VERIFIED,
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, KIND_NAMES, KINDS, OPEN_STATUSES, REJECTED, SENT_AGAIN, VERIFIED,
     WITHDRAWN,
     CheckPoint,
     Clearance, Event, Gap, Item,
 )
 from verification.services import figures, form_history, readiness, scope, steps
+from verification.services.gaps import IN_DAILY, SHOWN_KINDS, in_daily, notes_of, still_missing
 from verification.services.present import person, shown_day, shown_moment
 
 DAILY, STATUS = "verification_daily", "verification_status"
@@ -30,6 +31,8 @@ SHOWN = 15
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 GAP_WORDS = {
     "no_challan": ("Material given, no challan", "साहित्य दिले आहे, पण चलन अपलोड केलेले नाही"),
+    "in_daily": ("Challan came in Daily Reporting, a note from the data team",
+                 "चलन डेली रिपोर्टिंगमध्ये आले आहे, डेटा टीमची सूचना पाहा"),
     "challan_no_delivery": ("Challan uploaded, but the toilet form does not mark the phase as given",
                             "चलन आहे, पण टॉयलेट फॉर्ममध्ये फेज दिल्याची नोंद नाही"),
     "date_mismatch": ("Date on the challan and on the toilet form differ", "चलन आणि टॉयलेट फॉर्ममधील तारीख वेगळी आहे"),
@@ -43,6 +46,8 @@ GAP_WORDS = {
 GAP_TODO = {
     "no_challan": ("Upload the challan for this phase in the Material Delivery Register and add this household to it",
                    "या फेजचे चलन मटेरियल डिलिव्हरी रजिस्टरमध्ये अपलोड करा आणि त्यात हे घर जोडा"),
+    "in_daily": ("The challan photo is already in Daily Reporting. Add this household to that challan in the Material Delivery Register",
+                 "चलनाचा फोटो डेली रिपोर्टिंगमध्ये आहे. मटेरियल डिलिव्हरी रजिस्टरमधील त्या चलनात हे घर जोडा"),
     "challan_no_delivery": ("Mark this phase as given in the toilet form, or take the household off the challan if it "
                             "was not given", "टॉयलेट फॉर्ममध्ये हा फेज दिला अशी नोंद करा, किंवा दिला नसेल तर हे घर चलनातून काढा"),
     "date_mismatch": ("Make the delivery date the same on the challan and in the toilet form",
@@ -259,19 +264,26 @@ def rejected_rows(city_id):
 
 
 def gap_groups(city_id):
-    """[{en, mr, rows}] of the open gaps, the missing challans first."""
-    groups = OrderedDict((kind, []) for kind, _ in GAP_KINDS)
+    """[{en, mr, rows}] of the open gaps, the missing challans first. A challan whose photo is in Daily Reporting is
+    left out, unless the data team wrote a note to the team about it."""
+    groups = OrderedDict((kind, []) for kind, _ in SHOWN_KINDS)
     now = timezone.now()
     grace = timezone.localdate() - timedelta(days=settings.VERIFICATION_MONITORING_DAYS)
-    for gap in Gap.objects.filter(city_id=city_id, closed_on__isnull=True).select_related("slum").order_by(
-            "slum__name", "household_number", "phase"):
-        if gap.kind == "no_monitoring" and (gap.detail.get("given") or "9999") > grace.isoformat():
+    open_gaps = list(Gap.objects.filter(city_id=city_id, closed_on__isnull=True).select_related("slum").order_by(
+        "slum__name", "household_number", "phase"))
+    came_in_daily, notes = in_daily(open_gaps), notes_of(open_gaps)
+    for gap in open_gaps:
+        note = notes[gap.pk][-1] if notes[gap.pk] else None
+        if gap.pk in came_in_daily and note is None:
+            continue
+        if gap.kind == "no_monitoring" and note is None and (gap.detail.get("given") or "9999") > grace.isoformat():
             continue  # a visit is not expected the day the material is given
         day = gap.detail.get("given") or gap.detail.get("challan_day") or gap.detail.get("completed")
-        groups[gap.kind].append({
+        groups[IN_DAILY if gap.pk in came_in_daily else gap.kind].append({
             "gap": gap, "slum": gap.slum.name, "house": gap.household_number, "phase": PHASE_NAMES.get(gap.phase, ""),
             "challan": gap.detail.get("challan") or "", "label": gap.detail.get("label") or "", "on": shown_day(day),
-            "days": (now - gap.first_seen).days, "new": gap.reminded_on is None,
+            "days": (now - gap.first_seen).days, "note": note.text if note else "",
+            "new": gap.reminded_on is None or bool(note and note.created_on > gap.reminded_on),
         })
     return [{"kind": kind, "en": GAP_WORDS[kind][0], "mr": GAP_WORDS[kind][1], "rows": rows}
             for kind, rows in groups.items() if rows]
@@ -307,7 +319,7 @@ def todo_rows(city_name, rejected, gaps):
             rows.append([row["slum"], city_name, row["house"], ". ".join(filter(None, (todo, notes[0]))),
                          ". ".join(filter(None, (todo_mr, notes[1]))),
                          "Challan {}".format(row["challan"]) if row["challan"] else row["label"], row["phase"],
-                         group["en"], "", row["on"], row["days"], "New" if row["new"] else "From before",
+                         group["en"], row["note"], row["on"], row["days"], "New" if row["new"] else "From before",
                          row["gap"].reminder_count])
     rows.sort(key=lambda values: (values[0], house_order(values[2])))
     return rows
@@ -441,7 +453,7 @@ def city_status(city_id, since):
         "escalated": [{"what": item.label, "slum": item.slum.name, "times": item.reminder_count}
                       for item in Item.objects.filter(city_id=city_id, escalated=True, status=REJECTED).select_related("slum")],
         "waiting_team": Item.objects.filter(city_id=city_id, status=REJECTED).count(),
-        "gaps": Gap.objects.filter(city_id=city_id, closed_on__isnull=True).count(),
+        "gaps": still_missing(Gap.objects.filter(city_id=city_id, closed_on__isnull=True)).count(),
         "held": held[:SHOWN], "held_total": len(held),
         "changed": sorted("House {}".format(number) for _, number in figures.changed_after_allocation(cleared, items)),
     }

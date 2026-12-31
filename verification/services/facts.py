@@ -49,6 +49,9 @@ TOILET_ROW_DATES = {
     "p3": "phase_three_material_date", "st": "septic_tank_date",
 }
 
+# Daily Reporting asks for the challan photos itself, one question per phase; matched by the start of the name.
+DAILY_CHALLAN_PHOTOS = {"p1": "Chalan Photo(s) Phase 1", "p2": "Chalan Photo(s) Phase 2", "p3": "Chalan Photo(s) Phase 3"}
+
 MONITORING_FORM = visits.MONITORING
 MONITOR_PROJECT = "Project type"
 MONITOR_PHASES = "If yes, how many phases of material have been provided?"
@@ -384,6 +387,18 @@ def listed_phases(uuids):
     phases = read(list(by_record), (PHASE,))
     return {(uuid, REGISTER_PHASES.get(text(phases[record_id], PHASE), "")) for record_id, uuids_on in by_record.items()
             for uuid in uuids_on}
+
+
+def daily_challans(uuids):
+    """{(household uuid, phase)} whose Daily Reporting entry holds a challan photo for that phase."""
+    if not uuids:
+        return set()
+    entries = Answer.objects.filter(
+        record__kind="program_encounter", record__encounter_type=DAILY, record__subject_external_id__in=list(uuids),
+        record__is_voided=False, record__cancel_datetime__isnull=True,
+    ).exclude(value_text="")
+    return {(uuid, phase) for phase, question in DAILY_CHALLAN_PHOTOS.items()
+            for uuid in entries.filter(question__name__startswith=question).values_list("record__subject_external_id", flat=True)}
 
 
 def missing_households(uuids, slum_id):

@@ -11,6 +11,7 @@ from verification.models import (
 )
 from verification.permissions import in_cities
 from verification.services import readiness, steps
+from verification.services.gaps import still_missing
 
 
 def changed_after_allocation(clearances, items):
@@ -63,7 +64,7 @@ def overview(user):
         cities[city_id][key] += 1
     for uploaded_by in Event.objects.filter(item_id__in=list(by_id), kind="rejected").values_list("item__uploaded_by", flat=True):
         uploaders[uploaded_by or "Not recorded"][1] += 1
-    for gap in in_cities(Gap.objects.filter(closed_on__isnull=True), user):
+    for gap in still_missing(in_cities(Gap.objects.filter(closed_on__isnull=True), user)):
         cities[gap.city_id]["gaps"][GAP_NAMES[gap.kind]] += 1
     for city_id, slum_ids in slums.items():
         for slum_id in slum_ids:
