@@ -1,0 +1,30 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+{% if not city %}{% include "qgis_link/partials/no_city.html" %}{% else %}
+<p class="ql-lead">The verdict on a slum's data. The GIS team sees it with the slum in QGIS.</p>
+<form method="get" class="ql-filters" aria-label="Filters">
+  <label>City<select name="city">{% for item in cities %}<option value="{{ item.id }}"{% if item.id == city.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+  <label>Slum<input type="search" name="q" value="{{ query }}" maxlength="80" placeholder="Part of the name"></label>
+  <label>Verdict<select name="verdict"><option value="">Any</option>{% for key, title in verdicts %}<option value="{{ key }}"{% if key == verdict %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+  <button class="ql-btn ql-btn--main">Show</button>
+</form>
+{% if rows %}
+<p id="ql-note-rule">In a note: {% include "qgis_link/partials/no_personal.html" %}</p>
+<table class="ql-table" aria-label="Verdicts by slum">
+  <thead><tr><th scope="col">Slum</th><th scope="col">Verdict and note</th><th scope="col">Set</th></tr></thead>
+  <tbody>
+  {% for row in rows %}<tr id="slum-{{ row.id }}">
+    <td data-label="Slum">{{ row.name }} <span class="ql-muted">{{ row.code }}</span></td>
+    <td data-label="Verdict and note"><form method="post" action="{% url 'qgis:verdict_save' row.id %}" class="ql-row">{% csrf_token %}
+      <input type="hidden" name="page" value="{{ page.number }}"><input type="hidden" name="q" value="{{ query }}"><input type="hidden" name="shown" value="{{ verdict }}">
+      <select name="verdict" aria-label="Verdict on {{ row.name }}">{% for key, title in verdicts %}<option value="{{ key }}"{% if key == row.verdict %} selected{% endif %}>{{ title }}</option>{% endfor %}</select>
+      <input type="text" name="note" maxlength="500" value="{{ row.kept.note|default:"" }}" placeholder="Note" aria-label="Note on {{ row.name }}" aria-describedby="ql-note-rule">
+      <button class="ql-btn ql-btn--small">Save</button></form></td>
+    <td data-label="Set">{% if row.kept %}{{ row.kept.set_on|date:"j M Y" }}{% if row.kept.set_by %} by {{ row.kept.set_by.username }}{% endif %}{% else %}–{% endif %}</td>
+  </tr>{% endfor %}
+  </tbody>
+</table>
+{% include "qgis_link/partials/pages.html" with before="Back" after="Next" %}
+{% else %}<p class="ql-empty">No slum matches these filters.</p>{% endif %}
+{% endif %}
+{% endblock %}

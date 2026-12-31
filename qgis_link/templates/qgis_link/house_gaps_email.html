@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin:0; padding:0; background:#eef1f5; font-family:Arial, Helvetica, sans-serif; }
+      .wrapper { padding:30px 0; }
+      .card { width:680px; background:#ffffff; border-radius:12px; overflow:hidden; box-shadow:0 6px 20px rgba(0,0,0,.12); }
+      .body-content { padding:26px 36px; color:#222; font-size:14px; line-height:1.45; }
+      .footer { padding:22px 36px; background:#fafafa; border-top:1px solid #e5e5e5; font-size:14px; color:#222; line-height:1.45; }
+      .logo img { width:170px; max-width:100%; display:block; margin-top:14px; }
+      .slums { width:100%; border-collapse:collapse; margin:14px 0; }
+      .slums th { text-align:left; font-size:12px; color:#555; border-bottom:2px solid #d5dbe3; padding:6px 8px; }
+      .slums td { border-bottom:1px solid #e8ecf1; padding:6px 8px; font-size:13px; }
+      .slums .number { text-align:right; }
+    </style>
+  </head>
+<body>
+<table width="100%" cellpadding="0" cellspacing="0" class="wrapper"><tr><td align="center">
+<table cellpadding="0" cellspacing="0" class="card">
+<tr><td class="body-content">
+  {% if test_note %}<p style="background: #e3f2fd; padding: 6px 10px;">{{ test_note }}</p>{% endif %}
+  <p><strong>{{ headline }}.</strong> Counted for {{ month }}. Since last month: {{ since }}.</p>
+  <p>These households are in the survey, but their house number is not drawn in the houses layer. The attached sheet lists
+    the house numbers, one tab per slum. It also lists houses that are drawn but have no survey.</p>
+  <table class="slums" cellpadding="0" cellspacing="0">
+    <tr>
+      <th>Slum</th>
+      <th class="number">Surveyed, not on the map</th>
+      <th class="number">Since last month</th>
+      <th class="number">Households</th>
+      <th class="number">On the map, not surveyed</th>
+    </tr>
+    {% for row in rows %}
+    <tr{% if row.marked %} style="background: #fff3cd;"{% endif %}>
+      <td>{% if row.marked %}<strong>{{ row.name }}</strong>{% else %}{{ row.name }}{% endif %}</td>
+      <td class="number">{{ row.surveyed_not_on_map }}</td>
+      <td class="number">{{ row.since }}</td>
+      <td class="number">{{ row.households }}</td>
+      <td class="number">{{ row.on_map_not_surveyed }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% if any_marked %}
+  <p style="font-size: 12px; color: #555;">Yellow: {{ mark_houses }} houses or more, or at least {{ mark_share }}% of the slum's households.</p>
+  {% endif %}
+  <p style="background: #fff3cd; border-left: 5px solid #f9a825; padding: 8px 10px;">
+    <strong style="color: #8a5a00;">TO DO:</strong> Draw the missing houses, or correct the house number on the map or in AVNI.
+    Start with the yellow slums. A house leaves this list by itself once both numbers match.
+  </p>
+</td></tr>
+<tr><td class="footer">
+  Thanks,<br />
+  Shelter Associates data system
+  <div class="logo">
+    <img src="https://app.shelter-associates.org/static/images/shelter.png" alt="Shelter Associates" />
+  </div>
+</td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

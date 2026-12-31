@@ -1,0 +1,6 @@
+<article class="ql-card ql-ask">
+  <h3>{{ item.row.slum_title }}, house {{ item.row.house_no }} <span class="ql-muted">{{ item.row.city_title }}</span></h3>
+  {% if item.row.state == "data_changed" %}<p class="ql-note">The field data has changed since this was asked. Compare it on the mastersheet first.</p>{% endif %}
+  <dl class="ql-change"><div><dt>Answer</dt><dd>{{ item.row.column_title }}</dd></div><div><dt>Old value</dt><dd>{{ item.row.old_value|default:"(empty)" }}</dd></div><div><dt>New value</dt><dd><strong>{{ item.row.new_value|default:"(empty)" }}</strong></dd></div><div><dt>Reason</dt><dd>{{ item.row.reason }}</dd></div></dl>
+  <p class="ql-small">Sent by {{ item.row.username }}, {{ item.row.sent_on|date:"j M Y, g:i A" }}. <a href="{{ item.sheet }}">Open on the mastersheet</a></p>
+</article>

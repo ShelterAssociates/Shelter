@@ -1,0 +1,48 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<p><a class="ql-link" href="{% url 'qgis:tab' 'usage' %}">Back to Usage</a></p>
+<div class="ql-head"><h2>{{ person.get_full_name|default:person.username }} <span class="ql-muted">{{ person.username }}</span></h2>
+  {% if manages %}<a class="ql-btn" href="{% url 'qgis:tab' 'people' %}#person-{{ person.pk }}">Manage profile and laptops</a>{% endif %}</div>
+{% if shared %}<p class="ql-note ql-note--stop">This is a shared login. The plugin refuses it.</p>{% endif %}
+{% if not person.is_active %}<p class="ql-note ql-note--stop">This account is switched off on the website, so the plugin refuses it too.</p>{% endif %}
+<dl class="ql-facts">
+  <div><dt>Cities</dt><dd>{% if person.is_superuser %}All cities (administrator){% elif facts.cities %}{{ facts.cities|join:", " }}{% else %}None. Add their city groups to the account.{% endif %}</dd></div>
+  <div><dt>Profile</dt><dd>{{ facts.profile|default:"None. The plugin gives no data." }}</dd></div>
+  <div><dt>Household data</dt><dd>{% if sees_households %}Yes, as the profile allows{% else %}No. The account lacks the mastersheet permission.{% endif %}</dd></div>
+  <div><dt>Changes</dt><dd>{% if facts.access %}May send changes until {{ facts.access.ends_on|date:"j M Y, g:i A" }}{% else %}Read only{% endif %}</dd></div>
+</dl>
+
+<section class="ql-section" aria-labelledby="ql-did">
+  <h2 id="ql-did">What they did <span class="ql-muted">{{ total }} line{{ page.paginator.count|pluralize }}</span></h2>
+  <form method="get" class="ql-filters" aria-label="Filters">
+    <label>From<input type="date" name="start" value="{{ found.start|date:'Y-m-d' }}"></label>
+    <label>To<input type="date" name="end" value="{{ found.end|date:'Y-m-d' }}"></label>
+    <label>Kind<select name="kind"><option value="">Everything</option>{% for key, title in kinds %}<option value="{{ key }}"{% if key == found.kind %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+    <button class="ql-btn ql-btn--main">Show</button>
+    <span class="ql-periods">{% for period in periods %}<a href="?{{ period.query }}"{% if period.current %} class="is-current" aria-current="true"{% endif %}>{{ period.title }}</a>{% endfor %}</span>
+  </form>
+  {% include "qgis_link/partials/blind_spot.html" %}
+  {% include "qgis_link/partials/lines.html" %}
+  {% include "qgis_link/partials/pages.html" %}
+</section>
+
+<section class="ql-section" aria-labelledby="ql-laptops">
+  <h2 id="ql-laptops">Laptops</h2>
+  {% if facts.laptops %}<table class="ql-table" aria-label="Laptops"><thead><tr><th scope="col">Laptop</th><th scope="col">State</th><th scope="col">Asked</th><th scope="col">Decided</th></tr></thead><tbody>
+  {% for laptop in facts.laptops %}<tr><td data-label="Laptop">{{ laptop }}</td><td data-label="State">{{ laptop.get_state_display }}</td><td data-label="Asked">{{ laptop.asked_on|date:"j M Y, g:i A" }}</td>
+    <td data-label="Decided">{% if laptop.decided_on %}{{ laptop.decided_on|date:"j M Y, g:i A" }}{% if laptop.decided_by %} by {{ laptop.decided_by.username }}{% endif %}{% else %}–{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="ql-empty">No laptop has asked yet.</p>{% endif %}
+  <h3>Sign-ins</h3>
+  {% if sign_ins %}<table class="ql-table" aria-label="Sign-ins"><thead><tr><th scope="col">Laptop</th><th scope="col">Signed in</th><th scope="col">Last used</th><th scope="col">Plugin</th><th scope="col">Now</th></tr></thead><tbody>
+  {% for row in sign_ins %}<tr><td data-label="Laptop">{{ row.sign_in.laptop }}</td><td data-label="Signed in">{{ row.sign_in.created_on|date:"j M Y, g:i A" }}</td><td data-label="Last used">{{ row.sign_in.last_used_on|date:"j M Y, g:i A" }}</td>
+    <td data-label="Plugin">{{ row.sign_in.plugin_version|default:"–" }}</td><td data-label="Now">{% if row.live %}Signed in{% elif row.sign_in.ended_on %}Ended {{ row.sign_in.ended_on|date:"j M Y" }}{% else %}Time ran out{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% if all_sign_ins > sign_ins|length %}<p class="ql-small">The newest {{ sign_ins|length }} of {{ all_sign_ins }} are shown.</p>{% endif %}{% else %}<p class="ql-empty">Never signed in.</p>{% endif %}
+</section>
+
+<section class="ql-section" aria-labelledby="ql-asked">
+  <h2 id="ql-asked">Change requests{% if all_requests %} <span class="ql-muted">{{ all_requests }}</span>{% endif %}</h2>
+  {% if requests %}<table class="ql-table" aria-label="Change requests"><thead><tr><th scope="col">Sent</th><th scope="col">Slum</th><th scope="col">Column</th><th scope="col">State</th></tr></thead><tbody>
+  {% for asked in requests %}<tr><td data-label="Sent">{{ asked.sent_on|date:"j M Y, g:i A" }}</td><td data-label="Slum">{{ asked.slum_title }} <span class="ql-muted">{{ asked.city_title }}</span></td><td data-label="Column">{{ asked.column_title }}</td><td data-label="State">{{ asked.get_state_display }}</td></tr>{% endfor %}
+  </tbody></table>{% if all_requests > requests|length %}<p class="ql-small">The newest {{ requests|length }} of {{ all_requests }} are shown.</p>{% endif %}{% if values %}<p><a href="{{ values }}">See the old and new values on Changes</a></p>{% endif %}{% else %}<p class="ql-empty">No change request yet.</p>{% endif %}
+</section>
+{% endblock %}

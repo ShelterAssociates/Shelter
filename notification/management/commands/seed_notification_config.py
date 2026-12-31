@@ -94,6 +94,14 @@ PURPOSES = [
         "is_active": False,
     },
     {
+        "key": "qgis_access",
+        "display_name": "QGIS plugin: laptops and downloads",
+        "description": "Sent at once when a member signs in to the QGIS plugin on a laptop that waits for approval, and "
+                       "when one member takes household data of many slums in one day. Holds usernames and laptop names only.",
+        "to": ["developer"],
+        "cc": [],
+    },
+    {
         "key": "dev_redirect",
         "display_name": "Development redirect",
         "description": "With DEBUG on, every outbound mail goes ONLY to these contacts.",
@@ -191,6 +199,12 @@ JOBS = [
     # Donor cards send no email: failures show in the job console only.
     {"key": "donor_cards", "display_name": "Donor cards: numbers filled from the records", "expected_times": "",
      "max_runtime_minutes": 60, "steps": ["fill_cards"], "include_in_digest": False, "alert_on_failure": False},
+    # QGIS plugin: the monthly house gaps go to the duplicates mail lists; the other is a member's "Get latest" button.
+    {"key": "qgis_house_gaps", "display_name": "QGIS plugin: houses not on the map, monthly count and mail",
+     "expected_times": "09:00", "expected_days_of_month": "1", "max_runtime_minutes": 60,
+     "steps": ["count", "mail", "clear_old"]},
+    {"key": "qgis_latest", "display_name": "QGIS plugin: Get latest from the field (plugin button)", "expected_times": "",
+     "max_runtime_minutes": 120},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,

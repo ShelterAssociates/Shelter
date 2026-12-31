@@ -130,6 +130,8 @@ urlpatterns = (
         url(r"^monitoring/", include("monitoring.urls")),
         url(r"^invoices/", include("invoices.urls")),
         url(r"^design-studio/", include("design_studio.urls")),
+        # QGIS plugin routes and their control page. Must stay above the two old patterns below, which have no ^
+        url(r"^qgis/", include("qgis_link.urls")),
         # Old Plates address (links in emails already sent): same page under /design-studio/.
         url(r"^plates/(?P<rest>.*)$", RedirectView.as_view(url="/design-studio/%(rest)s", permanent=True, query_string=True)),
         # Internal-only, superusers: slum data versions, AVNI locations, per-slum sync

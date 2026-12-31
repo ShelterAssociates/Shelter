@@ -36,7 +36,8 @@ CACHES = dict(CACHES, auth_throttle={"BACKEND": "django.core.cache.backends.dumm
               home_insights={"BACKEND": "django.core.cache.backends.dummy.DummyCache"},
               invoices={"BACKEND": "django.core.cache.backends.dummy.DummyCache"},
               mastersheet={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "mastersheet-tests"},
-              rim_pdf={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "rim-pdf-tests"})
+              rim_pdf={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "rim-pdf-tests"},
+              qgis={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "qgis-tests"})
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 # No test reaches the real AVNI: a call that no fake answers is refused at once.

@@ -1,0 +1,60 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<form method="get" action="{% url 'qgis:tab' 'usage' %}" class="ql-filters" aria-label="Filters">
+  <label>From<input type="date" name="start" value="{{ found.start|date:'Y-m-d' }}"></label>
+  <label>To<input type="date" name="end" value="{{ found.end|date:'Y-m-d' }}"></label>
+  <label>City<select name="city"><option value="">All cities</option>{% for city in cities %}<option value="{{ city.id }}"{% if city.id == found.city_id %} selected{% endif %}>{{ city.name }}</option>{% endfor %}</select></label>
+  <label>Person<select name="person"><option value="">Everyone</option>{% for person in people %}<option value="{{ person.id }}"{% if person.id == found.user_id %} selected{% endif %}>{{ person.username }}</option>{% endfor %}</select></label>
+  <label>Kind<select name="kind"><option value="">Everything</option>{% for key, title in kinds %}<option value="{{ key }}"{% if key == found.kind %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+  <button class="ql-btn ql-btn--main">Show</button>
+  <a class="ql-link" href="{% url 'qgis:tab' 'usage' %}">Clear</a>
+</form>
+<div class="ql-under">
+  <span class="ql-periods">{% for period in periods %}<a href="{% url 'qgis:tab' 'usage' %}?{{ period.query }}"{% if period.current %} class="is-current" aria-current="true"{% endif %}>{{ period.title }}</a>{% endfor %}</span>
+  <a class="ql-btn" href="{{ excel }}">Download Excel</a>
+</div>
+
+<p class="ql-lead">{{ lead }}</p>
+{% if attention %}
+<ul class="ql-attention" aria-label="To look at">
+  {% for item in attention %}<li>{% if item.url %}<a href="{{ item.url }}"><strong>{{ item.number }}</strong> {{ item.text }}</a>{% else %}<span><strong>{{ item.number }}</strong> {{ item.text }}</span>{% endif %}</li>{% endfor %}
+</ul>
+{% endif %}
+
+<div class="ql-figures">
+  {% for group in groups %}
+  <section class="ql-card">
+    <h2>{{ group.title }}</h2>
+    <dl>{% for figure in group.figures %}<div><dt>{{ figure.title }}</dt><dd{% if figure.none %} class="is-none"{% endif %}>{{ figure.number }}</dd></div>{% endfor %}</dl>
+  </section>
+  {% endfor %}
+</div>
+<p class="ql-small">People and waiting work are as of now. The other figures follow the dates above. Kind narrows only the lines below.</p>
+<p>{{ changes.text }}{% if changes.url %} <a href="{{ changes.url }}">{{ changes.link }}</a>{% endif %}</p>
+{% if quiet %}<p class="ql-quiet"><strong>Not used for 30 days:</strong> {% for someone in quiet %}{% if someone.id %}<a href="{% url 'qgis:person' someone.id %}">{{ someone.username }}</a>{% else %}{{ someone.username }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+
+<section class="ql-section" aria-labelledby="ql-lines">
+  <h2 id="ql-lines">What happened <span class="ql-muted">{{ total }} line{{ page.paginator.count|pluralize }}</span></h2>
+  {% include "qgis_link/partials/blind_spot.html" %}
+  {% include "qgis_link/partials/lines.html" %}
+  {% include "qgis_link/partials/pages.html" %}
+</section>
+
+<section class="ql-section" aria-labelledby="ql-in-use">
+  <h2 id="ql-in-use">Data in use</h2>
+  <div class="ql-three">
+    <div><h3>Cities</h3>
+      {% if in_use.cities %}<table class="ql-table" aria-label="Cities in use"><thead><tr><th scope="col">City</th><th scope="col" class="ql-num">People</th><th scope="col">Last use</th></tr></thead><tbody>
+      {% for row in in_use.cities %}<tr><td data-label="City">{{ row.name }}</td><td data-label="People" class="ql-num">{{ row.people }}</td><td data-label="Last use">{{ row.last|date:"j M Y" }}</td></tr>{% endfor %}
+      </tbody></table>{% else %}<p class="ql-empty">No city's data was used in these days.</p>{% endif %}</div>
+    <div><h3>Slums</h3>
+      {% if in_use.slums %}<div class="ql-scroll" tabindex="0" role="region" aria-label="Slums in use"><table class="ql-table" aria-label="Slums in use"><thead><tr><th scope="col">Slum</th><th scope="col" class="ql-num">People</th><th scope="col">Last use</th></tr></thead><tbody>
+      {% for row in in_use.slums %}<tr><td data-label="Slum">{{ row.name }} <span class="ql-muted">{{ row.city }}</span></td><td data-label="People" class="ql-num">{{ row.people }}</td><td data-label="Last use">{{ row.last|date:"j M Y" }}</td></tr>{% endfor %}
+      </tbody></table></div>{% else %}<p class="ql-empty">No slum's data was used in these days.</p>{% endif %}</div>
+    <div><h3>Data groups</h3>
+      {% if in_use.groups %}<table class="ql-table" aria-label="Data groups in use"><thead><tr><th scope="col">Group</th><th scope="col" class="ql-num">People</th><th scope="col">Last download</th></tr></thead><tbody>
+      {% for row in in_use.groups %}<tr><td data-label="Group">{{ row.title }}</td><td data-label="People" class="ql-num">{{ row.people }}</td><td data-label="Last download">{{ row.last|date:"j M Y" }}</td></tr>{% endfor %}
+      </tbody></table>{% else %}<p class="ql-empty">No household data was downloaded in these days.</p>{% endif %}</div>
+  </div>
+</section>
+{% endblock %}

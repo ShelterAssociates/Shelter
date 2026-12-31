@@ -1,0 +1,30 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+{% if not city %}{% include "qgis_link/partials/no_city.html" %}{% else %}
+<form method="get" class="ql-filters" aria-label="City">
+  <label>City<select name="city">{% for item in cities %}<option value="{{ item.id }}"{% if item.id == city.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+  <button class="ql-btn ql-btn--main">Show</button>
+  {% if rows %}<a class="ql-btn" href="{% url 'qgis:houses_excel' city.id %}">Download Excel</a>{% endif %}
+</form>
+{% if opened %}
+<section class="ql-card" id="ql-opened" aria-labelledby="ql-opened-title">
+  <div class="ql-head"><h2 id="ql-opened-title">{{ opened.name }}</h2><a class="ql-link" href="?city={{ city.id }}">Close</a></div>
+  {% for list in opened.lists %}<h3>{{ list.title }} <span class="ql-muted">{{ list.numbers|length }}</span></h3>
+  {% if list.numbers %}<p class="ql-small">{{ list.todo }}</p><p class="ql-numbers">{{ list.numbers|join:", " }}</p>{% else %}<p class="ql-small">None.</p>{% endif %}{% endfor %}
+</section>
+{% endif %}
+{% if rows %}
+<div class="ql-figures ql-figures--three">{% for item in totals %}<div class="ql-card"><dl><div><dt>{{ item.title }}</dt><dd>{{ item.number }}</dd></div></dl></div>{% endfor %}</div>
+<table class="ql-table" aria-label="Slums where houses and households differ">
+  <thead><tr><th scope="col">Slum</th><th scope="col" class="ql-num">Houses on the map</th><th scope="col" class="ql-num">Households</th><th scope="col" class="ql-num">Surveyed, not on the map</th><th scope="col" class="ql-num">On the map, not surveyed</th><th scope="col" class="ql-num">Number used twice</th><th scope="col"><span class="ql-sr">Open</span></th></tr></thead>
+  <tbody>
+  {% for row in rows %}<tr>
+    <td data-label="Slum">{{ row.name }}</td><td data-label="Houses on the map" class="ql-num">{{ row.houses }}</td><td data-label="Households" class="ql-num">{{ row.households }}</td>
+    <td data-label="Surveyed, not on the map" class="ql-num"><strong>{{ row.surveyed_not_on_map }}</strong></td><td data-label="On the map, not surveyed" class="ql-num">{{ row.on_map_not_surveyed }}</td><td data-label="Number used twice" class="ql-num">{{ row.number_used_twice }}</td>
+    <td class="ql-acts"><a class="ql-btn ql-btn--small" href="?city={{ city.id }}&amp;slum={{ row.id }}#ql-opened">House numbers<span class="ql-sr"> of {{ row.name }}</span></a></td>
+  </tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="ql-empty">In {{ city.name }}, every surveyed household is on the map and every house on the map is surveyed.</p>{% endif %}
+{% endif %}
+{% endblock %}

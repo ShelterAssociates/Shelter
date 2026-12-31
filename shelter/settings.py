@@ -254,6 +254,31 @@ INVOICES_READ_NEW = os.environ.get("INVOICES_READ_NEW", "") == "1"
 # Use BigAutoField by default to avoid Django warnings about auto-created PK types
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# QGIS plugin (qgis_link). Off until a server's local_settings.py sets QGIS_ENABLED = True.
+QGIS_ENABLED = False
+QGIS_SIGN_IN_DAYS = 7
+QGIS_SIGN_IN_MAX_DAYS = 30
+QGIS_OFFLINE_DAYS = 7
+QGIS_LAPTOPS_PER_PERSON = 1
+QGIS_MIN_PASSWORD = 12
+# Shared logins are refused by the plugin and keep working on the website.
+QGIS_SHARED_LOGINS = ("GIS",)
+QGIS_SLUMS_A_DAY_ALERT = 40
+QGIS_SLUMS_A_DAY = 100
+QGIS_CHANGE_HOURS = 24
+QGIS_CHANGES_A_DAY = 200
+QGIS_REPORTS_A_DAY = 50
+QGIS_USAGE_MONTHS = 12
+QGIS_REFRESH_HOURS = 24
+QGIS_KEEP_DAYS = 2
+QGIS_MAX_MB = 500
+QGIS_REQUESTS_PER_MINUTE = 60
+QGIS_LATEST_MAX_SLUMS = 5
+QGIS_MAIL_MARK_HOUSES = 25
+QGIS_MAIL_MARK_SHARE = 5
+# Plugin files, beside the media folder and never inside it: only a signed-in laptop can fetch one.
+QGIS_RELEASE_DIR = os.path.join(PARENT_DIR, "qgis_plugin_releases")
+
 
 # ---------------------------------------------------------------------------
 # IMPORT LOCAL SETTINGS
@@ -315,6 +340,7 @@ INSTALLED_APPS = (
     "monitoring.apps.MonitoringConfig",
     "invoices.apps.InvoicesConfig",
     "navigation.apps.NavigationConfig",
+    "qgis_link.apps.QgisLinkConfig",
     "photos",
     "design_studio.apps.DesignStudioConfig",
     "reports.apps.ReportsConfig",
@@ -438,6 +464,14 @@ CACHES = {
         "LOCATION": os.path.join(PARENT_DIR, "cache", "rim_pdf"),
         "TIMEOUT": None,
         "OPTIONS": {"MAX_ENTRIES": 20000},
+    },
+    # QGIS plugin: how many requests each laptop made in the last minute, and the house counts of each city (numbers only),
+    # shared by every worker.
+    "qgis": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": os.path.join(PARENT_DIR, "cache", "qgis"),
+        "TIMEOUT": 300,
+        "OPTIONS": {"MAX_ENTRIES": 5000},
     },
 }
 

@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+{% load donor_card %}
+{% block title %}QGIS plugin{% endblock %}
+{% block bodyclass %}ql-body{% endblock %}
+{% block extrastyle %}<link rel="stylesheet" href="{% fresh_static "qgis_link/control.css" %}">{% endblock %}
+{% block content %}
+<div class="ql-page">
+  <h1 class="ql-title">QGIS plugin</h1>
+  {% if tabs %}
+  <nav class="ql-tabs" aria-label="QGIS plugin">
+    {% for item in tabs %}<a href="{{ item.url }}"{% if item.current %} class="is-current" aria-current="page"{% endif %}>{{ item.title }}{% if item.waiting %} <span class="ql-count">{{ item.waiting }}<span class="ql-sr"> waiting</span></span>{% endif %}</a>{% endfor %}
+  </nav>
+  {% endif %}
+  {% block page %}{% endblock %}
+</div>
+<script src="{% fresh_static "qgis_link/control.js" %}" defer></script>
+{% endblock %}

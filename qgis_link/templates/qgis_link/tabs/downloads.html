@@ -1,0 +1,32 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<form method="get" class="ql-filters" aria-label="Filters">
+  <label>From<input type="date" name="start" value="{{ start|date:'Y-m-d' }}"></label>
+  <label>To<input type="date" name="end" value="{{ end|date:'Y-m-d' }}"></label>
+  <label>City<select name="city"><option value="">All cities</option>{% for item in cities %}<option value="{{ item.id }}"{% if city and item.id == city.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+  <label>Person<select name="person"><option value="">Everyone</option>{% for item in people %}<option value="{{ item.id }}"{% if item.id == wanted %} selected{% endif %}>{{ item.username }}</option>{% endfor %}</select></label>
+  <label class="ql-check"><input type="checkbox" name="personal" value="1"{% if personal %} checked{% endif %}> Only with personal details</label>
+  <button class="ql-btn ql-btn--main">Show</button>
+  <a class="ql-link" href="{% url 'qgis:tab' 'downloads' %}">Clear</a>
+</form>
+<p class="ql-small">{{ total }}, newest first.</p>
+{% if lines %}
+<table class="ql-table" aria-label="Downloads">
+  <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Slum</th><th scope="col">What</th><th scope="col" class="ql-num">Rows</th><th scope="col">Groups</th><th scope="col">Laptop</th></tr></thead>
+  <tbody>
+  {% for line in lines %}
+    <tr>
+      <td data-label="When" class="ql-when">{{ line.row.created_on|date:"j M Y, g:i A" }}</td>
+      <td data-label="Who"><a href="{% url 'qgis:person' line.person.pk %}">{{ line.person.username }}</a></td>
+      <td data-label="Slum">{{ line.row.slum_name }} <span class="ql-muted">{{ line.row.city_title|default:"" }}</span></td>
+      <td data-label="What">{{ line.row.get_kind_display }}{% if line.row.has_personal %} <span class="ql-tag ql-tag--stop">Personal details</span>{% endif %}</td>
+      <td data-label="Rows" class="ql-num">{{ line.row.rows }}</td>
+      <td data-label="Groups">{{ line.groups|default:"–" }}</td>
+      <td data-label="Laptop">{{ line.laptop|default:"–" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% include "qgis_link/partials/pages.html" %}
+{% else %}<p class="ql-empty">No download matches these filters.</p>{% endif %}
+{% endblock %}

@@ -47,6 +47,9 @@ class Who:
 
         return can_view_monitoring(self.user)
 
+    def qgis(self):
+        return any(self.perm("qgis_link." + name) for name in ("can_manage_qgis", "can_review_qgis_data", "can_view_qgis_usage"))
+
     def avni_console(self):
         from avni_console.permissions import can_use_console
 
@@ -104,6 +107,8 @@ ITEMS = (
          title="Monitoring: households to monitor by billing cycle"),
     item("avni_console", "tools", "AVNI sync console", "avni_console:index", "refresh",
          lambda who: staff_mastersheet(who) and who.avni_console(), badge="new"),
+    item("qgis_link", "tools", "QGIS plugin", "qgis:control", "download", Who.qgis, badge="new",
+         title="QGIS plugin: usage, sharing, laptops, house gaps and requests"),
     item("survey_mapping", "admin", "Survey mapping", "/admin/surveymapping/", "clipboard",
          lambda who: who.perm("master.view_survey"), placement="archived"),
     item("toilet_construction", "analytics", "Toilet construction", "/graphs/type/toilet_construction/", "bar-chart",

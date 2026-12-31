@@ -1,0 +1,35 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<section class="ql-section" aria-labelledby="ql-releases">
+  <h2 id="ql-releases">Versions</h2>
+  {% for row in rows %}
+  <article class="ql-card" id="release-{{ row.release.pk }}">
+    <div class="ql-head"><h3>{{ row.release.version }} <span class="ql-tag{% if row.release.stage == 'everyone' %} ql-tag--ok{% elif row.release.stage == 'withdrawn' %} ql-tag--stop{% else %} ql-tag--wait{% endif %}">{{ row.release.get_stage_display }}</span></h3>
+      <span class="ql-muted">{{ row.release.created_on|date:"j M Y, g:i A" }}, {{ row.release.size|filesizeformat }}, on {{ row.laptops }} laptop{{ row.laptops|pluralize }}</span></div>
+    {% if row.release.message %}<p>{{ row.release.message }}</p>{% endif %}
+    {% if row.release.min_version %}<p class="ql-small">Laptops below {{ row.release.min_version }} must update first.</p>{% endif %}
+    {% if row.release.stage == "pilot" %}<p class="ql-small">{% if row.names %}Pilot people: {{ row.names }}{% else %}Offered to nobody yet.{% endif %}</p>{% endif %}
+    <div class="ql-row">
+      {% if may_release and row.release.stage != "everyone" %}<form method="post" action="{% url 'qgis:release_stage' row.release.pk %}">{% csrf_token %}<button class="ql-btn ql-btn--main" name="stage" value="everyone">Release to everyone</button></form>{% endif %}
+      {% if row.release.stage != "withdrawn" %}<form method="post" action="{% url 'qgis:release_stage' row.release.pk %}">{% csrf_token %}<button class="ql-btn ql-btn--quiet" name="stage" value="withdrawn">Withdraw</button></form>{% endif %}
+    </div>
+    {% if may_release and row.release.stage != "everyone" %}<details><summary>Choose pilot people</summary>
+      <form method="post" action="{% url 'qgis:release_stage' row.release.pk %}">{% csrf_token %}<input type="hidden" name="stage" value="pilot">
+        <div class="ql-columns">{% for person in people %}<label class="ql-check"><input type="checkbox" name="users" value="{{ person.pk }}"{% if person.pk in row.pilots %} checked{% endif %}> {{ person.username }}</label>{% empty %}<p class="ql-empty">Nobody has a profile yet.</p>{% endfor %}</div>
+        <button class="ql-btn">Offer to these people</button></form></details>{% endif %}
+  </article>
+  {% empty %}<p class="ql-empty">No version is uploaded yet.</p>{% endfor %}
+  {% if others %}<p class="ql-small">Other versions in use: {% for version, number in others %}{{ version }} on {{ number }} laptop{{ number|pluralize }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+</section>
+{% if may_release %}<section class="ql-section ql-card" aria-labelledby="ql-upload">
+  <h2 id="ql-upload">Upload a version</h2>
+  <form method="post" action="{% url 'qgis:release_save' %}" enctype="multipart/form-data">{% csrf_token %}
+    <label class="ql-field">Plugin zip<input type="file" name="file" accept=".zip" required></label>
+    <label class="ql-field">What is new, in one or two lines<input type="text" name="message" maxlength="500"></label>
+    <label class="ql-field">Oldest version still allowed<input type="text" name="min_version" maxlength="20" placeholder="Empty = every version"></label>
+    <p class="ql-small">The version number is read from the file. Nobody gets the file until you choose pilot people or everyone.</p>
+    <button class="ql-btn ql-btn--main">Upload</button>
+  </form>
+</section>{% else %}<p class="ql-note">Only an administrator can upload a version or give it to people, because it is code that runs on every laptop. You can withdraw one.</p>{% endif %}
+<p class="ql-small">First install on a laptop: send the person to <a href="{% url 'qgis:install' %}">the install page</a>. They need their own account with a profile.</p>
+{% endblock %}

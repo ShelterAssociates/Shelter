@@ -1,0 +1,18 @@
+{% if lines %}
+<table class="ql-table" aria-label="What happened">
+  <thead><tr><th scope="col">When</th>{% if not person %}<th scope="col">Who</th>{% endif %}<th scope="col">What</th><th scope="col">City</th><th scope="col">Laptop</th></tr></thead>
+  <tbody>
+  {% for line in lines %}
+    <tr{% if line.refused %} class="is-stop"{% endif %}>
+      <td data-label="When" class="ql-when">{% if line.day_only %}{{ line.when|date:"j M Y" }}{% else %}{{ line.when|date:"j M Y, g:i A" }}{% endif %}</td>
+      {% if not person %}<td data-label="Who">{% if line.user_id %}<a href="{% url 'qgis:person' line.user_id %}">{{ line.username }}</a>{% else %}{{ line.username }}{% endif %}</td>{% endif %}
+      <td data-label="What">{{ line.text }}</td>
+      <td data-label="City">{{ line.city|default:"–" }}</td>
+      <td data-label="Laptop">{{ line.laptop|default:"–" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="ql-empty">Nothing was done in these days with these filters. Choose more days or clear the filters.</p>
+{% endif %}
