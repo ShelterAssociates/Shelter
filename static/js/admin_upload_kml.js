@@ -45,6 +45,9 @@ $(document).ready(function(){
                 <div>
                 <input name="chkdelete" class="button" type="checkbox">Do you want to delete the records before uploading?</input>
                 </div>
+                <div id="update_both_field">
+                <label><input name="update_both_tick" type="checkbox"> Also update the slum-wise layer</label>
+                </div>
           </div>
           <div id = "success_log">
 
@@ -73,6 +76,8 @@ $(document).ready(function(){
         $("#kmlModal").modal('show');
         $("#kmlModalLabel").html("Upload "+$(this).html()+" KML file")
         $("#fieldURL").val($(this).attr('href'));
+        $("input[name=update_both_tick]").prop("checked", true);
+        $("#update_both_field").toggle($(this).html() == "Slum");
         $("input[name=chkdelete]").parent().show();
         if ($(this).html() == "Slum" || $(this).html() == "City")
         {
@@ -97,34 +102,53 @@ $(document).ready(function(){
             else{
                 var csrf_token = document.getElementsByName("csrfmiddlewaretoken")[0].value;
                 formData.append('csrfmiddlewaretoken',csrf_token);
-                $(".overlay").show();
-                $.ajax({
-                    url:$("#fieldURL").val(),
-                    data:formData,
-                    type:"post",
-                    dataType: 'json',
-                    processData: false,
-                    contentType: false,
-                    success:function(response){
-                        $(".overlay").hide();
-                        if (response.message != ""){
-                            if (response.status == true){
-                                alert("SUCCESS : \n"+response.message);
-                            }
-                            else{
-                                alert("ERROR : \n"+response.message);
-                            }
-                        }
-                    },
-                    error:function(){
-                        $(".overlay").hide();
-                        if(resp.responseText!=""){
-                            alert(resp.responseText);
-                        }
-                    },
+                if (!$("#update_both_field").is(":visible")) {
+                    send(formData);
+                    return;
+                }
+                var both = $("input[name=update_both_tick]").is(":checked");
+                formData.append('update_both', both);
+                BoundaryConfirm.beforeUpload(BoundaryConfirm.OVERALL, both, "#kmlModal").then(function(go){
+                    if (go) send(formData);
                 });
             }
         }
     });
+
+    function send(formData){
+        $(".overlay").show();
+        $.ajax({
+            url:$("#fieldURL").val(),
+            data:formData,
+            type:"post",
+            dataType: 'json',
+            processData: false,
+            contentType: false,
+            success:function(response){
+                $(".overlay").hide();
+                if (response.needs_confirm){
+                    BoundaryConfirm.farAway(response.warnings, "#kmlModal").then(function(go){
+                        if (!go) return;
+                        formData.set('confirmed', 'true');
+                        send(formData);
+                    });
+                }
+                else if (response.message != ""){
+                    if (response.status == true){
+                        alert("SUCCESS : \n"+response.message);
+                    }
+                    else{
+                        alert("ERROR : \n"+response.message);
+                    }
+                }
+            },
+            error:function(resp){
+                $(".overlay").hide();
+                if(resp.responseText!=""){
+                    alert(resp.responseText);
+                }
+            },
+        });
+    }
 
 });

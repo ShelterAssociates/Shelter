@@ -23,6 +23,7 @@ from reports.services.monthly_report_service import (
     initialize_monthly_work_progress,
 )
 from utils.validators import PlainTextAdminMixin, contains_markup
+from utils.dated import DatedAdminMixin
 
 # =================================================
 # HISTORY: changes made on these screens are logged like those made in the donor card editor
@@ -283,7 +284,7 @@ class SponsorProjectMonthlyReportAdmin(LoggedAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(Deliverable)
-class DeliverableAdmin(LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
+class DeliverableAdmin(DatedAdminMixin, LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
 
     form = CardForm
 
@@ -295,7 +296,7 @@ class DeliverableAdmin(LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(WorkProgressParameter)
-class WorkProgressParameterAdmin(LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
+class WorkProgressParameterAdmin(DatedAdminMixin, LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
 
     form = CardForm
 
@@ -307,7 +308,7 @@ class WorkProgressParameterAdmin(LoggedAdminMixin, PlainTextAdminMixin, admin.Mo
 
 
 @admin.register(BeneficiaryIndicator)
-class BeneficiaryIndicatorAdmin(LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
+class BeneficiaryIndicatorAdmin(DatedAdminMixin, LoggedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
 
     form = CardForm
 
@@ -324,7 +325,7 @@ class BeneficiaryIndicatorAdmin(LoggedAdminMixin, PlainTextAdminMixin, admin.Mod
 
 
 @admin.register(SponsorProjectMonthlyWorkProgress)
-class SponsorProjectMonthlyWorkProgressAdmin(LoggedAdminMixin, admin.ModelAdmin):
+class SponsorProjectMonthlyWorkProgressAdmin(DatedAdminMixin, LoggedAdminMixin, admin.ModelAdmin):
 
     form = CardForm
 
@@ -334,7 +335,7 @@ class SponsorProjectMonthlyWorkProgressAdmin(LoggedAdminMixin, admin.ModelAdmin)
 
 
 @admin.register(SponsorProjectMonthlyBeneficiaryValue)
-class SponsorProjectMonthlyBeneficiaryValueAdmin(LoggedAdminMixin, admin.ModelAdmin):
+class SponsorProjectMonthlyBeneficiaryValueAdmin(DatedAdminMixin, LoggedAdminMixin, admin.ModelAdmin):
 
     form = CardForm
 
@@ -344,7 +345,7 @@ class SponsorProjectMonthlyBeneficiaryValueAdmin(LoggedAdminMixin, admin.ModelAd
 
 
 @admin.register(SponsorProjectMonthlyDeliverableAchievement)
-class SponsorProjectMonthlyDeliverableAchievementAdmin(LoggedAdminMixin, admin.ModelAdmin):
+class SponsorProjectMonthlyDeliverableAchievementAdmin(DatedAdminMixin, LoggedAdminMixin, admin.ModelAdmin):
 
     form = CardForm
 

@@ -14,9 +14,10 @@ from django.db.models.signals import pre_save, post_save
 from django.dispatch import receiver
 from django.conf import settings
 from sponsor.models import SponsorProject
+from utils.dated import Dated, Updated
 
 
-class VendorType(models.Model):
+class VendorType(Updated):
     """
     All the type of vendors.
     """
@@ -36,7 +37,7 @@ class VendorType(models.Model):
         return self.name
 
 
-class Vendor(models.Model):
+class Vendor(Updated):
     """
     Vendor name accordingly to the vendor types.
     """
@@ -58,7 +59,7 @@ class Vendor(models.Model):
         return self.name
 
 
-class VendorHouseholdInvoiceDetail(models.Model):
+class VendorHouseholdInvoiceDetail(Updated):
     """
     Account invoice details with respective household numbers.
     """
@@ -174,7 +175,7 @@ class Invoice(models.Model):
         Invoice.objects.filter(pk=self.pk).update(total=self.total, final_total=self.final_total)
 
 
-class MaterialType(models.Model):
+class MaterialType(Updated):
     name = models.CharField(max_length=512)
     description = models.TextField(null=True, blank=True)
     display_flag = models.BooleanField()
@@ -226,7 +227,7 @@ class InvoiceItems(models.Model):
         return item_total(self.household_numbers, self.quantity, self.rate, self.tax)
 
 
-class SBMUpload(models.Model):
+class SBMUpload(Updated):
     """
     SBM upload detials
     """
@@ -265,7 +266,7 @@ STATUS_CHOICES = (
 )
 
 
-class ToiletConstruction(models.Model):
+class ToiletConstruction(Dated):
     """
     Toilet construction track of dates at each level of construction.
     """
@@ -403,7 +404,7 @@ class ToiletConstruction(models.Model):
             return s
 
 
-class ActivityType(models.Model):
+class ActivityType(Dated):
     """
     Types of Community mobilization activities
     """
@@ -421,7 +422,7 @@ class ActivityType(models.Model):
         return self.name
 
 
-class CommunityMobilization(models.Model):
+class CommunityMobilization(Dated):
     """
     Track of household that were present for that particular mobilization activity.
     """
@@ -440,7 +441,7 @@ class CommunityMobilization(models.Model):
         return self.slum.name + "-" + self.activity_type.name
 
 
-class CommunityMobilizationActivityAttendance(models.Model):
+class CommunityMobilizationActivityAttendance(Dated):
     """Details of mobilization activities attended by household members"""
 
     activity_type = models.ForeignKey(ActivityType, on_delete=models.CASCADE)

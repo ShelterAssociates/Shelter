@@ -156,6 +156,10 @@
               <p class="ku-field-error" id="kmlFileRequiredError">Please choose a KML file.</p>
             </div>
 
+            <div class="ku-field" id="kmlUpdateBoth" style="display:none;">
+              <label>{{ form.update_both }} {{ form.update_both.label }}</label>
+            </div>
+
             <div class="ku-field ku-metric-inline">
               <label>Know the length/metric already? (optional)</label>
               <div class="ku-metric-inline-row">
@@ -370,6 +374,8 @@
     </div>
   </div>
   <script src="{% static 'js/slum_search.js' %}"></script>
+  <script src="{% static 'js/sweetalert2-11.4.8.all.min.js' %}"></script>
+  <script src="{% static 'js/boundary_confirm.js' %}"></script>
   <script src="{% static 'js/component_list_kml_upload.js' %}"></script>
   <script nonce="{{ csp_nonce }}">
     $(function () {

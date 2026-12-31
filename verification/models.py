@@ -6,6 +6,7 @@ from django.utils import timezone
 from jsonfield import JSONField
 
 from master.models import City, Slum
+from utils.dated import Dated
 
 CHALLAN, CHALLAN_HOUSE, AGREEMENT, FACTSHEET, MONITORING = "challan", "challan_house", "agreement", "factsheet", "monitoring"
 KINDS = (
@@ -105,7 +106,7 @@ class CitySetting(models.Model):
         return "{} from {}".format(self.city, self.verify_from)
 
 
-class Step(models.Model):
+class Step(Dated):
     """One level of the chain an item of a kind passes through."""
 
     kind = models.CharField(max_length=20, choices=KINDS)
@@ -133,7 +134,7 @@ class Step(models.Model):
         return "{} {}: {}".format(self.get_kind_display(), self.order, self.name)
 
 
-class Responsible(models.Model):
+class Responsible(Dated):
     """Who gets the emails of a level."""
 
     step = models.ForeignKey(Step, on_delete=models.CASCADE, related_name="responsible")
@@ -150,7 +151,7 @@ class Responsible(models.Model):
         return "{} for {}".format(self.user, self.step)
 
 
-class CheckPoint(models.Model):
+class CheckPoint(Dated):
     """One thing that can be wrong with a kind of item. A rejection names the ones found; a verification clears them all."""
 
     kind = models.CharField(max_length=20, choices=KINDS)

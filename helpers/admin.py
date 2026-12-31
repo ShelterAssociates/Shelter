@@ -11,6 +11,7 @@ from .models import (
     SponsorPhotoConfig,
 )
 from utils.validators import PlainTextAdminMixin
+from utils.dated import DatedAdminMixin
 
 
 @admin.register(OTPVerification)
@@ -42,7 +43,7 @@ class ReminderTrackerAdmin(admin.ModelAdmin):
 
 
 @admin.register(PhotoTypeItem)
-class PhotoTypeItemAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class PhotoTypeItemAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ["full_path_display", "parent", "is_visible", "order"]
     list_editable = ["is_visible", "order"]
     list_filter = ["is_visible"]
@@ -55,7 +56,7 @@ class PhotoTypeItemAdmin(PlainTextAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(SponsorPhotoConfig)
-class SponsorPhotoConfigAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class SponsorPhotoConfigAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = (
         "sponsor",
         "name",
@@ -89,7 +90,7 @@ class SlumPhotoInline(admin.TabularInline):
 
 
 @admin.register(SlumPhotoUpload)
-class SlumPhotoUploadAdmin(admin.ModelAdmin):
+class SlumPhotoUploadAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = (
         "slum",
         "project_type",

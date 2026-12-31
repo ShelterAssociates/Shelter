@@ -18,6 +18,7 @@ from .models import (
     JobStepCityStat,
     JobStepConfig,
 )
+from utils.dated import DatedAdminMixin
 
 
 class EmailRecipientInline(admin.TabularInline):
@@ -27,7 +28,7 @@ class EmailRecipientInline(admin.TabularInline):
 
 
 @admin.register(EmailContact)
-class EmailContactAdmin(admin.ModelAdmin):
+class EmailContactAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("name", "email", "is_active", "purpose_list")
     list_filter = ("is_active",)
     search_fields = ("name", "email", "notes")
@@ -56,7 +57,7 @@ class EmailContactAdmin(admin.ModelAdmin):
 
 
 @admin.register(EmailPurpose)
-class EmailPurposeAdmin(admin.ModelAdmin):
+class EmailPurposeAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("display_name", "key", "is_active", "recipient_summary")
     list_filter = ("is_active",)
     search_fields = ("key", "display_name", "description")
@@ -74,7 +75,7 @@ class EmailPurposeAdmin(admin.ModelAdmin):
 
 
 @admin.register(EmailRecipient)
-class EmailRecipientAdmin(admin.ModelAdmin):
+class EmailRecipientAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("purpose", "contact", "kind", "is_active")
     list_filter = ("purpose", "kind", "is_active")
     search_fields = ("contact__name", "contact__email", "purpose__key")
@@ -89,7 +90,7 @@ class JobStepConfigInline(admin.TabularInline):
 
 
 @admin.register(JobDefinition)
-class JobDefinitionAdmin(admin.ModelAdmin):
+class JobDefinitionAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = (
         "display_name",
         "key",

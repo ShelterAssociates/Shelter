@@ -26,11 +26,15 @@ from django.contrib.auth.models import Group
 from django.utils.html import format_html
 from django.urls import reverse
 from django.conf.urls import include, url
+from django.db import transaction
 from django.http import HttpResponse
 import json
 from .kmllevelparser import KMLLevelParser
 from utils.kml import UnsafeKMLError
+from component import boundaries, changes as component_changes
+from component.models import ComponentChange
 from django import forms
+from utils.dated import DatedAdminMixin
 from utils.validators import PlainTextAdminMixin
 
 # Common filters for querying model depending on model type
@@ -49,7 +53,7 @@ data_filter = {
 class UploadKMLBase(admin.ModelAdmin):
 
     class Media:
-        js = ["js/admin_upload_kml.js"]
+        js = ["js/sweetalert2-11.4.8.all.min.js", "js/boundary_confirm.js", "js/admin_upload_kml.js"]
 
     def get_urls(self):
         urls = super(UploadKMLBase, self).get_urls()
@@ -111,9 +115,24 @@ class UploadKMLBase(admin.ModelAdmin):
             chk_delete = request.POST["chk_delete"]
             try:
                 kml_level_parser = KMLLevelParser(
-                    docFile, city_id, chk_delete, action_title
+                    docFile, city_id, chk_delete, action_title,
+                    update_both=request.POST.get("update_both") == "true",
+                    confirmed=request.POST.get("confirmed") == "true",
                 )
-                cnt = kml_level_parser.parse_kml()
+                # The boundaries and their entry in the history are saved together or not at all.
+                with transaction.atomic():
+                    cnt = kml_level_parser.parse_kml()
+                    if kml_level_parser.boundary_note:
+                        component_changes.record(
+                            ComponentChange.UPLOAD,
+                            request.user,
+                            city=City.objects.get(pk=city_id),
+                            component_name="slum boundaries ({} new, {} changed)".format(cnt["created"], cnt["updated"]),
+                            details={"boundary": {
+                                "note": kml_level_parser.boundary_note, "old": kml_level_parser.old_outlines,
+                                "layer": kml_level_parser.update_both,
+                            }},
+                        )
 
                 if cnt["created"] > 0:
                     response["message"] = (
@@ -125,6 +144,13 @@ class UploadKMLBase(admin.ModelAdmin):
                     )
                 if response["message"] == "":
                     response["message"] = "Nothing parsed"
+                if kml_level_parser.boundary_note:
+                    response["message"] += "\n" + kml_level_parser.boundary_note
+            except boundaries.BoundaryNeedsConfirmation as far:
+                response = {"status": False, "message": "", "needs_confirm": True, "warnings": far.warnings}
+            except boundaries.BoundaryRejected as rejected:
+                response["status"] = False
+                response["message"] = "Nothing was saved.\n" + "\n".join(rejected.errors)
             except UnsafeKMLError as e:
                 response["status"] = False
                 response["message"] = str(e)
@@ -212,7 +238,7 @@ class BaseModelAdmin(admin.ModelAdmin):
 
 
 # City Reference
-class CityReferenceAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class CityReferenceAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     """Display panel of CityReference Model"""
     plain_text_fields = ("city_name", "district_name", "state_name")
 
@@ -231,7 +257,7 @@ admin.site.register(CityReference, CityReferenceAdmin)
 
 
 # slum
-class SlumDetailAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class SlumDetailAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     form = SlumForm
     list_display = (
         "name",
@@ -259,6 +285,25 @@ class SlumDetailAdmin(PlainTextAdminMixin, BaseModelAdmin):
         "ODF_plus",
         "ODF_plusplus",
     ]
+
+    def save_model(self, request, obj, form, change):
+        """A boundary drawn here goes to the slum-wise layer too, unless the tick is removed."""
+        old = Slum.objects.filter(pk=obj.pk).first() if change else None
+        history = boundaries.old_outlines(old) if old else {}
+        super().save_model(request, obj, form, change)
+        outline = boundaries.as_geometry(obj.shape)
+        if old and boundaries.is_same(old.shape, outline):
+            return
+        note = "Boundary updated on the overall map only."
+        both = bool(form.cleaned_data.get("update_both"))
+        if both:
+            boundaries.save_layer(obj, outline)
+            note = "Boundary updated on the overall map and in the slum-wise layer."
+        component_changes.record(
+            ComponentChange.UPLOAD, request.user, slum=obj if obj.electoral_ward else None,
+            component_name="slum boundary drawn by hand", details={"boundary": {"note": note, "old": [history], "layer": both}},
+        )
+        self.message_user(request, note)
 
     def OD(self, request, queryset):
         for query in queryset:
@@ -333,7 +378,7 @@ admin.site.register(Slum, SlumDetailAdmin)
 
 
 # City
-class CityAdmin(BaseModelAdmin, UploadKMLBase):
+class CityAdmin(DatedAdminMixin, BaseModelAdmin, UploadKMLBase):
     """Display panel of CityAdmin Model"""
 
     form = CityFrom
@@ -358,7 +403,7 @@ class WardOfficeContactInline(PlainTextAdminMixin, admin.TabularInline):
     search_fields = ("name",)
 
 
-class AdministrativeWardAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class AdministrativeWardAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     form = AdministrativeWardFrom
     list_display = ("name", "ward_no", "city", "office_address")
     inlines = [WardOfficeContactInline]
@@ -376,7 +421,7 @@ class ElectedRepresentativeInline(PlainTextAdminMixin, admin.TabularInline):
     search_fields = ("name",)
 
 
-class ElectoralWardFormAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class ElectoralWardFormAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     form = ElectoralWardForm
     list_display = ("name", "ward_no", "ward_code", "administrative_ward", "city_name")
     search_fields = ("name",)
@@ -396,7 +441,7 @@ admin.site.register(ElectoralWard, ElectoralWardFormAdmin)
 
 
 # Ward office contact
-class WardOfficeContactAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class WardOfficeContactAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     plain_text_fields = ("title", "name")
     list_display = (
         "name",
@@ -416,7 +461,7 @@ admin.site.register(WardOfficeContact, WardOfficeContactAdmin)
 
 
 # Elected Representative
-class ElectedRepresentativeAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class ElectedRepresentativeAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     list_display = (
         "name",
         "electoral_ward",
@@ -435,7 +480,7 @@ class ElectedRepresentativeAdmin(PlainTextAdminMixin, BaseModelAdmin):
         return obj.electoral_ward.administrative_ward.city.name.city_name
 
 
-class RapidSlumAppraisalAdmin(BaseModelAdmin):
+class RapidSlumAppraisalAdmin(DatedAdminMixin, BaseModelAdmin):
     list_display = (
         "slum_name",
         "city_name",
@@ -459,7 +504,11 @@ admin.site.register(ElectedRepresentative, ElectedRepresentativeAdmin)
 
 admin.site.register(Rapid_Slum_Appraisal, RapidSlumAppraisalAdmin)
 
-admin.site.register(drainage, form=DrainageForm)
+class DrainageAdmin(DatedAdminMixin, admin.ModelAdmin):
+    form = DrainageForm
+
+
+admin.site.register(drainage, DrainageAdmin)
 
 
 # =========================
@@ -505,7 +554,7 @@ class SlumTransformationImageInline(admin.TabularInline):
 # ✅ MAIN ADMIN
 # =========================
 @admin.register(SlumTransformationPhase)
-class SlumTransformationPhaseAdmin(admin.ModelAdmin):
+class SlumTransformationPhaseAdmin(DatedAdminMixin, admin.ModelAdmin):
     form = SlumTransformationPhaseAdminForm
     list_display = ["slum", "month_year", "description"]
     list_filter = ["month_year"]

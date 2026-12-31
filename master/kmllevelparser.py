@@ -3,6 +3,9 @@ from django.apps import apps
 from utils.kml import UnsafeKMLError, parse_kml
 from utils.validators import MARKUP_MESSAGE, contains_markup
 from django.contrib.gis.geos import GEOSGeometry
+from django.db import transaction
+from django.utils import timezone
+from component import boundaries
 from .models import *
 
 base_filter_data = {
@@ -15,10 +18,14 @@ parse_link = {"AdministrativeWard": "ElectoralWard", "ElectoralWard": "Slum"}
 
 
 class KMLLevelParser(object):
-    def __init__(self, docFile, city_id, chk_delete, action_title):
+    def __init__(self, docFile, city_id, chk_delete, action_title, update_both=False, confirmed=False):
         root = parse_kml(docFile)
         self.city_id = int(city_id)
         self.chk_delete = chk_delete
+        self.update_both = update_both
+        self.confirmed = confirmed
+        self.boundary_note = ""
+        self.old_outlines = []
         self.folders = []
         self.action_title = action_title
         try:
@@ -89,11 +96,87 @@ class KMLLevelParser(object):
             child_model.objects.filter(**child_filter).update(**child_update)
             parent_model_data.delete()
 
+    def named_ward(self, placemark):
+        """(electoral ward or None, True when the placemark names one) from its Admin and Electoral attributes."""
+        schema_data = getattr(getattr(placemark, "ExtendedData", None), "SchemaData", None)
+        named = {
+            simple_data.get("name", "").lower(): str(simple_data).strip()
+            for simple_data in getattr(schema_data, "SimpleData", None) or []
+        }
+        if not named.get("admin") or not named.get("electoral"):
+            return None, False
+        return ElectoralWard.objects.filter(
+            name__iexact=named["electoral"],
+            administrative_ward__name__iexact=named["admin"],
+            administrative_ward__city__id=self.city_id,
+        ).first(), True
+
+    def read_slums(self):
+        """(name, outline, existing slum or None, ward, ward named) per outline; refuses the file on any problem."""
+        rows, errors, warnings = [], [], []
+        for folder in self.folders:
+            for pm in folder.Placemark:
+                name, outlines = self.parse_placemark(pm)
+                ward, ward_named = self.named_ward(pm)
+                for number, outline in enumerate(outlines, 1):
+                    slum_name = ("Part {} {}".format(number, name) if len(outlines) > 1 else name).strip()
+                    if not outline.valid:
+                        errors.append("{}: the boundary is broken ({})".format(slum_name, outline.valid_reason))
+                        continue
+                    found = list(Slum.objects.filter(
+                        name=slum_name, electoral_ward__administrative_ward__city__id=self.city_id))
+                    if len(found) > 1:
+                        errors.append("{}: {} slums in this city have this name".format(slum_name, len(found)))
+                        continue
+                    slum = found[0] if found else None
+                    if slum:
+                        old = [[slum.shape] if slum.shape else []]
+                        if self.update_both:
+                            old.append(boundaries.layer_shapes(slum))
+                        lines = [boundaries.far_apart(slum_name, shapes, [outline]) for shapes in old]
+                        warnings.extend([line for line in lines if line][:1])
+                    rows.append((slum_name, outline, slum, ward, ward_named))
+        if errors:
+            raise boundaries.BoundaryRejected(errors)
+        if warnings and not self.confirmed:
+            raise boundaries.BoundaryNeedsConfirmation(warnings)
+        return rows
+
+    def save_slums(self):
+        """A slum already in the city keeps its ward unless the file names one that exists."""
+        cnt = {"updated": 0, "created": 0}
+        rows = self.read_slums()
+        first_ward = ElectoralWard.objects.filter(administrative_ward__city__id=self.city_id).first()
+        for name, outline, slum, ward, ward_named in rows:
+            if slum:
+                self.old_outlines.append(boundaries.old_outlines(slum))
+                changes = {"shape": outline, "updated_on": timezone.now()}
+                if ward:
+                    changes["electoral_ward"] = ward
+                Slum.objects.filter(id=slum.id).update(**changes)
+                cnt["updated"] += 1
+            else:
+                slum = Slum.objects.create(
+                    name=name, shape=outline, electoral_ward=ward if ward_named else first_ward)
+                self.old_outlines.append({"slum": slum.id, "overall": None, "slum_wise": []})
+                cnt["created"] += 1
+            if self.update_both:
+                boundaries.save_layer(slum, outline)
+        if rows:
+            self.boundary_note = (
+                "Boundary updated on the overall map and in the slum-wise layer." if self.update_both
+                else "Boundary updated on the overall map only."
+            )
+        return cnt
+
+    @transaction.atomic
     def parse_kml(self):
         for folder in self.folders:
             for pm in folder.Placemark:
                 if contains_markup(getattr(pm, "name", "")):
                     raise UnsafeKMLError("%s Found: %s" % (MARKUP_MESSAGE, str(pm.name)[:80]))
+        if self.action_title == "Slum":
+            return self.save_slums()
         if self.chk_delete == "true":
             self.delete_history()
         cnt = {"updated": 0, "created": 0}
@@ -109,25 +192,13 @@ class KMLLevelParser(object):
                 AdministrativeWard.objects.filter(city__id=self.city_id).first()
             )
 
-        if self.action_title == "Slum":
-            parent_filter["defaults"][base_filter_data["ElectoralWard"][1]] = (
-                ElectoralWard.objects.filter(
-                    administrative_ward__city__id=self.city_id
-                ).first()
-            )
-
         for folder in self.folders:
             for pm in folder.Placemark:
                 admin_name = None
                 # Refactored ExtendedData processing for ElectoralWard
-                if getattr(pm, "ExtendedData", None) and self.action_title in [
-                    "ElectoralWard",
-                    "Slum",
-                ]:
+                if getattr(pm, "ExtendedData", None) and self.action_title == "ElectoralWard":
                     schema_data = getattr(pm.ExtendedData, "SchemaData", None)
                     if schema_data and getattr(schema_data, "SimpleData", None):
-                        admin_name = None
-                        electoral_name = None
                         for simple_data in schema_data.SimpleData:
                             name_attr = simple_data.get("name")
                             value = str(simple_data)
@@ -136,23 +207,9 @@ class KMLLevelParser(object):
                                 admin_obj = AdministrativeWard.objects.filter(
                                     name__iexact=admin_name, city__id=self.city_id
                                 ).first()
-                                if self.action_title == "ElectoralWard":
-                                    parent_filter["defaults"][
-                                        base_filter_data["AdministrativeWard"][1]
-                                    ] = admin_obj
-                                admin_id = getattr(admin_obj, "id", None)
-                            elif name_attr and name_attr.lower() == "electoral":
-                                electoral_name = value
-                                if admin_name:
-                                    electoral_obj = ElectoralWard.objects.filter(
-                                        name__iexact=electoral_name,
-                                        administrative_ward__name__iexact=admin_name,
-                                        administrative_ward__city__id=self.city_id,
-                                    ).first()
-                                    parent_filter["defaults"][
-                                        base_filter_data["ElectoralWard"][1]
-                                    ] = electoral_obj
-                                    electoral_id = getattr(electoral_obj, "id", None)
+                                parent_filter["defaults"][
+                                    base_filter_data["AdministrativeWard"][1]
+                                ] = admin_obj
                 name, coordinates = self.parse_placemark(pm)
                 for count_c, coordinate in enumerate(coordinates):
                     if self.action_title == "ElectoralWard":

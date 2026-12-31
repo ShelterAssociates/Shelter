@@ -1,6 +1,7 @@
 from django.contrib import admin
 
 from verification.models import CheckPoint, CitySetting, Clearance, Event, Gap, GapNote, Item, MonitoringLink, Responsible, Step
+from utils.dated import DatedAdminMixin
 
 
 class ReadOnly(admin.ModelAdmin):
@@ -34,7 +35,7 @@ class ResponsibleInline(admin.TabularInline):
 
 
 @admin.register(Step)
-class StepAdmin(admin.ModelAdmin):
+class StepAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("kind", "order", "name", "group", "city", "due_days", "allow_exception", "needs_monitoring", "is_active")
     list_filter = ("kind", "city", "is_active")
     list_editable = ("due_days", "allow_exception", "needs_monitoring", "is_active")
@@ -42,7 +43,7 @@ class StepAdmin(admin.ModelAdmin):
 
 
 @admin.register(CheckPoint)
-class CheckPointAdmin(admin.ModelAdmin):
+class CheckPointAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("code", "kind", "text", "text_mr", "order", "is_active")
     list_filter = ("kind", "is_active")
     list_editable = ("order", "is_active")

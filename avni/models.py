@@ -6,6 +6,7 @@ from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 from jsonfield import JSONField
+from utils.dated import Dated, Updated
 
 # Form types the console offers for bulk update; cancellation/exit forms are not.
 FORM_TYPES = (
@@ -80,7 +81,7 @@ class AvniFormQuestion(models.Model):
         return "{} -> {}".format(self.question_name, self.concept_name)
 
 
-class AvniMapFilter(models.Model):
+class AvniMapFilter(Dated):
     """A coded concept the mobile map offers as a household filter, picked from the cached AVNI form questions."""
 
     question = models.ForeignKey(
@@ -118,7 +119,7 @@ ROLLUP_CHOICES = (("household", "The household itself"), ("member", "The househo
 STAGE_KINDS = (("progress", "Progress"), ("cancelled", "Cancelled"))
 
 
-class AvniFilterPreset(models.Model):
+class AvniFilterPreset(Updated):
     """A named, versioned set of form filters the mobile map offers, assigned to cities and slums."""
 
     name = models.CharField(max_length=200)
@@ -149,7 +150,7 @@ class AvniFilterPreset(models.Model):
         return "{} v{}".format(self.name, self.version)
 
 
-class AvniFilterPresetItem(models.Model):
+class AvniFilterPresetItem(Dated):
     """One form of a preset: offered as a filled/absent filter, counted for completeness, or both."""
 
     preset = models.ForeignKey(AvniFilterPreset, on_delete=models.CASCADE, related_name="items")
@@ -195,7 +196,7 @@ class AvniFilterPresetItem(models.Model):
         return self.display_label
 
 
-class AvniStageFilter(models.Model):
+class AvniStageFilter(Dated):
     """A stage of a form's progress, read from one of its date questions (the toilet construction phases)."""
 
     item = models.ForeignKey(AvniFilterPresetItem, on_delete=models.CASCADE, related_name="stages")
@@ -216,7 +217,7 @@ class AvniStageFilter(models.Model):
         return self.label
 
 
-class AvniFollowUpRule(models.Model):
+class AvniFollowUpRule(Dated):
     """When a repeated visit may stop: enough good answers in a row finishes it, too many bad ones ends it.
 
     The menstrual cup follow-up is the first: two visits running that say the cup was used and no
@@ -255,7 +256,7 @@ class AvniFollowUpRule(models.Model):
         return self.label
 
 
-class AvniRuleFilter(models.Model):
+class AvniRuleFilter(Dated):
     """A filter the team defines itself: legend rows, each with the conditions a house must meet.
 
     The phone works every house out from its own AVNI data, so the figures are as fresh as the
@@ -275,7 +276,7 @@ class AvniRuleFilter(models.Model):
         return self.label
 
 
-class AvniRuleFilterRow(models.Model):
+class AvniRuleFilterRow(Dated):
     """One legend row of a custom filter, and the conditions (one per line) a house must all meet."""
 
     rule_filter = models.ForeignKey(AvniRuleFilter, on_delete=models.CASCADE, related_name="rows", verbose_name="filter")
@@ -305,7 +306,7 @@ class AvniRuleFilterRow(models.Model):
         return self.label
 
 
-class AvniFilterMenuItem(models.Model):
+class AvniFilterMenuItem(Dated):
     """One line of the app's "Colour houses by" list: which filter, where it sits, what it is called."""
 
     preset = models.ForeignKey(AvniFilterPreset, on_delete=models.CASCADE, related_name="menu_items")
@@ -327,7 +328,7 @@ class AvniFilterMenuItem(models.Model):
         return self.label or self.description
 
 
-class AvniFilterPresetScope(models.Model):
+class AvniFilterPresetScope(Dated):
     """Where a preset applies: one slum, every slum of a city, or everywhere."""
 
     preset = models.ForeignKey(AvniFilterPreset, on_delete=models.CASCADE, related_name="scopes")
