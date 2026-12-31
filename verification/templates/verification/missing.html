@@ -24,7 +24,7 @@
   {% if filters.dates %}<p class="vf-muted">Dates: {{ filters.dates }}. The date is the day the material was given, or the date on the paper.</p>{% endif %}
 
   <nav class="vf-nav" aria-label="What to show">
-    <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=missing"{% if filters.view == "missing" %} class="is-active"{% endif %}>Missing ({{ missing_total }} paper{{ missing_total|pluralize }})</a>
+    <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=missing"{% if filters.view == "missing" %} class="is-active"{% endif %}>{% if showing_daily %}Came in the old form{% else %}Missing{% endif %} ({{ missing_total }} paper{{ missing_total|pluralize }})</a>
     <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=check"{% if filters.view == "check" %} class="is-active"{% endif %}>To check ({{ check_total }})</a>
   </nav>
 
@@ -32,24 +32,30 @@
   <form method="post" action="{% url 'verification:missing_accept' %}" class="ph-card">{% csrf_token %}
     <input type="hidden" name="back" value="{{ keep }}">
     <div class="ph-card-body">
-      <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} with something missing. The city team uploads or fills it in AVNI; it disappears here after the next sync. When it really cannot be done, tick it and accept it as an exception.</p>
-      {% if can_accept %}
+      {% if showing_daily %}
+      <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} whose challan photo is in the old Daily Reporting form. They are marked by themselves and are not in the Missing list or the city team's mail. They leave this list once the Material Delivery Register has the challan with the house on it.</p>
+      {% else %}
+      {% if came_in_daily %}<p><span class="vf-state vf-state--in_daily"><i></i>{{ came_in_daily }} challan{{ came_in_daily|pluralize }} came in the old Daily Reporting form</span>: marked, not listed here. <a class="vf-link" href="?view=missing&amp;kind=in_daily{% if filters.city %}&amp;city={{ filters.city|urlencode }}{% endif %}{% if filters.q %}&amp;q={{ filters.q|urlencode }}{% endif %}{% if filters.house %}&amp;house={{ filters.house|urlencode }}{% endif %}">See them</a></p>{% endif %}
+      <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} with something missing. The city team uploads or fills it in AVNI; it disappears here after the next sync. To write to the city team about it, tick it, write a note and press <em>Tell the team</em>. When it really cannot be done, tick it and accept it as an exception with the reason.</p>
+      {% endif %}
+      {% if can_note %}
       <div class="vf-bulk">
         <label class="vf-tick"><input type="checkbox" data-vf-check-all="gap"> Tick all on this page</label>
-        <select class="ph-select" name="category" aria-label="Why"><option value="">Why is it an exception?</option>{% for key, label in categories %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
-        <input class="ph-input" name="reason" maxlength="500" placeholder="Reason (10 characters or more)" aria-label="Reason">
-        <button class="ph-btn ph-btn--primary" data-vf-confirm="Accept every ticked paper as an exception with this reason?">Accept ticked as exceptions</button>
+        <input class="ph-input" name="reason" maxlength="500" placeholder="Note to the team{% if not showing_daily %}, or the reason for the exception{% endif %}" aria-label="Note or reason">
+        <button class="ph-btn ph-btn--primary" formaction="{% url 'verification:missing_note' %}" title="The note goes in the city team's next mail and its Excel, with each ticked paper">Tell the team</button>
+        {% if can_accept and not showing_daily %}<select class="ph-select" name="category" aria-label="Why"><option value="">Why is it an exception?</option>{% for key, label in categories %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+        <button class="ph-btn" data-vf-confirm="Accept every ticked paper as an exception with this reason?">Accept ticked as exceptions</button>{% endif %}
       </div>
       {% endif %}
       <div class="ac-table-wrap"><table class="vf-table">
-        <thead><tr><th>Slum</th><th>House</th><th>What is missing</th><th>Oldest</th></tr></thead>
+        <thead><tr><th>Slum</th><th>House</th><th>{% if showing_daily %}Challan{% else %}What is missing{% endif %}</th><th>Oldest</th></tr></thead>
         <tbody>
         {% for row in pager %}<tr>
           <td><a class="vf-link" href="{% url 'verification:slum' row.slum.id %}">{{ row.slum.name }}</a></td>
           <td>{% if row.house %}<a class="vf-link" href="{% url 'verification:household' row.slum.id row.house %}"><strong>{{ row.house }}</strong></a>{% else %}—{% endif %}</td>
-          <td><ul class="vf-gap-list">{% for gap in row.gaps %}<li>{% if can_accept %}<label class="vf-tick"><input type="checkbox" name="gap" value="{{ gap.id }}">{% endif %}
-            <strong>{{ gap.kind_name }}</strong>{% if gap.phase_name %} · {{ gap.phase_name }}{% endif %} <span class="vf-muted">({{ gap.days }} day{{ gap.days|pluralize }})</span>{% if can_accept %}</label>{% endif %}
-            <br><span class="vf-muted">{{ gap.todo }}</span>{% if gap.note %}<br><span class="vf-word vf-word--look">{{ gap.note }}</span>{% endif %}</li>{% endfor %}</ul></td>
+          <td><ul class="vf-gap-list">{% for gap in row.gaps %}<li>{% if can_note %}<label class="vf-tick"><input type="checkbox" name="gap" value="{{ gap.id }}">{% endif %}
+            {% if gap.kind == "in_daily" %}<span class="vf-state vf-state--in_daily"><i></i>{{ gap.kind_name }}</span>{% else %}<strong>{{ gap.kind_name }}</strong>{% endif %}{% if gap.phase_name %} · {{ gap.phase_name }}{% endif %} <span class="vf-muted">({{ gap.days }} day{{ gap.days|pluralize }})</span>{% if can_note %}</label>{% endif %}
+            <br><span class="vf-muted">{{ gap.todo }}</span>{% if gap.note %}<br><span class="vf-word vf-word--look">{{ gap.note }}</span>{% endif %}{% include "verification/partials/gap_notes.html" %}</li>{% endfor %}</ul></td>
           <td>{{ row.days }} day{{ row.days|pluralize }}</td></tr>
         {% empty %}<tr><td colspan="4" class="vf-muted">Nothing missing{% if filters.city or filters.q or filters.house or filters.kind or filters.dates %} for this search{% endif %}.</td></tr>{% endfor %}
         </tbody>

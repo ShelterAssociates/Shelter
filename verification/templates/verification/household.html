@@ -106,16 +106,18 @@
   {% if gaps %}
   <div class="ph-card vf-section"><div class="ph-card-body">
     <h2>Missing</h2>
+    <p><a class="vf-link" href="{% url 'verification:missing' %}?slum={{ slum.id }}&amp;house={{ house|urlencode }}">Write a note to the city team about these</a></p>
     <table class="vf-table">
       <thead><tr><th>What</th><th>Phase</th><th>Since</th><th>State</th><th></th></tr></thead>
       <tbody>
       {% for gap in gaps %}
         <tr>
-          <td>{{ gap.kind_name }}</td><td>{{ gap.phase_name }}</td><td>{{ gap.since }}</td>
-          <td>{% if not gap.closed %}<span class="vf-state vf-state--missing"><i></i>Open, {{ gap.days }} day{{ gap.days|pluralize }}</span>
+          <td>{{ gap.kind_name }}{% include "verification/partials/gap_notes.html" %}</td><td>{{ gap.phase_name }}</td><td>{{ gap.since }}</td>
+          <td>{% if gap.kind == "in_daily" %}<span class="vf-state vf-state--in_daily"><i></i>Came in the old form</span><br><span class="vf-muted">Not in the register yet</span>
+              {% elif not gap.closed %}<span class="vf-state vf-state--missing"><i></i>Open, {{ gap.days }} day{{ gap.days|pluralize }}</span>
               {% elif gap.closed_as == "excepted" %}<span class="vf-state vf-state--exception"><i></i>Accepted as an exception</span><br><span class="vf-muted">{{ gap.category }}: {{ gap.reason }} ({{ gap.by }}, {{ gap.closed }})</span>
               {% else %}<span class="vf-state vf-state--ok"><i></i>Corrected {{ gap.closed }}</span>{% endif %}</td>
-          <td>{% if not gap.closed and can_decide %}<button type="button" class="ph-btn ph-btn--sm" data-vf-gap="{{ gap.id }}" data-vf-gap-title="{{ gap.kind_name }}{% if gap.phase_name %}, {{ gap.phase_name }}{% endif %}">Accept as an exception</button>{% endif %}</td>
+          <td>{% if not gap.closed and can_decide and gap.kind != "in_daily" %}<button type="button" class="ph-btn ph-btn--sm" data-vf-gap="{{ gap.id }}" data-vf-gap-title="{{ gap.kind_name }}{% if gap.phase_name %}, {{ gap.phase_name }}{% endif %}">Accept as an exception</button>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>

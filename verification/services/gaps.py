@@ -1,15 +1,48 @@
 """Things that should be there and are not: opened when first seen, closed when the data is corrected."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 
 from django.conf import settings
 from django.utils import timezone
 
-from verification.models import CHALLAN_HOUSE, MONITORING, Gap
+from verification.models import CHALLAN_HOUSE, GAP_KINDS, MONITORING, Gap, GapNote
+from verification.services import facts
 
 NO_PHOTO_CODES = ("S1", "S20", "S30")
 ON_LINE = ("challan_no_delivery", "date_mismatch")
+IN_DAILY = "in_daily"  # how a no_challan gap is shown when the photo is in Daily Reporting; not a stored kind
+IN_DAILY_NAME = "Challan came in the old Daily Reporting form"
+SHOWN_KINDS = GAP_KINDS[:1] + ((IN_DAILY, IN_DAILY_NAME),) + GAP_KINDS[1:]
+SHOWN_NAMES = dict(SHOWN_KINDS)
 OWN_LINES = ("no_challan", "no_monitoring")  # shown on the phase lines of a household, not as separate lines
+
+
+def in_daily(rows):
+    """{gap id} of the open missing challans whose photo is in Daily Reporting for that phase. A house that has a
+    Tracking entry too still counts: its challan was sent in the old form."""
+    asked = [gap for gap in rows if gap.kind == "no_challan" and gap.closed_on is None and gap.household_uuid]
+    found = facts.daily_challans({gap.household_uuid for gap in asked})
+    return {gap.pk for gap in asked if (gap.household_uuid, gap.phase) in found}
+
+
+def still_missing(rows):
+    """The open gaps (a queryset) without the challans that came in Daily Reporting: those are marked, not missing."""
+    return rows.exclude(pk__in=in_daily(rows.filter(kind="no_challan")))
+
+
+def shown_kinds(rows):
+    """{gap id: the kind it is shown as}."""
+    rows = list(rows)
+    daily = in_daily(rows)
+    return {gap.pk: IN_DAILY if gap.pk in daily else gap.kind for gap in rows}
+
+
+def notes_of(rows):
+    """{gap id: [GapNote]}, the newest last."""
+    found = defaultdict(list)
+    for note in GapNote.objects.filter(gap__in=[gap.pk for gap in rows]).select_related("user"):
+        found[note.gap_id].append(note)
+    return found
 
 
 def wanted(picture, drafts, start, today):

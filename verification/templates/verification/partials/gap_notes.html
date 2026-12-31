@@ -1,0 +1,1 @@
+{% for note in gap.team_notes %}<br><span>Note to the team: {{ note.text }}</span> <span class="vf-muted">({{ note.who }}, {{ note.when }}{% if note.state %}; {{ note.state }}{% endif %})</span>{% endfor %}

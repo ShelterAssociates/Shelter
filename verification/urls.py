@@ -27,6 +27,7 @@ urlpatterns = [
     url(r"^challans/$", views.challans, name="challans"),
     url(r"^missing/$", views.missing, name="missing"),
     url(r"^missing/accept/$", views.missing_accept, name="missing_accept"),
+    url(r"^missing/note/$", views.missing_note, name="missing_note"),
     url(r"^overview/$", views.overview, name="overview"),
     url(r"^report/(?P<city_id>\d+)\.xlsx$", views.city_report, name="city_report"),
 ]

@@ -9,10 +9,11 @@ from verification.models import (
     AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, GAP_NAMES, STATUS_NAMES, VERIFIED, WITHDRAWN, Clearance, Gap, Item,
 )
 from verification.services import monitoring, scope
+from verification.services.gaps import IN_DAILY, in_daily
 
 OK, EXCEPTION, NOT_DUE = "ok", "exception", "not_due"
 STATE_NAMES = dict(STATUS_NAMES, ok="Verified", exception="Verified with exception", missing="Missing",
-                   not_due="Not due yet")
+                   not_due="Not due yet", in_daily="Came in the old form")
 PHASES = ("p1", "p2", "p3", "st")
 
 
@@ -30,7 +31,7 @@ def line(key, label, state, detail="", item=None, gap=None):
             "fingerprint": item.fingerprint if item else "", "gap": gap.pk if gap else None}
 
 
-def phase_line(phase, lines, challans, gaps_open, gaps_excepted):
+def phase_line(phase, lines, challans, gaps_open, gaps_excepted, came_in_daily=()):
     """The best challan of a phase the toilet form marks as given."""
     label = "{} challan".format(PHASE_NAMES[phase])
     best = None
@@ -50,7 +51,10 @@ def phase_line(phase, lines, challans, gaps_open, gaps_excepted):
         return best
     if phase in gaps_excepted:
         return line(phase, label, EXCEPTION, "Accepted without a challan", gap=gaps_excepted[phase])
-    return line(phase, label, "missing", "Material given, no challan", gap=gaps_open.get(phase))
+    gap = gaps_open.get(phase)
+    if gap and gap.pk in came_in_daily:
+        return line(phase, label, IN_DAILY, "The challan photo is in Daily Reporting, not in the register yet", gap=gap)
+    return line(phase, label, "missing", "Material given, no challan", gap=gap)
 
 
 def households(slum_id, uuids=None, start=None):
@@ -77,6 +81,7 @@ def households(slum_id, uuids=None, start=None):
             open_gaps[gap.household_uuid].append(gap)
         elif gap.kind == "no_challan":
             excepted[gap.household_uuid][gap.phase] = gap
+    came_in_daily = in_daily([gap for rows in open_gaps.values() for gap in rows])
     watched = monitoring.by_household(slum_id, start, uuids)
     found = {}
     for uuid, own in by_house.items():
@@ -90,7 +95,7 @@ def households(slum_id, uuids=None, start=None):
         for phase in PHASES:
             on_phase = [item for item in own if item.kind == CHALLAN_HOUSE and item.phase == phase]
             if on_phase or (given.get(phase) and given[phase] >= start_text):
-                lines.append(phase_line(phase, on_phase, challans, missing_challan, excepted[uuid]))
+                lines.append(phase_line(phase, on_phase, challans, missing_challan, excepted[uuid], came_in_daily))
         if factsheet is None and not (agreement and agreement.info.get("completed")):
             lines.append(line("factsheet", "Family factsheet", NOT_DUE, "The toilet is not completed yet"))
         else:
