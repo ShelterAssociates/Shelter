@@ -4,6 +4,7 @@ from django.contrib.gis.db import models
 
 # from picklefield.fields import PickledObjectField
 from jsonfield import JSONField
+from utils.dated import Dated
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -293,7 +294,7 @@ class HeatMapLayer(models.Model):
         return bool(classes) and all(c.label() for c in classes)
 
 
-class HeatMapClass(models.Model):
+class HeatMapClass(Dated):
     """One legend entry of a heat map layer; `order` 0 is the coolest class."""
 
     layer = models.ForeignKey(HeatMapLayer, on_delete=models.CASCADE, related_name="classes")

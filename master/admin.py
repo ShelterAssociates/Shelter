@@ -31,6 +31,7 @@ import json
 from .kmllevelparser import KMLLevelParser
 from utils.kml import UnsafeKMLError
 from django import forms
+from utils.dated import DatedAdminMixin
 from utils.validators import PlainTextAdminMixin
 
 # Common filters for querying model depending on model type
@@ -212,7 +213,7 @@ class BaseModelAdmin(admin.ModelAdmin):
 
 
 # City Reference
-class CityReferenceAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class CityReferenceAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     """Display panel of CityReference Model"""
     plain_text_fields = ("city_name", "district_name", "state_name")
 
@@ -396,7 +397,7 @@ admin.site.register(ElectoralWard, ElectoralWardFormAdmin)
 
 
 # Ward office contact
-class WardOfficeContactAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class WardOfficeContactAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     plain_text_fields = ("title", "name")
     list_display = (
         "name",
@@ -416,7 +417,7 @@ admin.site.register(WardOfficeContact, WardOfficeContactAdmin)
 
 
 # Elected Representative
-class ElectedRepresentativeAdmin(PlainTextAdminMixin, BaseModelAdmin):
+class ElectedRepresentativeAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     list_display = (
         "name",
         "electoral_ward",
@@ -435,7 +436,7 @@ class ElectedRepresentativeAdmin(PlainTextAdminMixin, BaseModelAdmin):
         return obj.electoral_ward.administrative_ward.city.name.city_name
 
 
-class RapidSlumAppraisalAdmin(BaseModelAdmin):
+class RapidSlumAppraisalAdmin(DatedAdminMixin, BaseModelAdmin):
     list_display = (
         "slum_name",
         "city_name",
@@ -459,7 +460,11 @@ admin.site.register(ElectedRepresentative, ElectedRepresentativeAdmin)
 
 admin.site.register(Rapid_Slum_Appraisal, RapidSlumAppraisalAdmin)
 
-admin.site.register(drainage, form=DrainageForm)
+class DrainageAdmin(DatedAdminMixin, admin.ModelAdmin):
+    form = DrainageForm
+
+
+admin.site.register(drainage, DrainageAdmin)
 
 
 # =========================
@@ -505,7 +510,7 @@ class SlumTransformationImageInline(admin.TabularInline):
 # ✅ MAIN ADMIN
 # =========================
 @admin.register(SlumTransformationPhase)
-class SlumTransformationPhaseAdmin(admin.ModelAdmin):
+class SlumTransformationPhaseAdmin(DatedAdminMixin, admin.ModelAdmin):
     form = SlumTransformationPhaseAdminForm
     list_display = ["slum", "month_year", "description"]
     list_filter = ["month_year"]

@@ -10,6 +10,7 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 from jsonfield import JSONField
+from utils.dated import Dated
 
 KIND_CHOICES = (
     ("subject", "Subject registration"),
@@ -77,7 +78,7 @@ class ConceptAlias(models.Model):
         return "{}:{}".format(self.provider, self.external_name or self.external_id)
 
 
-class SlumAlias(models.Model):
+class SlumAlias(Dated):
     """How one provider identifies a slum: its own id (AVNI: the AddressLevel uuid).
 
     A slum may have several aliases per provider -- a re-surveyed slum gets a
@@ -204,7 +205,7 @@ class SlumVersionBackup(models.Model):
         return "{} v{} {} #{}".format(self.slum_id, self.version, self.source_model, self.source_pk)
 
 
-class SyncSwitch(models.Model):
+class SyncSwitch(Dated):
     """Admin on/off for one form of one subject type, with a subject-level parent."""
 
     provider = models.CharField(max_length=30)

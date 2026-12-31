@@ -1,6 +1,7 @@
 from django.db import models
 from django.utils import timezone
 from jsonfield import JSONField
+from utils.dated import Dated
 
 RUNNER_CHOICES = (("internal", "Internal"), ("external", "External"))
 
@@ -27,7 +28,7 @@ RECIPIENT_KINDS = (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc"))
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
-class JobDefinition(models.Model):
+class JobDefinition(Dated):
     """A scheduled job the digest knows about, with the schedule it is expected on."""
 
     key = models.SlugField(max_length=100, unique=True)
@@ -116,7 +117,7 @@ class JobDefinition(models.Model):
         return days
 
 
-class JobStepConfig(models.Model):
+class JobStepConfig(Dated):
     """Per-step on/off switch for a job, edited inline on the job in admin."""
 
     job = models.ForeignKey(
@@ -138,7 +139,7 @@ class JobStepConfig(models.Model):
         )
 
 
-class EmailContact(models.Model):
+class EmailContact(Dated):
     """The one address book. Every outbound address in the app resolves to a row here."""
 
     name = models.CharField(max_length=200)
@@ -157,7 +158,7 @@ class EmailContact(models.Model):
         return "{} <{}>".format(self.name, self.email)
 
 
-class EmailPurpose(models.Model):
+class EmailPurpose(Dated):
     """A kind of outbound mail, e.g. job_digest or gis_reminder."""
 
     key = models.SlugField(max_length=100, unique=True)
@@ -173,7 +174,7 @@ class EmailPurpose(models.Model):
         return self.display_name or self.key
 
 
-class EmailRecipient(models.Model):
+class EmailRecipient(Dated):
     """Puts one contact on one purpose, as to/cc/bcc."""
 
     purpose = models.ForeignKey(

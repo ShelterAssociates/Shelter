@@ -3,6 +3,7 @@ from django.conf import settings
 from django.utils import timezone
 from jsonfield import JSONField
 import uuid
+from utils.dated import Dated, Updated
 
 
 # Stores OTPs sent for different verification tasks (PDF download, email verification, etc.)
@@ -75,7 +76,7 @@ class ReminderTracker(models.Model):
         return f"{self.reminder_type} - {self.month}/{self.year} - {self.email}"
 
 
-class PhotoTypeItem(models.Model):
+class PhotoTypeItem(Dated):
     name = models.CharField(max_length=200)
     parent = models.ForeignKey(
         "self",
@@ -111,7 +112,7 @@ class PhotoTypeItem(models.Model):
         return self.children.filter(is_visible=True).exists()
 
 
-class SponsorPhotoConfig(models.Model):
+class SponsorPhotoConfig(Dated):
     """Controls which Sponsors appear in the photo upload tool."""
 
     sponsor = models.ForeignKey(
@@ -138,7 +139,7 @@ class SponsorPhotoConfig(models.Model):
             self.name,
             "Visible" if self.is_visible_in_photo_upload else "Hidden",
         )
-class SlumPhotoUpload(models.Model):
+class SlumPhotoUpload(Updated):
     PROJECT_TYPE_CHOICES = (
         ("OHOT", "OHOT"),
         ("MHM", "MHM"),
@@ -185,7 +186,7 @@ class SlumPhotoUpload(models.Model):
     hierarchy_path = models.CharField(max_length=500, blank=True)
 
 
-class SlumPhoto(models.Model):
+class SlumPhoto(Dated):
     upload_batch = models.ForeignKey(
         "helpers.SlumPhotoUpload", on_delete=models.CASCADE, related_name="files"
     )

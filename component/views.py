@@ -65,6 +65,7 @@ from component.services.helper import (
 
 from graphs.models import HouseholdData
 from helpers.services.send_email import send_email
+from utils.dated import without_dates
 
 logger = logging.getLogger(__name__)
 
@@ -1112,7 +1113,7 @@ def get_kobo_RIM_report_data(request, slum_id, rawa=False):
     except:
         slum = None
     try:
-        rim_image = Rapid_Slum_Appraisal.objects.filter(slum_name=slum[0]).values()
+        rim_image = [without_dates(row) for row in Rapid_Slum_Appraisal.objects.filter(slum_name=slum[0]).values()]
     except:
         rim_image = []
     output = {"status": False, "image": False}
@@ -1205,7 +1206,7 @@ def get_kobo_drainage_report_data(request, slum_id):
         if len(output.keys()) > 1:
             output["status"] = True
         output["image"] = False
-        drainage_image = Rapid_Slum_Appraisal.objects.filter(slum_name=slum[0]).values()
+        drainage_image = [without_dates(row) for row in Rapid_Slum_Appraisal.objects.filter(slum_name=slum[0]).values()]
         if drainage_image and len(drainage_image) > 0:
             output.update(drainage_image[0])
             output["image"] = True

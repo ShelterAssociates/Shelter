@@ -21,6 +21,7 @@ from .models import (
     AvniRuleFilter,
     AvniRuleFilterRow,
 )
+from utils.dated import DatedAdminMixin
 
 
 class AvniFormMappingInline(admin.TabularInline):
@@ -77,7 +78,7 @@ class AvniFormQuestionAdmin(admin.ModelAdmin):
 
 
 @admin.register(AvniMapFilter)
-class AvniMapFilterAdmin(admin.ModelAdmin):
+class AvniMapFilterAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("concept_name", "form_name", "order", "is_active")
     list_editable = ("order", "is_active")
     search_fields = ("concept_name", "concept_uuid")
@@ -126,7 +127,7 @@ class AvniFilterPresetScopeInline(admin.TabularInline):
 
 
 @admin.register(AvniFilterPreset)
-class AvniFilterPresetAdmin(admin.ModelAdmin):
+class AvniFilterPresetAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("name", "version", "is_active", "form_count", "required_count", "created_on")
     list_filter = ("is_active",)
     search_fields = ("name", "notes")
@@ -157,7 +158,7 @@ class AvniFilterPresetAdmin(admin.ModelAdmin):
 
 
 @admin.register(AvniFilterPresetItem)
-class AvniFilterPresetItemAdmin(admin.ModelAdmin):
+class AvniFilterPresetItemAdmin(DatedAdminMixin, admin.ModelAdmin):
     """The screen for switching a form's filter on or off and marking it required."""
 
     list_display = ("display_label", "preset", "subject_type", "program", "encounter_type",
@@ -191,7 +192,7 @@ class AvniAppReleaseAdmin(admin.ModelAdmin):
 
 
 @admin.register(AvniFollowUpRule)
-class AvniFollowUpRuleAdmin(admin.ModelAdmin):
+class AvniFollowUpRuleAdmin(DatedAdminMixin, admin.ModelAdmin):
     """When a repeated visit may stop, e.g. the menstrual cup follow-up. Sent to the app with the preset."""
 
     list_display = ("label", "item", "question", "done_after", "stop_after", "is_active")
@@ -260,7 +261,7 @@ class AvniRuleFilterRowInline(admin.TabularInline):
 
 
 @admin.register(AvniRuleFilter)
-class AvniRuleFilterAdmin(admin.ModelAdmin):
+class AvniRuleFilterAdmin(DatedAdminMixin, admin.ModelAdmin):
     """A filter the team defines itself from conditions; the phone works it out from its own AVNI data."""
 
     list_display = ("label", "preset", "is_active", "row_count", "state")
@@ -297,7 +298,7 @@ CURRENT_KEYS = threading.local()
 
 
 @admin.register(AvniFilterMenuItem)
-class AvniFilterMenuItemAdmin(admin.ModelAdmin):
+class AvniFilterMenuItemAdmin(DatedAdminMixin, admin.ModelAdmin):
     """The app's "Colour houses by" list, top to bottom. Change the order numbers, names and headings here.
 
     Lines are added by the server (preset action "Fill the filter menu", or as a filter is saved),
