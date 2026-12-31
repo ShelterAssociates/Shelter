@@ -24,7 +24,7 @@ SLUM_STATUS_CHOICES = [
 ]
 
 
-class CityReference(models.Model):
+class CityReference(Dated):
     """Worldwide City Database"""
 
     city_name = models.CharField(max_length=2048)
@@ -77,7 +77,7 @@ SURVEYTYPE_CHOICES = (
 )
 
 
-class Survey(models.Model):
+class Survey(Dated):
     """Shelter Survey Database"""
 
     name = models.CharField(max_length=2048)
@@ -212,7 +212,7 @@ class Slum(Dated):
         ordering = ["name"]
 
 
-class WardOfficeContact(models.Model):
+class WardOfficeContact(Dated):
     """Ward Office Contact Database"""
 
     administrative_ward = models.ForeignKey(
@@ -234,7 +234,7 @@ class WardOfficeContact(models.Model):
         verbose_name_plural = "Ward Officer Contacts"
 
 
-class ElectedRepresentative(models.Model):
+class ElectedRepresentative(Dated):
     """Elected Reresentative Database"""
 
     electoral_ward = models.ForeignKey(ElectoralWard, on_delete=models.CASCADE)
@@ -256,7 +256,7 @@ class ElectedRepresentative(models.Model):
         verbose_name_plural = "Elected Representatives"
 
 
-class ShapeCode(models.Model):
+class ShapeCode(Dated):
     """Shape Code Database"""
 
     code = models.CharField(max_length=2048)
@@ -269,7 +269,7 @@ class ShapeCode(models.Model):
         verbose_name_plural = "Shape Codes"
 
 
-class DrawableComponent(models.Model):
+class DrawableComponent(Dated):
     """Drawable Component Database"""
 
     name = models.CharField(max_length=2048)
@@ -289,7 +289,7 @@ class DrawableComponent(models.Model):
         verbose_name_plural = "Drawable Components"
 
 
-class PlottedShape(models.Model):
+class PlottedShape(Updated):
     """Plotted Shape Database"""
 
     slum = models.CharField(max_length=2048)
@@ -313,7 +313,7 @@ class PlottedShape(models.Model):
 CHOICES_ALL = (("0", "None"), ("1", "All"), ("2", "Allow Selection"))
 
 
-class RoleMaster(models.Model):
+class RoleMaster(Dated):
     """Role Master Database"""
 
     name = models.CharField(max_length=2048)
@@ -336,7 +336,7 @@ class RoleMaster(models.Model):
         verbose_name_plural = "Role Masters"
 
 
-class UserRoleMaster(models.Model):
+class UserRoleMaster(Dated):
     """User Role Master Database"""
 
     user = models.ForeignKey(User, on_delete=models.DO_NOTHING)
@@ -351,7 +351,7 @@ class UserRoleMaster(models.Model):
         verbose_name_plural = "User Role Masters"
 
 
-class ProjectMaster(models.Model):
+class ProjectMaster(Updated):
     """Project Master Database"""
 
     created_user = models.CharField(max_length=2048)
@@ -398,7 +398,7 @@ def rapid_slum_upload_path(instance, filename):
         return os.path.join("ShelterPhotos", "Unknown", filename)
 
 
-class Rapid_Slum_Appraisal(models.Model):
+class Rapid_Slum_Appraisal(Dated):
     def validate_image(fieldfile_obj):
         filesize = fieldfile_obj.file.size
         megabyte_limit = 3.0
@@ -603,7 +603,7 @@ class Rapid_Slum_Appraisal(models.Model):
         ordering = ["slum_name"]
 
 
-class drainage(models.Model):
+class drainage(Dated):
     def validate_image(fieldfile_obj):
         filesize = fieldfile_obj.file.size
         megabyte_limit = 3.0
@@ -642,7 +642,7 @@ def slum_photo_upload_path(instance, filename):
     return f"slum_transformation/{slum_id}/{new_filename}"
 
 
-class SlumTransformationPhase(models.Model):
+class SlumTransformationPhase(Updated):
     slum = models.ForeignKey(
         "Slum",
         on_delete=models.CASCADE,
@@ -685,7 +685,7 @@ class SlumTransformationPhase(models.Model):
         return f"{self.slum} — {self.month_year}"
 
 
-class SlumTransformationImage(models.Model):
+class SlumTransformationImage(Updated):
     phase = models.ForeignKey(
         SlumTransformationPhase, on_delete=models.CASCADE, related_name="images"
     )

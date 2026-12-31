@@ -12,6 +12,7 @@ from master.models import Slum, Rapid_Slum_Appraisal
 from django.utils.dateparse import parse_datetime
 
 from survey import versioning
+from utils.dated import without_dates
 import logging
 
 logger = logging.getLogger(__name__)
@@ -670,7 +671,7 @@ def rim_factsheet_view(slum_id, raw=False, version=None, pictures=True):
     )
 
     if version is None:
-        rim_image = Rapid_Slum_Appraisal.objects.filter(slum_name=slum).values().first()
+        rim_image = without_dates(Rapid_Slum_Appraisal.objects.filter(slum_name=slum).values().first() or {})
     else:
         _, rim_image = versioning.rim_at(slum_id, version)
     if not rim_image:

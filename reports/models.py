@@ -6,6 +6,7 @@ from jsonfield import JSONField
 from sponsor.models import SponsorProject
 from master.models import Slum
 import uuid
+from utils.dated import Dated
 
 STATUS_CHOICES = (
     ("draft", "Draft"),
@@ -55,7 +56,7 @@ def sponsor_project_photo_upload_path(instance, filename):
 # =================================================
 
 
-class Deliverable(models.Model):
+class Deliverable(Dated):
     """
     Master table for project deliverables.
     Examples:
@@ -86,7 +87,7 @@ class Deliverable(models.Model):
         return self.name
 
 
-class WorkProgressParameter(models.Model):
+class WorkProgressParameter(Dated):
     """
     Master table for monthly work progress parameters.
 
@@ -118,7 +119,7 @@ class WorkProgressParameter(models.Model):
         return self.name
 
 
-class BeneficiaryIndicator(models.Model):
+class BeneficiaryIndicator(Dated):
     """
     Master table for beneficiary indicators.
 
@@ -216,7 +217,7 @@ class SponsorProjectReportDetails(models.Model):
         return f"{self.sponsor_project} ({self.start_month.strftime('%m/%Y')} - {self.end_month.strftime('%m/%Y')})"
 
 
-class SponsorProjectDeliverable(models.Model):
+class SponsorProjectDeliverable(Dated):
     """
     Intermediate table linking a project to its deliverables.
 
@@ -321,7 +322,7 @@ class SponsorProjectMonthlyReportDetails(models.Model):
 # =================================================
 
 
-class SponsorProjectMonthlyWorkProgress(models.Model):
+class SponsorProjectMonthlyWorkProgress(Dated):
     """
     Stores location-wise monthly work progress values.
 
@@ -358,7 +359,7 @@ class SponsorProjectMonthlyWorkProgress(models.Model):
         return f"{self.monthly_report} | {self.location} | {self.parameter.name}"
 
 
-class SponsorProjectMonthlyBeneficiaryValue(models.Model):
+class SponsorProjectMonthlyBeneficiaryValue(Dated):
     """
     Stores month-wise beneficiary statistics.
 
@@ -396,7 +397,7 @@ class SponsorProjectMonthlyBeneficiaryValue(models.Model):
         return f"{self.monthly_report} | {self.indicator.name}"
 
 
-class SponsorProjectMonthlyDeliverableAchievement(models.Model):
+class SponsorProjectMonthlyDeliverableAchievement(Dated):
     """
     Stores month-wise deliverable achievements.
 

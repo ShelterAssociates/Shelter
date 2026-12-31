@@ -300,6 +300,9 @@ Without the right, the settings panel can be read but has no Save button.
    live keeps working after it. **Run it before deploying the code of December 2026**;
    without it the Reports page and the editor answer 500.
 
+   Last, the same way, `DBScripts/reports_dates.sql`: the created and last updated dates
+   on seven reports tables. Old rows keep empty dates.
+
 2. Deploy the code with **no migration argument** (`bash deploy/deploy.sh`).
 
 3. Fill the lists and their icons once:

@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from survey.models import SlumAlias, SlumDataVersion, SlumVersionBackup
+from utils.dated import without_dates
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ def values_shaped(model, fields):
     """
     if not fields:
         return fields
-    shaped = dict(fields)
+    shaped = without_dates(fields)
     for field in model._meta.fields:
         if field.many_to_one and field.name in shaped:
             shaped[field.attname] = shaped.pop(field.name)
@@ -361,7 +362,7 @@ def rim_at(slum_id, version=None):
     if version is None:
         rim_data = slum_data.objects.filter(slum_id=slum_id).values_list("rim_data", flat=True).first()
         appraisal = appraisal_model.objects.filter(slum_name_id=slum_id).values().first()
-        return rim_data, appraisal
+        return rim_data, appraisal and without_dates(appraisal)
     fields = backup_fields(slum_id, version, SLUM_DATA_LABEL) or {}
     appraisal = values_shaped(appraisal_model, backup_fields(slum_id, version, APPRAISAL_LABEL))
     return fields.get("rim_data"), appraisal

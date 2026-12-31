@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from monitoring.models import CycleMail, Entry, Holiday, TeamCity
 from monitoring.permissions import is_data
+from utils.dated import DatedAdminMixin
 
 
 class ReadOnly(admin.ModelAdmin):
@@ -16,7 +17,7 @@ class ReadOnly(admin.ModelAdmin):
 
 
 @admin.register(Holiday)
-class HolidayAdmin(admin.ModelAdmin):
+class HolidayAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("date", "note")
     ordering = ("date",)
 
@@ -35,7 +36,7 @@ class CycleMailAdmin(ReadOnly):
 
 
 @admin.register(TeamCity)
-class TeamCityAdmin(admin.ModelAdmin):
+class TeamCityAdmin(DatedAdminMixin, admin.ModelAdmin):
     """Which cities each team leader sees on the Monitoring page; the data team keeps it."""
 
     list_display = ("user", "city")

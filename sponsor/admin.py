@@ -11,11 +11,12 @@ from .forms import (
 )
 from utils.validators import AmountRangeAdminMixin, PlainTextAdminMixin
 from verification.services import readiness
+from utils.dated import DatedAdminMixin
 
 FUND_RANGE = (0, 99999999.99)
 
 
-class SponsorAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class SponsorAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     plain_text_fields = ("organization_name",)
     form = SponsorForm
     list_display = (
@@ -41,7 +42,7 @@ class SponsorProjectDetailsSubFieldsInline(admin.TabularInline):
     extra = 0
 
 
-class SponsorProjectDetailsAdmin(admin.ModelAdmin):
+class SponsorProjectDetailsAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("sponsor", "slum", "sponsor_project", "household_code")
     form = SponsorProjectDetailsForm
     # readonly_fields = ['household_code']
@@ -221,7 +222,7 @@ class ProjectImagesInline(admin.TabularInline):
     form = ProjectImageForm
 
 
-class SponsorProjectAdmin(PlainTextAdminMixin, AmountRangeAdminMixin, admin.ModelAdmin):
+class SponsorProjectAdmin(DatedAdminMixin, PlainTextAdminMixin, AmountRangeAdminMixin, admin.ModelAdmin):
     amount_ranges = {"funds_sponsored": FUND_RANGE, "funds_utilised": FUND_RANGE}
     list_display = (
         "name",
@@ -281,7 +282,7 @@ class SponsorProjectAdmin(PlainTextAdminMixin, AmountRangeAdminMixin, admin.Mode
 admin.site.register(SponsorProject, SponsorProjectAdmin)
 
 
-class SponsorProjectMOUAdmin(AmountRangeAdminMixin, admin.ModelAdmin):
+class SponsorProjectMOUAdmin(DatedAdminMixin, AmountRangeAdminMixin, admin.ModelAdmin):
     amount_ranges = {"fund_released": FUND_RANGE}
     list_display = ("sponsor_project", "quarter", "fund_released", "release_date")
     search_fields = ["sponsor_project__name"]

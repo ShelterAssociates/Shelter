@@ -6,6 +6,7 @@ from jsonfield import JSONField
 import datetime
 from django.utils import timezone
 from datetime import date
+from utils.dated import Dated, Updated
 
 
 class APICache(models.Model):
@@ -20,7 +21,7 @@ class APICache(models.Model):
         return False
 
 
-class HouseholdData(models.Model):
+class HouseholdData(Updated):
 
     household_number = models.CharField(max_length=6)
     slum = models.ForeignKey(Slum, on_delete=models.DO_NOTHING)
@@ -44,7 +45,7 @@ class HouseholdData(models.Model):
         return str(self.household_number) + "," + str(self.slum)
 
 
-class FollowupData(models.Model):
+class FollowupData(Updated):
 
     household_number = models.CharField(max_length=5, default="")
     slum = models.ForeignKey(Slum, default="", on_delete=models.DO_NOTHING)
@@ -121,7 +122,7 @@ class QOLScoreData(models.Model):
         return str(self.slum)
 
 
-class SlumCTBdataSplit(models.Model):
+class SlumCTBdataSplit(Dated):
     """
     Model for Slum rim-CTB data
     """
@@ -150,7 +151,7 @@ class SlumCTBdataSplit(models.Model):
         return str(self.slum)
 
 
-class SlumDataSplit(models.Model):
+class SlumDataSplit(Dated):
     """
     Slum RIM data,section wise
     """
@@ -284,7 +285,7 @@ class DashboardData(models.Model):
 
 
 # Model for covid data
-class CovidData(models.Model):
+class CovidData(Dated):
     household_number = models.IntegerField(null=True, verbose_name="House Number")
     slum = models.ForeignKey(Slum, on_delete=models.CASCADE)
     city = models.IntegerField(null=True)
@@ -350,7 +351,7 @@ class CovidData(models.Model):
     note = models.TextField(verbose_name="Note", null=True)
 
 
-class MemberData(models.Model):
+class MemberData(Updated):
 
     GENDER_CHOICES = (("1", "Male"), ("2", "Female"), ("3", "Other"))
     slum = models.ForeignKey(Slum, on_delete=models.CASCADE)
@@ -427,7 +428,7 @@ class MemberData(models.Model):
         return gender_mapping.get(self.gender, "Unknown")
 
 
-class MemberProgramData(models.Model):
+class MemberProgramData(Updated):
     slum = models.ForeignKey(Slum, on_delete=models.CASCADE, verbose_name="Slum Id")
     member = models.ForeignKey(
         MemberData, on_delete=models.CASCADE, verbose_name="Member Id"
@@ -444,7 +445,7 @@ class MemberProgramData(models.Model):
     program_data = JSONField(null=True, blank=True)
 
 
-class MemberEncounterData(models.Model):
+class MemberEncounterData(Updated):
     slum = models.ForeignKey(Slum, on_delete=models.CASCADE, verbose_name="Slum Id")
     member = models.ForeignKey(
         MemberData, on_delete=models.CASCADE, verbose_name="Member Id"

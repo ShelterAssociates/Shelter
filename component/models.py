@@ -294,7 +294,7 @@ class HeatMapLayer(models.Model):
         return bool(classes) and all(c.label() for c in classes)
 
 
-class HeatMapClass(models.Model):
+class HeatMapClass(Dated):
     """One legend entry of a heat map layer; `order` 0 is the coolest class."""
 
     layer = models.ForeignKey(HeatMapLayer, on_delete=models.CASCADE, related_name="classes")

@@ -17,6 +17,7 @@ from mastersheet.models import Vendor as OldVendor
 from mastersheet.sheet.challans import PHASE_NAMES
 from sponsor.models import Sponsor, SponsorProject
 from verification.models import AppendOnly, AppendOnlyError, Item
+from utils.dated import Dated, Updated
 
 PHASES = tuple((key, PHASE_NAMES[key]) for key in ("p1", "p2", "st", "p3"))
 GST_MODES = (("added", "GST added on top"), ("none", "No GST added"))
@@ -105,7 +106,7 @@ def percent_field(*args, **options):
     return models.DecimalField(*args, max_digits=5, decimal_places=2, **options)
 
 
-class Vendor(models.Model):
+class Vendor(Updated):
     name = models.CharField(max_length=200)
     phone = models.CharField(max_length=15, blank=True)
     email = models.CharField(max_length=254, blank=True)
@@ -126,7 +127,7 @@ class Vendor(models.Model):
         return bool(self.gstin) and clean_gstin(self.gstin) == self.gstin
 
 
-class Material(models.Model):
+class Material(Dated):
     name = models.CharField(max_length=200)
     unit = models.CharField(max_length=2, choices=UNITS, default="3")
     phase = models.CharField(max_length=2, choices=PHASES)
@@ -195,7 +196,7 @@ class AvniSponsorName(Confirmed):
         return self.sponsor_id
 
 
-class AvniCount(models.Model):
+class AvniCount(Dated):
     """Which AVNI count question gives the quantity of which material."""
 
     question = models.CharField(max_length=300)
@@ -708,7 +709,7 @@ DEFAULT_QUANTITY_REASONS = (
 )
 
 
-class QuantityReason(models.Model):
+class QuantityReason(Dated):
     """The reasons offered when a kit quantity is changed on a bill; Other lets the accountant type one."""
     text = models.CharField(max_length=120, unique=True)
     position = models.PositiveIntegerField(default=0)
