@@ -27,6 +27,7 @@
     ["late_completion", "Completion delayed"], ["missing_date", "Missing dates"], ["date_order", "Dates in the wrong order"],
     ["no_registration", "RHS not done"], ["material_shifted", "Material shifted"],
     ["incorrect_cpod", "Incorrect place of defecation"], ["written_off", "Written off"],
+    ["completed_not_given", "Completed, material not given"],
   ];
   const SWATCH = { date_order: "order", missing_date: "missing", written_off: "off" };
   const SHIFTED_COLUMNS = ["p1_material_shifted_to", "p2_material_shifted_to", "p3_material_shifted_to", "st_material_shifted_to"];
@@ -322,6 +323,7 @@
       if (col.data === "Household_number") {
         return "<span class='ms-house" + (has(row, "no_rhs_flag") ? " ms-noreg" : "") + "'>" + esc(text) + "</span>";
       }
+      if (text === "Written-off") return "<span class='ms-badge-off'>Written-off</span>";
       if (col.kind === "status") return "<span class='ms-st ms-st-" + slug(text) + "'>" + esc(text) + "</span>";
       if (col.kind === "checks") {
         return text.split(", ").map(function (t) { return "<span class='ms-check'>" + esc(t) + "</span>"; }).join("");
@@ -344,6 +346,7 @@
     if (key === "Household_number" && has(row, "no_rhs_flag")) td.className += " ms-hl-no_registration";
     if (SHIFTED_COLUMNS.indexOf(key) !== -1 && has(row, key)) td.className += " ms-hl-material_shifted";
     if (key === "current place of defecation" && has(row, "incorrect_cpod")) td.className += " ms-hl-incorrect_cpod";
+    if (key === "not_given" && has(row, key)) td.className += " ms-hl-completed_not_given";
   }
 
   function drawLegend() {
@@ -688,13 +691,16 @@
     $b.append($links);
 
     $b.append($("<h4>").text("Toilet journey by phase"));
+    const notGiven = String(row.not_given || "").split(", ");
     const $phases = $("<div class='ms-phases'>");
     PHASES.forEach(function (p) {
       const ph = h.phases[p[0]] || {};
       const $p = $("<div class='ms-phase'>").append($("<strong>").text(p[1]));
-      $p.append($("<div>").text(ph.delivered ? "Delivered " + day(ph.delivered) : "Not delivered"));
+      $p.append($("<div>").text(ph.delivered ? "Delivered " + day(ph.delivered)
+        : notGiven.indexOf(p[1]) !== -1 ? "Not given, toilet completed" : "Not delivered"));
       if (ph.vendors) $p.append($("<div>").text(ph.vendors));
-      $p.append($("<div>").text(ph.challans ? ph.challans + " challan" + (ph.challans > 1 ? "s" : "") : "No challan"));
+      $p.append($("<div>").text(ph.challans ? ph.challans + " challan" + (ph.challans > 1 ? "s" : "")
+        : ph.received ? "Came from another house" : "No challan"));
       if (ph.invoices && ph.invoices.length) {
         $p.append($("<div>").text("Invoice " + ph.invoices.join(", ") + (ph.paid === false ? " (unpaid)" : ph.paid ? " (paid)" : "")));
       }
@@ -703,6 +709,9 @@
       $phases.append($p);
     });
     $b.append($phases);
+    const moved = [["Received from", row.received_from], ["Shifted to", row.shifted_to],
+      ["Extra material", row.extra_material], ["Material total", row.material_total]].filter(function (p) { return p[1]; });
+    if (moved.length) $b.append($("<h4>").text("Shifted and extra material"), kv(moved));
     const mhmPairs = [["Members in the MHM programme", row.mhm_enrolled], ["Cups given", row.mhm_cup_given],
       ["First cup given", day(row.mhm_first_cup)], ["Follow-ups made", row.mhm_followups],
       ["Last follow-up", day(row.mhm_last_followup)], ["Cup used (latest answer per member)", row.mhm_last_answers],

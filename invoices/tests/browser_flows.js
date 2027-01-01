@@ -472,6 +472,72 @@ const flows = {
     await shot(page, "history", false);
   },
 
+  /* A waiting challan says "Save that bill again": open that bill, see what changed, Save changes; then the challan is ready. */
+  async saveAgain(page) {
+    const list = async () => {
+      await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
+      await waitChips(page);
+      return (await chips(page)).filter((row) => row.text.includes("203"));
+    };
+    out.before = await list();
+    await page.goto(cfg.base + "/invoices/" + cfg.bill_id + "/");
+    await waitLines(page);
+    await page.waitForTimeout(800);
+    out.remarks = squash(await page.textContent("#inv-remarks"));
+    out.reopened = (await lines(page)).map((row) => [row.material, row.challan, row.houses]);
+    out.savedLabel = squash(await page.textContent("#inv-saved"));
+    await shot(page, "changed");
+    out.button = squash(await page.textContent("#inv-enter"));
+    await page.click("#inv-enter");
+    out.message = await waitMessage(page, /\S/);
+    await closeEntered(page);
+    out.after = await list();
+  },
+
+  /* 5c. Is it one delivery or two (A37): answered with the select on the bill, kept, changed later on the saved bill */
+  async answerPair(page) {
+    const list = async () => {
+      await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
+      await waitChips(page);
+      return chips(page);
+    };
+    const houses = async () => (await lines(page)).map((row) => row.houses.join(" "));
+    const pick = async (answer) => {
+      await Promise.all([page.waitForResponse((r) => r.url().includes("preview")), page.selectOption("#inv-remarks select[data-reason]", { label: answer })]);
+      await page.waitForTimeout(500);
+      return houses();
+    };
+    out.before = await list();
+    await page.click("#inv-chips .ws-challan:has-text('" + cfg.slum + "'):has-text('Challan 123') .ws-btn--primary");
+    await waitLines(page);
+    await page.waitForTimeout(600);
+    out.remarks = squash(await page.textContent("#inv-remarks"));
+    out.choices = await page.$$eval("#inv-remarks select[data-reason] option", (n) => n.map((o) => o.textContent));
+    out.unanswered = await houses();
+    await shot(page, "question");
+    out.two = await pick("Two deliveries");
+    out.same = await pick("The same material");
+    await page.fill("#inv-number", "SK/900");
+    await page.fill("#inv-total", money(await system(page)).toFixed(2));
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Control+s");
+    out.message = await waitMessage(page, DONE);
+    await closeEntered(page);
+    const saved = page.url();
+    out.afterSame = await list();
+    await page.goto(saved);
+    await waitLines(page);
+    await page.waitForTimeout(800);
+    out.kept = await page.$eval("#inv-remarks select[data-reason]", (n) => n.value);
+    out.reopened = await pick("Two deliveries");
+    await clearMessage(page);
+    await page.click("#inv-enter");
+    out.again = await waitMessage(page, /\S/);
+    await closeEntered(page);
+    out.afterTwo = await list();
+    await shot(page, "after");
+  },
+
   /* 6. Cancel needs ≥10 characters (error inside the dialog), then cancels */
   async cancel(page) {
     out.entered = await enter(page, 0);
@@ -905,6 +971,66 @@ const flows = {
     out.items = await page.$$eval("#shelter-nav .side-item", (n) => n.map((a) => [a.querySelector(".side-text").textContent.trim(),
       (a.querySelector(".new-badge") || { textContent: "" }).textContent.trim()]));
     out.labels = await page.$$eval("#shelter-nav .side-label", (n) => n.map((l) => l.textContent.trim()));
+  },
+
+  /* Overview's fourth tile, the list behind it (skeleton, rows, filters, whole-number search, download), the note on the bill */
+  async notgiven(page) {
+    const rows = () => page.$$eval("#inv-ng-rows tr", (n) => n.map((r) => [...r.cells].map((c) => c.textContent.trim())));
+    const loaded = async () => { await page.waitForSelector("#inv-ng-card[aria-busy=false]", { timeout: 10000 });
+      return { rows: await rows(), count: squash(await page.textContent("#inv-ng-count")), url: page.url().replace(cfg.base, ""),
+        file: await page.getAttribute("#inv-ng-file", "href") }; };
+    await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
+    out.tile = squash(await page.textContent(".inv-tile:nth-child(4)"));
+    out.overviewWidth = await width(page);
+    await shot(page, "overview");
+    await page.route("**/completed-not-given.json*", async (route) => { await new Promise((done) => setTimeout(done, 500)); await route.continue(); });
+    await page.focus(".inv-tile:nth-child(4)");
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("Enter")]);
+    out.skeletons = await page.$$eval("#inv-ng-rows .inv-skeleton", (n) => n.length);
+    await shot(page, "loading");
+    out.first = await loaded();
+    out.xss = await page.evaluate(() => [!!window.__xss, document.querySelectorAll("#inv-ng-rows b, #inv-ng-rows img, #inv-ng-rows script").length]);
+    out.listWidth = await width(page);
+    await shot(page, "list");
+    await page.unroute("**/completed-not-given.json*");
+    await page.fill("input[name=house]", "42");
+    await page.waitForFunction(() => /house=42/.test(window.location.search), null, { timeout: 5000 });
+    out.search = await loaded();
+    await page.reload();
+    out.reloaded = await loaded();
+    await page.fill("input[name=house]", "");
+    await page.press("input[name=house]", "Enter");
+    await loaded();
+    await page.selectOption("select[name=bill]", "yes");
+    out.billed = await loaded();
+    out.billLink = await page.getAttribute("#inv-ng-rows a", "href");
+    await page.selectOption("select[name=bill]", "");
+    await page.selectOption("select[name=fy]", "all");
+    out.every = await loaded();
+    await page.selectOption("select[name=phase]", "p2");
+    out.none = await loaded();
+    out.clear = await page.isVisible("#inv-ng-clear");
+    await shot(page, "nothing");
+    await page.route("**/completed-not-given.json*", (route) => route.abort());
+    await page.selectOption("select[name=phase]", "");
+    out.broken = await loaded();
+    await page.unroute("**/completed-not-given.json*");
+    await page.click("#inv-ng-rows button");
+    out.again = await loaded();
+    await worksheet(page);
+    await waitLines(page);
+    out.note = (await page.$$eval("#inv-remarks .inv-remark", (n) => n.map((r) => [r.className, r.textContent.replace(/\s+/g, " ").trim()])))
+      .filter((r) => /Completed,/.test(r[1]));
+    await page.$eval("#inv-remarks", (n) => n.scrollIntoView());
+    await shot(page, "bill", false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
+    out.phoneOverview = await width(page);
+    await shot(page, "phone-overview", false);
+    await page.goto(cfg.base + "/invoices/completed-not-given/?city=" + cfg.city);
+    await loaded();
+    out.phoneList = await width(page);
+    await shot(page, "phone-list");
   },
 
   async viewport(page) {

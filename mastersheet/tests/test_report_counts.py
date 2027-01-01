@@ -2,9 +2,14 @@ import datetime
 import json
 
 from django.contrib.auth.models import Group
+from django.utils import timezone
 
 from invoices.tests.support import Case, make_city, make_slum
 from mastersheet.models import ToiletConstruction
+from master import home_insights
+from mastersheet.sheet import legacy
+from reports.services import autofill
+from survey.models import Answer, Concept, Record
 
 DAY = datetime.date
 START, END = "2026-12-06", "2026-12-20"
@@ -60,6 +65,51 @@ class ReportCountsTests(Case):
         self.house("3", phase_one_material_date=IN, phase_two_material_date=IN)
         row, = self.report()
         self.assertEqual((row["total_p1"], row["total_p2"], row["write_off_cases"]), (1, 1, 1))
+
+    def write_off(self, number, uuid, written_off_on=None, **fields):
+        """A write-off from AVNI, with its entry in the copy."""
+        record = Record.objects.create(provider="avni", kind="program_encounter", external_id=uuid, slum=self.slum)
+        question, _ = Concept.objects.get_or_create(key="written-off-on", defaults={"name": "Date material written off"})
+        if written_off_on is not None:      # as AVNI keeps a day: midnight in India
+            moment = timezone.make_aware(datetime.datetime.combine(written_off_on, datetime.time()))
+            Answer.objects.create(record=record, question=question, value_date=moment, value_text=moment.isoformat())
+        return self.house(number, **dict(fields, status="7", written_off_uuid=uuid, agreement_cancelled=False))
+
+    def test_a_write_off_without_a_phase_one_date_counts_on_its_write_off_date(self):
+        self.write_off("1", "e-1", DAY(2026, 12, 20), septic_tank_date=BEFORE)
+        self.write_off("2", "e-2", AFTER)
+        self.write_off("3", "e-3")                                              # no date at all
+        self.write_off("4", "e-4", IN, phase_one_material_date=BEFORE)          # its phase one date counts
+        self.house("5", status="7")                                             # an old one without a date, as before
+        self.assertEqual(self.report()[0]["write_off_cases"], 1)
+        self.assertEqual(self.report(start="2026-12-21", end="2026-12-31")[0]["write_off_cases"], 1)
+        self.assertEqual(self.report(start="2026-12-01", end="2026-12-05")[0]["write_off_cases"], 1)
+        self.assertEqual(self.report(start="2001-01-01", end="2026-12-31")[0]["write_off_cases"], 3)
+
+    def test_every_reader_shows_a_new_write_off_as_it_shows_an_old_one(self):
+        other = make_slum(self.city, name="Bhim Nagar", code="BN9")
+        dates = {"agreement_date": IN, "phase_one_material_date": IN, "phase_two_material_date": IN, "agreement_cancelled": False}
+        self.house("1", slum=other, status="7", **dates)
+        self.write_off("1", "e-1", AFTER, **dates)
+
+        def without_names(rows):
+            return [{key: value for key, value in row.items() if key not in ("level", "level_id")} for row in rows]
+
+        for name in ("report_table", "report_table_accounts"):
+            self.assertEqual(without_names(self.report(name)), without_names(self.report(name, slums=[other])))
+        self.assertEqual(self.report()[0]["write_off_cases"], 1)
+        shown = [{key: value for key, value in legacy.toilet_rows(slum.id)["1"].items() if key not in ("id", "slum", "slum__name")}
+                 for slum in (self.slum, other)]
+        # A written-off house is never late; only the old ones keep the colour the old page always gave them.
+        self.assertEqual([row.pop("delay_flag") for row in shown], ["", "#aaf9a4"])
+        self.assertEqual(shown[0], shown[1])
+        self.assertEqual(shown[0]["status"], "Written-off")
+        for slum in (self.slum, other):
+            figures, notes = autofill.SlumRecords(slum.id).count(["1"], BEFORE, AFTER)
+            self.assertEqual((notes["written_off"], figures["agreements"], figures["material"]), (1, 0, 0))
+        rows = ToiletConstruction.objects.filter(slum__in=(self.slum, other))
+        part = home_insights.after([], [home_insights.Toilet(1, row.status, *[None] * 8) for row in rows], {1: "Pune"})
+        self.assertEqual((part["agreements"], part["cancelled_total"]), (2, 0))
 
     def test_periods_add_up(self):
         for number, day in enumerate((4, 9, 14, 19, 24), start=1):

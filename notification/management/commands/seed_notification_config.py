@@ -118,6 +118,7 @@ JOBS = [
             "mobilization",
             "household_encounters",
             "members",
+            "shifted_challans",
             "verification",
         ],
     },

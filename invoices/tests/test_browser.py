@@ -19,12 +19,13 @@ from django.test import override_settings
 from django.urls import reverse
 
 from invoices import bills, money, requests
-from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, KitItem, Vendor, VendorRate
+from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, InvoiceHouse, KitItem, Vendor, VendorRate
 from invoices.tests.avni_support import DAY
 from invoices.tests.bill_support import BillCase
+from invoices.tests.support import make_slum
 from shelter.middleware import SESSION_DEVICE_KEY, SESSION_FINGERPRINT_KEY
 from sponsor.models import Sponsor
-from survey.models import Answer, Concept
+from survey.models import Answer, Concept, Record
 from verification.management.commands.seed_verification import seed
 from verification.models import Item
 
@@ -407,6 +408,68 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertIn("Marked paid", result["history"])
         self.assertEqual(Invoice.objects.get().status, "paid")
 
+    def test_save_that_bill_again(self):
+        """House 416's material went to 417 after the bill; 416 has new material that waits until that bill is saved again."""
+        saved = self.entered(self.vendor, [{"challan": "ch-1"}], "SK/500")
+        giver, challan = Record.objects.get(external_id="tr-hh-2"), Record.objects.get(external_id="ch-1")
+        self.household("hh-7", "417")
+        self.tracking("hh-7", bricks=200, cement=3, kit="Type B - 2 walls and 1 door wall")
+        Answer.objects.filter(record=giver, question__name__in=("Phase 1 delivery date (latest)", "Number of bricks given")).delete()
+        self.answer(giver, "Phase 1 delivery date (latest)", day=DAY(2026, 12, 12))
+        self.answer(giver, "Number of bricks given", number=70)
+        self.answer(giver, "Is the material is shifted ?", coded="Yes, Within the Slum")
+        self.answer(giver, "Date material shifted", day=DAY(2026, 12, 8))
+        self.answer(giver, "Phase 1 material shifted to", text="hh-7")
+        Answer.objects.filter(record=challan, value_text="hh-2").delete()
+        self.answer(challan, "Households served", text="hh-7")
+        self.challan("ch-new", "203", ["hh-2"], day=DAY(2026, 12, 12))
+        self.paper("agreement", "hh-7", "hh-7", number="417")
+        self.paper("challan_house", "ch-1", "hh-7", number="417")
+        self.paper("challan", "ch-new")
+        self.paper("challan_house", "ch-new", "hh-2", number="416")
+        result = self.drive("saveAgain", bill_id=saved.pk)
+        self.clean(result)
+        self.assertEqual([row["waiting"] for row in result["before"]], [True], result["before"])
+        self.assertIn("It is only saved when you save it", result["remarks"])
+        self.assertIn("house 416 is no longer on it, house 417 is on it now and on this bill instead", result["remarks"])
+        self.assertTrue(result["reopened"] and all("417" in " ".join(row[2]) and "416" not in " ".join(row[2]) for row in result["reopened"]), result["reopened"])
+        self.assertEqual(result["button"], "Save changes (Ctrl+S)")
+        self.assertEqual([row["waiting"] for row in result["after"]], [False], (result["message"], result["after"]))
+        self.assertEqual(sorted(set(InvoiceHouse.objects.values_list("household_number", flat=True))), ["415", "417"])
+
+    def test_one_delivery_or_two(self):
+        """House 416's material went outside its slum; house 9 of the next slum has challan 123 of that day with the same counts."""
+        giver, other = Record.objects.get(external_id="tr-hh-2"), make_slum(self.city, name="Next Nagar", code="NN1")
+        self.answer(giver, "Is the material is shifted ?", coded="Yes, Outside the Slum")
+        self.answer(giver, "Date material shifted", day=DAY(2026, 12, 8))
+        for number, bricks in (("9", 200), ("10", 210)):
+            uuid = "hh-n" + number
+            self.household(uuid, number, slum=other)
+            entry = self.tracking(uuid, bricks=bricks, cement=3, kit="Type B - 2 walls and 1 door wall")
+            Record.objects.filter(pk=entry.pk).update(slum=other)
+            self.paper("agreement", uuid, uuid, number=number)
+            self.paper("challan_house", "ch-n", uuid, number=number)
+        self.challan("ch-n", "123", ["hh-n9", "hh-n10"], slum=other)
+        self.paper("challan", "ch-n")
+        Item.objects.filter(household_uuid__startswith="hh-n").update(slum=other)
+        Item.objects.filter(record_uuid="ch-n").update(slum=other)
+        result = self.drive("answerPair", slum=str(self.slum))
+        self.clean(result)
+        self.assertEqual([row["ready"] for row in result["before"] if "Challan 123" in row["text"]], [True, True], result["before"])
+        self.assertIn("Is it the same material? Until then house 416 is not on this bill", result["remarks"])
+        self.assertEqual(result["choices"], ["Not answered yet", "The same material", "Two deliveries"])
+        for step, there in (("unanswered", False), ("two", True), ("same", True), ("reopened", True)):
+            self.assertTrue(result[step] and all("415" in row and ("416" in row) == there for row in result[step]), (step, result[step]))
+        def next_slum(step):
+            return [row["text"] for row in result[step] if "Next Nagar" in row["text"]]
+        self.assertEqual(len(next_slum("afterSame")), 1)
+        self.assertIn("House 10", next_slum("afterSame")[0])
+        self.assertNotIn("9, 10", next_slum("afterSame")[0])
+        self.assertEqual(result["kept"], "The same material")
+        self.assertIn("Houses 9, 10", next_slum("afterTwo")[0], result["again"])
+        saved = Invoice.objects.get()
+        self.assertEqual((saved.status, [text.split(":")[0] for text in saved.reasons.values()]), ("entered", ["Two deliveries"]))
+
     def test_paid_bill_offers_no_cancel_to_an_accountant(self):
         """Only an administrator cancels a paid bill, so an accountant's paid bill shows History only."""
         result = self.drive("paid", bill_id=self.paid_bill().pk)
@@ -555,7 +618,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertNotIn("paid", result["bills"]["statusOptions"])
         self.assertIn("SK/412", result["bills"]["search"][0])
         self.assertTrue(any("124" in row and "Navkar" in row for row in result["toBill"]), result["toBill"])
-        self.assertEqual(len(result["downloads"]), 4)
+        self.assertEqual(len(result["downloads"]), 5)
         self.assertEqual(sorted(set(result["downloadStatuses"].values())), [200])
         for entry in result["downloads"]:
             book = openpyxl.load_workbook(entry["file"])
@@ -587,6 +650,54 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertEqual(result["covered"], {"inv-number": False, "inv-total": False, "inv-toilet": False})
         self.assertTrue(result["headVisibleAtBottom"])
         self.assertTrue(all(right <= 1366 for name, right in result["head"]), result["head"])
+
+    def test_completed_material_not_given(self):
+        """The overview's fourth tile opens its houses by keyboard; the list shows a skeleton, takes 42 as 42 and not 142,
+        keeps its filters in the address and the Excel link, says when nothing matches or loading fails, shows a comment as
+        text, and fits a phone; the bill page only notes the houses."""
+        from invoices.models import InvoiceHouse, InvoiceLine
+        from invoices.tests.support import make_material
+        from mastersheet.models import ToiletConstruction
+
+        def completed(number, day, comment="", door=None, first=DAY(2026, 9, 5)):
+            ToiletConstruction.objects.create(slum=self.slum, household_number=number, agreement_date=DAY(2026, 9, 1), status="6",
+                                              phase_one_material_date=first, phase_two_material_date=DAY(2026, 9, 9),
+                                              phase_three_material_date=door, completion_date=day, comment=comment)
+        completed("42", DAY(2026, 10, 1), MARKUP)
+        completed("142", DAY(2026, 10, 2), "The family fitted its own door before the third phase came; " * 4)
+        completed("86", DAY(2026, 10, 3), door=DAY(2026, 9, 20), first=None)
+        completed("7", DAY(2019, 5, 1))
+        door = make_material("Door", "p3", order=9)
+        bill = Invoice.objects.create(vendor=self.vendor, bill_number="DR/9", bill_date=DAY(2026, 10, 3), status="entered",
+                                      created_by=self.admin, modified_by=self.admin)
+        line = InvoiceLine.objects.create(invoice=bill, material=door, slum=self.slum, phase="p3", rate="100", gst_percent="0",
+                                          source="toilet")
+        InvoiceHouse.objects.create(line=line, slum=self.slum, household_number="142", material=door, phase="p3", quantity=1,
+                                    qty_source="kit")
+        with mock.patch("invoices.dashboard.not_given_since", return_value=DAY(2025, 4, 1)):
+            result = self.drive("notgiven")
+        self.assertNotIn("error", result, result.get("error"))
+        self.assertEqual(result["pageErrors"], [])
+        self.assertEqual([row for row in result["console"] if "ERR_FAILED" not in row], [])
+        self.assertEqual(result["tile"], "Completed, material not given3 houses1 has a bill for it · since Apr 2025")
+        self.assertEqual(result["skeletons"], 36)
+        self.assertEqual([row[1] for row in result["first"]["rows"]], ["42", "86", "142"])
+        self.assertEqual(result["first"]["rows"][0][5], MARKUP)
+        self.assertEqual(result["xss"], [False, 0])
+        self.assertEqual(result["first"]["count"], "3 houses, 1 has a bill for it")
+        self.assertEqual([row[1] for row in result["search"]["rows"]], ["42"])
+        self.assertIn("house=42", result["search"]["file"])
+        self.assertEqual(result["reloaded"]["rows"], result["search"]["rows"])
+        self.assertEqual([row[1] for row in result["billed"]["rows"]], ["142"])
+        self.assertEqual(result["billLink"], reverse("invoices:invoice", args=[bill.pk]))
+        self.assertEqual([row[1] for row in result["every"]["rows"]], ["7", "42", "86", "142"])
+        self.assertEqual((result["none"]["rows"], result["none"]["count"], result["clear"]), ([["No house matches."]], "0 houses", True))
+        self.assertIn("could not be loaded", result["broken"]["rows"][0][0])
+        self.assertEqual(len(result["again"]["rows"]), 4)
+        self.assertEqual(result["note"], [["inv-remark is-remark", "Completed, Phase 1 not given: house 86. No Phase 1 to bill for it."
+                                           "Only a note: the whole list is on the Invoices overview."]])
+        for name in ("overviewWidth", "listWidth", "phoneList"):
+            self.assertLessEqual(result[name]["scroll"], result[name]["client"], name)
 
     # Bill entry switch, vendors and rates, menu -----------------------------------------------------------------
 

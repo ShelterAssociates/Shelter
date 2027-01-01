@@ -159,6 +159,9 @@ AVNI_BULK_WORKERS = 1
 AVNI_DASHBOARD_QUEUE_HOUR = 1
 # Where uploaded bulk-update files are kept (under MEDIA_ROOT); never auto-cleaned.
 AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
+# "Is the material written off ?" in a Tracking or Daily Reporting entry makes the house a write-off here. False: the
+# answer is not read and the house is a cancelled agreement; an entry saved again takes its write-off back.
+WRITE_OFF_FROM_AVNI = True
 # Sanitation desk (sanitation_desk app): corrections to challans and tracking entries in AVNI.
 # The one switch for saving to AVNI. False: every save is a dry run (checked and logged, nothing sent to AVNI).
 # True: saves reach AVNI. Set it in local_settings.py on the server and restart. Development machines talk to
@@ -168,6 +171,11 @@ SANITATION_DESK_WRITES_ENABLED = False
 # Up to this many records are saved in one batch; the page sends larger saves batch by batch.
 SANITATION_DESK_INLINE_RECORDS = 15
 SANITATION_DESK_MAX_RECORDS = 100
+# Shifted houses: after the nightly sync, put the receiving house on the original challan by itself, for the lines without
+# any doubt. Off: they are only listed, each with a button. On, it needs SANITATION_DESK_WRITES_ENABLED and the username
+# of a user who may save from the desk; the changes are logged under that name.
+SHIFTED_CHALLANS_AUTOMATIC = False
+SHIFTED_CHALLANS_USER = ""
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
 SANITATION_DESK_CALLS_PER_MINUTE = 90
 # AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a
@@ -303,7 +311,7 @@ INSTALLED_APPS = (
     "component",
     "sponsor",
     "colorfield",
-    "mastersheet",
+    "mastersheet.apps.MastersheetConfig",
     "graphs",
     "helpers",
     "notification.apps.NotificationConfig",

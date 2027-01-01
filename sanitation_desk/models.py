@@ -22,6 +22,7 @@ REASON_CATEGORIES = (
     ("duplicate_cleanup", "Duplicate clean-up"),
     ("undo", "Undo an earlier change"),
     ("old_date", "Allow old-date corrections"),
+    ("shifted", "Material shifted to another house"),
     ("other", "Other"),
 )
 SET_STATUSES = (
@@ -219,6 +220,34 @@ class SlumSync(models.Model):
 
     class Meta:
         ordering = ("-finished_on",)
+
+
+class ShiftedChallan(models.Model):
+    """One line of the list "Shifted houses": a challan that still names a house whose material was shifted, or a shift
+    no challan could be found for. Made again from the web app's copy (services/shifted_challans.refresh)."""
+
+    slum = models.ForeignKey("master.Slum", on_delete=models.CASCADE, related_name="+")
+    challan_uuid = models.CharField(max_length=100, blank=True)
+    challan_number = models.CharField(max_length=300, blank=True)
+    challan_day = models.DateField(null=True, blank=True)
+    phase = models.CharField(max_length=30)
+    giver_uuid = models.CharField(max_length=100)
+    giver_number = models.CharField(max_length=100, blank=True)
+    receivers = JSONField(default=list, blank=True, help_text="[{uuid, number}]; empty when the material left the slum")
+    shifted_on = models.DateField(null=True, blank=True)
+    reason = models.TextField(blank=True, help_text="Why it cannot be done by button; blank when it can")
+    without_doubt = models.BooleanField(default=False, help_text="The automatic run may do it")
+    change_set = models.ForeignKey(ChangeSet, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                                   help_text="An earlier change of this challan that the reason speaks of")
+    stamp = models.CharField(max_length=64, db_index=True, help_text="Changes when anything the line says changes")
+    listed_on = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("slum", "id")
+        verbose_name = "Shifted house on a challan"
+
+    def __str__(self):
+        return "Challan {}: {} ({})".format(self.challan_number or "-", self.giver_number, self.phase)
 
 
 class CallMinute(models.Model):

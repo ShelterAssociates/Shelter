@@ -9,10 +9,11 @@ from django.core.mail import send_mail
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
-from invoices import checks, compose, money, switch
+from invoices import checks, compose, dashboard, elsewhere, holding, money, periods, switch
 from invoices.models import (OFF, TRIAL, ChangeRequest, CheckRequest, DeletedTrialBill, Invoice, InvoiceEvent, InvoiceHouse,
                              InvoiceLine, Vendor, bill_key, house_key, plain)
 from master.models import Slum
+from mastersheet.sheet import not_given
 from sponsor.models import SponsorProjectDetails
 from survey.models import Record
 from verification.permissions import city_ids
@@ -98,22 +99,21 @@ def picture_for(pictures, city, day, user):
     return pictures[city.id]
 
 
-def held_remarks(groups, card, vendor, invoice, held):
-    """A1: houses left out because another bill already holds them for a material."""
-    found = []
+def held_remarks(groups, card, vendor, picture, invoice, practice):
+    """A1: houses left out because another bill already holds them for a material. A35 as a remark when AVNI changed an
+    extra delivery after it was billed."""
+    found, slum_ids = [], {group["slum_id"] for group in groups}
     for group in groups:
         for entry in group["houses"].values():
-            house = entry["facts"]
             if not checks.billable(entry, group["phase"], vendor):
                 continue
             for material in card:
-                key = (group["slum_id"], house_key(house["number"]), material.id, group["phase"])
-                if material.phase != group["phase"] or key not in held:
+                hold = picture.hold_of(group, entry, material, vendor, invoice, practice, slum_ids) if material.phase == group["phase"] else None
+                if hold is None or hold.state != holding.HELD:
                     continue
-                number, vendor_name = held[key]
-                found.append(checks.remark("A1", "House {} is already billed for {} on bill {} ({})".format(
-                    house["number"], material.name, number, vendor_name), checks.REMARK, house=entry["uuid"],
-                    material=material.id))
+                found.append(checks.remark("A1", hold.text, checks.REMARK, house=entry["uuid"], material=material.id))
+                if hold.changed:
+                    found.append(checks.remark("A35", hold.changed, checks.REMARK, house=entry["uuid"], number=entry["number"]))
     return found
 
 
@@ -142,7 +142,7 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
     chosen = data.get("groups") or []
     if not isinstance(chosen, list) or not chosen or len(chosen) > 100:
         raise Refused(400, "Pick at least one challan")
-    cities, groups, pictures, picked = set(), [], {}, set()
+    cities, groups, pictures, picked, moved, stored = set(), [], {}, set(), [], houses_on_challans(invoice)
     for item in chosen:
         if not isinstance(item, dict):
             raise Refused(400, "Unknown group")
@@ -164,10 +164,15 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
                 if not isinstance(some, list) or not some:
                     raise Refused(400, "Pick the houses of the challan")
                 some = {str(uuid) for uuid in some}
-            group = compose.challan_group(city, str(item["challan"]), picture=picture, house_uuids=some)
-            if group is None:
+            challan, on_slum = picture.find_challan(str(item["challan"]))
+            if challan is None:
                 raise Refused(400, "Challan not found in the synced copy")
-            if some is not None and len(group["houses"]) != len(some):
+            left = {uuid: rows for uuid, rows in stored.get(challan["uuid"], {}).items() if uuid not in challan["house_uuids"]}
+            if left:
+                some, change = houses_now(picture, challan, on_slum, some, stored[challan["uuid"]], left, vendor, invoice.status)
+                moved.append(change)
+            group = picture.challan_group(challan, on_slum, some, vendor)
+            if some is not None and len(group["houses"]) != len(some):      # sent by hand: never on the bill
                 raise Refused(400, "A house picked is not on challan {}".format(group["challan"]["number"]))
         else:
             slum_id = as_id(item.get("slum"))
@@ -193,6 +198,10 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
     typed, kept = typed_quantities(data, picture, groups)
     mode = switch.mode_for(city)
     practice = False if real else (invoice.is_practice if invoice is not None and invoice.pk else mode == TRIAL)
+    reasons = {str(code): str(text).strip() for code, text in (data.get("reasons") or {}).items()}
+    elsewhere.begin(picture, reasons, groups)
+    questions, answers = elsewhere.remarks(picture, vendor, invoice, practice)
+    reasons = dict({code: text for code, text in reasons.items() if not elsewhere.is_answer(code)}, **answers)
     lines = compose.lines(vendor, groups, day, invoice, picture, typed, practice)
     picks = data.get("sponsor_projects") or {}
     for line in lines:
@@ -207,17 +216,60 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
         "vendor": vendor, "city": city, "bill_number": number, "bill_key": bill_key(number), "bill_date": day,
         "bill_total": total, "transport": transport, "loading": loading, "groups": groups, "lines": lines, "card": card,
         "figures": figures, "invoice": invoice, "today": today, "practice": practice, "mode": mode,
-        "held": held_remarks(groups, card, vendor, invoice, picture.billed(slum_ids, invoice, practice)),
+        "held": held_remarks(groups, card, vendor, picture, invoice, practice),
         "allocations": allocations({group["slum_id"] for group in groups}),
-        "reasons": {str(code): str(text).strip() for code, text in (data.get("reasons") or {}).items()},
-        "typed": kept,
+        "completed_not_given": not_given.with_bills(not_given.for_slums(slum_ids, dashboard.not_given_since(today))),
+        "reasons": reasons,
+        "typed": kept, "moved": moved,
     }
-    draft["remarks"] = monitoring_remarks(checks.remarks(draft) + typed_remarks(typed, groups, lines) + (
+    draft["remarks"] = monitoring_remarks([r for r in questions if r.kind != checks.REMARK] + checks.remarks(
+        draft) + [r for r in questions if r.kind == checks.REMARK] + typed_remarks(typed, groups, lines) + (
         old_screen_remarks(lines, picture.billed(slum_ids, invoice, only_copied=True)) if practice else []),
         lines, invoice, real)
+    draft["remarks"] += [checks.remark("A36", change["text"], challan=change["challan"], houses=change["numbers"]) for change in moved]
     if not number:
         draft["remarks"].insert(0, checks.remark("A20", "Type the bill number written on the vendor's bill"))
     return draft
+
+
+def houses_on_challans(invoice):
+    """{challan uuid: {household uuid: [stored house row]}} of a saved bill."""
+    found = {}
+    if invoice is not None and invoice.pk:
+        for row in InvoiceHouse.objects.filter(line__invoice=invoice).exclude(line__challan_uuid="").select_related("line"):
+            found.setdefault(row.line.challan_uuid, {}).setdefault(row.household_uuid, []).append(row)
+    return found
+
+
+THEN = {"paid": ". The bill is paid: an administrator has to take it out of paid before it can be changed", "cancelled": ""}
+
+
+def houses_now(picture, challan, slum_id, some, had, left, vendor, status):
+    """(the houses of the challan the bill has now, what changed) when AVNI took houses of a saved bill off the challan.
+
+    some: the houses the page sent, None for the whole challan; had: {uuid: rows} of the challan on the saved bill, left: those of
+    them that are gone. The houses that
+    came in their place are the ones their material went to or came from; when AVNI does not say, the houses new on the challan
+    with the bill's sponsor. The page shows it (A36) before the bill can be saved."""
+    houses, gone = picture.slum(slum_id)["houses"], sorted({rows[0].household_number for rows in left.values()}, key=money.house_order)
+    new = [uuid for uuid in challan["house_uuids"] if uuid in houses and uuid not in had]
+    keys = {house_key(number) for number in gone}
+    sources_of = {key for rows in left.values() for row in rows for key in holding.came_from(holding.stored(row))}
+    linked = [uuid for uuid in new if house_key(houses[uuid]["number"] or "?") in sources_of or keys.intersection(
+        house_key(number) for number in holding.ancestors(houses, picture.slum(slum_id)["given_by"], uuid, challan["phase"]))]
+    sponsors = {row.avni_sponsor_name for rows in left.values() for row in rows}
+    came = linked or [uuid for uuid in new if houses[uuid]["avni_sponsor"][:200] in sponsors]
+    group = picture.challan_group(challan, slum_id, came, vendor)
+    came = [uuid for uuid in came if checks.billable(group["houses"][uuid], challan["phase"], vendor)]
+    now = None if some is None else {uuid for uuid in some if uuid in challan["house_uuids"]}.union(came)
+    numbers = sorted({houses[uuid]["number"] for uuid in came}, key=money.house_order)
+    text = "AVNI changed challan {} since this bill was saved: {} {} no longer on it, {}{}".format(
+        challan["number"], checks.houses_text(gone), "is" if len(gone) == 1 else "are",
+        "{} {} on it now and on this bill instead".format(checks.houses_text(numbers), "is" if len(numbers) == 1 else "are") if numbers
+        else "and no other house takes the place", THEN.get(status, ". Look at the houses and the total, then save"))
+    return now, {
+        "key": "{}:{}".format(challan["uuid"], ",".join(gone + ["now"] + numbers)), "challan": challan["uuid"], "text": text,
+        "houses": None if now is None else sorted(now), "numbers": gone + numbers}
 
 
 MAX_TYPED = 3000
@@ -234,7 +286,7 @@ def monitoring_remarks(remarks, lines, invoice, real):
 
 
 def typed_quantities(data, picture, groups):
-    """({(house uuid, material id): (quantity, reason)}, the same as stored on the bill) for the kit quantities the page
+    """({(house key, material id): (quantity, reason)}, the same as stored on the bill) for the kit quantities the page
     changed; only for houses of the chosen groups and materials AVNI does not count."""
     from invoices.access import as_id
     from invoices.rates import QUANTITY_STEP, number
@@ -242,7 +294,7 @@ def typed_quantities(data, picture, groups):
     raw = data.get("quantities") or {}
     if not isinstance(raw, dict) or len(raw) > MAX_TYPED:
         raise Refused(400, "The page sent something unreadable; reload it")
-    houses = {entry["uuid"] for group in groups for entry in group["houses"].values()}
+    houses = {entry["key"] for group in groups for entry in group["houses"].values()}
     found, kept = {}, {}
     for key, value in raw.items():
         parts = str(key).split(":")
@@ -270,7 +322,7 @@ def old_screen_remarks(lines, copied):
     for line in lines:
         for house in line["houses"]:
             key = (line["slum_id"], house_key(house["number"]), line["material"].id, line["phase"])
-            if key in copied:
+            if key in copied and not house["extra"]:
                 found.setdefault(copied[key][0], []).append(house["number"])
     return [checks.remark("A27", "Houses {} are also on old-screen bill {}".format(
         ", ".join(sorted(set(numbers), key=money.house_order)), number)) for number, numbers in sorted(found.items())]
@@ -280,13 +332,13 @@ def typed_remarks(typed, groups, lines):
     """A26 for every kit quantity changed on the bill, and for every house left out of an item with 0."""
     from invoices.models import Material
 
-    numbers = {entry["uuid"]: entry["number"] for group in groups for entry in group["houses"].values()}
+    numbers = {entry["key"]: entry["number"] for group in groups for entry in group["houses"].values()}
     names = {material.id: material.name for material in Material.objects.filter(pk__in={key[1] for key in typed})}
     shown, found = set(), []
     for line in lines:
         for house in line["houses"]:
             if house["qty_source"] == "typed":
-                shown.add((house["uuid"], line["material"].id))
+                shown.add((house["key"], line["material"].id))
                 kit = "kit {}".format(money.plain(house["kit_quantity"])) if house["kit_quantity"] is not None else "no kit"
                 found.append(checks.remark("A26", "House {}: {} changed from {} to {} ({})".format(
                     house["number"], line["material"].name, kit, money.plain(house["quantity"]), house["change_reason"]),
@@ -373,10 +425,51 @@ def charges_shares(draft, line_shares):
     return {key: equal[key] + by_value[key] for key in value}
 
 
+def saved_facts(house):
+    """What a house row keeps of the day it was billed; the extra delivery and the giving houses only when there are any."""
+    kept = {"problems": [p.code for p in house["problems"]], "eligible": house["eligible"]}
+    if house.get("extra"):
+        day = house["extra"]["day"]
+        kept["extra"] = {"key": house["extra"]["key"], "day": day.isoformat() if day else ""}
+    if house.get("came_from"):
+        kept["came_from"] = house["came_from"]
+    if house.get("days"):
+        kept["days"] = [day.isoformat() for day in house["days"]]
+    if house.get("part"):
+        kept["part"] = house["part"]
+    if house.get("period"):
+        kept["period"] = house["period"]
+    return kept
+
+
+def delivery_key(extra, part, period=None):
+    own = extra.get("key", "") if extra else "from-{}".format("-".join(part)) if part else ""
+    return "@".join(one for one in (own, periods.key(period)) if one)
+
+
+def extra_key(house):
+    """The delivery a stored house row paid: an extra one, the part of some giving houses, what came in one of several
+    agreements; "" for the normal material."""
+    saved = house.verified_at_save or {}
+    return delivery_key(saved.get("extra"), saved.get("part"), saved.get("period"))
+
+
+def row_key(house):
+    return house.slum_id, house.household_key, house.material_id, house.phase, extra_key(house)
+
+
+def deliveries_paid(invoice):
+    """Which challan and delivery each house row of the bill is for, and whose material it was: a bill can change in this alone."""
+    if invoice is None or not invoice.pk:
+        return []
+    return sorted((house.line.challan_uuid,) + row_key(house) + (house.shifted_from, (house.verified_at_save or {}).get("came_from") or [])
+                  for house in InvoiceHouse.objects.filter(line__invoice=invoice).select_related("line"))
+
+
 def write_lines(invoice, draft, active):
     """Replace the bill's lines and houses; shares split exactly. Returns the money problems (A25)."""
-    linked = list(ChangeRequest.objects.filter(invoice=invoice, house__isnull=False).values_list(
-        "id", "house__slum_id", "house__household_key", "house__material_id"))
+    linked = [(request.id, row_key(request.house)) for request in ChangeRequest.objects.filter(
+        invoice=invoice, house__isnull=False).select_related("house")]
     ChangeRequest.objects.filter(invoice=invoice, house__isnull=False).update(house=None)
     InvoiceHouse.objects.filter(line__invoice=invoice).delete()
     InvoiceLine.objects.filter(invoice=invoice).delete()
@@ -400,9 +493,9 @@ def write_lines(invoice, draft, active):
                 line=stored, slum_id=line["slum_id"], household_number=house["number"], household_uuid=house["uuid"],
                 material=line["material"], phase=line["phase"], quantity=house["quantity"] or 0,
                 qty_source=house["qty_source"] or "typed", kit_type=house["kit_type"], avni_vendors=house["avni_vendors"],
-                shifted_from=house["shifted_from"], sponsor=house["sponsor"], sponsor_project=house["sponsor_project"],
+                shifted_from=house["shifted_from"][:20], sponsor=house["sponsor"], sponsor_project=house["sponsor_project"],
                 avni_sponsor_name=house["avni_sponsor"][:200],
-                verified_at_save={"problems": [p.code for p in house["problems"]], "eligible": house["eligible"]},
+                verified_at_save=saved_facts(house),
                 share=shares.get(house["number"], money.ZERO),
                 charges_share=charges.get(key, money.ZERO) if key not in given else money.ZERO, is_active=active,
                 repeat_reason=house.get("repeat_reason", ""), kit_quantity=house.get("kit_quantity"),
@@ -410,11 +503,10 @@ def write_lines(invoice, draft, active):
             given.add(key)
         InvoiceHouse.objects.bulk_create(rows)
     if linked:
-        houses = {(house.slum_id, house.household_key, house.material_id): house.id
-                  for house in InvoiceHouse.objects.filter(line__invoice=invoice)}
-        for request_id, slum_id, key, material_id in linked:
-            if (slum_id, key, material_id) in houses:
-                ChangeRequest.objects.filter(pk=request_id).update(house_id=houses[(slum_id, key, material_id)])
+        houses = {row_key(house): house.id for house in InvoiceHouse.objects.filter(line__invoice=invoice)}
+        for request_id, key in linked:
+            if key in houses:
+                ChangeRequest.objects.filter(pk=request_id).update(house_id=houses[key])
     return checks.money_problems(draft["figures"], [line["figures"] for line in draft["lines"]], line_shares, charges,
                                  has_houses=bool(given))
 
@@ -422,6 +514,8 @@ def write_lines(invoice, draft, active):
 def save(data, user, invoice=None, finish=False, today=None, real=False):
     """Save the bill as a draft (finish False) or enter it (finish True, no stop and every reason given).
     Trial or real is decided at the first save; real=True turns a trial bill into a real, entered one."""
+    from invoices.access import as_id
+
     try:
         with transaction.atomic():
             if invoice is not None:
@@ -436,6 +530,8 @@ def save(data, user, invoice=None, finish=False, today=None, real=False):
                 raise Refused(409, "This bill is already a real bill")
             if invoice is not None and invoice.status == "entered" or real:
                 finish = True
+            # one bill of a vendor at a time: an extra delivery is not held by a rule of the database
+            Vendor.objects.select_for_update().filter(pk=as_id(data.get("vendor"))).first()
             draft = build(data, user, invoice, today, real=real)
             if draft["mode"] == OFF:
                 raise Refused(409, "Bills of {} are entered in the old screen for now: the new page is off.".format(draft["city"]))
@@ -443,6 +539,9 @@ def save(data, user, invoice=None, finish=False, today=None, real=False):
                 raise Refused(409, "Bills of {} are still entered for real in the old screen; this bill stays a trial "
                                    "bill until the switch says Both live or New only.".format(draft["city"]))
             stops = [remark for remark in draft["remarks"] if remark.kind == checks.STOP and remark.code != "A18"]
+            unseen = [change for change in draft["moved"] if change["key"] not in (data.get("moved") or [])] if not real else []
+            if unseen:      # a saved bill never changes its houses before the page has shown it
+                raise Refused(409, unseen[0]["text"], [remark for remark in draft["remarks"] if remark.code == "A36"])
             if finish:
                 blockers = [r for r in draft["remarks"] if r.kind == checks.STOP] + missing_reasons(draft)
                 if real:
@@ -451,7 +550,7 @@ def save(data, user, invoice=None, finish=False, today=None, real=False):
                     raise Refused(409, real_refusal(blockers) if real else "The bill cannot be entered yet", blockers)
             elif not draft["lines"] and stops:
                 raise Refused(409, "Nothing to save yet", stops)
-            before = summary(invoice)
+            before, paid = summary(invoice), deliveries_paid(invoice)
             now = timezone.now()
             new = invoice is None
             invoice = invoice or Invoice(created_by=user, created_on=now)
@@ -464,7 +563,7 @@ def save(data, user, invoice=None, finish=False, today=None, real=False):
             invoice.is_practice = draft["practice"]
             invoice.status = "entered" if finish else "draft"
             invoice.reasons = {remark.code: draft["reasons"][remark.code] for remark in draft["remarks"]
-                               if remark.kind == checks.REASON and remark.code in draft["reasons"]}
+                               if remark.kind in (checks.REASON, checks.QUESTION) and remark.code in draft["reasons"]}
             invoice.modified_by, invoice.modified_on = user, now
             invoice.version = (invoice.version or 0) + (0 if new else 1)
             invoice.save()
@@ -473,7 +572,7 @@ def save(data, user, invoice=None, finish=False, today=None, real=False):
                 alert_developer("Invoices: money rule broken on bill {}".format(invoice.bill_number),
                                 "{}\n{}".format(problems[0].text, summary(invoice)))
                 raise Refused(409, problems[0].text, problems)
-            if not new and summary(invoice) == before:
+            if not new and summary(invoice) == before and deliveries_paid(invoice) == paid:
                 raise Unchanged()
             kind = "made_real" if real else "practice" if draft["practice"] else ("created" if new else "changed")
             InvoiceEvent.objects.create(invoice=invoice, kind=kind, user=user, at=now, before=before, after=summary(invoice))
@@ -579,9 +678,10 @@ def discard_draft(invoice, user):
 
 def dropped_houses(invoice, draft):
     """A1 remarks for every house on the trial bill that the rebuilt real bill leaves out, with the reason when known."""
-    stored = {(house.slum_id, house.household_key, house.material_id, house.phase): house
+    stored = {row_key(house): house
               for house in InvoiceHouse.objects.filter(line__invoice=invoice).select_related("material")}
-    rebuilt = {(line["slum_id"], house_key(house["number"]), line["material"].id, line["phase"])
+    rebuilt = {(line["slum_id"], house_key(house["number"]), line["material"].id, line["phase"],
+                delivery_key(house["extra"], house["part"], house["period"]))
                for line in draft["lines"] for house in line["houses"]}
     why = {(remark.where.get("house"), remark.where.get("material")): remark.text for remark in draft["remarks"]
            if remark.code == "A1"}

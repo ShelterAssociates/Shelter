@@ -1,4 +1,5 @@
-"""Checks A1–A33 on a bill, as remarks: stop (cannot be entered), reason (needs one), hold (cannot be paid), remark."""
+"""Checks A1–A37 on a bill, as remarks: stop (cannot be entered), reason (needs one), question (a house is off the bill until it
+is answered), hold (cannot be paid), remark."""
 
 from collections import namedtuple
 
@@ -7,12 +8,13 @@ from django.conf import settings
 from invoices.models import CASES
 from invoices.money import broken_rules
 from mastersheet.sheet.challans import PHASE_NAMES
+from mastersheet.sheet.not_given import NAMED, PHASE_OF, covers
 
 Remark = namedtuple("Remark", "code kind text where")
-STOP, REASON, HOLD, REMARK = "stop", "reason", "hold", "remark"
+STOP, REASON, QUESTION, HOLD, REMARK = "stop", "reason", "question", "hold", "remark"
 KINDS = dict({"A{}".format(number): STOP for number in range(1, 26)}, A13=HOLD, A19=REASON, A23=REMARK, A28=STOP, A29=STOP,
              A24=REMARK, A26=REMARK, A27=REMARK, A30=REMARK, A31=STOP,
-             A32=STOP, A33=STOP)
+             A32=STOP, A33=STOP, A34=REMARK, A35=STOP, A36=REMARK, A37=QUESTION)
 VERIFIED_STATES = ("verified", "exception")
 OUTSIDE_LINES = ("A7", "A8", "A10", "A11")
 
@@ -27,6 +29,10 @@ def day_text(day):
 
 def phase_text(phase):
     return PHASE_NAMES.get(phase, phase)
+
+
+def houses_text(numbers):
+    return "house{} {}".format("" if len(numbers) == 1 else "s", ", ".join(numbers))
 
 
 def in_scope(day, verify_from):
@@ -58,9 +64,15 @@ def house_problems(uuid, house, missing, phase, challan, states, verify_from, ch
     if not house.get("avni_sponsor"):
         found.append(remark("A22", "House {}: no sponsor picked in AVNI".format(number), house=uuid, number=number))
     given = toilet["dates"].get(phase)
-    if phase in house["shifted_to"]:
-        found.append(remark("A7", "House {}: {} material was shifted to house {}; bill house {}".format(
-            number, phase_text(phase), house["shifted_to"][phase], house["shifted_to"][phase]), house=uuid, number=number))
+    went = house["away"].get(phase)
+    if went and went.outside:
+        found.append(remark("A35", "House {}: {} material went to a house outside the slum{}. It is billed here, on its own challan; do not "
+                                   "bill it in the other slum too".format(number, phase_text(phase), " on " + day_text(went.on) if went.on else ""),
+                            REMARK, house=uuid, number=number))
+    elif went:
+        found.append(remark("A7", "House {}: {} material was shifted to {}; bill {}".format(
+            number, phase_text(phase), houses_text(went.to), houses_text(went.to) if len(went.to) == 1 else "those houses"),
+            house=uuid, number=number))
     if challan is not None:
         state = paper_state(states, "challan_house", challan["uuid"], uuid)
         if state not in VERIFIED_STATES and (state != "missing" or in_scope(challan["day"], verify_from)):
@@ -82,12 +94,26 @@ def house_problems(uuid, house, missing, phase, challan, states, verify_from, ch
     agreement = paper_state(states, "agreement", uuid, uuid)
     agreement_scope = in_scope(toilet.get("agreement"), verify_from) or in_scope(challan["day"] if challan else given,
                                                                                     verify_from)
-    if toilet.get("is_cancelled"):
-        found.append(remark("A5", "House {}: the agreement is cancelled".format(number), house=uuid, number=number))
+    # What was brought is paid: to a written-off house, extra to a house whose shifted material went on, or gone from the slum.
+    again = house.get("again_in_old_form")
+    stays = house.get("written_off") or house.get("moved_on") or went and went.outside
+    if toilet.get("is_cancelled") and (not stays or again and challan is not None and challan["day"] and challan["day"] >= again):
+        found.append(remark("A5", "House {}: the agreement is cancelled{}".format(number, " in its Tracking entry, and Daily Reporting has a new "
+                            "one. Enter the new agreement and its material in the Tracking form in AVNI, as a new entry; then the challans "
+                            "of both can be billed" if again else ""), house=uuid, number=number))
     elif agreement not in VERIFIED_STATES and (agreement != "missing" or agreement_scope):
         found.append(remark("A5", "House {}: agreement not verified yet (the data team checks it; the house can be billed)".format(
             number), kind=REMARK, house=uuid, number=number))
     return found
+
+
+def delivery_problems(uuid, house, phase, delivery, unclear=""):
+    """A35: what only a person can say about the extra deliveries of a house (house: its own facts)."""
+    from invoices.extra import questions_for_a_person
+
+    found = [(True, unclear)] if unclear else []
+    found += questions_for_a_person(house, phase, delivery) if delivery else []
+    return [remark("A35", text, STOP if stops else REMARK, house=uuid, number=house["number"]) for stops, text in found]
 
 
 def monitoring_problem(uuid, number, phase, entry):
@@ -155,6 +181,7 @@ def group_remarks(group, vendor, card_phases):
     for number, material, first in group.get("repeated", []):
         found.append(remark("A1", "House {}: {} is already on {} in this bill (left out)".format(
             number, material, "challan " + first if first != "the toilet data" else first), REMARK))
+    found.extend(remark("A35", text, house=uuid, number=number) for uuid, number, text in group.get("ask", []))
     if houses_for_vendor and group["phase"] not in card_phases:
         found.append(remark("A12", "No rate card of {} for {} materials".format(vendor.name, phase_text(group["phase"]))))
     return found
@@ -192,6 +219,34 @@ def not_given_remarks(group):
         found.append(remark("A30", "{} not given to house{} {} ({}): left out of this item only".format(
             item["material"], "" if len(houses) == 1 else "s", shown, item["why"]),
             material=item["material"], houses=houses))
+    return found
+
+
+def completed_remarks(groups, rows, lines):
+    """A34: completed houses of the bill's slums that never got what this bill has a line for (rows of not_given, with bills).
+
+    An item missing on a house of the chosen challans is left out here: the bill already says so (A30, A32)."""
+    on_challan = {(group["slum_id"], group["phase"], entry["number"]) for group in groups for entry in group["houses"].values()}
+    chosen, sold = {(group["slum_id"], group["phase"]) for group in groups}, {(line["phase"], line["material"].name) for line in lines}
+    houses = {}
+    for row in rows:
+        for label in row["not_given"]:
+            phase = PHASE_OF[label]
+            if (row["slum_id"], phase) not in chosen or not any(covers(label, code, name) for code, name in sold) or (
+                    label in NAMED and (row["slum_id"], phase, row["house"]) in on_challan):
+                continue
+            houses.setdefault((row["slum"], row["slum_id"], phase, label), []).append((row["house"], row["billed"][label]))
+    several = len({slum_id for slum_id, phase in chosen}) > 1
+    found = []
+    for (slum, slum_id, phase, label), listed in houses.items():
+        shown = ", ".join(house + (" (already on bill {})".format(", ".join(numbers)) if numbers else "") for house, numbers in listed[:12])
+        if len(listed) > 12:
+            shown += " and {} more (all on the Invoices overview)".format(len(listed) - 12)
+        open_ones = sum(1 for house, numbers in listed if not numbers)
+        found.append(remark("A34", "Completed, {} not given{}: house{} {}.{}".format(
+            label, " in " + slum if several else "", "" if len(listed) == 1 else "s", shown,
+            " No {} to bill for {}.".format(label.lower() if label in NAMED else label, "it" if open_ones == 1 else "them")
+            if open_ones else ""), slum=slum_id, houses=[house for house, numbers in listed]))
     return found
 
 
@@ -281,6 +336,7 @@ def remarks(draft):
     for group in draft["groups"]:
         found.extend(group_remarks(group, draft["vendor"], card_phases))
     found.extend(draft["held"])
+    found.extend(completed_remarks(draft["groups"], draft["completed_not_given"], draft["lines"]))
     seen_houses = set()
     for line in draft["lines"]:
         found.extend(line_remarks(line, draft["vendor"]))

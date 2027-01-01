@@ -91,7 +91,8 @@ def households(slum_id, uuids=None, start=None):
         missing_challan = {gap.phase: gap for gap in open_gaps[uuid] if gap.kind == "no_challan"}
         lines = [line("agreement", "Agreement", state_of(agreement), item=agreement)]
         if agreement and agreement.facts.get("is_cancelled"):
-            lines[0] = line("agreement", "Agreement", "missing", "The agreement is cancelled", agreement)
+            lines[0] = line("agreement", "Agreement", "missing",
+                            "The house is written off" if agreement.facts.get("written_off") else "The agreement is cancelled", agreement)
         for phase in PHASES:
             on_phase = [item for item in own if item.kind == CHALLAN_HOUSE and item.phase == phase]
             if on_phase or (given.get(phase) and given[phase] >= start_text):
@@ -144,8 +145,8 @@ def check(slum, numbers):
     for entry in households(slum.id).values():
         by_number[normalize_household_number(entry["number"])] = entry
     late = {
-        normalize_household_number(row.household_number)
-        for row in ToiletConstruction.objects.filter(slum=slum, agreement_date__gte=setting.verify_from)
+        normalize_household_number(number) for number in ToiletConstruction.objects.filter(
+            slum=slum, agreement_date__gte=setting.verify_from).values_list("household_number", flat=True)
     }
     # Papers checked once and now gone (voided, moved, a new slum data version) keep the household in the rule.
     once = {normalize_household_number(number) for number in Item.objects.filter(

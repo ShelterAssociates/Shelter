@@ -218,6 +218,7 @@ LINK_KEYS = (
     "Household_id", "rhs_uuid", "ff_url", "ff_uuid", "family_photo_url", "toilet_photo_url", "no_rhs_flag",
     "delay_flag", "material_shifts", "incorrect_cpod", "checks", "a_missing", "p1_missing", "p2_missing",
     "p3_missing", "a_amb", "p1_amb", "p2_amb", "p3_amb", "c_amb", "tc_id", "sbm_id",
+    "received_phases",
 )
 
 
@@ -230,6 +231,12 @@ def phase_columns(fields):
             for phase, name in PHASE_TITLES for field, title, kind in fields]
 
 
+MOVED_COLUMNS = [
+    column("received_from", "Received from"),
+    column("extra_material", "Extra material"),
+    column("material_total", "Material total"),
+]
+
 NEW_GROUPS = (
     ("progress", "Toilet progress", [
         column("toilet_form", "Toilet form"),
@@ -237,6 +244,7 @@ NEW_GROUPS = (
         column("p1_items", "Phase 1 items"),
         column("p2_items", "Phase 2 items"),
         column("late", "Late", "flag"),
+        column("not_given", "Not given", "flag"),
         column("completion_delayed", "Completion delayed"),
         column("connected_on", "Connected to drainage", "date"),
         column("in_use", "In use"),
@@ -244,6 +252,7 @@ NEW_GROUPS = (
         column("shifted", "Material shifted?"),
         column("shifted_to", "Shifted to"),
         column("shifted_on", "Shifted on"),
+    ] + MOVED_COLUMNS + [
         column("both_forms", "On both forms", "flag"),
     ] + phase_columns((("vendors", "vendors", ""),))),
     ("monitoring", "Monitoring", phase_columns((
@@ -317,6 +326,7 @@ OVERVIEW_COLUMNS = [
     column("phase_two_material_date_str", "Phase 2", "date"),
     column("phase_three_material_date_str", "Phase 3 (door)", "date"),
     column("completion_date_str", "Completed on", "date"),
+    column("not_given", "Not given", "flag"),
     column("status", "Toilet status"),
     column("in_use", "In use"),
     column("mon_status", "Monitoring", "status"),

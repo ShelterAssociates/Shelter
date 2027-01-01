@@ -34,7 +34,12 @@ def uuid_of(item):
 
 def latest_tracking(household_record, api):
     """The household's newest done tracking entry, as the form's own rule picks it. None when it has none."""
-    best = None
+    return max(tracking_entries(household_record, api), key=order_of, default=None)
+
+
+def tracking_entries(household_record, api):
+    """Every done tracking entry of the household."""
+    found = []
     for item in household_record.get("enrolments") or []:
         enrolment = api.get_json(paths.program_enrolment(uuid_of(item)))
         if enrolment.get("Voided") or enrolment.get("Program") != register.PROGRAM:
@@ -45,9 +50,8 @@ def latest_tracking(household_record, api):
                 continue
             if encounter.get("Encounter type") != register.TRACKING:
                 continue
-            if best is None or order_of(encounter) > order_of(best):
-                best = encounter
-    return best
+            found.append(encounter)
+    return found
 
 
 def order_of(encounter):

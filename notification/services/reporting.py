@@ -48,7 +48,7 @@ def active_run():
 
 
 class _Record(object):
-    __slots__ = ("slum", "household", "key", "city", "city_id", "failed", "reason")
+    __slots__ = ("slum", "household", "key", "city", "city_id", "failed", "skipped", "reason")
 
     def __init__(self, slum, household, key, city=None, city_id=None):
         self.slum = slum
@@ -57,11 +57,17 @@ class _Record(object):
         self.city = city
         self.city_id = city_id
         self.failed = False
+        self.skipped = False
         self.reason = ""
 
     def mark_failed(self, reason):
         if not self.failed:
             self.failed = True
+            self.reason = reason
+
+    def mark_skipped(self, reason):
+        if not self.failed:
+            self.skipped = True
             self.reason = reason
 
 
@@ -280,6 +286,11 @@ class StepRecorder(object):
                 "FAIL", self.name, city_name, item.slum, item.household,
                 item.reason, key=item.key,
             )
+        elif item.skipped:
+            self.total -= 1     # as for a record skipped before it was opened
+            self.skipped += 1
+            bucket["skipped"] += 1
+            self.run.writer.line("SKIP", self.name, city_name, item.slum, item.household, item.reason, key=item.key)
         else:
             self.ok += 1
             bucket["ok"] += 1
@@ -488,3 +499,13 @@ def skip(slum=None, reason=""):
     step = getattr(_state, "step", None)
     if step is not None:
         step.skip(slum=slum, reason=reason)
+
+
+def skip_record(slum=None, reason=""):
+    """The record being processed is left out after all: it counts once, as skipped, under its own household and key.
+    Outside a record it is a plain skip."""
+    record = getattr(_state, "record", None)
+    if record is not None:
+        record.mark_skipped(reason)
+    else:
+        skip(slum=slum, reason=reason)
