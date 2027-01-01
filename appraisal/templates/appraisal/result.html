@@ -1,0 +1,58 @@
+{% extends "appraisal/office/base.html" %}{% load appraisal_words %}
+{% block title %}{{ form.name }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:results" %}">All results</a></p>
+<div class="ao-head"><div><h1>{{ form.name }}</h1><p>{{ form.round }}.{% if form.designation %} {{ form.designation }}.{% endif %}{% if form.team_name %} {{ form.team_name }}.{% endif %} {{ form.get_state_display }}{% if row.with %}, now with {{ row.with }}{% endif %}.
+    </p></div><div class="ao-acts">{% if viewer.office %}<a class="ph-btn" href="{% url "appraisal:office_form" form.key %}">Steps and history</a>{% endif %}{% if row.report %}<a class="ph-btn ph-btn--primary" href="{% url "appraisal:report_pdf" form.key %}">Report (PDF)</a>{% endif %}{% if viewer.management %}<a class="ph-btn" href="{% url "appraisal:result_export" form.key %}">Download Excel</a>
+    {% endif %}</div></div>
+{% if problem %}<p class="ao-wrong" role="alert">{{ problem }}</p>{% endif %}
+{% if form.round.together %}{% include "appraisal/report/on_page.html" %}{% else %}
+<dl class="ao-counts"><div><dt>Final mark{% if row.percent is not None and not row.finished %} so far{% endif %}</dt>
+    <dd>{% if row.percent is not None %}{{ row.percent|percent }}%{% elif row.final_shown %}None yet{% else %}Shown later{% endif %}</dd>
+  </div>{% if row.own is not None %}<div><dt>Own answers</dt><dd>{{ row.own|percent }}%</dd></div>{% endif %}
+  {% for one in row.checkers %}{% if one.percent is not None %}<div><dt>{{ one.name }}</dt>
+        <dd>{{ one.percent|percent }}%</dd></div>{% endif %}{% endfor %}{% if row.percent_360 is not None %}<div><dt>360 mark</dt><dd>{{ row.percent_360|percent }}%</dd></div>{% endif %}{% if row.core is not None and row.core != row.percent %}
+    <div><dt>Common questions</dt><dd>{{ row.core|percent }}%</dd></div>{% endif %}</dl>
+{% if row.few %}<p class="ao-warn">Few answers: only {{ form.counted }} of {{ form.countable }} questions have a mark.</p>{% endif %}
+{% if row.feedback_later %}<section class="ao-card"><h2>360 feedback</h2><p>What colleagues say shows {{ row.feedback_later }}.</p></section>{% elif row.feedback %}
+<section class="ao-card"><h2>360 feedback</h2>
+  {% if row.groups %}<dl class="ao-counts">{% if row.own is not None %}<div><dt>Own answers</dt><dd>{{ row.own|percent }}%</dd></div>{% endif %}
+    {% if row.percent is not None %}<div><dt>Seniors, final mark</dt><dd>{{ row.percent|percent }}%</dd></div>{% endif %}
+    {% for one in row.groups %}<div><dt>{{ one.name }}, {{ one.people }} people</dt><dd>{{ one.percent|percent }}%</dd></div>{% endfor %}
+    {% if row.percent_360 is not None %}<div><dt>360 mark</dt><dd>{{ row.percent_360|percent }}%</dd></div>{% endif %}</dl>
+  <p class="ao-help">{% if row.percent_360 is not None %}The 360 mark puts together the final mark of the seniors (weight {{ form.round.weight_seniors }}){% for one in row.groups %}{% if forloop.last %} and {% else %}, {% endif %}{{ one.name }} (weight {{ one.weight }}){% endfor %}{% if row.no_marks_from %}; no marks came from {{ row.no_marks_from|join:", " }}, so that weight is left out{% endif %}. {{ row.feedback.sent }} of {{ row.feedback.asked }} colleagues sent their feedback.{% elif row.percent is None %}There is no 360 mark, because the seniors gave no mark.{% else %}There is no 360 mark, because these colleagues have no weight in this evaluation.{% endif %}</p>
+  {% else %}<p>Too few colleagues gave marks to show them. At least {{ row.least }} are needed, so that nobody can tell who said what.</p>{% endif %}
+  {% if row.groups and feedback_lines %}<h3>Question by question, in marks</h3>
+  {% if furthest %}<p>Furthest from the own answer: <b>{{ furthest.question.code }} {{ furthest.question.title }}</b>, {{ furthest.apart.number|floatformat:"-2" }} {% if furthest.apart.higher %}higher{% else %}lower{% endif %} ({{ furthest.apart.name }}).</p>{% endif %}
+  {% if row.overall %}<p class="ao-soft">The seniors gave one overall mark, so they have no marks by question.</p>{% endif %}
+  <table class="ao-table"><thead><tr><th>Question</th><th class="ao-right">Own</th><th class="ao-right">Seniors</th>{% for one in row.groups %}<th class="ao-right">{{ one.name }}</th>{% endfor %}<th class="ao-right">Out of</th><th>Largest difference from own</th></tr></thead><tbody>
+  {% for line in feedback_lines %}<tr><td data-label="Question">{{ line.question.code }} {{ line.question.title }}{% if line.only_colleagues %}<br><span class="ao-soft">only colleagues answer this</span>{% endif %}</td>
+    <td data-label="Own" class="ao-right">{{ line.own|floatformat:"-2" }}</td><td data-label="Seniors" class="ao-right">{{ line.final|floatformat:"-2" }}</td>
+    {% for name, value in line.groups %}<td data-label="{{ name }}" class="ao-right">{% if value is None %}<span class="ao-soft">too few</span>{% else %}{{ value|floatformat:"-2" }}{% endif %}</td>{% endfor %}
+    <td data-label="Out of" class="ao-right">{{ line.most|floatformat:"-2" }}</td><td data-label="Difference">{% if line.apart %}{{ line.apart.number|floatformat:"-2" }} {% if line.apart.higher %}higher{% else %}lower{% endif %} ({{ line.apart.name }}){% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+  {% for name, texts in feedback_texts %}<h3>{{ name }}</h3><ul class="ao-list">{% for text in texts %}<li class="ao-text">{{ text }}</li>{% endfor %}</ul>{% endfor %}</section>{% endif %}{% endif %}
+<section class="ao-card"><h2>Papers sent back</h2>{% if not row.papers.known %}
+    <p>Not known: no AVNI name is set for this person.</p>{% elif row.papers.nothing_checked %}
+    <p>No papers were checked in this period.</p>{% else %}<dl class="ao-counts">
+      <div><dt>Challans</dt><dd>{{ row.challans }}</dd></div><div><dt>Agreements</dt>
+        <dd>{{ row.agreements }}</dd></div></dl>{% if row.papers.reasons %}<p>Most given reasons: {% for text, count in row.papers.reasons %}{{ text }} ({{ count }}){% if not forloop.last %},
+          {% endif %}{% endfor %}</p>{% endif %}{% endif %}<p class="ao-help">For information only. Not part of the mark.</p></section>
+{% for review in found.steps %}{% if review.remark_person or review.office_remark %}
+    <section class="ao-card"><h2>Remarks of {{ review.name }}</h2>{% if review.remark_person %}
+        <h3>For {{ form.name }}</h3><p class="ao-text">{{ review.remark_person }}</p>{% endif %}
+      {% if review.office_remark %}<h3>Only for seniors and management</h3><p class="ao-text">{{ review.office_remark }}</p>{% endif %}</section>
+  {% endif %}{% endfor %}
+{% if not form.round.together %}<section class="ao-card"><h2>Question by question</h2>{% if found.lines %}
+    <ul class="ao-list">{% for line in found.lines %}<li><h3>{{ line.question.code }} {{ line.question.title }}</h3>
+          <dl class="ao-answers">{% if line.own %}<div><dt>Own answer</dt><dd class="ao-text">{{ line.own }}</dd></div>{% endif %}
+            {% for cell in line.cells %}{% if cell.words or cell.note %}<div><dt>{{ cell.name }}</dt>
+            <dd class="ao-text">{{ cell.words }}{% if cell.agreed %} (agreed){% endif %}{% if cell.points is not None and line.question.scored %} <b>{{ cell.points|floatformat }}</b>
+            {% endif %}{% if cell.note %}
+{{ cell.note }}{% endif %}</dd></div>{% endif %}{% endfor %}{% if line.final is not None %}
+<div><dt>Counts</dt><dd><b>{{ line.final|floatformat }}</b> of {{ line.question.most|floatformat }}</dd></div>{% endif %}</dl></li>
+{% endfor %}</ul>{% else %}<p>Nothing has been sent yet.</p>{% endif %}</section>{% endif %}
+{% if form.reply %}<section class="ao-card"><h2>What {{ form.name }} says about the result</h2><p class="ao-text">{{ form.reply }}</p></section>{% endif %}
+{% if years %}<section class="ao-card"><h2>Other years</h2><ul class="ao-list">
+      {% for one in years %}<li><a href="{% url "appraisal:result" one.form.key %}">{{ one.form.round }}</a>{% if one.percent is not None %}: <b>{{ one.percent|percent }}%</b>{% if one.core is not None %} <span class="ao-soft">(common questions {{ one.core|percent }}%)</span>
+            {% endif %}{% endif %}{% if one.percent_360 is not None %}{% if one.form.round.together %}: others {{ one.index.others }} out of 100{% else %}, 360 mark {{ one.percent_360|percent }}%{% endif %}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% endblock %}

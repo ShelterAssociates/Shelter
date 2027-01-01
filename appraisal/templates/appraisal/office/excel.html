@@ -1,0 +1,31 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ title }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url back %}">Back</a></p>
+<div class="ao-head"><div><h1>{{ title }}</h1><p>{{ words }}</p></div><div class="ao-acts">
+    <a class="ph-btn" href="{% url template_url %}">Download the template</a></div></div>
+{% if problem %}<p class="ao-wrong" role="alert">{{ problem }}</p>{% endif %}
+<section class="ao-card"><h2>1. Pick the file</h2>
+  <form method="post" enctype="multipart/form-data" class="ao-inline">{% csrf_token %}
+    <div><label class="ao-label" for="file">Excel file (.xlsx)</label><input type="file" id="file" name="file" accept=".xlsx" required>
+    </div><button class="ph-btn{% if not plan %} ph-btn--primary{% endif %}" name="act" value="check">Check the file</button></form></section>
+{% if plan %}
+<section class="ao-card"><h2>2. Look at it, then save</h2>
+  <p>{{ adds }} new, {{ changes }} changed{% if same %}, {{ same }} as before{% endif %}{% if bad %}, <b class="ao-warn">{{ bad }} to put right</b>{% endif %}.</p>
+  {% if bad %}<p>Nothing is saved yet. Correct these rows in the file and check it again.</p>
+    {% else %}<form method="post">{% csrf_token %}<button class="ph-btn ph-btn--primary" name="act" value="save">Save all {{ plan|length }} rows</button>
+    </form>{% endif %}
+  <table class="ao-table"><thead><tr><th>Row</th><th>{% if what == "people" %}Name{% else %}Question{% endif %}</th>
+        <th>{% if what == "people" %}Place{% else %}Part{% endif %}</th><th>What happens</th></tr></thead>
+    <tbody>
+  {% for entry in plan %}<tr{% if entry.problem %} class="is-bad"{% endif %}>
+      <td data-label="Row">{{ entry.row }}</td><td data-label="{% if what == "people" %}Name{% else %}Question{% endif %}"><b>{% if what == "people" %}{{ entry.name }}{% else %}{{ entry.code }}</b> {{ entry.title }}<b>{% endif %}</b>
+      </td>
+    <td data-label="{% if what == "people" %}Place{% else %}Part{% endif %}">
+      {% if what == "people" %}{{ entry.level }}{% if entry.team %}, {{ entry.team }}{% endif %}{% if entry.boss %}, reports to {{ entry.boss }}{% endif %}{% else %}{{ entry.part }}{% if entry.new_part %} (new)
+        {% endif %}{% endif %}</td>
+    <td data-label="What happens">{% if entry.problem %}<span class="ao-warn">{{ entry.problem }}</span>{% elif entry.action == "add" %}Is added{% elif entry.action == "same" %}<span class="ao-soft">Stays as it is</span>{% elif entry.changes %}{% for text in entry.changes %}{{ text }}{% if not forloop.last %}<br>{% endif %}{% endfor %}{% else %}Is changed
+      {% endif %}</td></tr>{% endfor %}</tbody></table>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,6 @@
+{% extends "appraisal/plain.html" %}
+{% block title %}{{ words.title }}{% endblock %}
+{% block content %}
+<section class="ap-card"><h1>{{ words.title }}</h1><p role="alert">{{ words.not_made }}</p>
+  <p class="ap-links"><a href="{% url "appraisal:my_result" form.key %}">{{ words.back }}</a></p></section>
+{% endblock %}

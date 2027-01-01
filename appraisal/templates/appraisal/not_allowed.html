@@ -1,0 +1,6 @@
+{% extends "appraisal/plain.html" %}{% load appraisal_words %}
+{% block content %}{% both_words "not_allowed" as title %}{% both_words "not_allowed_text" as text %}
+<section class="ap-card ap-message"><h1>{% for line in title %}<span{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</span>{% endfor %}</h1>
+{% for line in text %}<p{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</p>{% endfor %}
+<p><a class="ap-button" href="{% url "login_success" %}">Back to the site</a></p></section>
+{% endblock %}
