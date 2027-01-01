@@ -1,0 +1,8 @@
+<select class="ph-select" name="rule_source" aria-label="Question"><option value="">Pick a question</option>
+  {% for one in sources %}<option value="{{ one.pk }}" data-asked="{{ one.asked }}"{% if condition.source == one.pk %} selected{% endif %}>
+      {{ one.code }} {{ one.title_en|truncatechars:60 }}{% if not one.is_active %} (not in use){% endif %}</option>{% endfor %}</select>
+<select class="ph-select" name="rule_test" aria-label="Test">{% for value, words in tests %}
+    <option value="{{ value }}"{% if condition.test == value %} selected{% endif %}>{{ words }}</option>{% endfor %}</select>
+<input class="ph-input" name="rule_value" value="{{ condition.value|default:"" }}" maxlength="80" placeholder="Answer" aria-label="Answer to compare with">
+<select class="ph-select" data-answers hidden aria-label="Answer to compare with"></select>
+<button type="button" class="ph-btn ao-small" data-remove>Remove</button>

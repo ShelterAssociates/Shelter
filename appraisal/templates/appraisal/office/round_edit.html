@@ -1,0 +1,28 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ round.name|default:"New evaluation" }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% if round %}{% url "appraisal:round" round.pk %}{% else %}{% url "appraisal:rounds" %}{% endif %}">Back</a></p>
+<div class="ao-head"><h1>{{ round.name|default:"New evaluation" }}</h1></div>
+<form method="post" class="ao-form" data-leave>{% csrf_token %}{% for error in form.non_field_errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
+<section class="ao-card"{% if not round.started_at %} data-ways{% endif %}><fieldset class="ao-field"><legend><h2>{{ form.together.label }}</h2></legend>
+  <div class="ao-columns">{% for radio in form.together %}<label class="ao-tick" for="{{ radio.id_for_label }}">{{ radio.tag }}<span><b>{{ radio.choice_label }}</b><br><span class="ao-soft">{% if radio.data.value %}You name a supervisor and colleagues for each person. They all evaluate at the same time and count alike. The report names nobody.{% else %}The boss marks first, then the seniors above. Colleagues can give 360 feedback beside them.{% endif %}</span></span></label>{% endfor %}</div></fieldset>
+  {% for error in form.together.errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
+  {% if round.started_at %}<p class="ao-soft">This is fixed since the evaluation has started.</p>{% endif %}</section>
+<section class="ao-card"><h2>Name and days</h2><div class="ao-fields">{% for field in form %}{% if field.name not in form.FEEDBACK and field.name not in form.WEIGHTS and field.name != "together" and field.name != "notice_en" and field.name != "notice_mr" %}
+      {% if field.name == "lock_each" %}{% include "appraisal/office/switch.html" %}
+        {% elif field.name in form.STEPS_ONLY %}{% include "appraisal/office/field.html" with way="steps" %}
+        {% else %}{% include "appraisal/office/field.html" %}{% endif %}{% endif %}{% endfor %}</div>
+  <p class="ao-help" data-way="together"{% if not form.together_now %} hidden{% endif %}>Own answers and answers about others have the same last day.</p></section>
+<section class="ao-card"><h2 data-way="steps"{% if form.together_now %} hidden{% endif %}>360 feedback</h2><h2 data-way="together"{% if not form.together_now %} hidden{% endif %}>Confidential results</h2>
+  <p data-way="steps"{% if form.together_now %} hidden{% endif %}>People below and on the same level say how they see a person, beside the marks of the seniors. Nobody is told who wrote what. The final mark of the seniors stays as it is.</p>
+  <p data-way="together"{% if not form.together_now %} hidden{% endif %}>Who evaluates whom is set on the next page, in a table or with Excel.</p>
+  {% if round.started_at and not form.together_now %}<p class="ao-soft">The evaluation has started, so only whether people may pick somebody themselves can still change.</p>{% endif %}
+  <div class="ao-fields">{% include "appraisal/office/switch.html" with field=form.feedback_on way="steps" %}{% include "appraisal/office/switch.html" with field=form.feedback_choose way="steps" %}
+    {% include "appraisal/office/field.html" with field=form.feedback_same way="steps" %}<div>{% include "appraisal/office/field.html" with field=form.feedback_least %}
+      <p class="ao-help" data-way="steps" data-least="{{ form.LEAST_STEPS }}"{% if form.together_now %} hidden{% endif %}>From {{ form.LEAST_STEPS }} to 10. A smaller group is never shown by itself.</p>
+      <p class="ao-help" data-way="together" data-least="{{ form.LEAST_TOGETHER }}"{% if not form.together_now %} hidden{% endif %}>From {{ form.LEAST_TOGETHER }} to 10. With fewer answers the report stays empty. Take 3 or more if you can: with 2, each evaluator can work out the marks the other gave.</p></div></div>
+  <div data-way="steps"{% if form.together_now %} hidden{% endif %}><h3>The 360 mark</h3><p>The three weights are 100 together. A side without a result is left out and the others share its weight.</p>
+  <div class="ao-fields ao-fields--small">{% for field in form %}{% if field.name in form.WEIGHTS %}{% include "appraisal/office/field.html" %}{% endif %}{% endfor %}</div></div></section>
+<section class="ao-card"><h2>What people read before they start</h2><div class="ao-columns">{% include "appraisal/office/field.html" with field=form.notice_en %}{% include "appraisal/office/field.html" with field=form.notice_mr %}</div></section>
+<div class="ao-bar"><button class="ph-btn ph-btn--primary">Save{% if not round %} and look at the list{% endif %}</button></div></form>
+{% endblock %}

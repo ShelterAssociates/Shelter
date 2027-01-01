@@ -1,0 +1,5 @@
+<div class="ao-field{% if wide %} ao-field--wide{% endif %}"{% if kinds %} data-kinds="{{ kinds }}"{% endif %}{% if way %} data-way="{{ way }}"{% if form.together_now %} hidden{% endif %}{% endif %}>
+  <label class="ao-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="ao-must">needed</span>{% endif %}</label>
+  {{ field }}{% if field.help_text %}<p class="ao-help">{{ field.help_text }}</p>{% endif %}
+  {% for error in field.errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
+</div>

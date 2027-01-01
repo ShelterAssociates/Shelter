@@ -1,0 +1,7 @@
+{% comment %}Checking path: one select per step. steps = values like "above:1"; path_choices from services/paths.py.{% endcomment %}
+<div class="ao-rows ao-path" data-rows data-most="8">
+  <ol data-list>{% for value in steps %}<li data-row>{% include "appraisal/office/path_step.html" %}</li>{% endfor %}</ol>
+  <template><li data-row>{% include "appraisal/office/path_step.html" with value="" %}</li></template>
+  <button type="button" class="ph-btn" data-add>Add a step</button>
+  <p class="ao-help">The steps go from top to bottom. The last one is final.</p>
+</div>

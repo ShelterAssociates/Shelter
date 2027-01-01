@@ -1,0 +1,4 @@
+<select class="ph-select" name="audience" aria-label="Who gets this part">
+  <option value="">Pick who</option>{% for heading, pairs in choices %}{% if heading %}<optgroup label="{{ heading }}">{% endif %}
+    {% for one, words in pairs %}<option value="{{ one }}"{% if one == value %} selected{% endif %}>{{ words }}</option>{% endfor %}
+    {% if heading %}</optgroup>{% endif %}{% endfor %}</select><button type="button" class="ph-btn ao-small" data-remove>Remove</button>

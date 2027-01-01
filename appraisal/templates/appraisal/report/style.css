@@ -1,0 +1,124 @@
+{% for family, weight, source in fonts %}@font-face { font-family: "{{ family }}"; font-weight: {{ weight }}; src: url("{{ source|safe }}"); }
+{% endfor %}
+@page { size: A4; margin: 15mm 7mm 11mm; background: url("{{ behind|safe }}") no-repeat center; background-size: 210mm 297mm;
+  font-family: "Report Latin", "Report Devanagari", sans-serif; font-size: 7.5pt; color: #545454;
+  @top-left { content: ""; background: url("{{ logo|safe }}") no-repeat left center; background-size: 22mm auto; width: 30mm; }
+  @top-right { content: string(person); text-align: right; vertical-align: middle; width: 130mm; }
+  @bottom-left { content: "Confidential\a0\a0\a0गोपनीय"; vertical-align: middle; width: 90mm; text-align: left; }
+  @bottom-right { content: "Page " counter(page) " of " counter(pages) "\a0\a0\a0\a0पान " counter(page) " / " counter(pages); vertical-align: middle; width: 80mm; text-align: right; } }
+@page :first { margin-top: 8mm; @top-left { background: none; } @top-right { content: none; } }
+
+* { box-sizing: border-box; }
+html { font-family: "Report Latin", "Report Devanagari", sans-serif; font-size: 8.5pt; line-height: 1.36; color: #2b2b2b; }
+body, p, h1, h2, h3, ol { margin: 0; padding: 0; }
+p, td, th, li, h1, .said-text { overflow-wrap: break-word; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+td, th { padding: 0; text-align: left; vertical-align: top; font-weight: normal; }
+h2 { margin: 5mm 0 2mm; font-size: 12pt; line-height: 1.3; font-weight: bold; page-break-after: avoid; break-after: avoid; }
+h3 { font-size: 9.5pt; line-height: 1.35; font-weight: bold; page-break-after: avoid; break-after: avoid; }
+.whole, tr, .notice { page-break-inside: avoid; break-inside: avoid; }
+.stay { page-break-after: avoid; break-after: avoid; }
+.box { border: .3mm solid #a9adb2; }
+.between { width: 3mm; }
+
+/* Two or three languages: under each other, or beside each other where the texts are short. */
+.stacked > span { display: block; }
+.in-mr, .in-hi { font-weight: normal; color: #545454; font-size: 95%; }
+.beside > span + span { margin-left: 1.2mm; }
+.soft, .label, .of { color: #545454; }
+.soft { font-size: 7.5pt; }
+.label { font-size: 7.5pt; line-height: 1.35; }
+
+.top { margin-bottom: 3mm; }
+.top::after { content: ""; display: block; clear: both; }
+.logo { width: 36mm; display: block; float: left; }
+.secret { float: right; padding-top: 3mm; font-size: 10pt; font-weight: bold; }
+.panel { background: #545454; color: #ffffff; border: .3mm solid #545454; }
+.panel .in-mr, .panel .label { color: #eaeaea; }
+.who { padding: 3mm 4mm 3.5mm; }
+.when { width: 38mm; padding: 3mm 4mm 3mm 0; text-align: right; }
+.kind { font-size: 9.5pt; }
+.panel h1 { string-set: person content(); font-size: 18pt; line-height: 1.2; font-weight: bold; }
+.panel h1.long { font-size: 13pt; }
+.post { margin-top: .5mm; font-size: 9.5pt; }
+.year { font-size: 13pt; font-weight: bold; }
+.facts td { padding: 1.8mm 3mm; border: .3mm solid #a9adb2; }
+
+.tile { padding: 2.2mm 3.5mm; border: .3mm solid #a9adb2; }
+.tile-name { font-size: 9.5pt; font-weight: bold; }
+.large { height: 10mm; margin: .3mm 0 1mm; font-size: 23pt; line-height: 10mm; font-weight: bold; }
+.nothing { display: block; padding-top: 1mm; font-size: 9pt; line-height: 1.35; }
+.tile .soft { margin-top: 1.5mm; }
+.self { background: #fdf4d1; }
+.others { background: #e7eef7; }
+.apart { background: #f1f1f1; }
+.track { height: 2.2mm; background: #ffffff; }
+.tile .track { height: 2.8mm; }
+.track.empty { background: none; }
+.bar { height: 100%; }
+.self-bar { background: #f5c518; }
+.others-bar { background: #004aad; }
+.notice { margin-top: 3mm; padding: 2.5mm 3.5mm; border: .3mm solid #a9adb2; font-weight: bold; }
+
+.read { margin-top: 3mm; font-size: 8pt; }
+.read .box { padding: 2.2mm 3.5mm; }
+.read h3 { margin-bottom: 1.2mm; }
+.how td { padding-bottom: 1mm; }
+.how .mark { width: 9mm; padding-top: .7mm; }
+.swatch { width: 5.5mm; height: 2.2mm; }
+.names { margin-top: 1.2mm; }
+
+.overview { margin-bottom: 3mm; }
+.overview th, .overview td { border: .25mm solid #c6cacf; padding: .9mm 2mm; vertical-align: middle; }
+.overview th { background: #f1f1f1; vertical-align: bottom; font-weight: bold; }
+.overview tbody tr:first-child, .overview tbody tr:nth-last-child(2) { page-break-after: avoid; break-after: avoid; }
+.overview .o-part td { background: #f8f8f8; font-weight: bold; page-break-after: avoid; break-after: avoid; }
+.overview .o-part { page-break-after: avoid; break-after: avoid; }
+.overview .o-bars { width: 42mm; }
+.o-bars .track { background: #ececec; margin: .6mm 0; }
+.overview .o-figure { width: 19mm; text-align: right; }
+.o-figure .swatch { margin: 0 0 .8mm auto; }
+.no-bar { background: none; }
+.of { font-size: 7.5pt; }
+
+.apart-side h3 { padding: 1.2mm 3mm; background: #f1f1f1; border-bottom: .25mm solid #c6cacf; }
+.apart-side > p { padding: 1.5mm 3mm; }
+.apart-list td { padding: 1.1mm 3mm; border-top: .25mm solid #c6cacf; vertical-align: middle; }
+.apart-list tr:first-child td { border-top: none; }
+.apart-list .apart-number { width: 17mm; text-align: right; font-size: 10pt; font-weight: bold; }
+
+.part { margin: 3mm 0 1.5mm; }
+.pair, .question, .written { margin-bottom: 3mm; }
+.q-title { padding: 1.3mm 3mm 1.5mm; background: #f1f1f1; border-bottom: .25mm solid #c6cacf; }
+.q-title .stacked > .in-en { font-size: 9pt; font-weight: bold; }
+.figures td { width: 31%; padding: .7mm 2mm; border: .25mm solid #c6cacf; border-top: none; vertical-align: middle; }
+.figures td:first-child { border-left: none; padding-left: 3mm; }
+.figures td:last-child { width: 38%; border-right: none; }
+.figure { margin-left: 1mm; font-size: 11pt; line-height: 1.25; }
+.picks { font-size: 8pt; line-height: 1.28; }
+.picks td { padding: .55mm 0; border-top: .2mm solid #dfe2e5; vertical-align: middle; }
+.picks tr:first-child td { border-top: none; }
+.picks .p-name { width: 70mm; padding-left: 3mm; padding-right: 2mm; }
+.wide .p-name { width: 105mm; }
+.narrow .p-name { width: 56mm; }
+.p-own { width: 17mm; }
+.narrow .p-own { width: 14mm; }
+.own-mark { display: inline-block; padding: 0 1.2mm; background: #f5c518; font-size: 7pt; }
+.own-mark .in-mr { color: #2b2b2b; }
+.p-bar .bar { height: 2.6mm; }
+.picks .p-count { width: 9mm; padding-right: 3mm; text-align: right; font-weight: bold; }
+.picks .p-count.zero { font-weight: normal; color: #545454; }
+.aside td { color: #545454; }
+.under { padding: .6mm 3mm 1mm; }
+.c-part { padding: 1.2mm 3mm 1.5mm; border-top: .25mm solid #c6cacf; }
+.said-side .c-part:first-child { border-top: none; }
+.c-head { font-size: 7.5pt; font-weight: bold; page-break-after: avoid; break-after: avoid; }
+.comments { padding-left: 4.5mm; orphans: 2; widows: 2; }
+.comments li { margin-top: .4mm; }
+.said-text { orphans: 2; widows: 2; }
+
+.wrote { padding: 1.5mm 3mm 2mm; box-decoration-break: clone; }
+td.wrote + td.wrote { border-left: .25mm solid #c6cacf; }
+div.wrote.self { page-break-after: avoid; break-after: avoid; }
+div.wrote + div.wrote { border-top: .25mm solid #c6cacf; }
+.w-name { font-weight: bold; page-break-after: avoid; break-after: avoid; }

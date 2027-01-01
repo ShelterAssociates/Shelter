@@ -12,6 +12,7 @@ from .forms import (
 from utils.validators import AmountRangeAdminMixin, PlainTextAdminMixin
 from verification.services import readiness
 from utils.dated import DatedAdminMixin
+from appraisal.login_guard import GuardedLogins
 
 FUND_RANGE = (0, 99999999.99)
 
@@ -316,7 +317,7 @@ class SponsorProjectMOUAdmin(DatedAdminMixin, AmountRangeAdminMixin, admin.Model
 admin.site.register(SponsorProjectMOU, SponsorProjectMOUAdmin)
 
 
-class UserAdminCust(UserAdmin):
+class UserAdminCust(GuardedLogins, UserAdmin):
     def save_model(self, request, obj, form, change):
         super(UserAdminCust, self).save_model(request, obj, form, change)
         # import pdb; pdb.set_trace()

@@ -1,0 +1,12 @@
+{% autoescape off %}{{ hello }}
+
+{% for text in paragraphs %}{{ text }}
+
+{% endfor %}{% if password %}{{ password_label }}: {{ password }}
+
+{% endif %}{% if address %}{{ button }}:
+{{ address }}
+
+{% endif %}{% for text in small %}{{ text }}
+{% endfor %}
+Shelter Associates{% endautoescape %}

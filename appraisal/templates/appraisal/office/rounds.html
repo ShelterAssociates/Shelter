@@ -1,0 +1,13 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}Evaluations | Staff appraisal{% endblock %}
+{% block page %}
+<div class="ao-head"><div><h1>Evaluations</h1><p>One evaluation is one year's appraisal. Everything of earlier years stays here.</p></div>
+  <div class="ao-acts"><a class="ph-btn ph-btn--primary" href="{% url "appraisal:round_add" %}">New evaluation</a></div></div>
+{% for row in rows %}<section class="ao-card">
+  <div class="ao-head ao-head--small"><div><h2><a href="{% url "appraisal:round" row.round.pk %}">{{ row.round.name }} {{ row.round.year_label }}</a></h2><p class="ao-soft">{{ row.round.state }}{% if row.round.started_at %}. {% if row.round.together %}{{ row.counts.done }} sent their own answers, {{ row.counts.answering }} still answering.{% else %}{{ row.counts.done }} finished, {{ row.counts.checking }} being checked, {{ row.counts.answering }} still answering.{% endif %}
+    {% endif %}</p></div><div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:round" row.round.pk %}">Open<span class="ao-hidden"> {{ row.round }}</span></a></div></div>
+  {% include "appraisal/office/way.html" with way=row.way %}</section>
+{% empty %}<section class="ao-card ao-empty"><h2>How it goes</h2><ol><li>Put everybody under <a href="{% url "appraisal:people" %}">People</a>, with who they report to.
+    </li><li>Put the questions under <a href="{% url "appraisal:parts" %}">Questions</a>, or upload them with Excel.</li>
+    <li>Make an evaluation, look at the list, and start it.</li><li>Send the links.</li></ol><p><a href="{% url "appraisal:guide" %}">How to use, step by step</a></p></section>{% endfor %}
+{% endblock %}

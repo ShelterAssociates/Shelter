@@ -1,0 +1,3 @@
+<form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="{{ sure }}" data-text="{{ text }}" data-yes="{{ yes }}">
+  {% csrf_token %}<input type="hidden" name="act" value="{{ act }}"><button class="ph-btn{% if primary %} ph-btn--primary{% endif %}">{{ words }}</button>
+</form>

@@ -192,6 +192,9 @@ JOBS = [
     # Donor cards send no email: failures show in the job console only.
     {"key": "donor_cards", "display_name": "Donor cards: numbers filled from the records", "expected_times": "",
      "max_runtime_minutes": 60, "steps": ["fill_cards"], "include_in_digest": False, "alert_on_failure": False},
+    # Staff appraisal: runs only when the appraisal office presses a mail button. Never in the status digest: staff data.
+    {"key": "appraisal_mails", "display_name": "Staff appraisal: personal links by mail", "expected_times": "", "max_runtime_minutes": 60,
+     "steps": ["mails"], "include_in_digest": False, "alert_on_failure": False},
     # Never in the status digest: bulk updates and moves are in the 9 AM summary email
     # (avni_bulk_update purpose); selftest is a smoke test.
     {"key": "avni_bulk_update", "display_name": "AVNI bulk update", "expected_times": "", "max_runtime_minutes": 240,

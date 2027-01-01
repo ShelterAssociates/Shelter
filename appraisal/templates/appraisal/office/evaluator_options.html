@@ -1,0 +1,1 @@
+<option value="">Nobody</option>{% for one in people %}<option value="{{ one.pk }}"{% if one.pk == picked %} selected{% endif %}>{{ one.name }}{% if one.team %} ({{ one.team }}){% endif %}</option>{% endfor %}

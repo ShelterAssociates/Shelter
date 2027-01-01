@@ -1,0 +1,20 @@
+{% extends "appraisal/plain.html" %}{% load donor_card %}
+{% block title %}{{ w.feedback_more }}{% endblock %}
+{% block head %}<script src="{% fresh_static "appraisal/choose.js" %}" defer></script>{% endblock %}
+{% block body_class %}{% if rounds %}ap-choosing{% endif %}{% endblock %}
+{% block content %}
+<p class="ap-links"><a href="{% url "appraisal:home" %}">{{ w.to_my_tasks }}</a></p>
+<section class="ap-card">
+  <h1>{{ w.choose_title }}</h1>
+  {% if message %}<p class="ap-warn" role="alert">{{ message }}</p>{% endif %}
+  {% if rounds %}<label hidden id="ap-find"><span class="ap-label">{{ w.find_name }}</span><input class="ap-input" type="search" autocomplete="off"></label>
+  <p id="ap-nobody" role="status" hidden>{{ w.found_nobody }}</p>{% else %}<p>{{ w.choose_nobody }}</p>{% endif %}
+</section>
+{% if rounds %}<form method="post" id="ap-choose">{% csrf_token %}
+  {% for one in rounds %}<section class="ap-card"><h2>{{ one.round.name }} {{ one.round.year_label }}</h2><p class="ap-soft">{{ one.more }}</p>
+    {% for team, forms in one.teams %}<fieldset class="ap-choices"><legend>{{ team }}</legend>
+      {% for form in forms %}<label class="ap-choice"><input type="radio" name="form" value="{{ form.pk }}" required><span><b>{{ form.name }}</b>{% if form.designation %}<br>{{ form.designation }}{% endif %}</span></label>{% endfor %}
+    </fieldset>{% endfor %}</section>{% endfor %}
+</form>{% endif %}
+{% endblock %}
+{% block after %}{% if rounds %}<div class="ap-bar ap-bar--one"><button class="ap-button ap-wide" form="ap-choose">{{ w.go_on }}</button></div>{% endif %}{% endblock %}

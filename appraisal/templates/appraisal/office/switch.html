@@ -1,0 +1,4 @@
+<div class="ao-field"{% if kinds %} data-kinds="{{ kinds }}"{% endif %}{% if way %} data-way="{{ way }}"{% if form.together_now %} hidden{% endif %}{% endif %}>
+  <label class="ac-switch" for="{{ field.id_for_label }}">{{ field }}<span class="ac-switch-track"></span><span>{{ field.label }}</span>
+  </label>{% if field.help_text %}<p class="ao-help">{{ field.help_text }}</p>{% endif %}
+  {% for error in field.errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}</div>

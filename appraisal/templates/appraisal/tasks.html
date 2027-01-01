@@ -1,0 +1,71 @@
+{% extends "appraisal/plain.html" %}
+{% block content %}
+<div class="ap-hello">
+  <h1>{{ viewer.person.name }}</h1>
+  {% if viewer.link %}<form method="post" action="{% url "appraisal:leave" %}">{% csrf_token %}
+      <p>{{ w.not_you }}</p><button class="ap-button ap-quiet">{{ w.finish }}</button></form>
+  {% elif viewer.sees_results or viewer.office %}<p class="ap-links">{% if viewer.sees_results %}
+      <a href="{% url "appraisal:results" %}">{{ w.results_page }}</a>{% endif %}{% if viewer.office %}<a href="{% url "appraisal:rounds" %}">{{ w.setup_page }}</a>
+    {% endif %}</p>{% endif %}
+</div>
+
+<details class="ap-card ap-guide"><summary>{{ w.guide }}</summary>
+  <ol>{% for line in guide %}<li>{{ line }}</li>{% endfor %}</ol><p class="ap-soft">{{ w.guide_help }}</p></details>
+
+{% if not own and not others and not old and not colleagues and not evaluations and not may_choose %}<section class="ap-card ap-message"><p>{{ w.nothing }}</p></section>{% endif %}
+
+{% for entry in own %}
+<section class="ap-card">
+  <h2>{{ w.my_form }}</h2>
+  <p class="ap-soft">{{ entry.review.form.round.name }} {{ entry.review.form.round.year_label }}</p>
+  {% if not entry.sent and entry.lines %}<div class="ap-note"><h3>{{ w.before_start }}</h3>{% for line in entry.lines %}<p>{{ line|linebreaksbr }}</p>{% endfor %}
+    <p>{{ w.saved_by_itself }} {% if entry.review.form.round.lock_each %}{{ w.lock_each }}{% else %}{{ w.lock_end }}{% endif %}</p></div>
+  {% elif not entry.sent and notice %}<div class="ap-note"><h3>{{ w.before_start }}</h3><p>{{ notice }}</p>
+    <p>{{ w.saved_by_itself }} {% if entry.review.form.round.lock_each %}{{ w.lock_each }}{% else %}{{ w.lock_end }}{% endif %}</p>
+    <p><b>{{ w.checked_by }}:</b> {% if entry.checkers %}{{ entry.checkers|join:", " }}{% else %}{{ w.nobody_checks }}{% endif %}</p></div>{% endif %}
+  {% if entry.asked %}<p class="ap-soft">{{ entry.asked }}</p>{% endif %}
+  <p>{{ entry.line }}{% if not entry.sent %}<br><span class="{% if entry.late %}ap-late{% else %}ap-soft{% endif %}">{{ entry.due }}</span>{% endif %}</p>
+  <a class="ap-button {% if entry.sent %}ap-quiet{% endif %} ap-wide" href="{% url "appraisal:form" entry.review.key %}">{% if entry.sent %}{{ w.read_it }}{% else %}{{ entry.button }}{% endif %}</a>
+</section>
+{% endfor %}
+
+{% if others %}
+<section class="ap-card">
+  <h2>{{ w.to_check }}</h2>
+  <ul class="ap-people">
+  {% for entry in others %}<li>
+    {% if entry.waiting %}<div class="ap-person ap-person--waiting"><span class="ap-person-name">{{ entry.review.form.name }}</span><span class="ap-soft">{{ entry.line }}</span>
+      </div>
+    {% else %}<a class="ap-person" href="{% url "appraisal:form" entry.review.key %}"><span class="ap-person-name">{{ entry.review.form.name }}</span>
+      <span class="{% if entry.late %}ap-late{% else %}ap-soft{% endif %}">{{ entry.line }}{% if not entry.sent %} · {{ entry.due }}{% endif %}</span>
+      <span class="ap-go">{% if entry.sent %}{{ w.see }}{% else %}{{ entry.button }}{% endif %}</span></a>{% endif %}
+  </li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if evaluations %}
+<section class="ap-card">
+  <h2>{{ evaluation_words.feedback }}</h2>
+  {% if evaluation_lines %}{% include "appraisal/feedback_notice.html" with lines=evaluation_lines %}{% endif %}
+  {% include "appraisal/feedback_people.html" with entries=evaluations %}
+</section>
+{% endif %}
+
+{% if colleagues or may_choose %}
+<section class="ap-card">
+  <h2>{{ w.feedback }}</h2>
+  {% if colleague_lines %}{% include "appraisal/feedback_notice.html" with lines=colleague_lines %}{% endif %}
+  {% if colleagues %}{% include "appraisal/feedback_people.html" with entries=colleagues %}{% endif %}
+  {% if may_choose %}<a class="ap-button ap-quiet ap-wide" href="{% url "appraisal:feedback_choose" %}">{{ w.feedback_more }}</a>{% endif %}
+</section>
+{% endif %}
+
+{% if old %}
+<section class="ap-card">
+  <h2>{{ w.old_forms }}</h2>
+  <ul class="ap-people">{% for form in old %}<li><a class="ap-person" href="{% url "appraisal:my_result" form.key %}"><span class="ap-person-name">{{ form.round.name }} {{ form.round.year_label }}</span><span class="ap-soft">{% if form.round.results_at %}{{ w.old_result }}{% else %}{{ w.old_answers }}{% endif %}</span><span class="ap-go">{{ w.see }}</span></a>
+      </li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
