@@ -19,7 +19,7 @@
   var state = { id: null, version: 0, status: "draft", groups: [], reasons: {}, picks: {}, dirty: false, saving: false,
                 ready: null, preview: null, asked: [], seq: { ready: 0, preview: 0, dialog: 0, toilet: 0 },
                 edits: 0, queued: false, dateTouched: false, practice: false, canReal: false,
-                quantities: {}, pending: {}, editing: false, leftOut: {}, open: {}, chipsShut: { other: true } };
+                quantities: {}, pending: {}, editing: false, leftOut: {}, moved: [], open: {}, chipsShut: { other: true } };
   var previewTimer = null, saveTimer = null;
 
   function byId(id) { return document.getElementById(id); }
@@ -125,7 +125,7 @@
       id: state.id, version: state.version, vendor: DATA.vendor, city: DATA.city, bill_number: byId("inv-number").value,
       bill_date: isoDay(byId("inv-date").value) || byId("inv-date").value, bill_total: byId("inv-total").value,
       transport: byId("inv-transport").value, loading: byId("inv-loading").value, groups: state.groups,
-      reasons: state.reasons, sponsor_projects: state.picks, finish: !!finish, quantities: quantitiesToSend()
+      reasons: state.reasons, sponsor_projects: state.picks, finish: !!finish, quantities: quantitiesToSend(), moved: state.moved
     };
   }
 
@@ -357,6 +357,9 @@
         return el("span", { className: "ws-notgiven", title: "AVNI has no count (or 0) for this item, so these houses are billed the other items only",
           text: "Not given, left out of " + item.material + ": house" + (item.houses.length === 1 ? " " : "s ") + item.houses.join(", ") + " (" + item.why + ")" });
       });
+      (ticked(group) ? [] : group.questions || []).forEach(function (text) {
+        out.push(el("span", { className: "ws-notgiven", text: text + " Add the challan to answer it on the bill." }));
+      });
       if (!list.length && !out.length) { return null; }
       return el("span", {}, [list.length ? el("span", { className: "ws-houses-list", text: "House" + (list.length === 1 ? " " : "s ") + list.join(", ") }) : null].concat(out));
     }
@@ -520,6 +523,17 @@
       if (seq !== state.seq.preview) { return; }
       state.preview = data;
       state.asked = data.asked || [];
+      state.moved = (data.moved || []).map(function (change) { return change.key; });     // shown now, so the bill may be saved with it
+      var redraw = false;
+      (data.moved || []).forEach(function (change) {
+        state.groups.forEach(function (item) {
+          if (item.challan === change.challan && item.houses && change.houses && item.houses.join() !== change.houses.join()) {
+            item.houses = change.houses.slice();
+            redraw = true;
+          }
+        });
+      });
+      if (redraw) { drawChips(); }
       state.leftOut = {};
       (data.remarks || []).forEach(function (remark) {
         if (remark.code === "A26" && /left out/.test(remark.text) && remark.where && remark.where.house) {
@@ -543,6 +557,10 @@
     var source = house.qty_source === "avni" ? "AVNI count" + (house.case ? ", " + house.case : "") : (house.qty_source === "kit" ? (house.case || "case not set") + " kit" :
       (house.qty_source === "typed" ? "changed on this bill from " + (house.kit_quantity === null ? "no kit" : "kit " + house.kit_quantity) +
         ": " + house.change_reason : "no quantity"));
+    if (house.extra) {
+      text += " " + house.extra.short;
+      source = house.extra.text + ", " + source;
+    }
     var button = el("button", { type: "button", className: "inv-house" + (asked ? " is-asked" : ""), disabled: locked(),
       title: "House " + house.number + ": " + source + (house.shifted_from ? "; material shifted from " + house.shifted_from : "") +
         (asked ? "; change requested from the data team" : "; click if AVNI is wrong") }, [text + (asked ? " ⚑" : "")]);
@@ -640,7 +658,7 @@
       var title = line.challan_number ? "Challan " + line.challan_number : "Toilet data, " + line.phase_name;
       line.houses.forEach(function (house) {
         var kit = house.qty_source === "typed" ? house.kit_quantity : (house.qty_source === "kit" ? house.quantity : null);
-        rowOf(line.group, title, house.uuid, house.number).cells[line.material.id] = {
+        rowOf(line.group, title, house.key, house.number + (house.extra ? " (" + house.extra.text + ")" : "")).cells[line.material.id] = {
           value: house.quantity === null ? "" : house.quantity, kit: kit };
       });
     });
@@ -882,12 +900,37 @@
     A33: ["No count in AVNI for any house", "The data team checks the counts in AVNI; if nothing was given, nothing is billed."],
     A31: ["No monitoring visit yet", "The data team links a visit or accepts it without one on the household page. Use Ask data team."],
     A30: ["Item not given to some houses", "Left out of that item only; their other items are billed. Check the vendor's bill if a house did get it."],
+    A34: ["Completed without this material", "Only a note: the whole list is on the Invoices overview."],
+    A35: ["Extra or shifted material", "Each delivery is paid once, to the vendor who brought it. Put the dates, the vendor or the older bill right."],
+    A36: ["A challan changed in AVNI", "The bill shows the houses as they are now. It is only saved when you save it."],
+    A37: ["One delivery or two", "Ask the city team if you do not know. The other houses of these challans are billed as always."],
     A26: ["Quantity changed on this bill", "Typed instead of the kit, with the reason."],
     A27: ["Also on an old-screen bill", "Fine on a trial bill: compare it with the old screen. It cannot be made real."]
   };
 
+  function plainOf(code) { return PLAIN[String(code).split(":")[0]]; }     // A37 is followed by the two houses it asks about
+
+  function choiceOf(remark) {
+    var typed = state.reasons[remark.code] || "";
+    return remark.where.choices.filter(function (choice) { return typed.indexOf(choice) === 0; })[0] || "";
+  }
+
+  function choiceBox(remark) {
+    var select = el("select", { className: "inv-select", "aria-label": "Answer: " + remark.text, "data-reason": remark.code, disabled: locked() },
+      [el("option", { value: "", text: "Not answered yet" })].concat(remark.where.choices.map(function (choice) {
+        return el("option", { value: choice, text: choice });
+      })));
+    select.value = choiceOf(remark);
+    select.addEventListener("change", function () {
+      state.reasons[remark.code] = select.value;
+      changed();
+    });
+    return select;
+  }
+
   function houseNumber(remark) {
     if (remark.where && remark.where.number) { return String(remark.where.number); }
+    if (remark.where && remark.where.houses) { return ""; }   // its text names all its houses
     var id = remark.where && remark.where.house;
     if (!id) { return ""; }
     var numbers = {};
@@ -906,12 +949,13 @@
     var groups = [];
     remarks.forEach(function (remark) {
       var house = houseNumber(remark);
-      var found = groups.filter(function (group) { return group.code === remark.code && group.kind === remark.kind && remark.kind !== "reason"; })[0];
+      var found = groups.filter(function (group) { return group.code === remark.code && group.kind === remark.kind && remark.kind !== "reason" &&
+        remark.code !== "A35"; })[0];     // each of these says something else
       if (found && house) { found.houses.push(house); found.items.push(remark); return; }
       groups.push({ code: remark.code, kind: remark.kind, houses: house ? [house] : [], items: [remark], text: remark.text });
     });
     return groups.map(function (group) {
-      var plain = PLAIN[group.code];
+      var plain = plainOf(group.code);
       group.title = plain && group.houses.length > 1 ? plain[0] + ": houses " + group.houses.join(", ") : group.text;
       group.help = plain ? plain[1] : "";
       return group;
@@ -922,6 +966,7 @@
     var box = byId("inv-remarks");
     clear(box);
     var HEADINGS = { stop: "Fix these first: they stop the bill", reason: "Needs a reason: write why before entering",
+      question: "Answer this: is it one delivery or two?",
       hold: "For your information: the bill can still be entered", remark: "For your information: the bill can still be entered" };
     var lastHeading = "";
     gathered(remarks.filter(function (remark) { return !typingLeft(remark); })).forEach(function (group) {
@@ -932,7 +977,9 @@
       }
       var node = el("div", { className: "inv-remark is-" + group.kind }, [el("strong", { text: group.title }),
         group.help ? el("div", { className: "inv-remark-help", text: group.help }) : null]);
-      if (group.kind === "reason") {
+      if (group.items[0].where && group.items[0].where.choices) {
+        node.appendChild(choiceBox(group.items[0]));
+      } else if (group.kind === "reason") {
         var input = el("input", { className: "inv-input", placeholder: "Why? (at least 5 characters)", maxlength: "300",
                                   "aria-label": "Reason: " + group.title, "data-reason": group.code });
         input.value = state.reasons[group.code] || "";
@@ -972,7 +1019,7 @@
     remarks.forEach(function (remark) {
       if (remark.kind === "reason") {
         steps.push([(state.reasons[remark.code] || "").trim().length >= 5,
-          "Reason for: " + ((PLAIN[remark.code] || [remark.text])[0]).toLowerCase()]);
+          "Reason for: " + ((plainOf(remark.code) || [remark.text])[0]).toLowerCase()]);
       }
     });
     steps.forEach(function (step) {
@@ -996,7 +1043,7 @@
       }));
     var value = el("input", { className: "inv-input", maxlength: "200", placeholder: "For quantity: what the challan says" });
     var note = el("textarea", { className: "inv-input", rows: "3", maxlength: "1000", placeholder: "What the data team should look at" });
-    body.appendChild(el("p", { text: "House " + house.number + " · " + line.material.name + " · AVNI gives " +
+    body.appendChild(el("p", { text: "House " + house.number + (house.extra ? " (" + house.extra.text + ")" : "") + " · " + line.material.name + " · AVNI gives " +
       (house.quantity === null ? "no quantity" : house.quantity + " " + line.material.unit) }));
     body.appendChild(el("label", {}, ["What is wrong", what]));
     body.appendChild(el("label", {}, ["The right value", value]));
@@ -1004,7 +1051,7 @@
     body.appendChild(el("p", { className: "inv-hint", text: "The bill can still be entered while the data team answers." }));
     openModal("Ask the data team to correct AVNI", "Send", function () {
       return api("POST", URLS.request, { id: state.id, house: house.uuid, what: what.value, material: line.material.id,
-                                         asked_value: value.value, note: note.value })
+                                         extra: house.extra ? house.extra.key : "", asked_value: value.value, note: note.value })
         .then(function () { say("Sent to the data team."); preview(); });
     });
     what.focus();
@@ -1323,6 +1370,7 @@
       var why = error.data && firstStop(error.data.remarks);
       say(error.message + (why && why !== error.message ? ": " + why : ""), true);
       if (error.data && error.data.remarks) { drawRemarks(error.data.remarks); }
+      if (((error.data && error.data.remarks) || []).some(function (remark) { return remark.code === "A36"; })) { preview(); }
     });
   }
 

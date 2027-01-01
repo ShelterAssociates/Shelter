@@ -205,6 +205,118 @@
     });
   }
 
+  /* ---- shifted houses: challans that still name the house the material left, one button each ---- */
+  if ($("#sd-shifted-page").length) {
+    var W = { rows: null, results: {}, gone: [], saving: "" };
+    var W_FILTERS = { q: "#sd-shifted-q", show: "#sd-shifted-show", slum: "#sd-shifted-slum" };
+    var shiftKey = function (row) { return [row.slum_id, row.challan_uuid, row.phase, row.giver].join("|"); };
+    var swapText = function (row) { return row.giver + " -> " + (row.receivers.join(", ") || "outside the slum"); };
+    var shiftedShown = function () {
+      var keys = window.SDMatch.searchKeys($("#sd-shifted-q").val()), show = $("#sd-shifted-show").val(), slum = $("#sd-shifted-slum").val();
+      return W.gone.concat(W.rows).filter(function (row) {
+        if (slum && String(row.slum_id) !== slum) return false;
+        if (show && (show === "ready") !== !row.reason) return false;
+        // whole numbers only: 43 finds house 43 or 0043 or challan 43, never 143, 430 or 43A
+        return !keys.length || [row.giver, row.challan].concat(row.receivers).some(function (number) { return number && window.SDMatch.matches(keys, number); });
+      });
+    };
+    var shiftedRow = function (row) {
+      var result = W.results[shiftKey(row)], saving = W.saving === row.stamp, last = "";
+      if (result) last += '<div class="sd-shifted-result" tabindex="-1" data-line="' + esc(shiftKey(row)) + '"><span class="sd-status sd-status--' + esc(result.state) + '">' + esc(result.state_label) + "</span>" +
+        (result.message ? '<div class="sd-muted">' + esc(result.message) + "</div>" : "") +
+        (result.url ? ' <a href="' + esc(result.url) + '">See the change</a>' : "") + "</div>";
+      if (row.reason) last += esc(row.reason) + (row.change_url ? ' <a href="' + esc(row.change_url) + '">See the earlier change</a>' : "");
+      else if (!row.finished && config.can_save) last += '<button type="button" class="ph-btn ph-btn--sm ph-btn--primary sd-shifted-apply' + (saving ? " sd-busy" : "") + '" data-stamp="' + esc(row.stamp) + '"' +
+        (W.saving ? " disabled" : "") + ">" + (saving ? "Saving…" : "Change " + esc(row.giver) + " to " + esc(row.receivers.join(" and "))) + "</button>";
+      else if (!row.finished) last += '<span class="sd-muted">Can be changed by someone who may save from the desk.</span>';
+      return "<tr>" + '<td data-label="Slum"><a href="' + esc(row.slum_url) + (row.challan_uuid ? "?open=" + encodeURIComponent(row.challan_uuid) : "") + '">' + esc(row.slum) + "</a></td>" +
+        '<td data-label="Challan"><strong>' + esc(row.challan || (row.challan_uuid ? "(no number)" : "—")) + "</strong></td>" +
+        '<td data-label="Delivered" class="sd-nowrap">' + esc(row.day_shown || "—") + '</td><td data-label="Phase" class="sd-nowrap">' + esc(row.phase) + "</td>" +
+        '<td data-label="House"><span class="sd-swap"><span class="sd-old">' + esc(row.giver) + '</span> -&gt; <span class="sd-new">' + esc(row.receivers.join(", ") || "outside the slum") + "</span></span></td>" +
+        '<td data-label="Shifted on" class="sd-nowrap">' + esc(row.shifted_on || "—") + "</td><td>" + last + "</td></tr>";
+    };
+    var shiftedRender = function () {
+      if (!W.rows) return;
+      var rows = shiftedShown(), keys = window.SDMatch.searchKeys($("#sd-shifted-q").val());
+      var ready = W.rows.filter(function (row) { return !row.reason; }).length;
+      $("#sd-shifted-counts").text(W.rows.length ? plural(W.rows.length, "line", "lines") + ": " + ready + " can be changed by button, " +
+        (W.rows.length - ready === 1 ? "1 needs" : (W.rows.length - ready) + " need") + " a person to look." : "");
+      $("#sd-shifted-rows").html(rows.map(shiftedRow).join("") || '<tr><td colspan="7" class="sd-muted">' + (!W.rows.length ?
+        "No challan names a house whose material was shifted. New shifts appear after the nightly sync, or after Sync now on the slum's page." :
+        keys.length ? "No line with house or challan " + esc(keys.join(", ")) + ($("#sd-shifted-show").val() || $("#sd-shifted-slum").val() ? " with these filters." : ".") :
+        "No line matches these filters.") + "</td></tr>");
+    };
+    var shiftedUrl = function () {
+      var asked = new URLSearchParams();
+      Object.keys(W_FILTERS).forEach(function (key) { var value = $(W_FILTERS[key]).val(); if (value) asked.set(key, value); });
+      window.history.replaceState({}, "", window.location.pathname + (asked.toString() ? "?" + asked : ""));
+    };
+    var shiftedTake = function (data) {
+      W.rows = data.rows;
+      var slums = {}, chosen = W.slum === undefined ? $("#sd-shifted-slum").val() : W.slum;
+      W.rows.concat(W.gone).forEach(function (row) { slums[row.slum_id] = row.slum; });
+      $("#sd-shifted-slum").html('<option value="">All slums</option>' + Object.keys(slums).sort(function (a, b) { return slums[a].localeCompare(slums[b]); })
+        .map(function (id) { return '<option value="' + esc(id) + '">' + esc(slums[id]) + "</option>"; }).join("")).val(slums[chosen] ? chosen : "");
+      W.slum = undefined;
+      $("#sd-shifted-asof").text("From the web app's copy of AVNI" + (data.nightly ? ", nightly sync of " + data.nightly : "") +
+        (data.listed_on ? "; list made " + data.listed_on : "") + ". A challan is read from AVNI again before it is changed.");
+      shiftedRender();
+      shiftedUrl();
+    };
+    var shiftedLoad = function (request) {
+      $("#sd-shifted-error").prop("hidden", true);
+      return request.done(shiftedTake).fail(function (xhr) {
+        if (!W.rows) $("#sd-shifted-rows").html('<tr><td colspan="7"><div class="sd-error">' + esc(message(xhr)) + ' <button type="button" class="sd-linkbtn sd-shifted-retry">Try again</button></div></td></tr>');
+        else $("#sd-shifted-error").text(message(xhr)).prop("hidden", false);
+      });
+    };
+    var shiftedFirst = function () { $("#sd-shifted-rows").html(skeletonRows(7, 6)); shiftedLoad(getJSON(urls.shifted_rows)); };
+    (function () {
+      var asked = new URLSearchParams(window.location.search);
+      $("#sd-shifted-q").val(asked.get("q") || "");
+      $("#sd-shifted-show").val(["ready", "person"].indexOf(asked.get("show")) < 0 ? "" : asked.get("show"));
+      W.slum = asked.get("slum") || "";
+    })();
+    $(window).on("beforeunload", function (event) { if (W.saving) { event.preventDefault(); event.originalEvent.returnValue = ""; } });
+    $("#sd-shifted-q, #sd-shifted-show, #sd-shifted-slum").on("input change", function () { shiftedRender(); shiftedUrl(); });
+    $("#sd-shifted-clear").on("click", function () { $("#sd-shifted-q, #sd-shifted-show, #sd-shifted-slum").val(""); shiftedRender(); shiftedUrl(); });
+    $(document).on("click", ".sd-shifted-retry", shiftedFirst);
+    $("#sd-shifted-check").on("click", function () {
+      if (W.saving) return;
+      var $button = busy($(this), "Checking…");
+      W.results = {}; W.gone = [];
+      shiftedLoad(postJSON(urls.shifted_check)).always(function () { idle($button, "Check again"); });
+    });
+    $(document).on("click", ".sd-shifted-apply", function () {
+      var stamp = $(this).data("stamp"), row = (W.rows || []).filter(function (one) { return one.stamp === stamp; })[0];
+      if (!row || W.saving) return;
+      var both = row.receivers.length > 1, name = "challan " + (row.challan || "(no number)") + " of " + row.day_shown;
+      if (!window.confirm((config.writes_enabled ? "" : "Dry run, nothing is sent to AVNI. ") + "Change " + name + " in " + row.slum + "?\n\n" + row.phase + ": house " + row.giver + " comes off, house" +
+        (both ? "s " : " ") + row.receivers.join(" and ") + (both ? " take" : " takes") + " its place. A line about it is added to the challan's comment.")) return;
+      W.saving = stamp; delete W.results[shiftKey(row)];
+      $("#sd-shifted-check").prop("disabled", true);
+      shiftedRender();
+      var ended = function (result) {
+        W.saving = "";
+        $("#sd-shifted-check").prop("disabled", false);
+        W.results[shiftKey(row)] = result;
+        $("#sd-shifted-live").text(swapText(row) + ": " + result.state_label + ". " + (result.message || ""));
+        shiftedLoad(getJSON(urls.shifted_rows)).always(function () {
+          // a line that is done leaves the list: it stays on the page with its result until the page is left
+          var still = W.rows.some(function (one) { return shiftKey(one) === shiftKey(row); });
+          if (!still) W.gone.unshift($.extend({}, row, { finished: true }));
+          shiftedRender();
+          $(".sd-shifted-result").filter(function () { return this.getAttribute("data-line") === shiftKey(row); }).trigger("focus");
+        });
+      };
+      postJSON(urls.shifted_apply, { stamp: stamp }).done(ended).fail(function (xhr) {
+        ended(nothingSent(xhr) || (xhr.responseJSON && xhr.responseJSON.error) ? { state: "not_applied", state_label: "Not changed", message: message(xhr, true) } :
+          { state: "unknown", state_label: "Outcome unknown", message: "The server did not answer. Look in the change log before trying again.", url: urls.changes });
+      });
+    });
+    shiftedFirst();
+  }
+
   var $page = $("#sd-slum");
   if (!$page.length) return;
   try { window.localStorage.setItem("sd-last-slum", JSON.stringify(config.slum)); } catch (e) { /* private mode */ }

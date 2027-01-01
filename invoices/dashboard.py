@@ -9,6 +9,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from invoices.models import ChangeRequest, Invoice, InvoiceHouse
+from mastersheet.sheet import not_given
+from mastersheet.sheet.select import house_test
 
 ZERO = Decimal("0.00")
 COUNTED = ("entered", "paid")
@@ -40,6 +42,45 @@ def unsplit(bill, houses_total):
 
 def financial_year_start(day):
     return datetime.date(day.year if day.month >= 4 else day.year - 1, 4, 1)
+
+
+def financial_year(text):
+    """(first day, last day) of a year written 2026-27, or (None, None)."""
+    text = (text or "")[:7]
+    if len(text) >= 4 and text[:4].isdecimal() and 2000 <= int(text[:4]) <= 2100:
+        return datetime.date(int(text[:4]), 4, 1), datetime.date(int(text[:4]) + 1, 3, 31)
+    return None, None
+
+
+EVERY_YEAR = datetime.date.min
+NOT_GIVEN_YEARS_FROM = 2016     # the first financial year to choose; houses completed before are under All years
+
+
+def not_given_since(today):
+    """Houses completed without some material are shown from 1 April of the last financial year unless asked otherwise."""
+    return financial_year_start(today) - relativedelta(years=1)
+
+
+def completed_not_given(city, today, asked=None):
+    """(rows, first day, last day or None) of the city's completed houses with material not given (mastersheet.sheet.not_given).
+
+    asked: fy ("" from last year on, "all", or 2026-27), phase, bill ("yes" / "no") and house (whole numbers: "42, 86")."""
+    asked = asked or {}
+    since, until = financial_year(asked.get("fy"))
+    if asked.get("fy") == "all":
+        since = EVERY_YEAR
+    since = since or not_given_since(today)
+    rows = not_given.for_city(city, since)
+    if until is not None:
+        rows = [row for row in rows if row["completed"] <= until]
+    if asked.get("phase") in not_given.PHASE_DATES:
+        rows = [row for row in rows if asked["phase"] in row["phases"]]
+    if asked.get("bill") in ("yes", "no"):
+        rows = [row for row in rows if bool(row["bills"]) == (asked["bill"] == "yes")]
+    wanted = house_test((asked.get("house") or "")[:200])
+    if wanted:
+        rows = [row for row in rows if wanted(row["house"])]
+    return rows, since, until
 
 
 def figures(user, city, month, today):

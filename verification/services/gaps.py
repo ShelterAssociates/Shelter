@@ -53,7 +53,7 @@ def wanted(picture, drafts, start, today):
     for uuid, toilet in picture["toilets"].items():
         number = houses[uuid]["number"]
         for phase, day in toilet["dates"].items():
-            if day and day >= start and (uuid, phase) not in listed:
+            if day and day >= start and (uuid, phase) not in listed and phase not in toilet["gave"]:
                 found[("no_challan", uuid, phase, "")] = (number, {"given": day.isoformat(), "form": toilet["form"]})
         late = settings.VERIFICATION_FACTSHEET_DAYS
         if toilet["completed"] and (today - toilet["completed"]).days > late and uuid not in picture["factsheets"]:
@@ -81,7 +81,7 @@ def sync(slum, city_id, picture, drafts, start, now=None):
     needed = wanted(picture, drafts, start, timezone.localtime(now).date())
     known = {draft.record_uuid: draft.info.get("known") for draft in drafts.values() if draft.kind == MONITORING}
     for (uuid, phase), (number, detail) in monitoring.wanted_gaps(
-            picture, monitoring.active_links(slum.id), start, known).items():
+            picture, monitoring.active_links(slum.id), start, known, monitoring.written_off_numbers(slum.id)).items():
         needed[("no_monitoring", uuid, phase, "")] = (number, detail)
     counts = Counter()
     open_gaps, excepted = {}, set()

@@ -89,6 +89,7 @@ class Handler(object):
     def mirror_removals(self, record):
         """Blank in the toilet table the answers this save removed from a tracking entry, and log each as a web-app change."""
         from mastersheet.models import ToiletConstruction
+        from mastersheet.writeoff import frozen_q
         from sanitation_desk.models import FieldChange
 
         if self.profile.key != "tracking":
@@ -97,7 +98,7 @@ class Handler(object):
         removed = {self.MIRRORED[name]: name for name, value in changes.items() if value is None and name in self.MIRRORED}
         if not removed:
             return
-        for row in ToiletConstruction.objects.filter(source_uuid=record.record_uuid):
+        for row in ToiletConstruction.objects.filter(source_uuid=record.record_uuid).exclude(frozen_q()):
             blanked = {column: None for column in removed if getattr(row, column) not in (None, "")}
             if not blanked:
                 continue

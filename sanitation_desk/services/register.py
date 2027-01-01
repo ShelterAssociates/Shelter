@@ -29,6 +29,16 @@ GIVEN = "Material given so far"
 # Written by the tracking form when a phase came to the household by shifting from another one (2026-12-18):
 # JSON {"v": 1, "ph": {phase: {"d": the original delivery day YYYY-MM-DD, ...}}}.
 SHIFTED = "Shifted material (locked)"
+# On the giving household's entry: whether its material was shifted, when, and the household(s) each phase went to.
+IS_SHIFTED, WITHIN_SLUM, OUTSIDE_SLUM = "Is the material is shifted ?", "Yes, Within the Slum", "Yes, Outside the Slum"
+SHIFTED_ON = "Date material shifted"
+WRITE_OFF = "Is the material written off ?"
+SHIFTED_TO = {
+    "Phase 1": "Phase 1 material shifted to",
+    "Phase 2": "Phase 2 material shifted to",
+    "Phase 3 (door)": "Phase 3 (door) shifted to",
+    "Septic tank": "Septic tank shifted to",
+}
 STATUS = "Construction status"
 CANCELLED = "Agreement cancelled"
 WINDOW_DAYS = 30

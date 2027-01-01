@@ -59,7 +59,8 @@ class Plan(object):
 
 
 def build(fetched, wanted, context):
-    """`wanted`: any of number, date, phase, materials, add, remove; a missing key leaves that part alone."""
+    """`wanted`: any of number, date, phase, materials, add, remove, comment_add, comment_remove; a missing key leaves
+    that part alone."""
     plan = Plan(fetched)
     if fetched.get("Subject type") != register.SUBJECT_TYPE:       # before anything else: a void must never reach a household
         plan.errors.append("This record is a {}, not a challan.".format(fetched.get("Subject type") or "record of unknown type"))
@@ -94,6 +95,7 @@ def build(fetched, wanted, context):
     new_day, day_changed = plan_date(plan, observations, wanted, today)
     new_phase, new_materials, kind_changed = plan_phase(plan, observations, wanted, form)
     new_households, added = plan_households(plan, fetched, observations, wanted, context, numbers)
+    plan_comment(plan, observations, wanted)
 
     if plan.errors:
         plan.changes, plan.top_level, plan.warnings = {}, {}, []
@@ -259,6 +261,22 @@ def plan_households(plan, fetched, observations, wanted, context, numbers):
     return new, added
 
 
+def plan_comment(plan, observations, wanted):
+    """`comment_add` puts a line under what is there, whole, and only together with another change, so the same change
+    asked for twice adds nothing. `comment_remove` (its undo) takes out that line and leaves the rest as it is."""
+    old = observations.get(register.COMMENTS)
+    new = old
+    lines = str(old or "").split("\n")
+    if wanted.get("comment_remove") in lines:
+        del lines[len(lines) - 1 - lines[::-1].index(wanted["comment_remove"])]
+        new = "\n".join(lines) or None
+    elif wanted.get("comment_add") and not plan.is_empty and wanted["comment_add"] not in str(old or "").splitlines():
+        new = "{}\n{}".format(old, wanted["comment_add"]) if str(old or "").strip() else wanted["comment_add"]
+    if new != old:
+        plan.changes[register.COMMENTS] = new
+        plan.field(register.COMMENTS, old, new, "clear" if new is None else "set")
+
+
 def household_problem(record, challan, uuid, numbers):
     """Why this subject cannot go on the challan at all, or None."""
     if not record or record.get("ID") != uuid:      # AVNI must answer with the very subject that was asked for
@@ -277,18 +295,13 @@ def judge_households(plan, uuids, phase, materials, day, context, numbers, today
     """The form's eligibility checks for these households, as warnings."""
     if not uuids or day is None:
         return
-    served = register_rules.already_served(context.get("challans") or [], plan.record_uuid, phase, materials)
+    others = register_rules.OtherChallans(context.get("challans") or [], plan.record_uuid, phase, materials)
     tracking = context.get("tracking") or {}
     blocks_phone = (today - day).days <= FIELD_TEAM_DAYS
     for uuid in uuids:
-        if uuid in served:
-            code, text = "W7", served[uuid]
-        else:
-            reason = register_rules.household_reason(tracking.get(uuid), phase, materials, day)
-            if reason is None:
-                continue
-            code, text = reason
-        plan.warn(code, "{}: {}".format(numbers.of(uuid), text), household=uuid, blocks_phone=blocks_phone)
+        reason = register_rules.household_reason(tracking.get(uuid), phase, materials, day, uuid=uuid, others=others)
+        if reason:
+            plan.warn(reason.code, "{}: {}".format(numbers.of(uuid), reason.text), household=uuid, blocks_phone=blocks_phone)
 
 
 def same_number(plan, observations, phase, day, context, today):
@@ -305,7 +318,7 @@ def same_number(plan, observations, phase, day, context, today):
 
 def recently_changed(plan, fetched, context):
     """A phone holding an unsynced edit of this challan would overwrite the desk's change when it syncs."""
-    stamp = live.modified(fetched)
+    stamp, who = context.get("last_change") or (live.modified(fetched), live.modified_by(fetched))
     if not stamp:
         return
     try:
@@ -315,7 +328,7 @@ def recently_changed(plan, fetched, context):
     now = context.get("now") or datetime.now(timezone.utc)
     if changed.tzinfo and now - changed < timedelta(hours=RECENT_HOURS):
         plan.warn("P1", "This challan was changed in AVNI in the last {} hours ({}). A phone with an edit that has "
-                        "not synced yet would overwrite this change.".format(RECENT_HOURS, live.modified_by(fetched) or "in the app"))
+                        "not synced yet would overwrite this change.".format(RECENT_HOURS, who or "in the app"))
 
 
 def unique(values):

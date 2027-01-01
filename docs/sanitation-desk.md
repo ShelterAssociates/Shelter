@@ -40,8 +40,11 @@ One paper challan with two phases is entered once per phase with the same number
 challan list and the card name the other phase ("also entered for Phase 2"), comparing the number as data
 verification does (0367 and 367 are one paper); a number with no digit other than zero (0000, NA, -) names none.
 A number with a comma is flagged: the app refuses to save it, one challan number goes in each entry. A household
-whose phase came by shifting from another household is not eligible for a challan of that phase (W11, the form's
-check of 18-12-2026): that phase is on the giving household's challan.
+whose phase came by shifting from another household is not eligible for a new challan of that phase (W11, the form's
+check of 18-12-2026): that phase is on the giving household's challan. Since the form of 31-12-2026 that original
+challan does accept it, and so does one challan per extra delivery ("Phase N extra deliveries" of its entry).
+`python -m sanitation_desk.tests.register_rule.compare <form export.json>` compares the desk's copy of this rule with
+the rule itself on made-up cases; run it again, with `--keep 150`, whenever the rule changes.
 
 ## What is guaranteed
 
@@ -53,13 +56,16 @@ check of 18-12-2026): that phase is on the giving household's challan.
 - A change to the delivery date also moves `Delivery date (locked)`, so the phone app accepts the challan.
 
 A phone that holds an **unsynced** edit of the same challan will overwrite a desk change when it syncs.
-The desk warns when a challan was changed in AVNI in the last 24 hours.
+The desk warns when a challan was changed in AVNI in the last 24 hours by anyone but itself (its own logged and checked
+saves do not count; a phone's change just before such a save still does).
 
 ## Settings (`shelter/settings.py`, override in `local_settings.py`)
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `SANITATION_DESK_WRITES_ENABLED` | `False` | Off: every save is a dry run (planned, checked, logged, nothing sent). Development machines talk to production AVNI, so only the production server sets this to `True`. |
+| `SHIFTED_CHALLANS_AUTOMATIC` | `False` | On: after the nightly sync the lines of "Shifted houses" without any doubt are changed by themselves. Needs `SANITATION_DESK_WRITES_ENABLED` and the next setting. |
+| `SHIFTED_CHALLANS_USER` | `""` | Username the automatic changes are made and logged under; it must be a user who may save from the desk |
 | `SANITATION_DESK_INLINE_RECORDS` | `15` | Most records saved in one go (each costs about 5 AVNI calls) |
 | `SANITATION_DESK_MAX_RECORDS` | `100` | Ceiling for queued batches |
 | `SANITATION_DESK_CALLS_PER_MINUTE` | `90` | AVNI calls the desk may make per minute, counted across all web workers |
@@ -219,6 +225,44 @@ the desk never writes or clears it, and every desk write carries it through unch
   of which questions the app hides sees through every wrapper (checked against the production and UAT exports of
   2026-12-28 for all three forms: the same conditions before and after). The copied-rule fingerprints
   (`rule_history.PORTED`) cover only the Material Delivery Register, so nothing there changed.
+
+## Shifted houses
+
+When house 43's material is shifted to 161 on the Tracking form, the original challan still names 43. The page
+"Shifted houses" (desk header, `/sanitation-desk/shifted/`) lists those challans, one line each, with a button
+"Change 43 to 161" or the reason why a person must look. Code: `services/shifted_challans.py`.
+
+- **When there is a button:** both houses' own entries record the shift (same phase, original date and shift date);
+  the challan is live, of that phase, lists the giving house, is within `VERIFICATION_DATE_TOLERANCE_DAYS` (2) of the
+  original delivery date and not after the shift; its materials are all in the receiving house's entry; the receiving
+  house is on no other challan for that material and did not shift the phase on; no bill holds the challan or the
+  material (drafts and trial bills count, cancelled ones do not); neither house is written off, in its entry or in the
+  mastersheet (old write-offs too). A phase split over two houses puts both on. A receiving house that also has extra
+  deliveries may be on their challans as well; when the dates do not say which challan is which, or when the giving
+  house has extra deliveries, a person decides.
+- **What it does:** the desk's usual checked and logged save. The giving house comes off, the receiving house(s) go
+  on, and the line "House 43 changed to 161: Phase 1 material shifted on 26-12-2026" is added under the comment. The
+  shift, and whether the giving house is on a second challan, is read again from AVNI at the review and right before the write. With any
+  warning of the form's checks nothing is sent. Undo in the change log
+  restores the houses and takes out only its own comment line.
+- **Left alone:** a challan dated after the shift is the giving house's own new material. While the giving
+  house is on any other challan of that phase with the same material (that new one, or one of an earlier agreement), the
+  form refuses the receiving house on the original challan (W11), so the line is for a person. A shift corrected or
+  removed after the change is listed with a link to that change, never reversed. A change that was undone is not made
+  again.
+- **Automatic run** (`SHIFTED_CHALLANS_AUTOMATIC`): at most 25 changes a night (`CHANGES_A_NIGHT`), the rest the next night. It
+  does nothing while the desk shows "The form's rules changed in AVNI", and it stops when AVNI does not answer or after 3
+  errors in a row. In each of these cases, and when `SHIFTED_CHALLANS_USER` may not save, the step `shifted_challans` is not a
+  success in the nightly mail and gives the cause. A single change that failed or was not confirmed is told there too.
+- **A save AVNI did not confirm** keeps its line with that reason: open the change and use "Check against AVNI".
+- **The list** is made after the nightly sync, after "Sync now" of a slum, after a change, and by "Check again" (from the
+  web app's copy; AVNI is not asked). `python manage.py shifted_challans --list` prints it without writing;
+  `--apply --user <name>` changes the lines without any doubt. Both take `--slum <id>`.
+- **Data verification:** a verified challan stays verified. The giving house's line on it is withdrawn and the
+  receiving house's line arrives at the first level. The giving house is not reported as "Material given, no challan".
+- **Before using it:** `makemigrations sanitation_desk` and `migrate` (table `ShiftedChallan`; until then the page says the
+  list could not be read, the rest of the desk works), and the Material Delivery Register rule that accepts a
+  receiving house on the original challan must be live, or the phone app refuses to save such a challan.
 
 ## Who may save, and the switch
 

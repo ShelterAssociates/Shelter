@@ -178,7 +178,7 @@ table.sd-plain { background: var(--ph-surface); border: 1px solid var(--ph-line)
 .sd-linkbtn { border: 0; background: none; padding: 0; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--ph-accent-dark); cursor: pointer; }
 .sd-linkbtn:hover { text-decoration: underline; }
 .sd-more { margin-top: -4px; padding: 10px 12px; background: var(--ph-surface); border: 1px solid var(--ph-line); border-radius: 6px; }
-body.ph-body .sd-filters #sd-q, body.ph-body .sd-filters #sd-hq { min-width: 300px; }
+body.ph-body .sd-filters #sd-q, body.ph-body .sd-filters #sd-hq, body.ph-body .sd-filters #sd-shifted-q { min-width: 300px; }
 .sd-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 0; counter-reset: s; font-size: 12.5px; font-weight: 600; color: var(--ph-muted); }
 .sd-steps li { counter-increment: s; display: flex; align-items: center; gap: 6px; }
 .sd-steps li::before { content: counter(s); width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid currentColor; display: inline-flex;
@@ -241,6 +241,20 @@ body.ph-body .sd-quick .ph-input, body.ph-body .sd-quick .ph-select { width: aut
 .sd-hint { display: inline-block; margin-left: 8px; font-size: 12px; color: #7a4b00; }
 .sd-chip-why { font-size: 11px; color: var(--ph-red); margin-left: 4px; }
 .sd-entrytabs { align-items: center; gap: 6px; }
+/* Shifted houses: the challans that still name the house the material left */
+.sd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sd-swap { white-space: nowrap; font-size: 14px; font-weight: 650; }
+.sd-swap .sd-old { color: var(--ph-red); }
+.sd-swap .sd-new { color: var(--ph-green); }
+table.sd-shifted td:last-child { min-width: 260px; max-width: 460px; }
+@media (max-width: 700px) {
+  table.sd-shifted, table.sd-shifted tbody, table.sd-shifted tr, table.sd-shifted td { display: block; width: auto; }
+  table.sd-shifted thead { display: none; }
+  table.sd-shifted tr { padding: 10px 0; border-bottom: 1px solid var(--ph-line); }
+  body.ph-body table.sd-shifted td, table.sd-shifted td:last-child { border: 0; padding: 4px 14px; min-width: 0; max-width: none; }
+  table.sd-shifted td[data-label]::before { content: attr(data-label); display: inline-block; width: 92px; font-size: 12.5px; color: var(--ph-muted); }
+  body.ph-body .sd-filters #sd-shifted-q { min-width: 0; width: 100%; }
+}
 /* Old-date corrections: on one entry, and the upload page */
 .sd-olddate { border: 1px solid var(--ph-line-soft); border-left: 4px solid var(--ph-amber); border-radius: 4px; background: #fff; padding: 10px 14px; margin-bottom: 16px; }
 .sd-olddate.is-on { border-left-color: var(--ph-green); background: var(--ph-green-soft); }

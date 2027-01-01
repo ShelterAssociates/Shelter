@@ -24,11 +24,12 @@ archive until it is switched off.
 
 | Screen | Address | What it is for |
 |---|---|---|
-| Overview | `/invoices/` | Tiles (billed this month, ready to bill, waiting on checks), *For you today*, billed for 6 months, billed by vendor and by sponsor for the financial year, and every Excel download (plus the old overview). City and month pickers. |
+| Overview | `/invoices/` | Tiles (billed this month, ready to bill, waiting on checks, *Completed, material not given*), *For you today*, billed for 6 months, billed by vendor and by sponsor for the financial year, and every Excel download (plus the old overview). City and month pickers. |
 | New invoice (vendor desk) | `/invoices/new/` | "Which vendor's bill is on your desk?": cities on the left, the chosen city's vendor cards on the right: *Ready to bill*, *Waiting for checks* or *Nothing to bill*, with houses ready, challans ready and waiting, the expected amount and the last bill date. |
 | The bill (worksheet) | `/invoices/new/<vendor>/`, `/invoices/<id>/` | One vendor's bill laid out like the paper. See below. |
 | All bills | `/invoices/bills/` | Every bill of the city, the latest added on top, with filters (status, *From*: this page / trial / old screen, vendor, month) and a search over bill number, vendor, slum, challan number and house number. The last filters come back on the next visit; *Clear filters* drops them. The search box at the top of every Invoices page searches here. |
 | Houses to bill | `/invoices/to-bill/` | Every challan with houses not billed yet, by vendor, with what it waits for and how long. |
+| Completed, material not given | `/invoices/completed-not-given/` | The houses behind the overview's fourth tile; see *Completed without some material* below. |
 | Requests | `/invoices/requests/` | Accounts' change requests: open ones (Withdraw), answered ones (Accept AVNI as it is after a rejection). |
 | Vendors and rates | `/invoices/vendors/`, `/invoices/materials/`, `/invoices/rates/`, `/invoices/kits/` | Vendors (on or off, details, AVNI names), materials, vendor rates and kits; see *Vendors and rates* below. |
 | Downloads | `/invoices/downloads/` | Excel files, by financial year (see Downloads). |
@@ -69,7 +70,8 @@ What fills itself in, and cannot be changed on the bill:
 | Rate, GST % | the vendor's rate card on the bill date; the vendor's GST setting (GST added on top as CGST + SGST, or no GST added) |
 | Sponsor | AVNI "Select Sponsor Details" through the sponsor mapping, and the sponsor's project covering the slum (a choice when it has several) |
 
-Material shifted to another house is billed to the house that got it. A house already on another bill for the
+Material shifted to another house is billed to the house that got it; extra material is billed on its own challan (see
+*Shifted and extra material* below). A house already on another bill for the
 same material and phase is left out (the database refuses it too).
 
 **A value is wrong?** Click the house (for example `415 (230)`) and send a change request: what is wrong, the right
@@ -119,9 +121,9 @@ kept; *holds paid* = can be entered, not paid; *remark* = shown only.
 | A1 | remark (house left out) | Already on another bill for this material and phase |
 | A2 | stops | Material given on or after the challan-from date with no challan |
 | A3, A4 | stops | Challan / house on the challan not verified |
-| A5 | stops / remark | Agreement cancelled (stops); agreement not verified yet (remark only, the house is billed) |
+| A5 | stops / remark | Agreement cancelled (stops; what was brought is still billed to a house written off in AVNI, to a house whose material left the slum, and as extra to a house whose shifted material went on); agreement not verified yet (remark only, the house is billed) |
 | A6 | stops | Toilet data does not mark the phase as given, or dates more than 2 days apart |
-| A7, A8 | remark (house left out) | Material shifted away; house not in the synced copy, voided or of another slum |
+| A7, A8 | remark (house left out) | Material shifted away (in the ready list the challan waits when it still names only the giving house); house not in the synced copy, voided or of another slum |
 | A9 | stops | Toilet-data line for material given on or after the challan-from date |
 | A10, A11 | remark (house left out) | AVNI does not name this vendor; AVNI name not mapped |
 | A12 | stops | No rate card for a material |
@@ -138,6 +140,10 @@ kept; *holds paid* = can be entered, not paid; *remark* = shown only.
 | A33 | stops (ready list) | No house of the challan has a count of any of this vendor's items: nothing to bill until the data team checks AVNI |
 | A31 | stops | A house on the challan has no monitoring visit (nor an accepted exception) for the challan's phase: the challan waits under *Check before adding* with **Ask data team** |
 | A30 | remark (house left out of one item) | An AVNI-counted item the house did not get: its count is blank or 0 on a tracking form of kit type Other, or any item outside bricks, cement and sand, or any later-phase item |
+| A34 | remark | Completed houses of the bill's slums that never got the material the bill is for: "Completed, Phase 3 (door) not given: houses 86 (already on bill SK/12), 298. No Phase 3 (door) to bill for them." An item is named only when the bill has a line for it. Never stops a bill |
+| A35 | stops | Shifted or extra material the system cannot place by itself. The remark names the action that clears it: see *What A35 asks for* below |
+| A37 | question | A house whose material went outside its slum and a house of another slum look like one delivery (see *Outside the slum* below). That house is not on the bill until somebody answers; the rest of the bill can be entered. A bill already entered that would lose the house cannot be saved before the answer |
+| A36 | remark | AVNI took a house off a challan of this saved bill: the text names the houses that went and came. The bill changes only when it is saved |
 | A22 | stops | No sponsor picked in AVNI for a house: its challan waits until the data team picks it in the tracking form |
 | A23, A24 | remark | No project of the sponsor covers the slum (or pick one); AVNI sponsor differs from the allocation |
 | A25 | stops, emails the developer | A money rule broken (a bug) |
@@ -171,6 +177,7 @@ The files are on the Overview and on the Downloads tab. All counted bills are **
 | Cost per house and sponsor | Each house's share, its part of transport and round-off, cost, sponsor and project. Old bills whose house numbers could not be read are one row "(not split to houses)". |
 | Houses given, not billed | Every house of every challan still to bill, with why it waits (as of today). |
 | Reasons and changes (audit) | Every change to every bill with who and when (India time), the reasons typed, the change requests. |
+| Completed, material not given | Slum, house, completed on, not given, bill no., comment. From 1 April of the last financial year unless a year is chosen; from the list's own page it holds exactly what the page shows. |
 
 Pick a financial year above the files for an earlier year; the default is this financial year so far.
 
@@ -306,6 +313,115 @@ any of the vendor's counted items, the challan waits with A33 instead of disappe
 type Other are listed under "Other" beside Case 1–4. Kit items (pan, trap and the like) are not read from AVNI: type 0
 with a reason under *Edit quantities* to leave a house out.
 
+### Completed without some material
+
+A toilet can be completed although a door, bricks or another material was never given. One rule
+(`mastersheet/sheet/not_given.py`) finds these houses for the overview's tile and list, the note A34 on a bill, and
+the new mastersheet (check *Completed, material not given* and column *Not given*):
+
+- The house has a completion date. Cancelled and written-off (status 7) houses are left out.
+- **Whole phase** (Phase 1, Phase 2, Phase 3 (door)): no date for it on the toilet data nor on the newest toilet form
+  that holds dates, and no challan of the Material Delivery Register lists the house for it. When Phase 1 and the door
+  have the same date everything came at once, so Phase 2 is not named. A phase shifted to another house is left out; one received by shifting has
+  its date, so it counts as given.
+- **Single item** (bricks, cement, any kind of sand, pan, tiles): only for houses saved from the Tracking form, from the
+  items ticked on the newest visit. An item that came as extra material counts as given. A phase with nothing ticked says nothing about its items.
+- The septic tank is never named.
+
+The tile and the list show houses completed since 1 April of the last financial year; *All years* and single years are in
+the list's filter, with phase, with or without a bill, and house number (whole numbers: 42 does not find 142). *Bill for
+it* names only entered and paid bills for what was not given (not the placeholders "No Vendor" and "No bill"): a bill for cement is not a bill for the missing bricks. The
+filters stay in the address and in the Excel link. The note A34 covers the same two years; an item missing on a house of
+the bill's own challan is not repeated there (A30 and A32 say it).
+
+### Shifted and extra material
+
+Each vendor is paid for what that vendor brought. House 161 got the 130 bricks of house 43 by shifting and 40 more later:
+the vendor of the 130 is billed 130 on the original challan, the vendor of the 40 is billed 40 on the extra challan. One
+vendor of both can have both challans on one bill, as two lines. Nobody is billed 170.
+
+- **Extra challan**: extra deliveries are in the tracking form of the house that received them. A challan of that house and phase is taken as
+  the extra one when its date is the extra delivery's date (first the exact day, then up to 2 days apart) and the vendor
+  is one named for it. Its houses show **extra** beside the count, and the bill keeps the row as "Extra material of 09-Dec-2026".
+- **Shifted**: a phase counts as shifted when the house's Tracking entry says so ("Phase 1 material shifted to", or "Outside
+  the Slum") or its toilet row does (old form), unless it was given after "Date material shifted": that is new material of
+  the house's own. The mastersheet, data verification and bills all ask `mastersheet.extra_material.shifted_away`.
+  When the giving house was already billed for the delivery, the receiving house is left out (A1), whichever
+  house the challan names now. When a shift is undone, the first house is billable again only if nobody was billed.
+- **Several giving houses**: each one's own count goes to its own vendor, read from the giving house's own entry, on the
+  challan of its own day. Two vendors give two rows for the receiving house; the bill keeps such a row as "Material shifted
+  from house 44". The counts must add up to the receiving house's own (not asked when one vendor brought everything and nobody
+  was billed: then its own count is billed as before).
+- **Outside the slum**: the material is billed at the house it was brought to, with a remark not to bill it in the other slum.
+  The house that got it can have an entry and a challan of its own in the other slum. The same challan number proves nothing: one
+  paper challan often serves several slums. So only a look-alike pair is asked about: the giving house, and a house of another slum
+  of the city whose challan has the same number, phase and vendor and a day at most 2 days apart, with the same counts of
+  this vendor's items. Every other house of both challans is billed as always. The bill asks (A37) and accounts picks:
+  **The same material** (billed once, at the house billed first; the other is left out with A1, which says where it was answered)
+  or **Two deliveries** (both billed). The answer is kept in the bill's reasons (`Invoice.reasons`, so in its history and in the
+  *Reasons and changes* download) and counts for this vendor's other bills until that bill is cancelled; it is changed on the
+  bill that has it. An answer is kept only with a saved bill: when the other house is billed already and nothing else is on this
+  bill, *The same material* is answered on that first bill (open it, answer, save). A challan number without a digit above zero
+  is not compared, nor are slums of two cities.
+- **A second agreement in the same house** (written off, then agreed again): each agreement's material is billed once, with the
+  vendor and counts of its own Tracking entry. A challan belongs to the agreement whose entry has that delivery day, else to the
+  one that ran on the challan's day. The bill keeps later ones as "Agreement of 10-Dec-2026". An earlier agreement that was only
+  cancelled, not written off, still stops (A5). A house whose material left the slum and that has a second Tracking entry is read the same way.
+  The first agreement can also be in Daily Reporting, when it is cancelled there or the house's old toilet row is written off,
+  and the agreement and deliveries in Tracking are all later than its own. A house whose one agreement was copied from
+  Daily Reporting to Tracking stays one house. A new agreement always goes in the Tracking form: entered in Daily Reporting,
+  A5 stops the challans and says so.
+- **An old form's "shifted to" on the toilet row** no longer hides newer material: answer No to "Is the material is shifted ?" in the
+  Tracking entry and the house is billed. Until then its challan waits with A7 and says this.
+- **Two extra deliveries on one day** are two payments. When one vendor brought both, every delivery of that day (also
+  another vendor's) needs its own challan of that day; with fewer or more challans than deliveries the challan waits (A35).
+- **Extra items without a count** (pan, hardware): type the quantity; the kit is not assumed.
+- **A person decides** (A35, the challan waits): see below.
+- **Written-off houses** (status 7) are billed for the material they got, without a monitoring visit (no A31); a cancelled agreement still stops.
+
+**What A35 asks for**
+
+| The remark says | What clears it |
+|---|---|
+| The challan fits several deliveries | Correct the challan or delivery dates in AVNI |
+| An extra delivery names several vendors | Enter one delivery for each vendor in AVNI |
+| The giving houses' counts do not add up | Correct the wrong count in AVNI |
+| A giving house's entry does not say it gave | Enter it in AVNI |
+| A bill has another vendor's part, or a changed count | Save that bill again, or cancel it |
+| A bill has an extra delivery AVNI no longer shows | The same one: save that bill again with this challan. Both came: enter the old one in AVNI again. It never came: cancel that bill |
+| A bill has the same material for a house this challan named before, which has none in AVNI now | Cancel that bill or save it again; or enter that house's own material in AVNI |
+| A bill has what two houses have together, and this challan named the billed house before | Save that bill again with its challans as they are now, or cancel it; or correct the count in AVNI |
+| It cannot be told which agreement a challan is for | Enter the date of agreement in each Tracking entry of the house |
+| A house got material twice and a bill of it names no challan | Cancel that bill and enter it again with its challan |
+| The first material left the slum and the same entry now has newer material | Put the first delivery back in that entry; enter the new one in a new Tracking entry |
+| The giving house is billed for what it gave away and has new material | Save the first bill again with the challan that now names the receiving house; the new material is then billable |
+| The giving house was billed for another date | Correct the date; or have both challans in the register |
+
+A paid bill must be taken out of paid by an administrator first; a bill copied from the old screen is changed there. The remark says so.
+
+**Save that bill again**: open the bill. When AVNI took a house off one of its challans, the bill shows the houses as they are now
+and says which house went and which came (A36). Look at the total, then *Save changes*. Nothing changes until it is saved, and a
+bill is never saved with changed houses the page has not shown. A trial bill is not made real until it was saved again.
+
+A house without a shift, extra material, a write-off or a second agreement is billed exactly as before these rules:
+`invoices/tests/test_ordinary_houses.py` compares random ordinary slums with the old rule (`ORDINARY_STORIES=0-200` for more;
+`ORDINARY_OUT=file` writes the results, to compare with the same test in a copy of older code).
+
+Five limits. A challan does not name its vendor: when one vendor brought two deliveries on a day another vendor delivered too,
+the second one can be offered under the other vendor's challan number (the money is right, the number may not be). And an
+extra delivery that is taken out of AVNI before anybody billed it leaves no trace on a bill, so nothing asks about it.
+And a bill copied from the old screen does not say whose material it was: when it has what two giving houses gave together and
+one of the two shifts is taken back, the giving house is held only after the nightly verification check has seen that its challan
+no longer names the receiving house. Billed before that night, it would be paid twice.
+A house that was billed, written off and then agreed again needs its first agreement in AVNI (Tracking or Daily Reporting):
+without that entry the new material is not on the ready list and a bill for it says "already billed". Enter the first agreement.
+And the answer "The same material" (A37) no longer counts when the number or the phase of one of the two challans is corrected
+afterwards: then they are two deliveries.
+
+The code is `extra.py` (which delivery a challan is for), `periods.py` (second agreements), `elsewhere.py` (other slums) and
+`holding.py` (what other bills already hold, and the parts of several giving houses). `invoices/tests/test_money_stories.py` plays random stories against a model of the truth; run more
+of them with `MONEY_STORIES=0-600`.
+
 ### One sponsor per bill
 
 A bill holds the houses of one sponsor (the AVNI *Select Sponsor Details* answer). The first challan added sets it:
@@ -377,8 +493,8 @@ without writing.
 ## Where the code is
 
 `invoices/`: `money.py` (arithmetic), `models.py`, `sources.py` (AVNI copy reads), `compose.py` (what a vendor
-can bill), `checks.py` (A1–A25), `bills.py` (the only writer of bills), `requests.py`, `rates.py`, `copying.py`,
+can bill), `extra.py`, `holding.py`, `periods.py`, `elsewhere.py` (shifted and extra material, second agreements), `checks.py` (A1–A37), `bills.py` (the only writer of bills), `requests.py`, `rates.py`, `copying.py`,
 `seeding.py`, `setup.py` (vendors, materials, AVNI names, rate stops), `switch.py` (bill entry mode), `suggest.py`, `desk.py` (vendor cards, cached a minute per worker), `dashboard.py`, `downloads.py`,
 `billed.py` (what the mastersheet reads), `mail.py`, `jobs.py`, `api.py` (JSON for the worksheet), `views.py`,
-`templates/invoices/`, `static/invoices/` (`worksheet.js`, `pages.js`, `invoices.css`). Tests in
+`templates/invoices/`, `static/invoices/` (`worksheet.js`, `pages.js`, `not_given.js`, `invoices.css`). Tests in
 `invoices/tests/` (browser tests run with `INVOICES_E2E=1`).

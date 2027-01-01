@@ -128,6 +128,23 @@ def digest_payload(day, status, runs, missed, stuck, since, until):
     }
 
 
+# Houses a person should look at, named by the sync on its step: {key of the step's extras: sentence}.
+HOUSE_NOTES = (
+    ("written_off_but_shifted", "Marked written off in AVNI although the material was shifted (kept as a cancelled agreement; "
+                                "correct one of the two answers)"),
+    ("old_write_off_new_agreement", "Old write-offs with a new agreement in AVNI (the mastersheet keeps the write-off; decide by hand)"),
+    ("write_off_not_used", "Marked written off in AVNI, but another entry of the house has a running or newer agreement (that entry "
+                           "counts; decide by hand)"),
+    ("new_agreement_not_used", "New agreements in AVNI that do not count, because the write-off is the later visit or the Tracking form "
+                               "(correct the visit date or decide by hand)"),
+    ("not_saved", "Entries that could not be saved after several tries (correct the entry in AVNI or tell the developer)"),
+)
+
+
+def house_notes(extras):
+    return ["{}: {}".format(sentence, extras[key]) for key, sentence in HOUSE_NOTES if extras.get(key)]
+
+
 def digest_run(run):
     steps = []
     for step in run.steps.all().prefetch_related("city_stats"):
@@ -140,6 +157,7 @@ def digest_run(run):
             "sync_off_slums": extras.get("sync_off_slums", ""),
             "old_form_houses": extras.get("old_form_houses", ""),
             "cause": last_line(step.error) if step.error else "",
+            "notes": house_notes(extras),
         })
     return {
         "run": run,
@@ -208,6 +226,7 @@ def run_lines(run):
         lines.append("  {} — {} synced{}, {} failed, {} skipped".format(
             step.name, step.records_ok, split, step.records_failed, step.records_skipped
         ))
+        lines.extend("    " + note for note in house_notes(extras))
         if extras.get("sync_off_slums"):
             lines.append("    Data arrived for slums whose sync is off: " + extras["sync_off_slums"])
         if extras.get("old_form_houses"):

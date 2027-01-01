@@ -241,12 +241,13 @@
         ["Phase", item.phase_name || "none"],
         ["Toilet form", facts.form_day ? "given on " + day(facts.form_day) : "not marked as given"],
         ["Agreement", info.agreement_day ? day(info.agreement_day) : "none recorded"]);
+      if (info.extra_days) { rows.push(["Extra material", "given on " + info.extra_days.map(day).join(", ")]); }
       if (info.same_challan && info.same_challan.length) { rows.push(["Same challan also entered for", info.same_challan.join(", ")]); }
       if (info.comment) { rows.push(["Comment in AVNI", info.comment]); }
     } else if (item.kind === "agreement") {
       rows.push(["House", facts.house], ["Head of household", facts.head || "not recorded"],
         ["Agreement date", day(facts.day) || "no date"]);
-      if (facts.cancelled) { rows.push(["Cancelled on", day(facts.cancelled)]); }
+      if (facts.cancelled) { rows.push([facts.written_off ? "Written off on" : "Cancelled on", day(facts.cancelled)]); }
       if (info.form) { rows.push(["Filled on", info.form]); }
     } else if (item.kind === "monitoring") {
       var answers = facts.answers || {}, given = info.given || {};

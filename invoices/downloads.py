@@ -4,12 +4,13 @@ import datetime
 import io
 
 import openpyxl
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
-from invoices.dashboard import counted, financial_year_start, in_city, unsplit
+from invoices.dashboard import EVERY_YEAR, completed_not_given, counted, financial_year_start, in_city, unsplit
 from invoices.models import ChangeRequest, Invoice, InvoiceEvent, InvoiceHouse, InvoiceLine
 
 KINDS = (
@@ -17,7 +18,10 @@ KINDS = (
     ("cost_per_house", "Cost per house and sponsor", "What each house cost, with its sponsor and project"),
     ("not_billed", "Houses given, not billed", "Ready and waiting challans of every vendor, house by house"),
     ("audit", "Reasons and changes (audit)", "Every change to every bill, the reasons given, and the requests"),
+    ("completed_not_given", "Completed, material not given",
+     "Completed houses without a phase or an item, with the bills for it; from last financial year on unless a year is chosen"),
 )
+NOT_GIVEN = "completed_not_given"
 DATE = "DD-MMM-YYYY"
 
 
@@ -110,7 +114,7 @@ def not_billed(city, since, until, today):
             for entry in group["houses"].values():
                 rows.append([card["vendor"].name, group["slum"].name if group["slum"] else "", challan["number"],
                              challan["day"], group["phase"], entry["number"], group["state"],
-                             "; ".join(problem.text for problem in entry["problems"]) or "; ".join(group["waiting"])])
+                             "; ".join(problem.text for problem in entry["problems"]) or "; ".join(group["waiting"] or group.get("questions", []))])
     return [("Houses", ["Vendor", "Slum", "Challan", "Challan date", "Phase", "House", "State", "Why it waits"], rows)]
 
 
@@ -120,7 +124,7 @@ def audit(city, since, until, today):
                (event.user.get_full_name() or event.user.username) if event.user else "System", event.comment]
               for event in InvoiceEvent.objects.filter(invoice__in=bills).select_related(
                   "invoice__vendor", "user").order_by("at")]
-    reasons = [[bill.bill_number, bill.vendor.name, code, text] for bill in bills.select_related("vendor")
+    reasons = [[bill.bill_number, bill.vendor.name, code.split(":")[0], text] for bill in bills.select_related("vendor")
                for code, text in sorted((bill.reasons or {}).items())]
     requests = [[local(change.asked_on), change.invoice.bill_number if change.invoice else "",
                  change.household_number, change.get_what_display(), change.current_value, change.asked_value, change.note,
@@ -140,14 +144,27 @@ BUILDERS = {"purchase_register": purchase_register, "cost_per_house": cost_per_h
             "not_billed": not_billed, "audit": audit}
 
 
-def workbook(kind, city, today, since=None, until=None):
-    """(file name, bytes) of one download for a city, bills dated from since (default: the financial year's start) to until."""
-    since, last = since or financial_year_start(today), until or today
-    until = until or datetime.date.max
+def not_given(city, today, asked=None):
+    """([sheet], first day, last day) of the completed houses with material not given, as their page lists them."""
+    rows, since, until = completed_not_given(city, today, asked)
+    return [("Houses", ["Slum", "House", "Completed on", "Not given", "Bill no.", "Comment"], [
+        [row["slum"], row["house"], row["completed"], ", ".join(row["not_given"]), ", ".join(row["bills"]),
+         ILLEGAL_CHARACTERS_RE.sub("", row["comment"])] for row in rows])], since, until
+
+
+def workbook(kind, city, today, since=None, until=None, asked=None):
+    """(file name, bytes) of one download for a city, bills dated from since (default: the financial year's start) to until.
+    asked: the filters of the page of houses completed without some material; that file has its own years."""
+    if kind == NOT_GIVEN:
+        sheets, since, until = not_given(city, today, asked)
+        last = until or today
+    else:
+        since, last = since or financial_year_start(today), until or today
+        sheets = BUILDERS[kind](city, since, until or datetime.date.max, today)
     book = openpyxl.Workbook()
-    for index, (title, header, rows) in enumerate(BUILDERS[kind](city, since, until, today)):
+    for index, (title, header, rows) in enumerate(sheets):
         sheet_of(book, title, header, rows, first=index == 0)
     out = io.BytesIO()
     book.save(out)
-    return "{}-{}-{}-to-{}.xlsx".format(kind.replace("_", "-"), str(city).lower().replace(" ", "-"), since.isoformat(),
-                                       last.isoformat()), out.getvalue()
+    days = "all-years" if since == EVERY_YEAR else "{}-to-{}".format(since.isoformat(), last.isoformat())
+    return "{}-{}-{}.xlsx".format(kind.replace("_", "-"), str(city).lower().replace(" ", "-"), days), out.getvalue()

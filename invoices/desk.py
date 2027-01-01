@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.core.cache import caches
 from django.db.models import Count, Max
 
-from invoices import compose
+from invoices import compose, extra
 from invoices.models import ChangeRequest, Invoice, KitItem, SetupChange, Vendor, VendorRate
 from verification.models import Event
 
@@ -35,7 +35,7 @@ def build_cards(city, day):
     """[card], ready vendors first (most houses), then waiting, then the rest of the city's vendors."""
     picture = compose.Picture(city, day)
     named = {vendor_id for slum_id in picture.challan_slums() for house in picture.slum(slum_id)["houses"].values()
-             for ids in house["vendors"].values() for vendor_id in ids}
+             for vendor_id in extra.vendor_ids(house)}
     vendors = Vendor.objects.filter(is_active=True, city=city) | Vendor.objects.filter(pk__in=named, city=city)
     off = "off"
     last = {}
