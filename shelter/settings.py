@@ -317,6 +317,7 @@ INSTALLED_APPS = (
     "navigation.apps.NavigationConfig",
     "photos",
     "design_studio.apps.DesignStudioConfig",
+    "appraisal.apps.AppraisalConfig",
     "reports.apps.ReportsConfig",
     "rest_framework",
     "rest_framework.authtoken",

@@ -1,0 +1,42 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ form.name }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:round" round.pk %}">{{ round }}</a></p>
+<div class="ao-head"><div><h1>{{ form.name }}</h1><p>{{ form.get_state_display }}.{% if form.team_name %} {{ form.team_name }}.{% endif %}
+    </p></div><div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:person" form.person_id %}#link">Link and password</a>{% if not is_mine %}<a class="ph-btn" href="{% url "appraisal:result" form.key %}">Answers and marks</a>
+    {% endif %}</div></div>
+<section class="ao-card"><h2>Steps</h2><ol class="ao-list ao-steps">{% for review in reviews %}
+      <li><div><b>{{ review.name }}</b> <span class="ao-soft">{% if review.step == 0 %}own answers{% elif forloop.last %}final{% else %}checks{% endif %}</span><br>{{ review.get_state_display }}{% if review.sent_at and review.state == "sent" %} on {{ review.sent_at|date:"j M Y, H:i" }}{% endif %}{% if review.reminders %}, {{ review.reminders }} reminder{{ review.reminders|pluralize }}
+          {% endif %}</div>
+  {% if review.pk in again %}<details><summary>Open again</summary><form method="post" action="{% url "appraisal:form_act" form.key %}" class="ao-inline">
+        {% csrf_token %}<input type="hidden" name="act" value="reopen"><input type="hidden" name="number" value="{{ review.step }}">
+        <div><label class="ao-label" for="why-{{ review.step }}">Why</label><input class="ph-input" id="why-{{ review.step }}" name="reason" maxlength="500" required>
+          <p class="ao-help">What was sent is kept. Every later senior confirms their marks again.</p></div>
+        <button class="ph-btn">Open again</button></form></details>{% endif %}</li>{% endfor %}</ol></section>
+{% if is_mine %}<section class="ao-card"><p>This is your own form. Somebody else of the office changes it if needed.</p></section>{% elif round.is_open %}
+{% if form.state != "out" %}<section class="ao-card"><h2>Change who checks</h2>
+    {% if sent %}<p>Already sent, stays first: {% for one in sent %}{{ one.name }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+    {% endif %}<form method="post" action="{% url "appraisal:form_act" form.key %}" class="ao-form" data-sure="Change who checks?" data-text="Marks not sent yet by somebody taken off are removed. Without a step left the last one sent is final." data-yes="Change">
+      {% csrf_token %}<input type="hidden" name="act" value="path">{% include "appraisal/office/path.html" %}
+      <div class="ao-field"><label class="ao-label" for="why-path">Why</label>
+        <input class="ph-input" id="why-path" name="reason" maxlength="500" required></div>
+      <button class="ph-btn">Change the path</button></form></section>
+<section class="ao-card"><h2>Special cases</h2>
+  {% if own.state == "open" %}<details><summary>Go on without the person's own answers</summary>
+      <form method="post" action="{% url "appraisal:form_act" form.key %}" class="ao-inline">{% csrf_token %}
+        <input type="hidden" name="act" value="skip"><div><label class="ao-label" for="why-skip">Why</label>
+          <input class="ph-input" id="why-skip" name="reason" maxlength="500" required>
+          <p class="ao-help">For somebody on long leave. Answers written but not sent are removed.</p></div>
+        <button class="ph-btn">Go on without</button></form></details>{% endif %}
+  <details><summary>Take out of this round</summary><form method="post" action="{% url "appraisal:form_act" form.key %}" class="ao-inline">
+      {% csrf_token %}<input type="hidden" name="act" value="out"><div><label class="ao-label" for="why-out">Why</label>
+        <input class="ph-input" id="why-out" name="reason" maxlength="500" required>
+        <p class="ao-help">For somebody who left. Everything is kept and can be put back.</p></div>
+      <button class="ph-btn">Take out</button></form></details></section>
+{% else %}<section class="ao-card"><form method="post" action="{% url "appraisal:form_act" form.key %}">{% csrf_token %}
+    <input type="hidden" name="act" value="back"><button class="ph-btn ph-btn--primary">Put back into the round</button></form></section>
+{% endif %}{% endif %}
+{% if events %}<section class="ao-card"><h2>History</h2><ul class="ao-list">
+      {% for event in events %}<li>{{ event.at|date:"j M Y, H:i" }}: {{ event.what }} by {{ event.who }}{% if event.detail.reason %}. Why: {{ event.detail.reason }}{% endif %}{% if event.detail.after %}. Path: {{ event.detail.after|join:", then " }}
+          {% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% endblock %}

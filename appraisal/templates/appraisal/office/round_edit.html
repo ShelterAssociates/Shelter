@@ -1,0 +1,12 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ round.name|default:"New round" }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% if round %}{% url "appraisal:round" round.pk %}{% else %}{% url "appraisal:rounds" %}{% endif %}">Back</a></p>
+<div class="ao-head"><h1>{{ round.name|default:"New round" }}</h1></div>
+<form method="post" class="ao-form" data-leave>{% csrf_token %}{% for error in form.non_field_errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
+<section class="ao-card"><div class="ao-fields">{% for field in form %}
+      {% if field.name == "lock_each" %}{% include "appraisal/office/switch.html" %}
+        {% elif field.name == "notice_en" or field.name == "notice_mr" %}{% include "appraisal/office/field.html" with wide=1 %}
+        {% else %}{% include "appraisal/office/field.html" %}{% endif %}{% endfor %}</div></section>
+<div class="ao-bar"><button class="ph-btn ph-btn--primary">Save{% if not round %} and look at the list{% endif %}</button></div></form>
+{% endblock %}

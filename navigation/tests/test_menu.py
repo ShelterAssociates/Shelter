@@ -11,7 +11,7 @@ from navigation.items import ITEMS
 from navigation.models import MenuItem
 
 REFERENCE = os.path.join(os.path.dirname(__file__), "reference_menu.html")
-AFTER_REFERENCE = {"/monitoring/"}
+AFTER_REFERENCE = {"/monitoring/", "/appraisal/"}
 TRIAL_NOW = {"Invoices: new overview, bills and downloads", "New invoice", "Data verification"}
 
 

@@ -1,0 +1,13 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}Levels and teams | Staff appraisal{% endblock %}
+{% block page %}
+<div class="ao-head"><div><h1>Levels and teams</h1><p>Each can have its own checking path. The nearest one counts: the person's own path, then the group, the team, the level, and last the usual way up.
+    </p></div></div>
+{% for one in kinds %}<section class="ao-card"><h2>{{ one.title }}</h2><p class="ao-soft">{{ one.words }}</p>
+  <ul class="ao-list">
+  {% for row in one.rows %}<li><details><summary><span><b>{% if one.kind == "level" %}{{ row.row.rank }}. {% endif %}{{ row.row.name }}</b> <span class="ao-soft">{{ row.people }} {{ row.people|pluralize:"person,people" }}{% if row.words %}, checked by {{ row.words|join:", then " }}{% endif %}</span></span>
+        </summary>{% include "appraisal/office/list_form.html" with kind=one.kind row=row steps=row.steps id=row.row.pk %}</details></li>{% endfor %}
+  <li><details><summary class="ao-new">Add {% if one.kind == "level" %}a level{% elif one.kind == "team" %}a team{% else %}a group{% endif %}
+      </summary>{% include "appraisal/office/list_form.html" with kind=one.kind row=None steps=None id="new" %}</details></li>
+  </ul></section>{% endfor %}
+{% endblock %}

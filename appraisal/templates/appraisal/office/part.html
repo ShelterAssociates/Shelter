@@ -1,0 +1,18 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ part.name|default:"Add a part" }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:parts" %}">All questions</a></p>
+<div class="ao-head"><h1>{{ part.name|default:"Add a part" }}</h1></div>
+<form method="post" class="ao-form" data-leave>{% csrf_token %}{% for error in form.non_field_errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
+<section class="ao-card"><div class="ao-fields">{% include "appraisal/office/field.html" with field=form.name %}
+    {% include "appraisal/office/field.html" with field=form.name_mr %}{% include "appraisal/office/field.html" with field=form.order %}
+    {% include "appraisal/office/switch.html" with field=form.is_active %}{% include "appraisal/office/switch.html" with field=form.replaces %}
+  </div></section>
+<section class="ao-card"><h2>Who gets it</h2><div class="ao-rows" data-rows data-most="60">
+    <ul data-list>{% for value in chosen %}<li data-row>{% include "appraisal/office/audience.html" %}</li>{% endfor %}</ul>
+    <template><li data-row>{% include "appraisal/office/audience.html" with value="" %}</li></template>
+    <button type="button" class="ph-btn" data-add>Add somebody</button></div></section>
+<div class="ao-bar"><button class="ph-btn ph-btn--primary">Save</button></div></form>
+{% if part %}<form method="post" data-sure="Remove {{ part.name }}?" data-text="Its questions are removed too. Rounds that have started keep their copy." data-yes="Remove">
+    {% csrf_token %}<input type="hidden" name="act" value="delete"><button class="ph-btn">Remove this part</button></form>{% endif %}
+{% endblock %}

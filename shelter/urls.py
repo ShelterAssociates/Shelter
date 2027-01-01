@@ -130,6 +130,8 @@ urlpatterns = (
         url(r"^monitoring/", include("monitoring.urls")),
         url(r"^invoices/", include("invoices.urls")),
         url(r"^design-studio/", include("design_studio.urls")),
+        # Private: the yearly staff appraisal; also opened by the personal links mailed to staff
+        url(r"^appraisal/", include("appraisal.urls")),
         # Old Plates address (links in emails already sent): same page under /design-studio/.
         url(r"^plates/(?P<rest>.*)$", RedirectView.as_view(url="/design-studio/%(rest)s", permanent=True, query_string=True)),
         # Internal-only, superusers: slum data versions, AVNI locations, per-slum sync

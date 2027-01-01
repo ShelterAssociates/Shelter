@@ -1,0 +1,31 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ round.name }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:rounds" %}">All rounds</a></p>
+<div class="ao-head"><div><h1>{{ round.name }} {{ round.year_label }}</h1>
+    <p>Being prepared. Own answers until {{ round.answers_due|date:"j M Y" }}, marks until {{ round.checks_due|date:"j M Y" }}. {% if round.lock_each %}Every answer locks at once.{% else %}Answers lock at Send.
+      {% endif %}</p></div>
+<div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:round_edit" round.pk %}">Change</a>
+  <form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Remove this round?" data-text="It has not started, so nothing is lost." data-yes="Remove">
+    {% csrf_token %}<input type="hidden" name="act" value="delete"><button class="ph-btn">Remove</button></form></div></div>
+{% if points %}<section class="ao-card ao-points"><h2>Questions to look at</h2>
+    <ul class="ao-list">{% for point in points %}<li><a href="{% url "appraisal:question" point.question.pk %}"><b>{{ point.question.code }} {{ point.question.title_en }}</b></a><br>{% if point.stops %}<span class="ao-warn">Stops the start: this question {{ point.text }}.</span>{% else %}{{ point.text }}
+          {% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% if for_nobody %}<p class="ao-warn">Nobody gets these questions yet: {% for part in for_nobody %}<a href="{% url "appraisal:part" part.pk %}">{{ part.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.
+  </p>{% endif %}
+<form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Start the round?" data-text="Everybody gets a form with the questions and seniors of today, except the people ticked under Leave out. Nobody is mailed yet." data-yes="Start">
+  {% csrf_token %}<input type="hidden" name="act" value="start">
+<section class="ao-card"><h2>Who takes part</h2>{% if bad %}<p class="ao-warn">{{ bad }} people have something to put right. Correct it or leave them out.</p>{% endif %}
+  <table class="ao-table"><thead><tr><th>Leave out</th><th>Name</th><th>Questions</th><th>Checked by</th><th>Look at</th></tr></thead><tbody>
+  {% for row in plan %}<tr{% if row.problems %} class="is-bad"{% endif %}>
+      <td data-label="Leave out"><label class="ao-tick ao-tick--only"><input type="checkbox" name="left_out" value="{{ row.person.pk }}"><span class="ao-hidden">Leave out {{ row.person.name }}</span>
+        </label></td><td data-label="Name"><a href="{% url "appraisal:person" row.person.pk %}"><b>{{ row.person.name }}</b></a><br><span class="ao-soft">{{ row.person.team|default:"" }}{% if row.person.level %} ({{ row.person.level }}){% endif %}</span>
+      </td><td data-label="Questions">{{ row.questions|length }}{% if row.alone %} (own questions){% endif %}</td>
+    <td data-label="Checked by">{% for one in row.checkers %}{{ one.name }}{% if not forloop.last %}, then {% endif %}{% empty %}Nobody{% endfor %}<br><span class="ao-soft">{{ row.source }}</span>
+    </td><td data-label="Look at">{% for text in row.problems %}<span class="ao-warn">{{ text|capfirst }}</span><br>{% endfor %}{% for text in row.hints %}<span class="ao-soft">{{ text|capfirst }}</span><br>
+      {% endfor %}</td></tr>
+  {% empty %}<tr><td colspan="5" class="ao-empty">Nobody is on the list of people yet.</td></tr>{% endfor %}</tbody></table></section>
+<div class="ao-bar">{% if points and not stops %}<label class="ac-switch">
+      <input type="checkbox" name="settled" value="1" required><span class="ac-switch-track"></span><span>Start with the open points as they are</span>
+    </label>{% endif %}<button class="ph-btn ph-btn--primary"{% if stops %} disabled{% endif %}>Start the round</button></div></form>
+{% endblock %}

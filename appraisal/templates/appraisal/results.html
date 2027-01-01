@@ -1,0 +1,85 @@
+{% extends "appraisal/office/base.html" %}{% load appraisal_words %}
+{% block title %}Results | Staff appraisal{% endblock %}
+{% block page %}
+<div class="ao-head"><div><h1>Results</h1><p>{{ count }} form{{ count|pluralize }}{% if not viewer.management %} of the people below you{% endif %}. {% if viewer.person %}Your own is never in this list.{% else %}<span class="ao-warn">Your login belongs to nobody on the staff list, so your own form would show here. The office can set the login on your entry under People.</span>
+      {% endif %}</p></div>{% if viewer.management and count %}<div class="ao-acts">
+      <a class="ph-btn ph-btn--primary" href="{% url "appraisal:results_export" %}?{{ kept }}">Download Excel</a></div>{% endif %}</div>
+<details class="ao-card ao-filters" open{% if not any_filter %} data-fold{% endif %}><summary>Filters{% if any_filter %} (on){% endif %}</summary>
+<form method="get" class="ao-form" data-go><div class="ao-fields ao-fields--small">
+  <div class="ao-field"><label class="ao-label" for="q">Name</label><input class="ph-input" type="search" id="q" name="q" value="{{ found.q }}"></div>
+  <div class="ao-field"><label class="ao-label" for="year">Year</label><select class="ph-select" id="year" name="year">
+      <option value="">All years</option>{% for value, label in options.years %}
+        <option value="{{ value }}"{% if value == found.year %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  {% if options.rounds|length > 1 %}<div class="ao-field"><label class="ao-label" for="round">Round</label>
+      <select class="ph-select" id="round" name="round"><option value="">All rounds</option>
+        {% for one in options.rounds %}<option value="{{ one.pk }}"{% if one.pk == found.round %} selected{% endif %}>{{ one }}</option>{% endfor %}
+      </select></div>{% endif %}
+  <div class="ao-field"><label class="ao-label" for="team">Team</label><select class="ph-select" id="team" name="team">
+      <option value="">All teams</option>{% for one in options.teams %}<option{% if one == found.team %} selected{% endif %}>
+          {{ one }}</option>{% endfor %}</select></div>
+  <div class="ao-field"><label class="ao-label" for="level">Level</label>
+    <select class="ph-select" id="level" name="level"><option value="">All levels</option>
+      {% for one in options.levels %}<option{% if one == found.level %} selected{% endif %}>{{ one }}</option>{% endfor %}</select></div>
+  {% if options.groups %}<div class="ao-field"><label class="ao-label" for="group">Group</label>
+      <select class="ph-select" id="group" name="group"><option value="">All groups</option>
+        {% for one in options.groups %}<option{% if one == found.group %} selected{% endif %}>{{ one }}</option>{% endfor %}</select></div>
+  {% endif %}
+  <div class="ao-field"><label class="ao-label" for="checker">Checked by</label>
+    <select class="ph-select" id="checker" name="checker"><option value="">Anybody</option>
+      {% for one in options.checkers %}<option value="{{ one.pk }}"{% if one.pk == found.checker %} selected{% endif %}>
+          {{ one.name }}</option>{% endfor %}</select></div>
+  <div class="ao-field"><label class="ao-label" for="state">State</label>
+    <select class="ph-select" id="state" name="state"><option value="">Any</option>
+      {% for value, label in states %}<option value="{{ value }}"{% if value == found.state %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></div>
+  <div class="ao-field"><label class="ao-label" for="papers">Papers</label>
+    <select class="ph-select" id="papers" name="papers"><option value="">Any</option>
+      <option value="back"{% if found.papers == "back" %} selected{% endif %}>Some sent back, most first</option></select></div>
+  <fieldset class="ao-field"><legend class="ao-label">Final mark in %</legend>
+    <div class="ao-pair"><input class="ph-input" type="number" min="0" max="100" name="from" value="{{ found.from|default_if_none:"" }}" aria-label="From" placeholder="From"><input class="ph-input" type="number" min="0" max="100" name="to" value="{{ found.to|default_if_none:"" }}" aria-label="To" placeholder="To">
+    </div></fieldset>
+</div><div class="ao-acts"><button class="ph-btn ph-btn--primary">Show</button>{% if any_filter %}<a class="ph-btn" href="{% url "appraisal:results" %}">Clear the filters</a>
+{% endif %}</div></form></details>
+
+<section class="ao-card"><h2>People</h2>
+<table class="ao-table"><thead><tr><th>Name</th><th>State</th><th class="ao-right">Own</th>
+      <th>Seniors</th><th class="ao-right">Final</th><th>Challans sent back</th>
+      <th>Agreements sent back</th></tr></thead><tbody>
+{% for row in page %}<tr><td data-label="Name"><a href="{% url "appraisal:result" row.form.key %}"><b>{{ row.form.name }}</b></a><br><span class="ao-soft">{{ row.form.team_name }}{% if found.year is None %} {{ row.form.round.year_label }}{% endif %}</span>
+    </td><td data-label="State">{{ row.form.get_state_display }}{% if row.with %}<br><span class="ao-soft">with {{ row.with }}</span>{% endif %}
+    </td><td data-label="Own" class="ao-right">{% if row.own is not None %}{{ row.own|percent }}%{% endif %}</td>
+<td data-label="Seniors">{% for one in row.checkers %}{{ one.name }}{% if one.percent is not None %} <b>{{ one.percent|percent }}%</b>{% elif one.sent and not one.seen %} <span class="ao-soft">sent</span>{% endif %}{% if not forloop.last %}<br>
+    {% endif %}{% endfor %}</td>
+<td data-label="Final" class="ao-right ao-final">{% if row.percent is not None %}{{ row.percent|percent }}%{% if not row.finished %}<br><span class="ao-soft">so far</span>{% endif %}{% if row.few %}<br><span class="ao-warn">few answers</span>{% endif %}{% elif not row.final_shown %}<span class="ao-soft">later</span>
+  {% endif %}</td><td data-label="Challans">{{ row.challans }}</td><td data-label="Agreements">{{ row.agreements }}</td></tr>
+{% empty %}<tr><td colspan="7" class="ao-empty">{% if any_filter %}Nobody fits these filters.{% else %}There are no forms to see yet.
+    {% endif %}</td></tr>{% endfor %}</tbody></table>
+{% if page.paginator.num_pages > 1 %}<nav class="ao-acts" aria-label="Pages">
+    {% if page.has_previous %}<a class="ph-btn" href="?{{ kept }}&amp;page={{ page.previous_page_number }}">Back</a>{% endif %}<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a class="ph-btn" href="?{{ kept }}&amp;page={{ page.next_page_number }}">Next</a>
+    {% endif %}</nav>{% endif %}
+<p class="ao-help">Final: the highest senior who marked decides. Papers never change a mark; a share is meant only from {{ enough_papers }} papers on.</p></section>
+
+{% if teams %}<section class="ao-card"><h2>Teams</h2><table class="ao-table">
+      <thead><tr><th>Team</th><th class="ao-right">People</th><th class="ao-right">Finished</th>
+          <th class="ao-right">Middle mark</th><th class="ao-right">Lowest to highest</th>
+          <th class="ao-right">Papers sent back</th></tr></thead><tbody>{% for row in teams %}
+          <tr><td data-label="Team"><b>{{ row.team }}</b>{% if found.year is None %} <span class="ao-soft">{{ row.round.year_label }}</span>{% endif %}
+            </td><td data-label="People" class="ao-right">{{ row.people }}</td><td data-label="Finished" class="ao-right">
+            {{ row.finished }}</td><td data-label="Middle mark" class="ao-right">{% if row.middle is not None %}
+            {{ row.middle|percent }}%{% endif %}</td><td data-label="Lowest to highest" class="ao-right">
+            {% if row.lowest is not None %}{{ row.lowest|percent }}% to {{ row.highest|percent }}%{% endif %}</td>
+            <td data-label="Papers sent back" class="ao-right">{% if row.known %}{{ row.back }} of {{ row.filled }}{% else %}not known{% endif %}
+            </td></tr>{% endfor %}</tbody></table></section>{% endif %}
+{% if seniors %}<section class="ao-card"><h2>Seniors</h2><p class="ao-soft">
+      Shows who marks strictly and who marks generously.</p><table class="ao-table">
+      <thead><tr><th>Senior</th><th class="ao-right">Forms</th><th class="ao-right">Sent</th>
+          <th class="ao-right">Average given</th><th class="ao-right">Lowest to highest</th>
+          <th class="ao-right">By one tap Agree</th></tr></thead><tbody>{% for row in seniors %}
+          <tr><td data-label="Senior"><b>{{ row.name }}</b>{% if found.year is None %} <span class="ao-soft">{{ row.round.year_label }}</span>
+            {% endif %}</td><td data-label="Forms" class="ao-right">{{ row.forms }}</td>
+            <td data-label="Sent" class="ao-right">{{ row.sent }}</td><td data-label="Average given" class="ao-right">
+            {% if row.average is not None %}{{ row.average|percent }}%{% endif %}</td>
+            <td data-label="Lowest to highest" class="ao-right">{% if row.lowest is not None %}{{ row.lowest|percent }}% to {{ row.highest|percent }}%
+            {% endif %}</td><td data-label="By one tap Agree" class="ao-right">{% if row.agreed is not None %}
+            {{ row.agreed|percent }}%{% endif %}</td></tr>{% endfor %}</tbody></table></section>{% endif %}
+{% endblock %}

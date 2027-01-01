@@ -1,0 +1,29 @@
+{% load static donor_card %}<!DOCTYPE html>
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}{{ w.appraisal }}{% endblock %} | Shelter Associates</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#eceded">
+<link rel="icon" type="image/png" href="{% if SITE_ENVIRONMENT == "local" %}{% static "images/sa-icon-local.png" %}{% elif SITE_ENVIRONMENT == "uat" %}{% static "images/sa-icon-uat.png" %}{% else %}{% static "images/sa-icon.png" %}{% endif %}">
+<link rel="stylesheet" href="{% fresh_static "appraisal/staff.css" %}">
+<script src="{% static "js/csrf.js" %}" data-token="{{ csrf_token }}"></script>
+{% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<header class="ap-top">
+  <img class="ap-logo" src="{% static "images/shelter.png" %}" alt="Shelter Associates" width="104" height="39">
+  {% block top %}<div class="ap-top-end">
+    {% if viewer and viewer.user %}<a class="ap-top-link" href="{% url "login_success" %}">{{ w.site }}</a>{% endif %}
+    {% if viewer %}<form method="post" action="{% url "appraisal:language" %}">{% csrf_token %}
+      <input type="hidden" name="language" value="{% if language == "en" %}mr{% else %}en{% endif %}"><input type="hidden" name="back" value="{{ request.path }}">
+      <button class="ap-top-link" lang="{% if language == "en" %}mr{% else %}en{% endif %}">{{ w.other_language }}</button></form>{% endif %}
+  </div>{% endblock %}
+</header>
+<main class="ap-main" id="main">
+{% block content %}{% endblock %}
+</main>
+{% block after %}{% endblock %}
+</body>
+</html>

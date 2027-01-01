@@ -1,0 +1,20 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}Questions | Staff appraisal{% endblock %}
+{% block page %}
+<div class="ao-head"><div><h1>Questions</h1><p>{{ count }} questions in use{% if open_count %}, <span class="ao-warn">{{ open_count }} with an open point</span>{% endif %}. A person's form is every part meant for them, in this order.
+    </p></div>
+  <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:questions_excel" %}">Upload Excel</a><a class="ph-btn ph-btn--primary" href="{% url "appraisal:part_add" %}">Add a part</a>
+  </div></div>
+{% for part in parts %}<section class="ao-card{% if not part.is_active %} is-off{% endif %}" id="part-{{ part.pk }}">
+  <div class="ao-head ao-head--small"><div><h2>{{ part.name }}{% if not part.is_active %} (not in use){% endif %}</h2>
+      <p class="ao-soft">For: {% for one in part.audiences.all %}{{ one }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="ao-warn">nobody yet</span>{% endfor %}{% if part.replaces %}. They get only this part.
+        {% endif %}</p></div>
+  <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:part" part.pk %}">Who gets it</a><a class="ph-btn" href="{% url "appraisal:question_add" part.pk %}">Add a question</a>
+  </div></div>
+  <ul class="ao-list">{% for question in part.questions.all %}<li class="ao-question{% if not question.is_active %} is-off{% endif %}">
+        <a href="{% url "appraisal:question" question.pk %}"><span class="ao-code">{{ question.code }}</span><span><b>{{ question.title_en }}</b>{% if not question.is_active %} (not in use){% endif %}<br>
+    <span class="ao-soft">{{ question.get_kind_display }}{% if question.asked != "both" %}, {{ question.get_asked_display|lower }}{% endif %}{% if not question.scored %}, does not count{% endif %}{% if question.rules.all %}, shows only if {% for rule in question.rules.all %}{{ rule.source.code }} {{ rule.get_test_display }} {{ rule.value }}{% if not forloop.last %}{% if question.show_match == "any" %} or {% else %} and {% endif %}{% endif %}{% endfor %}{% endif %}{% if not question.title_mr %}, no Marathi yet{% endif %}</span>
+    {% if question.to_settle %}<br><span class="ao-warn">Open point: {{ question.to_settle }}</span>{% endif %}</span></a></li>
+    {% empty %}<li class="ao-empty">No questions in this part yet.</li>{% endfor %}</ul>
+</section>{% empty %}<section class="ao-card ao-empty"><p>No questions yet. Upload them with Excel, or add a part and write them here.</p></section>{% endfor %}
+{% endblock %}

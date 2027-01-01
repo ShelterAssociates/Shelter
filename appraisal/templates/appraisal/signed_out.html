@@ -1,0 +1,6 @@
+{% extends "appraisal/plain.html" %}{% load appraisal_words %}
+{% block content %}{% both_words "signed_out" as title %}{% both_words "signed_out_text" as text %}
+<section class="ap-card ap-message"><h1>{% for line in title %}<span{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</span>{% endfor %}</h1>
+{% for line in text %}<p{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</p>{% endfor %}
+<p><a class="ap-button" href="{% url "login" %}?next={% url "appraisal:home" %}">Sign in to the site</a></p></section>
+{% endblock %}

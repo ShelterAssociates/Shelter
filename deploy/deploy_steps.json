@@ -260,6 +260,15 @@
       ],
       "when": "After invoices-vendors (first deploy), or after the dry run's workbook was checked. Safe to repeat: copies only new or changed old bills. While a city is on trial or both live, the job invoices_copy repeats it every morning.",
       "pick_when_new": false
+    },
+    {
+      "id": "appraisal-groups",
+      "label": "Staff appraisal: make the two user groups (Appraisal office, Appraisal management)",
+      "args": [
+        "seed_appraisal"
+      ],
+      "when": "Once, after migrate of appraisal. Safe to run again. Add the people of the office and of management to the groups in admin; people, questions and rounds are entered on the appraisal's own pages (docs/staff-appraisal.md).",
+      "pick_when_new": true
     }
   ]
 }

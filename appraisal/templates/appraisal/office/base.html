@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}{% load donor_card %}
+{% block bodyclass %}ph-body ao-body{% endblock %}
+{% block extrastyle %}{% include "avni_console/partials/styles.html" %}<link rel="stylesheet" href="{% fresh_static "appraisal/office.css" %}">{% endblock %}
+{% block content %}
+<div class="ph-page ao-page">
+  <nav class="ao-tabs" aria-label="Staff appraisal">
+    {% if viewer.person %}<a href="{% url "appraisal:home" %}">My forms</a>{% endif %}
+    <a href="{% url "appraisal:results" %}"{% if tab == "results" %} aria-current="page"{% endif %}>Results</a>
+    {% if viewer.office %}<a href="{% url "appraisal:rounds" %}"{% if tab == "rounds" %} aria-current="page"{% endif %}>Rounds</a>
+    <a href="{% url "appraisal:people" %}"{% if tab == "people" %} aria-current="page"{% endif %}>People</a>
+    <a href="{% url "appraisal:lists" %}"{% if tab == "lists" %} aria-current="page"{% endif %}>Levels and teams</a>
+    <a href="{% url "appraisal:parts" %}"{% if tab == "questions" %} aria-current="page"{% endif %}>Questions</a>{% endif %}
+  </nav>
+  {% block page %}{% endblock %}
+</div>
+<dialog class="ao-dialog" id="ao-sure" aria-labelledby="ao-sure-title">
+  <h2 id="ao-sure-title"></h2><p id="ao-sure-text"></p><div class="ao-end">
+    <button type="button" class="ph-btn" id="ao-sure-no" autofocus>Go back</button><button type="button" class="ph-btn ph-btn--primary" id="ao-sure-yes"></button>
+  </div></dialog>
+<script src="{% fresh_static "appraisal/office.js" %}" defer></script>
+{% endblock %}

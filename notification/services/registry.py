@@ -37,6 +37,7 @@ JOBS = {
     "invoices_weekly": "invoices.jobs:weekly",
     "invoices_copy": "invoices.jobs:copy",
     "donor_cards": "reports.jobs:fill",
+    "appraisal_mails": "appraisal.services.mail:run",
 }
 
 

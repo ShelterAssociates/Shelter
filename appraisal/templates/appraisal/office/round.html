@@ -1,0 +1,59 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ round.name }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:rounds" %}">All rounds</a></p>
+<div class="ao-head"><div><h1>{{ round.name }} {{ round.year_label }}</h1>
+    <p>{{ round.state }}. Own answers until {{ round.answers_due|date:"j M Y" }}, marks until {{ round.checks_due|date:"j M Y" }}.</p></div>
+  <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:results" %}?year=&amp;round={{ round.pk }}">See the results</a>
+  {% if round.is_open %}<a class="ph-btn" href="{% url "appraisal:round_edit" round.pk %}">Change days and text</a>
+  {% include "appraisal/office/act.html" with act="close" words="Close the round" sure="Close the round?" text="Nothing can be filled or marked after this. You can open it again." yes="Close it" %}
+  {% else %}{% include "appraisal/office/act.html" with act="open_again" words="Open again" sure="Open the round again?" text="People and seniors can write again, and results are hidden." yes="Open it" %}
+  {% if round.results_at %}{% include "appraisal/office/act.html" with act="hide" words="Hide the results" sure="Hide the results from staff?" text="They see only their own answers then." yes="Hide" %}
+  {% else %}{% include "appraisal/office/act.html" with act="show" words="Show results to staff" sure="Show everybody their result?" text="Each person reads only their own final mark and the remarks meant for them." yes="Show" primary=1 %}
+  {% endif %}{% endif %}</div></div>
+<dl class="ao-counts"><div><dt>People</dt><dd>{{ people }}</dd></div><div>
+    <dt>Still answering</dt><dd>{{ counts.answering }}</dd></div><div><dt>Being checked</dt>
+    <dd>{{ counts.checking }}</dd></div><div><dt>Finished</dt><dd>{{ counts.done }}</dd></div>
+  {% if late %}<div class="is-late"><dt>Late</dt><dd>{{ late }}</dd></div>{% endif %}</dl>
+
+{% if changed %}<section class="ao-card ao-points"><h2>Checking path changed since the start</h2>
+    <p>These forms still go the way they started. Steps already sent stay first. Forms you changed by hand are not listed.</p>
+    <form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Change these checking paths?" data-text="Marks not sent yet by a senior who is taken off are removed." data-yes="Change">
+      {% csrf_token %}<input type="hidden" name="act" value="apply_paths"><ul class="ao-list">
+        {% for form, now, wanted in changed %}<li><label class="ao-tick"><input type="checkbox" name="form" value="{{ form.key }}"><span><b>{{ form.name }}</b><br>Now {{ now|join:", then "|default:"nobody" }}. New: {% for one in wanted %}{{ one.name }}{% if not forloop.last %}, then {% endif %}{% empty %}nobody{% endfor %}</span>
+            </label></li>{% endfor %}</ul><button class="ph-btn">Use the new path</button></form></section>{% endif %}
+
+{% if links %}<section class="ao-card"><h2>{% if round.results_at %}Mail the results{% else %}Send the links{% endif %}</h2>
+  {% if sending %}<p class="ao-warn">Mails are on their way.</p>{% endif %}
+  <div class="ao-send">{% if round.results_at %}{% include "appraisal/office/send.html" with kind="result" words="Mail: your result is ready" text="Everybody who was not told yet gets a mail with the link." %}
+  {% else %}{% include "appraisal/office/send.html" with kind="link" words="Mail the links" text="Everybody in this round who was not mailed yet gets their own link." primary=1 %}
+  {% if remind %}{% include "appraisal/office/send.html" with kind="reminder" words="Mail a reminder" text="Only people with something open get it." %}
+  {% endif %}{% endif %}</div>
+  <details{% if not round.results_at %} open data-fold{% endif %}><summary>{{ links|length }} people with a link</summary>
+  <table class="ao-table"><thead><tr><th>Name</th><th>Mail</th><th>Opened</th>
+        <th>Password</th><th></th></tr></thead><tbody>{% for row in links %}<tr>
+          <td data-label="Name"><a href="{% url "appraisal:person" row.person.pk %}#link"><b>{{ row.person.name }}</b></a></td>
+          <td data-label="Mail">{% if row.link.mail_error %}<span class="ao-warn">{{ row.link.mail_error }}</span>{% elif row.mailed %}{{ row.mailed|date:"j M, H:i" }}{% elif not row.person.personal_email %}<span class="ao-warn">No personal email</span>{% else %}Not yet
+            {% endif %}</td><td data-label="Opened">{% if row.link.opened_at %}{{ row.link.opened_at|date:"j M, H:i" }}{% else %}Not yet{% endif %}
+          </td><td data-label="Password">{% if row.has_password %}Set{% else %}Not yet{% endif %}</td>
+          <td>{% if row.person.mobile %}<a class="ph-btn ao-small" href="{% url "appraisal:whatsapp" row.person.pk round.pk %}" target="_blank" rel="noopener">WhatsApp<span class="ao-hidden"> to {{ row.person.name }}</span></a>
+            {% endif %}</td></tr>{% endfor %}</tbody></table></details></section>{% endif %}
+
+<section class="ao-card"><h2>Where each form stands</h2><div class="ao-filter">
+    <label class="ao-label" for="find">Find</label><input class="ph-input" type="search" id="find" data-find="#forms [data-words]" placeholder="Name, team or senior">
+    <p class="ao-help" data-found aria-live="polite"></p></div>
+  <table class="ao-table" id="forms"><thead><tr><th>Name</th><th>State</th>
+        <th>Waiting for</th><th>Checking path</th></tr></thead><tbody>{% for row in rows %}
+        <tr data-words="{{ row.form.name|lower }} {{ row.form.team_name|lower }} {% for one in row.path %}{{ one.name|lower }} {% endfor %}{{ row.form.get_state_display|lower }}">
+          <td data-label="Name"><a href="{% url "appraisal:office_form" row.form.key %}"><b>{{ row.form.name }}</b></a><br><span class="ao-soft">{{ row.form.team_name }}</span>
+          </td><td data-label="State">{{ row.form.get_state_display }}</td><td data-label="Waiting for">
+            {% if row.turn %}{% if row.own %}Own answers{% else %}{{ row.turn.name }}{% endif %}{% if row.late %} <span class="ao-warn">late</span>
+              {% endif %}{% endif %}</td><td data-label="Checking path">{% for one in row.path %}{{ one.name }}{% if one.state == "sent" %} (sent){% endif %}{% if not forloop.last %}, then {% endif %}{% empty %}Nobody
+            {% endfor %}</td></tr>{% endfor %}</tbody></table></section>
+
+{% if not_in %}<section class="ao-card"><details><summary>{{ not_in|length }} people are not in this round</summary>
+      <form method="post" action="{% url "appraisal:round_act" round.pk %}">{% csrf_token %}
+        <input type="hidden" name="act" value="add"><ul class="ao-list">{% for person in not_in %}
+            <li><label class="ao-tick"><input type="checkbox" name="person" value="{{ person.pk }}"><span>{{ person.name }}</span></label></li>
+          {% endfor %}</ul><button class="ph-btn">Add the ticked people</button></form></details></section>{% endif %}
+{% endblock %}

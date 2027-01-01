@@ -1,0 +1,12 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}Rounds | Staff appraisal{% endblock %}
+{% block page %}
+<div class="ao-head"><div><h1>Rounds</h1><p>One round is one year's appraisal. Everything of earlier years stays here.</p></div>
+  <div class="ao-acts"><a class="ph-btn ph-btn--primary" href="{% url "appraisal:round_add" %}">New round</a></div></div>
+{% for row in rows %}<a class="ao-card ao-round" href="{% url "appraisal:round" row.round.pk %}">
+  <h2>{{ row.round.name }} {{ row.round.year_label }}</h2><p>{{ row.round.state }}{% if row.round.started_at %}. {{ row.counts.done }} finished, {{ row.counts.checking }} being checked, {{ row.counts.answering }} still answering.
+    {% endif %}</p></a>
+{% empty %}<section class="ao-card ao-empty"><h2>How it goes</h2><ol><li>Put everybody under <a href="{% url "appraisal:people" %}">People</a>, with who they report to.
+    </li><li>Put the questions under <a href="{% url "appraisal:parts" %}">Questions</a>, or upload them with Excel.</li>
+    <li>Make a round, look at the list, and start it.</li><li>Send the links.</li></ol></section>{% endfor %}
+{% endblock %}
