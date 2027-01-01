@@ -48,6 +48,7 @@ WASTE = "Facility of solid waste collection"
 HOUSE_TYPE = "Type of structure of the house"
 OWNERSHIP = "Ownership status of structure"
 OCCUPANCY = "Type of structure occupancy"
+CONSENT_NOT_GIVEN = "Occupied house (Consent not given for data collection)"  # lived in, but nothing was asked
 ELECTRICITY = "Electricity information"
 GENERAL = "General information"
 
@@ -155,7 +156,7 @@ KEY_NUMBERS = OrderedDict([
                  lambda l: l.named(GARBAGE_BINS) > 0 and l.named(("Structure",)) > 0)),
     ("tenants", ("Tenants", "share", lambda l: l.get(OWNERSHIP, ("Tenant",)), lambda l: l.get(OWNERSHIP, ("Own house", "Tenant")), None)),
     ("locked", ("Locked or empty houses", "share", lambda l: l.get(OCCUPANCY, ("Locked house", "Unoccupied house")),
-                lambda l: l.get(OCCUPANCY, ("Locked house", "Unoccupied house", "Occupied house")), None)),
+                lambda l: l.get(OCCUPANCY, ("Locked house", "Unoccupied house", "Occupied house", CONSENT_NOT_GIVEN)), None)),
     ("electricity", ("Electricity connection", "share", lambda l: l.get(ELECTRICITY, ("Houses with electricity connection",)),
                      lambda l: l.total(ELECTRICITY), None)),
     ("poles", ("Light poles per 100 houses", "per100", lambda l: l.named(LIGHT_POLES), lambda l: l.named(("Structure",)),

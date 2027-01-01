@@ -9,6 +9,7 @@ from django.db.models.signals import pre_save, pre_delete
 from django.dispatch import receiver
 
 from django.utils.text import slugify
+from utils.dated import Dated, Updated
 
 
 def project_image_path(instance, filename):
@@ -28,7 +29,7 @@ def sponsor_logo_path(instance, filename):
 ZIP_PATH = "FFReport"
 
 
-class Sponsor(models.Model):
+class Sponsor(Dated):
     organization_name = models.CharField(max_length=1024)
     address = models.CharField(max_length=2048)
     website_link = models.CharField(max_length=2048, null=True, blank=True)
@@ -53,7 +54,7 @@ TYPE_CHOICES = (("1", "Intervention"), ("2", "Collection"))
 PROJECTSTATUS_CHOICES = (("1", "Planned"), ("2", "Activated"), ("3", "Closed"))
 
 
-class SponsorProject(models.Model):
+class SponsorProject(Updated):
     name = models.CharField(max_length=512)
     project_type = models.CharField(choices=TYPE_CHOICES, max_length=2)
     funds_sponsored = models.DecimalField(max_digits=10, decimal_places=2)
@@ -79,7 +80,7 @@ class SponsorProject(models.Model):
         verbose_name_plural = "Sponsor Projects"
 
 
-class ProjectDocuments(models.Model):
+class ProjectDocuments(Dated):
     sponsor_project = models.ForeignKey(SponsorProject, on_delete=models.CASCADE)
     document = models.FileField(upload_to=project_image_path)
 
@@ -94,7 +95,7 @@ class ProjectDocuments(models.Model):
         verbose_name_plural = "Project Documents"
 
 
-class ProjectImages(models.Model):
+class ProjectImages(Dated):
     sponsor_project = models.ForeignKey(SponsorProject, on_delete=models.CASCADE)
     image = models.ImageField(upload_to=project_image_path)
 
@@ -117,7 +118,7 @@ def zip_path(instance, filename):
     )
 
 
-class SponsorProjectDetails(models.Model):
+class SponsorProjectDetails(Dated):
     sponsor = models.ForeignKey(Sponsor, on_delete=models.CASCADE)
     sponsor_project = models.ForeignKey(SponsorProject, on_delete=models.CASCADE)
     slum = models.ForeignKey(Slum, on_delete=models.CASCADE)
@@ -133,7 +134,7 @@ class SponsorProjectDetails(models.Model):
         return self.slum.name
 
 
-class SponsorProjectDetailsSubFields(models.Model):
+class SponsorProjectDetailsSubFields(Dated):
     sponsor_project_details = models.ForeignKey(
         SponsorProjectDetails, on_delete=models.CASCADE
     )
@@ -191,7 +192,7 @@ def delete_file(sender, instance, *args, **kwargs):
             os.remove(instance.zip_file.path)
 
 
-class SponsorProjectMOU(models.Model):
+class SponsorProjectMOU(Dated):
     sponsor_project = models.ForeignKey(SponsorProject, on_delete=models.CASCADE)
     quarter = models.CharField(choices=QUARTER_CHOICES, max_length=2)
     fund_released = models.DecimalField(max_digits=10, decimal_places=2)
@@ -214,7 +215,7 @@ class SponsorProjectMOU(models.Model):
 STATUS_CHOICES = (("0", "InActive"), ("1", "Active"))
 
 
-class SponsorContact(models.Model):
+class SponsorContact(Dated):
     sponsor = models.ForeignKey(Sponsor, on_delete=models.CASCADE)
     name = models.CharField(max_length=512)
     email_id = models.CharField(max_length=512)

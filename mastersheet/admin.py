@@ -16,6 +16,7 @@ from django.core.exceptions import ValidationError
 from utils.validators import MAX_AMOUNT, AmountRangeAdminMixin, PlainTextAdminMixin
 from invoices import switch
 from mastersheet.writeoff import KeepsWriteOffsAdmin, is_frozen
+from utils.dated import DatedAdminMixin
 
 INVOICE_ITEM_RANGES = {"quantity": (0, 1000000), "rate": (0, MAX_AMOUNT), "tax": (0, 100)}
 INVOICE_RANGES = {
@@ -49,7 +50,7 @@ class BaseAdmin(admin.ModelAdmin):
         return form
 
 
-class VendorTypeAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class VendorTypeAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ("name", "description", "display_flag", "display_order")
     search_fields = ["name"]
     ordering = ["name"]
@@ -201,7 +202,7 @@ class InvoiceAdmin(AmountRangeAdminMixin, admin.ModelAdmin):
 admin.site.register(Invoice, InvoiceAdmin)
 
 
-class MaterialTypeAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class MaterialTypeAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ("name", "description", "display_flag", "display_order")
     search_fields = ["name"]
     ordering = ["name"]
@@ -268,7 +269,7 @@ class InvoiceItemsAdmin(AmountRangeAdminMixin, admin.ModelAdmin):
 admin.site.register(InvoiceItems, InvoiceItemsAdmin)
 
 
-class VendorAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class VendorAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ("name", "gst_number", "phone_number", "email_address")
 
     def has_change_permission(self, request, obj=None):
@@ -289,7 +290,7 @@ class VendorAdmin(PlainTextAdminMixin, admin.ModelAdmin):
 admin.site.register(Vendor, VendorAdmin)
 
 
-class VendorHouseholdInvoiceDetailAdmin(BaseAdmin):
+class VendorHouseholdInvoiceDetailAdmin(DatedAdminMixin, BaseAdmin):
     list_display = (
         "vendor_name",
         "slum_name",
@@ -321,7 +322,7 @@ class VendorHouseholdInvoiceDetailAdmin(BaseAdmin):
 admin.site.register(VendorHouseholdInvoiceDetail, VendorHouseholdInvoiceDetailAdmin)
 
 
-class SBMUploadAdmin(PlainTextAdminMixin, BaseAdmin):
+class SBMUploadAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseAdmin):
     list_display = (
         "slum_name",
         "household_number",
@@ -355,7 +356,7 @@ class SBMUploadAdmin(PlainTextAdminMixin, BaseAdmin):
 admin.site.register(SBMUpload, SBMUploadAdmin)
 
 
-class ToiletConstructionAdmin(KeepsWriteOffsAdmin, BaseAdmin):
+class ToiletConstructionAdmin(KeepsWriteOffsAdmin, DatedAdminMixin, BaseAdmin):
     """An old write-off opens read-only and cannot be deleted (mastersheet/writeoff.py)."""
 
     slum_path = "pk"
@@ -404,7 +405,7 @@ class ToiletConstructionAdmin(KeepsWriteOffsAdmin, BaseAdmin):
 admin.site.register(ToiletConstruction, ToiletConstructionAdmin)
 
 
-class ActivityTypeAdmin(PlainTextAdminMixin, admin.ModelAdmin):
+class ActivityTypeAdmin(DatedAdminMixin, PlainTextAdminMixin, admin.ModelAdmin):
     list_display = ("name", "key", "display_flag", "display_order")
     search_fields = ["name"]
     ordering = ["name"]
@@ -413,7 +414,7 @@ class ActivityTypeAdmin(PlainTextAdminMixin, admin.ModelAdmin):
 admin.site.register(ActivityType, ActivityTypeAdmin)
 
 
-class CommunityMobilizationAdmin(BaseAdmin):
+class CommunityMobilizationAdmin(DatedAdminMixin, BaseAdmin):
     list_display = (
         "slum_name",
         "household_number",
@@ -444,7 +445,7 @@ admin.site.register(CommunityMobilization, CommunityMobilizationAdmin)
 admin.site.register(KoboDDSyncTrack)
 
 
-class CommunityMobilizationActivityAttendanceAdmin(BaseAdmin):
+class CommunityMobilizationActivityAttendanceAdmin(DatedAdminMixin, BaseAdmin):
     list_display = (
         "slum_name",
         "household_number",

@@ -9,6 +9,7 @@ from invoices.models import (AvniCount, AvniSponsorName, AvniVendorName, BillEnt
                              CheckRequest, CitySetting, CitySettingChange, DeletedTrialBill, Invoice, QuantityReason, InvoiceEvent, InvoiceHouse, InvoiceLine, KitItem,
                              Material, Vendor, VendorRate, clean_gstin, shown)
 from utils.validators import PlainTextAdminMixin
+from utils.dated import DatedAdminMixin
 
 GSTIN_MESSAGE = "This does not look like a GST number (15 characters, e.g. 27AGQPD9105P1ZT)."
 PHONE = re.compile(r"^\+?[0-9 ]{7,15}$")
@@ -64,7 +65,7 @@ class VendorForm(forms.ModelForm):
 
 
 @admin.register(Vendor)
-class VendorAdmin(PlainTextAdminMixin, Kept):
+class VendorAdmin(DatedAdminMixin, PlainTextAdminMixin, Kept):
     form = VendorForm
     plain_text_fields = ("name", "phone", "email")
     list_display = ("name", "city", "gstin", "gst_mode", "is_active")
@@ -74,7 +75,7 @@ class VendorAdmin(PlainTextAdminMixin, Kept):
 
 
 @admin.register(Material)
-class MaterialAdmin(PlainTextAdminMixin, Kept):
+class MaterialAdmin(DatedAdminMixin, PlainTextAdminMixin, Kept):
     list_display = ("name", "unit", "phase", "display_order", "is_active")
     list_filter = ("phase", "unit", "is_active")
     search_fields = ("name",)
@@ -110,7 +111,7 @@ class AvniSponsorNameAdmin(MappingAdmin):
 
 
 @admin.register(AvniCount)
-class AvniCountAdmin(PlainTextAdminMixin, SuperuserOnly):
+class AvniCountAdmin(DatedAdminMixin, PlainTextAdminMixin, SuperuserOnly):
     plain_text_fields = ("question",)
     list_display = ("question", "city", "material")
     list_filter = ("city",)
@@ -204,7 +205,7 @@ for model in (InvoiceLine, InvoiceHouse, InvoiceEvent, ChangeRequest, ChangeRequ
 
 
 @admin.register(QuantityReason)
-class QuantityReasonAdmin(SuperuserOnly):
+class QuantityReasonAdmin(DatedAdminMixin, SuperuserOnly):
     """The reasons offered when a kit quantity is changed on a bill; switch one off instead of deleting it."""
     list_display = ("text", "position", "is_active")
     list_editable = ("position", "is_active")

@@ -75,6 +75,7 @@ from graphs.models import *
 from django.core import serializers
 from django.contrib.postgres.aggregates import ArrayAgg
 from graphs.export_data import exportMethods
+from utils.dated import DATE_FIELDS
 import traceback
 import logging
 
@@ -2405,7 +2406,7 @@ def _flatten_rim_json(obj, parent_key=""):
 def _rim_additional_info_fields(rapid_slum_appraisal):
     fields = {}
     for field in rapid_slum_appraisal._meta.fields:
-        if field.name in ("id", "slum_name"):
+        if field.name in ("id", "slum_name") + DATE_FIELDS:
             continue
         value = getattr(rapid_slum_appraisal, field.name)
         if isinstance(value, FieldFile):

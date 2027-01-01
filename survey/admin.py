@@ -21,6 +21,7 @@ from survey.models import (
     SyncDuplicate,
     SyncSwitch,
 )
+from utils.dated import DatedAdminMixin
 
 
 class ConceptAliasInline(admin.TabularInline):
@@ -83,7 +84,7 @@ class RecordAdmin(admin.ModelAdmin):
 
 
 @admin.register(SlumAlias)
-class SlumAliasAdmin(admin.ModelAdmin):
+class SlumAliasAdmin(DatedAdminMixin, admin.ModelAdmin):
     """Map a slum to a provider's location id here instead of a deploy."""
 
     list_display = ("slum", "provider", "external_id", "external_name", "is_primary")
@@ -176,7 +177,7 @@ class SlumVersionBackupAdmin(admin.ModelAdmin):
 
 
 @admin.register(SyncSwitch)
-class SyncSwitchAdmin(admin.ModelAdmin):
+class SyncSwitchAdmin(DatedAdminMixin, admin.ModelAdmin):
     list_display = ("subject_type", "kind", "program", "encounter_type", "label", "is_enabled", "effective", "is_available", "provider")
     list_editable = ("is_enabled",)
     list_filter = ("provider", "subject_type", "kind", "is_enabled", "is_available")

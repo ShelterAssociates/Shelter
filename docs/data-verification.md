@@ -63,6 +63,10 @@ up. The same number twice in **one** slum for the **same phase** is still a rema
 
 ### Moving Daily Reporting to the Tracking form
 
+Once a house has a Tracking entry, the sync no longer takes toilet dates from its Daily Reporting entry. If someone still
+saves the old form for such a house, the 9 AM summary names the house, so that anything new (a completion date, for
+example) is copied into the Tracking form. If the Tracking entry is voided in AVNI, the old entry is used again.
+
 A challan photo in Daily Reporting keeps counting as *Challan came in the old Daily Reporting form* after the house has a
 Tracking entry. Notes and accepted exceptions stay (they belong to the household and the phase). The row closes by
 itself the night the Material Delivery Register has a challan for that phase with the house on it; that challan is then

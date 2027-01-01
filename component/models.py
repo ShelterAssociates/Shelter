@@ -4,6 +4,7 @@ from django.contrib.gis.db import models
 
 # from picklefield.fields import PickledObjectField
 from jsonfield import JSONField
+from utils.dated import Dated
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -34,7 +35,7 @@ META_TYPE_CHOICES = (
 COMPONENT_ICON = "componentIcons/"
 
 
-class Section(models.Model):
+class Section(Dated):
     """Section data"""
 
     name = models.CharField(max_length=2048)
@@ -54,7 +55,7 @@ class Section(models.Model):
         ]
 
 
-class Metadata(models.Model):
+class Metadata(Dated):
     """Metadata of component and analysis"""
 
     # def validate_image(fieldfile_obj):
@@ -94,7 +95,7 @@ def get_default_slum_content_type():
 
 
 # Create your models here.
-class Component(models.Model):
+class Component(Dated):
     """Drawable Component Database"""
 
     metadata = models.ForeignKey(Metadata, on_delete=models.CASCADE)
@@ -293,7 +294,7 @@ class HeatMapLayer(models.Model):
         return bool(classes) and all(c.label() for c in classes)
 
 
-class HeatMapClass(models.Model):
+class HeatMapClass(Dated):
     """One legend entry of a heat map layer; `order` 0 is the coolest class."""
 
     layer = models.ForeignKey(HeatMapLayer, on_delete=models.CASCADE, related_name="classes")
