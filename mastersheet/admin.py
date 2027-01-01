@@ -15,6 +15,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from utils.validators import MAX_AMOUNT, AmountRangeAdminMixin, PlainTextAdminMixin
 from invoices import switch
+from mastersheet.writeoff import KeepsWriteOffsAdmin, is_frozen
 
 INVOICE_ITEM_RANGES = {"quantity": (0, 1000000), "rate": (0, MAX_AMOUNT), "tax": (0, 100)}
 INVOICE_RANGES = {
@@ -354,7 +355,10 @@ class SBMUploadAdmin(PlainTextAdminMixin, BaseAdmin):
 admin.site.register(SBMUpload, SBMUploadAdmin)
 
 
-class ToiletConstructionAdmin(BaseAdmin):
+class ToiletConstructionAdmin(KeepsWriteOffsAdmin, BaseAdmin):
+    """An old write-off opens read-only and cannot be deleted (mastersheet/writeoff.py)."""
+
+    slum_path = "pk"
     list_display = (
         "slum_name",
         "household_number",
@@ -375,6 +379,23 @@ class ToiletConstructionAdmin(BaseAdmin):
     ordering = ["slum__name", "household_number"]
     raw_id_fields = ["slum"]
     form = ToiletConstructionForm
+
+    def has_view_permission(self, request, obj=None):
+        if obj is not None and is_frozen(obj):      # whoever may change toilet rows may read this one
+            return super().has_view_permission(request, obj) or super().has_change_permission(request, obj)
+        return super().has_view_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return not (obj is not None and is_frozen(obj)) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj is not None and is_frozen(obj)) and super().has_delete_permission(request, obj)
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        obj = self.get_object(request, object_id)
+        if obj is not None and is_frozen(obj) and self.has_view_permission(request, obj):
+            messages.info(request, "House {} is an old write-off. It is locked: it cannot be changed or deleted.".format(obj.household_number))
+        return super().change_view(request, object_id, form_url, extra_context)
 
     def slum_name(self, obj):
         return obj.slum.name

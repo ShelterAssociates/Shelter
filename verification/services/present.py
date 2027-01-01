@@ -12,7 +12,7 @@ from verification.services.gaps import SHOWN_NAMES, notes_of, shown_kinds
 FIELD_NAMES = {
     "number": "Challan number", "day": "Date", "phase": "Phase", "materials": "Materials", "photos": "Photos",
     "house": "House number", "head": "Head of household", "form_day": "Toilet form date",
-    "cancelled": "Agreement cancelled on", "number_inside": "House number on the factsheet",
+    "cancelled": "Agreement cancelled on", "written_off": "Written off", "number_inside": "House number on the factsheet",
 }
 
 

@@ -55,6 +55,16 @@
       "pick_when_new": false
     },
     {
+      "id": "write-off-lock",
+      "label": "Lock on old write-offs: put it on (or check that it is on)",
+      "args": [
+        "writeoff_lock",
+        "--install"
+      ],
+      "when": "Safe on every deploy, after mastersheet is migrated. Changes no house. The first deploy with write-offs from AVNI needs it.",
+      "pick_when_new": true
+    },
+    {
       "id": "design-presets",
       "label": "Design studio group, fonts, logos and plate templates",
       "args": [

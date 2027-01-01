@@ -40,13 +40,13 @@ the paper cannot be verified as it is: it is sent back, or passed as an exceptio
 | S4 / S5 | Challan | Another challan of the slum has the same number for the same phase / the same photo (the entries of one paper challan entered once per phase are not flagged; each names the other phase. The number is compared whole, without case, spaces or leading zeros; a number with no digit other than zero, such as 0000, NA or -, is never taken as one paper challan) |
 | S6, S7 (stop) | Challan | No phase / no household |
 | S10 (stops) | Household on a challan | Household not in the synced copy, voided, or of another slum |
-| S11 | Household on a challan | No agreement, or the agreement is cancelled |
+| S11 | Household on a challan | No agreement, the agreement is cancelled, or the house is written off |
 | S12 | Household on a challan | The toilet form does not mark this phase as given |
-| S13 | Household on a challan | The challan's date and the toilet form's date differ by more than `VERIFICATION_DATE_TOLERANCE_DAYS` (2) |
-| S14 | Household on a challan | The household is on another challan for the same phase |
+| S13 | Household on a challan | The challan's date and the toilet form's date differ by more than `VERIFICATION_DATE_TOLERANCE_DAYS` (2). The challan of extra material is compared with the extra delivery's date |
+| S14 | Household on a challan | The household is on another challan for the same phase and the same delivery (extra material has its own challan) |
 | S15 | Household on a challan | The toilet form says material was shifted to another house |
 | S20 (stops when none) | Agreement | No photo; only one side photographed |
-| S21–S24 | Agreement | No date or a future date; photo used for another household; no head of household; cancelled |
+| S21–S24 | Agreement | No date or a future date; photo used for another household; no head of household; cancelled or written off |
 | S30 (stops) | Factsheet | Family photo or toilet photo missing |
 | S40 (stops) | Monitoring visit | No photo |
 | S41 | Monitoring visit | No phase ticked (link it to the phases it covered) |

@@ -15,7 +15,7 @@ from django.conf import settings
 
 from notification.services import reporting
 from survey import locations as locations_module
-from survey import duplicates, slum_sync, store, switches, window
+from survey import duplicates, failed_saves, slum_sync, store, switches, window
 from survey.models import Record
 from survey.store import SyncContext  # noqa: F401 (re-exported: callers build one from here)
 
@@ -97,11 +97,12 @@ def sync_record(kind, raw, context, only_slums=None):
             store.forget_removed_households(context)
         if not store.unchanged(source.key, facts.external_id, facts.last_modified):
             store_quietly(kind, raw, context)
+        failed_saves.settle(kind, facts.encounter_type, facts.external_id, context)
         save_survivors(context)
         return False
 
     if (not context.save_unchanged and store.unchanged(source.key, facts.external_id, facts.last_modified)
-            and not source.legacy_missing(kind, raw)):
+            and not source.legacy_missing(kind, raw) and not failed_saves.due(facts.external_id, context)):
         context.bump("unchanged")
         return False
 
@@ -116,6 +117,8 @@ def sync_record(kind, raw, context, only_slums=None):
         with reporting.record(key=facts.external_id):
             reporting.fail(exc)
         context.bump("failed")
+        if failed_saves.on_list(facts.external_id, context):
+            failed_saves.settle(kind, facts.encounter_type, facts.external_id, context, failed=True)
         return False
 
     slum_id = resolve_slum_id(normalized, context)
@@ -140,6 +143,7 @@ def sync_record(kind, raw, context, only_slums=None):
         if kind in duplicates.ENCOUNTER_KINDS:
             duplicates.flag_encounter(source.key, facts.external_id)
         saved = bool(source.legacy_save(kind, raw, context))
+        failed_saves.settle(kind, facts.encounter_type, facts.external_id, context)
         if saved:
             context.bump("legacy_saved")
             store.link_household(normalized, context)
@@ -304,7 +308,25 @@ def sync_kind(kind, subject_type, program="", encounter_type="", from_date=None,
         stamp = context.provider.facts(kind, raw).last_modified
         if stamp:
             reporting.note(checkpoint=stamp, processed=processed)
+    if not locations:
+        saved += retry_failed_saves(kind, encounter_type, context)
     context.note(since=before)
+    return saved
+
+
+def retry_failed_saves(kind, encounter_type, context):
+    """Read again, one by one, the entries of this form whose save failed in an earlier run. Returns the saved count."""
+    saved = 0
+    for external_id in failed_saves.waiting(kind, encounter_type, context):
+        try:
+            raw = context.provider.fetch(kind, external_id)
+        except Exception as exc:
+            logger.error("Record %s not read: %s", external_id, exc)
+            with reporting.record(key=external_id):
+                reporting.fail(exc)
+            failed_saves.settle(kind, encounter_type, external_id, context, failed=True)
+            continue
+        saved += int(sync_record(kind, raw, context))
     return saved
 
 
@@ -426,7 +448,8 @@ def describe_subject(subject_external_id, context=None):
                 ("record_datetime", facts.record_datetime),
                 ("last_modified", facts.last_modified),
                 ("external_id", facts.external_id),
-                ("synced", store.unchanged(source.key, facts.external_id, facts.last_modified)),
+                ("synced", store.unchanged(source.key, facts.external_id, facts.last_modified)
+                 and not failed_saves.tries_of(facts.external_id, context)),
                 ("legacy", source.legacy_handles(kind, subject.subject_type, facts.encounter_type)),
                 ("enabled", switches.is_enabled(
                     subject.subject_type, kind, facts.program, facts.encounter_type)),

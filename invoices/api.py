@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from invoices import bills, compose, money, requests, sources, suggest
+from invoices import bills, compose, dashboard, money, periods, requests, sources, suggest
 from invoices.money import house_order
 from invoices.access import accounts_required, as_id, body, city_of
 from invoices.models import CASES, CheckRequest, Invoice, Vendor
@@ -77,6 +77,8 @@ BLOCKS = (
      "Bricks, cement and sand are always given to Type A-D: the data team fills the count in AVNI", "data"),
     ("A33", "No count in AVNI for any house of this vendor's items", "No count in AVNI for any house of this vendor's items",
      "The data team checks the counts in AVNI; if nothing was given, nothing is billed", "data"),
+    ("A35", "Extra or shifted material to check for 1 house item", "Extra or shifted material to check for {} house items",
+     "Open the reasons: the deliveries, their dates or an older bill must be put right first", "data"),
     ("A14", "No quantity for 1 house item", "No quantity for {} house items",
      "Add the kit under Materials and kits; an AVNI count is filled by the data team", "you"),
 )
@@ -100,7 +102,8 @@ WAITS_FOR = (("A3", "challan check", "challan check"), ("A4", "house line on the
              ("A8", "house not in AVNI", "{} houses not in AVNI"), ("A11", "AVNI name not matched", "{} AVNI names not matched"),
              ("A14", "a quantity (AVNI count or kit)", "{} quantities (AVNI count or kit)"),
              ("A31", "a monitoring visit", "{} monitoring visits"), ("A32", "an AVNI count", "{} AVNI counts"),
-             ("A33", "AVNI counts", "AVNI counts"))
+             ("A33", "AVNI counts", "AVNI counts"),
+             ("A35", "extra or shifted material to check", "{} extra or shifted items to check"))
 
 
 def waits_for(codes):
@@ -147,10 +150,11 @@ def group_json(group, ids=None, asked=None):
                       else waits_for(group.get("waiting_codes", []))),
         "needs_rates": bool(group.get("needs_rates")),
         "houses_to_bill": group.get("houses_to_bill", 0), "house_numbers": group.get("house_numbers", []),
-        "left_out": group.get("left_out", []),
+        "left_out": group.get("left_out", []), "questions": group.get("questions", []),
         "sponsors": sponsors_of(group),
         "houses": [{"uuid": entry["uuid"], "number": entry["number"],
                     "given": day_text(entry["facts"]["toilet"]["dates"].get(group["phase"])) if entry["facts"] else "",
+                    "extra": extra_json((entry["facts"] or {}).get("delivery")),
                     "problems": [problem.text for problem in entry["problems"]]}
                    for entry in group["houses"].values()],
     }
@@ -173,6 +177,16 @@ def cases(houses, phase):
             for name in order if name in grouped]
 
 
+def extra_json(delivery, part=(), period=None):
+    """{key, short, text} of what a house row is for: an extra delivery, what came from some of its giving houses, or what it got
+    in one of several agreements. None for its normal material."""
+    key, when = bills.delivery_key(delivery, part, period), "a" + periods.label(period)[1:] if period else ""
+    if delivery:
+        return {"key": key, "short": "extra", "text": "extra of " + day_text(delivery["day"]) + (", " + when if when else "")}
+    text = ", ".join(one for one in ("from house " + ", ".join(part) if part else "", when) if one)
+    return {"key": key, "short": text, "text": text} if text else None
+
+
 def line_json(line):
     figures = line["figures"]
     return {
@@ -186,7 +200,7 @@ def line_json(line):
         "editable": not line.get("counted", True),
         "cases": cases(line["houses"], line["phase"]),
         "houses": [{
-            "uuid": house["uuid"], "number": house["number"],
+            "uuid": house["uuid"], "key": house["key"], "number": house["number"], "extra": extra_json(house["extra"], house["part"], house["period"]),
             "quantity": None if house["quantity"] is None else requests.plain_number(house["quantity"]),
             "qty_source": house["qty_source"], "kit_type": house["kit_type"],
             "case": CASES.get(house["kit_type"], ""), "shifted_from": house["shifted_from"],
@@ -211,7 +225,7 @@ def draft_json(draft, invoice=None):
         "hints": suggest.difference_hints(draft),
         "transport_hint": suggest.transport_hint(draft["vendor"], draft["city"], invoice),
         "practice": draft["practice"],
-        "typed": draft["typed"],
+        "typed": draft["typed"], "moved": [{name: change[name] for name in ("key", "challan", "houses")} for change in draft["moved"]],
         "gst_mode": draft["vendor"].gst_mode,
         "asked": sorted(set(invoice.change_requests.filter(status__in=requests.OPEN).values_list("household_uuid", flat=True)))
         if invoice is not None else [],
@@ -281,6 +295,30 @@ def ready_json(request):
     asked = {(item, kind): timezone.localtime(when).date() for item, kind, when in CheckRequest.objects.filter(
         closed_on=None, item_id__in=every).values_list("item_id", "kind", "asked_on")}
     return JsonResponse({"groups": [group_json(group, ids[group["slum_id"]], asked) for group in groups]})
+
+
+NOT_GIVEN_FILTERS = ("fy", "phase", "bill", "house")
+
+
+def not_given_asked(request):
+    """The filters of the list of houses completed without some material, as the page sends them."""
+    return {key: request.GET.get(key, "").strip()[:200] for key in NOT_GIVEN_FILTERS}
+
+
+@accounts_required
+@require_GET
+def not_given_json(request):
+    """The city's completed houses with material not given, narrowed by the page's filters."""
+    city = city_of(request, request.user)
+    if city is None:
+        return bad("Pick one of your cities")
+    rows, since, until = dashboard.completed_not_given(city, datetime.date.today(), not_given_asked(request))
+    return JsonResponse({
+        "houses": len(rows), "billed": sum(1 for row in rows if row["bills"]),
+        "rows": [{"slum": row["slum"], "house": row["house"], "completed": day_text(row["completed"]),
+                  "not_given": ", ".join(row["not_given"]), "comment": row["comment"],
+                  "bills": [{"number": number, "url": reverse("invoices:invoice", args=[row["bill_ids"][number]])
+                             if number in row["bill_ids"] else ""} for number in row["bills"]]} for row in rows]})
 
 
 @accounts_required

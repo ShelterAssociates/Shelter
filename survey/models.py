@@ -352,6 +352,28 @@ class Answer(models.Model):
         return self.value_text
 
 
+class FailedSave(models.Model):
+    """An entry in the copy whose mastersheet row could not be written; tried again on later runs (survey.failed_saves)."""
+
+    provider = models.CharField(max_length=30)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    encounter_type = models.CharField(max_length=300, blank=True)
+    external_id = models.CharField(max_length=200)
+    house = models.CharField(max_length=300, blank=True, help_text="Slum and house number, for the run summary")
+    tries = models.PositiveSmallIntegerField(default=1)
+    first_failed = models.DateTimeField(default=timezone.now)
+    last_failed = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "survey_failed_save"
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "external_id"], name="survey_failed_save_key"),
+        ]
+
+    def __str__(self):
+        return "{} {} ({} tries)".format(self.encounter_type or self.kind, self.external_id, self.tries)
+
+
 class SyncDuplicate(models.Model):
     """What the provider holds twice: two households with one slum and number, one family registered under two
     numbers (same mobile and head of household), a household number typed again that is another household's, or one

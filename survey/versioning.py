@@ -16,6 +16,7 @@ from django.core import serializers
 from django.db import transaction
 from django.utils import timezone
 
+from mastersheet.writeoff import stop_if_written_off
 from survey.models import SlumAlias, SlumDataVersion, SlumVersionBackup
 
 logger = logging.getLogger(__name__)
@@ -152,7 +153,9 @@ def start_new_version(slum_id, user=None, rim_choice=RIM_KEEP, rim_location=None
 
     The live tables are not touched for household data: the old version stays in
     use until its first new record arrives. RIM follows `rim_choice` only.
+    Raises FrozenWriteOff when the slum holds old write-offs: the switch would delete them.
     """
+    stop_if_written_off(slum_id, "given a new data version")
     version = current_number(slum_id)
     archived = {table.label: archive(table, slum_id, version) for table in ALL_TABLES}
     new_version = SlumDataVersion.objects.create(
@@ -277,11 +280,12 @@ def refresh_household_backup(slum_id, version):
 def go_live(slum_id, pending=None):
     """Delete the slum's old household rows, backing them up first if need be.
 
-    RIM tables are never touched here.
+    RIM tables are never touched here. Raises FrozenWriteOff when the slum holds old write-offs.
     """
     pending = pending or pending_version(slum_id)
     if pending is None:
         return {}
+    stop_if_written_off(slum_id, "switched to its new data version")
     locked = SlumDataVersion.objects.select_for_update().filter(pk=pending.pk, switched_on__isnull=True)
     if not locked.exists():
         return {}

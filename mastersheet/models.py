@@ -14,6 +14,7 @@ from django.db.models.signals import pre_save, post_save
 from django.dispatch import receiver
 from django.conf import settings
 from sponsor.models import SponsorProject
+from mastersheet.writeoff import frozen_q, is_frozen
 
 
 class VendorType(models.Model):
@@ -303,6 +304,8 @@ class ToiletConstruction(models.Model):
         help_text="AVNI form the row was last saved from; blank for Kobo, upload and admin rows",
     )
     material_support_type = models.CharField(max_length=100, null=True, blank=True)
+    # The AVNI entry a write-off came from. Status "7" without it is an old write-off: frozen (mastersheet/writeoff.py).
+    written_off_uuid = models.CharField(max_length=100, null=True, blank=True, editable=False)
 
     class Meta:
         permissions = (
@@ -524,8 +527,17 @@ def update_status(sender, instance, **kwargs):
     # instance.status = STATUS_CHOICES[1][0]#agreement cancelled
 
 
+def is_old_write_off(slum, household_number):
+    """Whether this house of the slum is an old write-off, whatever way its number is typed (43, "043")."""
+    numbers = ToiletConstruction.objects.filter(frozen_q(), slum=slum).values_list("household_number", flat=True)
+    return household_key(household_number) in {household_key(number) for number in numbers}
+
+
 @receiver(pre_save, sender=ToiletConstruction)
 def handle_shifted_material(sender, instance, **kwargs):
+    """Material shifted to another house moves its date there. An old write-off neither gives nor takes: it stays as it is."""
+    if is_frozen(instance):
+        return
     temp = {}
     temp["slum"] = instance.slum
     temp["defaults"] = {"agreement_cancelled": False}
@@ -541,6 +553,8 @@ def handle_shifted_material(sender, instance, **kwargs):
                 flag = False
         except Exception as e:
             pass
+        if is_old_write_off(instance.slum, instance.p1_material_shifted_to):
+            flag = False
         if (
             flag
             and len(instance.p1_material_shifted_to) != 0
@@ -563,6 +577,8 @@ def handle_shifted_material(sender, instance, **kwargs):
                 flag = False
         except Exception as e:
             pass
+        if is_old_write_off(instance.slum, instance.p2_material_shifted_to):
+            flag = False
         if (
             flag
             and len(instance.p2_material_shifted_to) != 0
@@ -585,6 +601,8 @@ def handle_shifted_material(sender, instance, **kwargs):
                 flag = False
         except Exception as e:
             pass
+        if is_old_write_off(instance.slum, instance.p3_material_shifted_to):
+            flag = False
         if (
             flag
             and len(instance.p3_material_shifted_to) != 0
@@ -607,6 +625,8 @@ def handle_shifted_material(sender, instance, **kwargs):
                 flag = False
         except Exception as e:
             pass
+        if is_old_write_off(instance.slum, instance.st_material_shifted_to):
+            flag = False
         if (
             flag
             and len(instance.st_material_shifted_to) != 0

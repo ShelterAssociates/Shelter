@@ -139,7 +139,7 @@ The registry and the version machinery.
 |---|---|
 | `start_new_version(slum_id, user, rim_choice, rim_location, note)` | Archives every registered table as version N, creates version N+1 with `switched_on=None`, applies the RIM choice. Live tables untouched. |
 | `allows_write(slum_id, moment)` | Called per record by the household writer. Unversioned slum → always writes. Version waiting → writes, and the first record at/after `started_on` calls `go_live`. Version live → a record older than `started_on` is refused. |
-| `go_live(slum_id)` | `ensure_backup` first, then deletes `HOUSEHOLD_TABLES` rows and stamps `switched_on`. RIM and components are never cleared. |
+| `go_live(slum_id)` | `ensure_backup` first, then deletes `HOUSEHOLD_TABLES` rows and stamps `switched_on`. RIM and components are never cleared. Stops with `FrozenWriteOff` while the slum holds old write-offs (`mastersheet/writeoff.py`), and so do `start_new_version`, a version added in the admin, `merging.merge` (source slum) and `adopt_slum_data`. |
 | `missing_backup_tables` / `ensure_backup` | Archive, **per table**, whatever a version has not archived — covers a version added through the admin, and a version started before a table joined the registry. |
 | `set_rim_source(slum_id, external_id)` | Moves the primary alias. |
 | `backup_fields`, `values_shaped`, `rim_at`, `rim_backup_versions`, `rim_choices_for` | Read a frozen version back. `backup_fields` parses JSON-string values (jsonfield dumps a JSONField as a string). `values_shaped` renames FK keys to `<name>_id` to match `QuerySet.values()`. |

@@ -90,6 +90,7 @@
                         {% if entry.sync_off_slums %}
                           <span class="off">Data arrived for slums whose sync is off: {{ entry.sync_off_slums }}</span>
                         {% endif %}
+                        {% for note in entry.notes %}<span class="off">{{ note }}</span>{% endfor %}
                         {% if entry.cause %}<span class="cause">Cause: {{ entry.cause }}</span>{% endif %}
                         {% if entry.cities %}
                           <table class="data">

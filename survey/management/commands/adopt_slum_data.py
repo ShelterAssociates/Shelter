@@ -19,6 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
+from mastersheet.writeoff import FrozenWriteOff, stop_if_written_off
 from survey import merging, versioning
 from survey.models import Record
 
@@ -116,6 +117,12 @@ class Command(BaseCommand):
                 raise CommandError("Slum {} does not exist.".format(slum_id))
         self.line("source  {} {}".format(source, names[source]))
         self.line("target  {} {}".format(target, names[target]))
+        try:
+            stop_if_written_off(source, "moved into another")
+            if not options["skip_household_clear"]:
+                stop_if_written_off(target, "cleared for the new data")
+        except FrozenWriteOff as exc:
+            raise CommandError(str(exc))
 
         pending = versioning.pending_version(target)
         outgoing = (pending.version - 1) if pending else versioning.current_number(target)

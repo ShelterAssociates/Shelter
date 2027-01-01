@@ -1,15 +1,18 @@
 """Admin for the survey core: concepts (edit the SA text), records (read-only),
 slum data versions, and the sync switches."""
 
+from django import forms
 from django.contrib import admin, messages
 from django.utils import timezone
 from django.utils.html import format_html
 
+from mastersheet.writeoff import FrozenWriteOff, stop_if_written_off
 from survey import switches, versioning
 from survey.models import (
     Answer,
     Concept,
     ConceptAlias,
+    FailedSave,
     Record,
     SlumAlias,
     SlumDataVersion,
@@ -90,8 +93,18 @@ class SlumAliasAdmin(admin.ModelAdmin):
     list_select_related = ("slum",)
 
 
+class SlumDataVersionForm(forms.ModelForm):
+    def clean_slum(self):
+        try:
+            stop_if_written_off(self.cleaned_data["slum"].pk, "given a new data version")
+        except FrozenWriteOff as exc:
+            raise forms.ValidationError(str(exc))
+        return self.cleaned_data["slum"]
+
+
 @admin.register(SlumDataVersion)
 class SlumDataVersionAdmin(admin.ModelAdmin):
+    form = SlumDataVersionForm
     list_display = ("slum", "version", "started_on", "switched_on", "note", "created_by", "created_on")
     list_filter = ("version",)
     search_fields = ("slum__name", "note")
@@ -197,6 +210,22 @@ class SyncSwitchAdmin(admin.ModelAdmin):
         count = queryset.update(is_enabled=False)
         self.message_user(request, "{} switch(es) disabled.".format(count), messages.SUCCESS)
     disable_selected.short_description = "Disable selected switches"
+
+
+@admin.register(FailedSave)
+class FailedSaveAdmin(admin.ModelAdmin):
+    """Read-only; deleting a row only clears it from the list: the entry is not tried again until it changes in AVNI."""
+
+    list_display = ("house", "encounter_type", "tries", "first_failed", "last_failed", "external_id", "provider")
+    list_filter = ("provider", "encounter_type", "tries")
+    search_fields = ("house", "external_id")
+    ordering = ("-last_failed",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SyncDuplicate)

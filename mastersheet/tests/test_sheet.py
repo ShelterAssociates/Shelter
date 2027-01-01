@@ -258,7 +258,7 @@ class ServerSideTests(SheetCase):
 
     def test_global_search_and_column_filter_run_on_the_server(self):
         self.assertEqual(self.rows(search="INV-9")["houses"], ["42"])
-        self.assertEqual(self.rows(filters={"Household_number": "2"})["houses"][:3], ["2", "12", "20"])
+        self.assertEqual(self.rows(filters={"Household_number": "2"})["houses"], ["2"], "a house number is searched whole")
 
     def test_page_carries_only_the_columns_on_screen(self):
         body = self.rows(view="reached:p1")

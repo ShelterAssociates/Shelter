@@ -430,7 +430,7 @@ class RecountTests(Data):
                     agreement_cancelled="cancelled" in facts)
                 roll = rng.random()
                 if roll < .1:
-                    extra = {"status": "7"}
+                    extra = {"status": "7", "written_off_uuid": "entry"}      # only an AVNI entry can write a house off
                 elif roll < .25 and "completed" not in facts:
                     extra = {"status": "6"}
                 ToiletConstruction.objects.filter(pk=row.pk).update(**extra) if extra else None
@@ -632,7 +632,7 @@ class CountingRuleTests(Data):
         self.assertEqual(self.said("material", 6)[0], 1)
 
     def status(self, number, status, **facts):
-        row = ToiletConstruction.objects.create(slum=self.slum, household_number=number, **facts)
+        row = ToiletConstruction.objects.create(slum=self.slum, household_number=number, status=status, **facts)
         ToiletConstruction.objects.filter(pk=row.pk).update(status=status)
 
     def test_a_completed_toilet_without_a_date_is_not_under_construction(self):

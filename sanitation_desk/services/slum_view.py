@@ -7,6 +7,7 @@ when it is opened, and again before anything is saved (challan_io). The page say
 import re
 from collections import defaultdict
 
+from mastersheet import extra_material
 from mastersheet.sheet import visits
 from mastersheet.sheet.legacy import normalize_household_number
 from sanitation_desk.services import daily_rules, days, live, register, register_rules
@@ -16,9 +17,10 @@ from survey.versions import current_version
 from verification.services import system_checks
 
 PROVIDER = "avni"
-TRACKING_QUESTIONS = (register.STATUS, register.GIVEN, register.SHIFTED) + tuple(register.ITEMS.values()) + tuple(
-    register.PHASE_DATE.values())
-MULTI = (register.GIVEN,) + tuple(register.ITEMS.values())
+TRACKING_QUESTIONS = (register.STATUS, register.GIVEN, register.SHIFTED, register.IS_SHIFTED, register.SHIFTED_ON,
+                      register.WRITE_OFF) + tuple(extra_material.DELIVERIES.values()) + tuple(
+    register.ITEMS.values()) + tuple(register.PHASE_DATE.values()) + tuple(register.SHIFTED_TO.values())
+MULTI = (register.GIVEN,) + tuple(register.ITEMS.values()) + tuple(register.SHIFTED_TO.values())
 # The household's forms the desk can correct, by the visit type the synced copy stores them under.
 ENTRY_KINDS = {register.TRACKING: "tracking", "Daily Reporting": "daily", "Family factsheet": "factsheet"}
 DAILY_COMPLETED, DAILY_CANCELLED = daily_rules.OTHER_DATES[1], daily_rules.OTHER_DATES[3]
@@ -209,15 +211,13 @@ def candidates(slum, challan, challans, phase=None, materials=None, day=None, fo
     result = {"fits": [], "attention": [], "ready": phase in register.PHASES and day is not None}
     if not result["ready"]:
         return result
-    served = register_rules.already_served(challans, challan.get("ID"), phase, materials)
+    others = register_rules.OtherChallans(challans, challan.get("ID"), phase, materials)
     for uuid, row in found.items():
         if uuid in on_challan:
             continue
-        reason = served.get(uuid)
-        if reason is None:
-            judged = register_rules.household_reason(row["tracking"], phase, materials, day)
-            reason = judged.text if judged else None
-        entry = {"uuid": uuid, "number": row["number"], "summary": summary(row["tracking"], phase), "reason": reason or ""}
+        judged = register_rules.household_reason(row["tracking"], phase, materials, day, uuid=uuid, others=others)
+        reason = judged.text if judged else ""
+        entry = {"uuid": uuid, "number": row["number"], "summary": summary(row["tracking"], phase), "reason": reason}
         result["attention" if reason else "fits"].append(entry)
     for rows in (result["fits"], result["attention"]):
         rows.sort(key=lambda entry: natural(entry["number"]))
@@ -254,6 +254,8 @@ def missing_challans(slum, challans, found=None):
                 continue
             if tracking is not None and register_rules.came_by_shifting(tracking["observations"], phase):
                 continue        # it came by shifting: it is on the giving household's challan (W11)
+            if tracking is not None and register_rules.went_by_shifting(tracking["observations"], phase):
+                continue        # it was shifted away: the challan names the receiving household
             rows.append({
                 "uuid": uuid, "number": row["number"], "phase": phase, "day": day.isoformat(), "day_shown": days.show(day),
                 "summary": summary(tracking, phase) if tracking else "from daily reporting: {} {}".format(phase, days.show(day)),
@@ -450,13 +452,15 @@ def needing_attention(challan, challans, found, phase, materials, uuids):
     day = days.to_day((challan.get("observations") or {}).get(register.DATE))
     if phase not in register.PHASES or day is None:
         return {}
-    served = register_rules.already_served(challans, challan.get("ID"), phase, materials)
+    others = register_rules.OtherChallans(challans, challan.get("ID"), phase, materials)
     reasons = {}
     for uuid in uuids:
-        if uuid in served:
-            reasons[uuid] = served[uuid]
-        elif uuid in found:
-            reason = register_rules.household_reason(found[uuid]["tracking"], phase, materials, day)
-            if reason:
-                reasons[uuid] = reason.text
+        if uuid not in found:       # not a house the copy has: only another challan can be told
+            if uuid in others.served:
+                reasons[uuid] = others.served[uuid]
+            continue
+        reason = register_rules.household_reason(found[uuid]["tracking"], phase, materials, day, uuid=uuid, others=others)
+        if reason and not (reason.code == "W11" and register_rules.took_its_place(
+                found[uuid]["tracking"]["observations"], phase, materials, day, uuids)):
+            reasons[uuid] = reason.text
     return reasons

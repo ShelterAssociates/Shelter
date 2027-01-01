@@ -22,6 +22,7 @@ from django.utils.dateparse import parse_datetime
 from django.utils import timezone
 from master.models import Survey, Slum, SURVEYTYPE_CHOICES
 from .models import *
+from .writeoff import frozen_q, is_frozen
 import ssl
 
 ssl._create_default_https_context = ssl._create_unverified_context
@@ -148,6 +149,8 @@ class ToiletConstructionSync(DDSync):
                 "household_number": tmp_ff["group_vq77l17/Household_number"],
             }
             tc, created = ToiletConstruction.objects.get_or_create(**check_list)
+            if is_frozen(tc):
+                continue
             if "group_ne3ao98/Use_of_toilet" in tmp_ff and tmp_ff[
                 "group_ne3ao98/Use_of_toilet"
             ] in ["01", "02", "03", "04", "05", "06"]:
@@ -193,6 +196,8 @@ class ToiletConstructionSync(DDSync):
                             tc, created = ToiletConstruction.objects.get_or_create(
                                 **check_list
                             )
+                            if is_frozen(tc):
+                                continue
                             update_data = {}
                             update_data[modelfield] = house_data[0][1]
                             tc = ToiletConstruction.objects.filter(**check_list)
@@ -221,9 +226,9 @@ class ToiletConstructionSync(DDSync):
                         update_data[modelfield] = self.convert_datetime(
                             record["Date_of_reporting"]
                         ).date()
-                    tc = ToiletConstruction.objects.filter(**query_filter)
+                    tc = ToiletConstruction.objects.filter(**query_filter).exclude(frozen_q())
                     query_filter[modelfield + "__isnull"] = True
-                    ToiletConstruction.objects.filter(**query_filter).update(
+                    ToiletConstruction.objects.filter(**query_filter).exclude(frozen_q()).update(
                         **update_data
                     )
                     for toilet_const in tc:

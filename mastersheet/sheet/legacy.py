@@ -7,6 +7,7 @@ import datetime
 import logging
 
 from django.conf import settings
+from django.db import connection
 
 from graphs.models import FollowupData, HouseholdData
 from mastersheet.models import (
@@ -17,6 +18,7 @@ from mastersheet.models import (
     ToiletConstruction,
     household_list,
 )
+from mastersheet.writeoff import WRITTEN_OFF, frozen_q, has_column
 from master.models import Slum
 from photos.views import protected_media_url
 from sponsor.models import SponsorProjectDetails
@@ -198,14 +200,22 @@ def delay_flag(row):
     return flag
 
 
+def avni_write_offs(slum_id):
+    """Ids of the houses written off in Avni: never late. Old write-offs keep the colour they always had on the old page."""
+    if not has_column(connection):      # the code is there before the migration ran
+        return set()
+    return set(ToiletConstruction.objects.filter(slum_id=slum_id, status=WRITTEN_OFF).exclude(frozen_q()).values_list("id", flat=True))
+
+
 def toilet_rows(slum_id):
     rows = ToiletConstruction.objects.extra(select=TOILET_DATES).filter(slum__id=slum_id).values(*TOILET_FIELDS)
+    from_avni = avni_write_offs(slum_id) if any(row["status"] == WRITTEN_OFF for row in rows) else ()
     found = {}
     for row in rows:
         if row["status"] is not None and row["status"].strip() != "":
             row["status"] = ToiletConstruction.get_status_display(row["status"])
             row["delay_flag"] = ""
-        flag = delay_flag(row)
+        flag = delay_flag(row) if row["id"] not in from_avni else ""
         if flag:
             row["delay_flag"] = flag
         found[normalize_household_number(row["household_number"])] = row

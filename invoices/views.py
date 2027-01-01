@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from invoices import bills, compose, requests
 from invoices.access import accounts_required, as_id, cities_for
-from invoices.api import invoice_json
+from invoices.api import invoice_json, not_given_asked
 from invoices.models import PHASE_NAMES, PHASES, ChangeRequest, Invoice
 from invoices.seeding import GST_RATES
 from master.models import Slum
@@ -430,8 +430,8 @@ def chosen_month(request, today):
 
 TITLES = {"dashboard": "Invoices overview", "bills": "All bills", "to_bill": "Houses to bill", "requests": "Requests",
           "vendors": "Vendors", "materials": "Materials and kits", "rates": "Vendor rates", "kits": "Kits",
-          "downloads": "Downloads", "": "New invoice"}
-SUB_PAGES = {"kits": "materials", "rates": "vendors", "downloads": "dashboard"}
+          "downloads": "Downloads", "not_given": "Completed, material not given", "": "New invoice"}
+SUB_PAGES = {"kits": "materials", "rates": "vendors", "downloads": "dashboard", "not_given": "dashboard"}
 
 
 def trail(*parts):
@@ -482,6 +482,8 @@ def dashboard_page(request):
         context["ready_amount"] = sum(card["expected"] for card in cards)
         context["waiting_houses"] = sum(card["waiting_houses"] for card in cards)
         context["waiting_challans"] = sum(card["challans_waiting"] for card in cards)
+        without, since, until = dashboard.completed_not_given(context["city"], today)
+        context.update(not_given_houses=len(without), not_given_billed=sum(1 for row in without if row["bills"]), not_given_since=since)
     return render(request, "invoices/dashboard.html", context)
 
 
@@ -668,6 +670,19 @@ def to_bill_page(request):
 
 @accounts_required
 @require_GET
+def not_given_page(request):
+    """The filters and an empty table; not_given.js asks api.not_given_json for the houses."""
+    from invoices.dashboard import NOT_GIVEN_YEARS_FROM, financial_year_start
+
+    context = tab_context(request, "not_given")
+    first = financial_year_start(datetime.date.today()).year
+    context.update(asked=not_given_asked(request), phase_choices=[pair for pair in PHASES if pair[0] != "st"],
+                   years=["{}-{:02d}".format(year, (year + 1) % 100) for year in range(first, NOT_GIVEN_YEARS_FROM - 1, -1)])
+    return render(request, "invoices/not_given.html", context)
+
+
+@accounts_required
+@require_GET
 def downloads_page(request):
     from invoices.downloads import KINDS
 
@@ -686,18 +701,15 @@ def download(request, kind):
     from django.http import Http404, HttpResponse
 
     from invoices import downloads
+    from invoices.dashboard import financial_year
 
-    if kind not in downloads.BUILDERS:
+    if kind not in downloads.BUILDERS and kind != downloads.NOT_GIVEN:
         raise Http404()
     cities, city = chosen_city(request)
     if city is None:
         return HttpResponseForbidden("You do not cover any city.")
-    today = datetime.date.today()
-    since, until = None, None
-    year = request.GET.get("fy", "")
-    if len(year) >= 4 and year[:4].isdigit() and 2000 <= int(year[:4]) <= 2100:
-        since, until = datetime.date(int(year[:4]), 4, 1), datetime.date(int(year[:4]) + 1, 3, 31)
-    name, data = downloads.workbook(kind, city, today, since, until)
+    since, until = financial_year(request.GET.get("fy"))
+    name, data = downloads.workbook(kind, city, datetime.date.today(), since, until, not_given_asked(request))
     response = HttpResponse(data, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"] = 'attachment; filename="{}"'.format(name)
     response["Cache-Control"] = "private, no-store"

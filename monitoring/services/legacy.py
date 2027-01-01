@@ -4,6 +4,7 @@ construction dates and the Monitoring Form visits of the mastersheet."""
 from mastersheet.models import ToiletConstruction
 from mastersheet.sheet import monitoring, visits
 from mastersheet.sheet.legacy import normalize_household_number
+from mastersheet.writeoff import WRITTEN_OFF
 from survey.models import Record
 from survey.versions import current_version
 
@@ -21,7 +22,8 @@ def household_keys(slum_id):
 
 def wanted(slum, floor, before=None):
     """Rows for phases given from `floor` up to (not including) `before`: done or due, nothing else."""
-    toilets = [row for row in ToiletConstruction.objects.filter(slum=slum) if not row.agreement_cancelled]
+    toilets = [row for row in ToiletConstruction.objects.filter(slum=slum)
+               if not row.agreement_cancelled and row.status != WRITTEN_OFF]
     if not toilets:
         return []
     found, keys, seen = [], household_keys(slum.id), monitoring.visits_by_house(slum.id)

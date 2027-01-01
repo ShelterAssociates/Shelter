@@ -2,8 +2,11 @@
 Toilet Material & Construction Tracking form -> ToiletConstruction."""
 
 import logging
+from datetime import datetime
 
 import dateparser
+from django.conf import settings
+from django.db import transaction
 
 from avni import mappings, paths
 from avni.client import AvniError, client
@@ -11,6 +14,7 @@ from avni.locations import slum_and_city_ids
 from avni.sync import households
 from graphs.models import HouseholdData
 from mastersheet.models import ToiletConstruction
+from mastersheet.writeoff import WRITTEN_OFF, frozen_q
 from notification.services import reporting
 
 logger = logging.getLogger(__name__)
@@ -25,6 +29,17 @@ TRACKING_STATUS = {
     "Agreement cancelled": 2,
 }
 
+SHIFTED = "Is the material is shifted ?"
+CANCELLED_ON = "Date on which agreement is cancelled"
+WRITE_OFF = "Is the material written off ?"
+WRITE_OFF_DATE = "Date material written off"
+# Houses a person should look at, named on the step of the run and in the nightly mail (notification.services.email).
+SHIFTED_WRITE_OFF_EXTRA = "written_off_but_shifted"
+OLD_WRITE_OFF_EXTRA = "old_write_off_new_agreement"
+UNUSED_WRITE_OFF_EXTRA = "write_off_not_used"
+UNUSED_AGREEMENT_EXTRA = "new_agreement_not_used"
+
+PHASE_DATES = ("septic_tank_date", "phase_one_material_date", "phase_two_material_date", "phase_three_material_date")
 PHASE_ONE_MATERIALS = [
     "Date on which bricks are given",
     "Date on which sand is given",
@@ -78,7 +93,7 @@ def save_family_factsheet(record, household):
     rows.update(ff_data=ff_data)
 
     done_on = parse_date(record["audit"]["Last modified at"])
-    ToiletConstruction.objects.filter(household_number=household.number, slum_id=slum_id).update(
+    ToiletConstruction.objects.filter(household_number=household.number, slum_id=slum_id).exclude(frozen_q()).update(
         factsheet_done=done_on, **factsheet_toilet_dates(record["observations"], done_on)
     )
 
@@ -90,6 +105,114 @@ def factsheet_toilet_dates(observations, done_on):
         "toilet_connected_to": done_on if connected not in (None, "Not connected") else None,
         "use_of_toilet": done_on if in_use is not None else None,
     }
+
+
+# -- write-off --------------------------------------------------------------
+
+def says_written_off(data):
+    return data.get(WRITE_OFF) == "Yes" and CANCELLED_ON in data
+
+
+def material_shifted(data):
+    """Shifted, or a receiving house named: "Phase 1 material shifted to" and the like, or the old form's questions."""
+    return str(data.get(SHIFTED) or "").startswith("Yes") or any(
+        answer for question, answer in data.items() if "shifted to" in question or question in SHIFTED_TO.values())
+
+
+def write_off_of(data, entry_uuid):
+    """The entry's uuid when it writes the house off (agreement cancelled, material given and not shifted), else None.
+    Without a uuid it stays a cancelled agreement: a write-off with no AVNI entry would be an old, frozen one."""
+    if not says_written_off(data) or material_shifted(data) or data.get("Date on which toilet construction is complete"):
+        return None
+    return entry_uuid or None
+
+
+def name_house(key, slum_name, household_number):
+    reporting.note_slum(key, "{} {}".format(slum_name.replace(", ", " / "), household_number))
+
+
+def entry_fields(reader, data, rows, slum_name, household_number, entry_uuid):
+    """What an entry gives the toilet table, or None. Material that left the slum gives nothing, except for the house
+    this entry had written off: that one goes back to a cancelled agreement."""
+    if settings.WRITE_OFF_FROM_AVNI and says_written_off(data) and material_shifted(data):
+        name_house(SHIFTED_WRITE_OFF_EXTRA, slum_name, household_number)
+    fields = reader(data, entry_uuid if settings.WRITE_OFF_FROM_AVNI else None)
+    undone = rows.filter(status=WRITTEN_OFF, written_off_uuid=entry_uuid).first() if entry_uuid else None
+    if undone is not None:
+        if fields is None:
+            fields = reader(dict(data, **{SHIFTED: "Yes"}))
+        if fields is not None and not fields["written_off_uuid"]:
+            keep_typed_dates(undone, fields, reader, data)
+    return fields
+
+
+def keep_typed_dates(row, fields, reader, data):
+    """An undone write-off loses the phase dates its entry gave; any other date in the row was typed and stays."""
+    gave = reader({question: answer for question, answer in data.items() if question not in (CANCELLED_ON, SHIFTED, WRITE_OFF)}) or {}
+    for column in PHASE_DATES:
+        held, given = getattr(row, column), gave.get(column)
+        if fields[column] is None and held and held != (given.date() if isinstance(given, datetime) else given):
+            del fields[column]
+
+
+def left_written_off(rows, slum_name, household_number, fields, entry_uuid):
+    """True when this entry must not change the house; it is then counted as skipped. So it is for
+
+    - an old write-off, which no entry changes (the run summary names it when a new agreement runs);
+    - another entry's write-off, unless this one is newer and has an agreement date;
+    - a write-off with a newer agreement: the newer entry counts, and the run summary names the house;
+    - a house a new agreement has taken over from a write-off, when this entry is older than that agreement. Such a row
+      keeps `written_off_uuid` while its status is no longer "7".
+    """
+    from avni.sync import voided_entries
+
+    row = rows.first()
+    if row is not None and rows.filter(frozen_q()).exists():
+        reason = "written-off house left as it is"
+        if fields["agreement_date"] and not fields["agreement_cancelled"] and not fields["written_off_uuid"]:
+            name_house(OLD_WRITE_OFF_EXTRA, slum_name, household_number)
+            reason += "; it has a new agreement, a person decides"
+        reporting.skip_record(slum=slum_name, reason=reason)
+        return True
+    held = row.written_off_uuid if row is not None else None
+    stands = row is not None and row.status == WRITTEN_OFF and held != entry_uuid
+    if stands and not voided_entries.replaces_write_off(entry_uuid, fields, held):
+        if fields["agreement_date"] and not fields["written_off_uuid"] and (
+                row.agreement_date is None or fields["agreement_date"] > row.agreement_date):
+            name_house(UNUSED_AGREEMENT_EXTRA, slum_name, household_number)
+        reporting.skip_record(slum=slum_name, reason="written off by another entry of the house")
+        return True
+    if (fields["written_off_uuid"] or (held and row.status != WRITTEN_OFF)) and voided_entries.has_newer_agreement(entry_uuid):
+        if fields["written_off_uuid"]:
+            name_house(UNUSED_WRITE_OFF_EXTRA, slum_name, household_number)
+            if not held:
+                rows.update(written_off_uuid=entry_uuid)
+        reporting.skip_record(slum=slum_name, reason="a newer agreement of the house counts")
+        return True
+    if held and held != entry_uuid and not fields["written_off_uuid"]:
+        if stands and row.agreement_date and fields["agreement_date"] <= row.agreement_date:
+            name_house(UNUSED_WRITE_OFF_EXTRA, slum_name, household_number)     # no new agreement: the two entries disagree
+        fields["written_off_uuid"] = held
+    elif fields["written_off_uuid"] and voided_entries.has_later_agreement(entry_uuid, fields["agreement_date"]):
+        name_house(UNUSED_AGREEMENT_EXTRA, slum_name, household_number)
+    return False
+
+
+def write_off_is_back(rows, slum_name, observations, entry_uuid):
+    """A new agreement emptied later: when no entry with an agreement date counts before the write-off any more, the house
+    is the write-off again. True when this entry has nothing else to say; it is counted as skipped."""
+    from avni.sync import voided_entries
+
+    row = rows.first()
+    held = row.written_off_uuid if row is not None else None
+    if not held or row.status == WRITTEN_OFF or held == entry_uuid or observations.get("Date of agreement"):
+        return False
+    fields = voided_entries.standing_write_off(held)
+    if fields is None:
+        return False
+    rows.update(**fields)
+    reporting.skip_record(slum=slum_name, reason="no agreement in it any more: the write-off counts again")
+    return True
 
 
 # -- daily reporting -------------------------------------------------------
@@ -104,16 +227,21 @@ def save_daily_reporting(observations, slum_name, household_number, source_uuid=
     `source_uuid` is the AVNI program encounter id; the Kobo path passes None.
     """
     slum_id, city_id = slum_and_city_ids(slum_name)
-    fields = toilet_construction_fields(observations)
+    rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
+    if write_off_is_back(rows, slum_name, observations, source_uuid):
+        return False
+    fields = entry_fields(toilet_construction_fields, observations, rows, slum_name, household_number, source_uuid)
     if fields is None or len(observations) <= 1:
         return False
     fields["source_form"] = ToiletConstruction.FORM_DAILY_REPORTING
-    rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
+    if left_written_off(rows, slum_name, household_number, fields, source_uuid):
+        return False
     if rows.exists():
         if source_uuid:
             fields["source_uuid"] = source_uuid
         rows.update(**fields)
-    else:
+    else:       # the model's save reads the receiving houses as text
+        fields.update((key, str(fields[key])) for key in SHIFTED_TO if fields[key] is not None)
         ToiletConstruction.objects.create(
             household_number=household_number, slum_id=slum_id, source_uuid=source_uuid, **fields
         )
@@ -127,40 +255,68 @@ def sync_tracking(from_date=None, api=None):
 
 
 def save_tracking(observations, slum_name, household_number, source_uuid=None):
-    """Upsert ToiletConstruction from one Tracking form visit. A date already held is never blanked."""
+    """Upsert ToiletConstruction from one Tracking form visit. A date already held is never blanked, except when a
+    write-off is undone or a new agreement takes its place."""
     slum_id, city_id = slum_and_city_ids(slum_name)
-    fields = tracking_fields(observations)
+    rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
+    if write_off_is_back(rows, slum_name, observations, source_uuid):
+        return False
+    fields = entry_fields(tracking_fields, observations, rows, slum_name, household_number, source_uuid)
     if fields is None:
         return False
     fields["source_form"] = ToiletConstruction.FORM_TRACKING
     if source_uuid:
         fields["source_uuid"] = source_uuid
-    rows = ToiletConstruction.objects.filter(household_number=household_number, slum_id=slum_id)
-    if rows.exists():
-        rows.update(**{key: value for key, value in fields.items() if value is not None})
+    if left_written_off(rows, slum_name, household_number, fields, source_uuid):
+        return False
+    row = rows.first()
+    if row is not None:
+        rows.update(**tracking_update(row, fields))
     else:
         ToiletConstruction.objects.create(household_number=household_number, slum_id=slum_id, **fields)
     return True
 
 
-def tracking_fields(data):
+def tracking_update(row, fields):
+    """The columns one update of the row sets. Status, write-off and phase dates change together."""
+    values = {key: value for key, value in fields.items() if value is not None}
+    if row.status != WRITTEN_OFF:
+        return dict(values, written_off_uuid=fields["written_off_uuid"])
+    if row.written_off_uuid != fields.get("source_uuid"):
+        return fields       # a new agreement: nothing of the written-off one stays
+    values.update(status=fields["status"], written_off_uuid=fields["written_off_uuid"])
+    if not fields["written_off_uuid"]:
+        values.update((column, None) for column in PHASE_DATES if column in fields and fields[column] is None)      # see keep_typed_dates
+    return values
+
+
+def tracking_dates(data):
+    return {
+        "septic_tank_date": parse_date(data.get("Date on which septic tank is given")),
+        "phase_one_material_date": parse_date(data.get("Phase 1 delivery date (latest)")),
+        "phase_two_material_date": parse_date(data.get("Phase 2 delivery date (latest)")),
+        "phase_three_material_date": parse_date(data.get("Date on which door is given")),
+    }
+
+
+def tracking_fields(data, entry_uuid=None):
     """ToiletConstruction columns from the Tracking form, or None when the material left the slum."""
-    if data.get("Is the material is shifted ?") == "Yes, Outside the Slum" or len(data) <= 1:
+    if data.get(SHIFTED) == "Yes, Outside the Slum" or len(data) <= 1:
         return None
-    cancelled = "Date on which agreement is cancelled" in data
+    written_off = write_off_of(data, entry_uuid)
+    cancelled = CANCELLED_ON in data and not written_off
+    dates = tracking_dates(data)
     fields = {
         "agreement_date": parse_date(data.get("Date of agreement")),
         "agreement_cancelled": cancelled,
-        "septic_tank_date": None if cancelled else parse_date(data.get("Date on which septic tank is given")),
-        "phase_one_material_date": None if cancelled else parse_date(data.get("Phase 1 delivery date (latest)")),
-        "phase_two_material_date": None if cancelled else parse_date(data.get("Phase 2 delivery date (latest)")),
-        "phase_three_material_date": None if cancelled else parse_date(data.get("Date on which door is given")),
+        "written_off_uuid": written_off,
         "completion_date": parse_date(data.get("Date on which toilet construction is complete")),
         "toilet_connected_to": parse_date(data.get("Date on whcih toilet is connected to drainage line")),
         "comment": data.get("Comment if any ?"),
         "material_support_type": data.get("Type of material support provided"),
     }
-    fields["status"] = tracking_status(data.get("Construction status"), fields)
+    fields.update(dict.fromkeys(dates) if cancelled else dates)
+    fields["status"] = WRITTEN_OFF if written_off else tracking_status(data.get("Construction status"), fields)
     return fields
 
 
@@ -175,13 +331,14 @@ def tracking_status(answer, fields):
     return construction_status(fields)
 
 
-def toilet_construction_fields(data):
+def toilet_construction_fields(data, entry_uuid=None):
     """All ToiletConstruction columns derived from the answers, or None when the
     material moved to another slum (nothing to record here)."""
-    shifted = data.get("Is the material is shifted ?")
+    shifted = data.get(SHIFTED)
     if shifted == "Yes, Outside the Slum":
         return None
-    cancelled = "Date on which agreement is cancelled" in data
+    written_off = write_off_of(data, entry_uuid)
+    cancelled = CANCELLED_ON in data and not written_off
     shifted_within_slum = shifted == "Yes, Within the Slum"
 
     def date_unless_shifted(value, shifted_key):
@@ -201,7 +358,8 @@ def toilet_construction_fields(data):
         "comment": data.get("Comment if any ?"),
     }
     fields.update(shifted_house_numbers(data, cancelled or shifted_within_slum))
-    fields["status"] = construction_status(fields)
+    fields["written_off_uuid"] = written_off
+    fields["status"] = WRITTEN_OFF if written_off else construction_status(fields)
     return fields
 
 
@@ -236,8 +394,10 @@ def construction_status(fields):
 
 # -- shared ----------------------------------------------------------------
 
+@transaction.atomic
 def save_program_encounter(record, household):
-    """Dispatch one program encounter to its handler. Returns True when something was written."""
+    """Dispatch one program encounter to its handler. Returns True when something was written. In its own savepoint, so
+    one that fails does not end the transaction around it (a city saved again in one go)."""
     encounter_type = record.get("Encounter type")
     if encounter_type == FAMILY_FACTSHEET:
         save_family_factsheet(record, household)
