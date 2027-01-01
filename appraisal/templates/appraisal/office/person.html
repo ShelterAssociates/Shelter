@@ -44,7 +44,7 @@
       {% if person.personal_email %}<form method="post" action="{% url "appraisal:person_act" person.pk %}">{% csrf_token %}
           <input type="hidden" name="round" value="{{ visit.round.pk }}"><button class="ph-btn" name="act" value="mail"{% if not password %} disabled{% endif %}>Mail the link only</button>
         </form>
-      <form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Mail a new password?" data-text="A password is made and mailed to {{ person.name }} with the link.{% if password %} The one of before stops working.{% endif %}" data-yes="Mail it">
+      <form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Mail a new password?" data-text="A password is made and mailed to {{ person.name }} with the link.{% if password %} The old one stops working.{% endif %}" data-yes="Mail it">
         {% csrf_token %}<input type="hidden" name="round" value="{{ visit.round.pk }}"><input type="hidden" name="act" value="mail_password"><button class="ph-btn{% if not password %} ph-btn--primary{% endif %}">Mail link and new password</button>
       </form>{% endif %}
       <form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Replace the link?" data-text="The link sent before stops working at once. Send the new one after this." data-yes="Replace">
