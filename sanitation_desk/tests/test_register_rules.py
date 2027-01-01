@@ -8,6 +8,7 @@ from sanitation_desk.services import register_rules as rules
 from sanitation_desk.tests.support import challan, tracking
 
 DAY = date(2026, 12, 16)
+AFTER_THE_SHIFT = date(2026, 12, 17)
 P1 = ["Bricks", "Cement"]
 
 
@@ -69,15 +70,18 @@ def shifted(phase="Phase 1", on="2026-12-16", **changes):
 class ShiftedMaterialTests(SimpleTestCase):
     def test_a_phase_that_came_by_shifting_is_not_eligible(self):
         # the entry's Phase 1 date (the India day 16-12-2026, stored as its UTC instant) is the original delivery day
-        self.assertEqual(reason(shifted()), ("W11", SHIFTED_TEXT))
+        self.assertEqual(reason(shifted(), day=AFTER_THE_SHIFT), ("W11", SHIFTED_TEXT))
+
+    def test_the_original_challan_takes_it_since_december_31(self):
+        self.assertIsNone(reason(shifted()))
 
     def test_the_bare_day_counts_like_the_stored_instant(self):
-        self.assertEqual(reason(shifted(day="2026-12-16")), ("W11", SHIFTED_TEXT))
+        self.assertEqual(reason(shifted(day="2026-12-16"), day=AFTER_THE_SHIFT), ("W11", SHIFTED_TEXT))
 
     def test_it_comes_after_a_cancelled_agreement_and_before_every_other_check(self):
         self.assertEqual(reason(shifted(status="Agreement cancelled")), ("W2", "agreement cancelled"))
-        self.assertEqual(reason(shifted(given=())), ("W11", SHIFTED_TEXT))
-        self.assertEqual(reason(shifted(items=())), ("W11", SHIFTED_TEXT))
+        self.assertEqual(reason(shifted(given=()), day=AFTER_THE_SHIFT), ("W11", SHIFTED_TEXT))
+        self.assertEqual(reason(shifted(items=()), day=AFTER_THE_SHIFT), ("W11", SHIFTED_TEXT))
 
     def test_a_phase_date_changed_since_the_shift_is_judged_as_usual(self):
         self.assertIsNone(reason(shifted(day="2026-12-14")))

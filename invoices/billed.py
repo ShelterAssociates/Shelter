@@ -45,7 +45,13 @@ def phase_households(slum_id):
 def numbers_by_material(slum_id):
     """{(house, material name): (bill number, bill id)} for the old sheet's invoice columns."""
     return {(normalize_household_number(house.household_number), material_name(house.line.material)):
-            (house.line.invoice.bill_number, house.line.invoice.id) for house in counted_houses(slum_id)}
+            (house.line.invoice.bill_number, house.line.invoice.id)
+            for house in sorted(counted_houses(slum_id), key=is_extra, reverse=True)}
+
+
+def is_extra(house):
+    """An extra delivery's row: the sheet's column keeps the bill of the normal material when both are billed."""
+    return bool((house.verified_at_save or {}).get("extra"))
 
 
 def material_names():

@@ -8,6 +8,7 @@
   <a class="inv-tile" href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;status=counted&amp;month={{ month|date:'Y-m' }}"><span>Billed in {{ month|date:"F" }}</span><strong>{{ figures.billed.amount|whole_rupees }}</strong><span>{{ figures.billed.count }} bill{{ figures.billed.count|pluralize }}</span></a>
   <a class="inv-tile inv-tile--blue" href="{% url 'invoices:new' %}?city={{ city.id }}"><span>Ready to bill</span><strong>{{ ready_houses }} house{{ ready_houses|pluralize }}</strong><span>{{ ready_cards|length }} vendor{{ ready_cards|length|pluralize }} · about {{ ready_amount|whole_rupees }}</span></a>
   <a class="inv-tile inv-tile--yellow" href="{% url 'invoices:to_bill' %}?city={{ city.id }}"><span>Waiting on checks</span><strong>{{ waiting_houses }} house{{ waiting_houses|pluralize }}</strong><span>{{ waiting_challans }} challan{{ waiting_challans|pluralize }} not ready yet</span></a>
+  <a class="inv-tile" href="{% url 'invoices:not_given' %}?city={{ city.id }}"><span>Completed, material not given</span><strong>{{ not_given_houses }} house{{ not_given_houses|pluralize }}</strong><span>{% if not_given_billed %}{{ not_given_billed }} {{ not_given_billed|pluralize:"has,have" }} a bill for it · {% endif %}since {{ not_given_since|date:"M Y" }}</span></a>
 </div>
 <div class="inv-grid-2">
   <div>

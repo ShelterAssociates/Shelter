@@ -18,6 +18,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import DatabaseError
 from django.db.models import Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -33,12 +34,13 @@ from survey.models import Record
 from mastersheet.sheet_views import place, slum_index
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD_STATUSES, SET_STATUSES, SOURCES,
-                                    ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange, SlumSync)
+                                    ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange, ShiftedChallan, SlumSync)
 from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
 from sanitation_desk.services import (batching, budget, copy_sync, daily_rules, days, entries, live, old_date, old_date_upload,
-                                      register, rule_history, safe_write, slum_view, tracking, tracking_plan, visibility)
+                                      register, rule_history, safe_write, shifted_challans, slum_view, tracking, tracking_plan,
+                                      visibility)
 
 logger = logging.getLogger(__name__)
 
@@ -435,6 +437,10 @@ def sync(request, slum_id):
     if following is None:
         request.session.pop(progress_key, None)
         SlumSync.objects.create(slum=chosen, user=request.user)
+        try:
+            shifted_challans.refresh([chosen.id])
+        except DatabaseError:       # the sync itself is done; the list is made again tonight
+            logger.exception("Sanitation desk: shifted houses of slum %s not listed after its sync", chosen.id)
     return JsonResponse(dict(result, done=asked, next=following[0] if following else "", next_label=following[1] if following else "",
                              position=at + 1, steps=len(copy_sync.STEPS)))
 
@@ -817,6 +823,86 @@ def note_done(request, pk):
         note.status, note.closed_by, note.closed_on = "done", request.user, timezone.now()
         note.save(update_fields=["status", "closed_by", "closed_on"])
     return JsonResponse({"note": note_row(note)})
+
+
+# -- shifted houses on challans --------------------------------------------------------------
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_GET
+def shifted_page(request):
+    """Challans that still name a house whose material was shifted to another house."""
+    config = desk_config(request)
+    config["urls"].update({"shifted_rows": reverse("sanitation_desk:shifted_rows"), "shifted_check": reverse("sanitation_desk:shifted_check"),
+                           "shifted_apply": reverse("sanitation_desk:shifted_apply")})
+    return render(request, "sanitation_desk/shifted.html", {
+        "slum_index": slum_index(request.user), "config": config, "title": "Shifted houses",
+        "tolerance": shifted_challans.tolerance(),
+    })
+
+
+def shifted_list(request):
+    """The stored lines of the user's slums: those that can be changed first, then by slum and house."""
+    rows = ShiftedChallan.objects.select_related("slum")
+    ids = allowed_slum_ids(request.user)
+    if ids is not None:
+        rows = rows.filter(slum_id__in=ids)
+    rows = sorted(rows, key=lambda row: (row.reason != "", row.slum.name, slum_view.natural(row.giver_number), row.phase, row.challan_number))
+    return JsonResponse({"rows": [{
+        "stamp": row.stamp, "slum_id": row.slum_id, "slum": row.slum.name, "challan_uuid": row.challan_uuid,
+        "challan": row.challan_number, "day_shown": days.show(row.challan_day), "phase": row.phase, "giver": row.giver_number,
+        "receivers": [house["number"] for house in row.receivers], "shifted_on": days.show(row.shifted_on), "reason": row.reason,
+        "slum_url": reverse("sanitation_desk:slum", args=[row.slum_id]),
+        "change_url": reverse("sanitation_desk:change_detail", args=[row.change_set_id]) if row.change_set_id else "",
+    } for row in rows], "listed_on": stamp(max((row.listed_on for row in rows), default=None)),
+        "nightly": sync_info(None)["nightly"]})
+
+
+def answering_list(view):
+    """The list's table is made by `migrate`; until then the page says so instead of failing."""
+    def guarded(request, *args, **kwargs):
+        try:
+            return view(request, *args, **kwargs)
+        except DatabaseError:
+            logger.exception("Sanitation desk: the list of shifted houses could not be read")
+            return problem("The list of shifted houses could not be read. The developer can check that the web app's tables are up to date.", 503)
+    guarded.__name__, guarded.__doc__ = view.__name__, view.__doc__
+    return guarded
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_GET
+@answering_list
+def shifted_rows(request):
+    return shifted_list(request)
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_POST
+@answering_list
+def shifted_check(request):
+    """Make the list again from the web app's copy, for the user's slums. AVNI is not asked anything."""
+    shifted_challans.refresh(allowed_slum_ids(request.user))
+    return shifted_list(request)
+
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_POST
+@answering_avni
+def shifted_apply(request):
+    """Change the challan of one line, exactly as the user saw it."""
+    asked = body_of(request).get("stamp")
+    if not isinstance(asked, str) or not asked:
+        return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
+    row = ShiftedChallan.objects.filter(stamp=asked).select_related("slum").first()
+    if row is None:
+        return problem(shifted_challans.CHANGED_SINCE, 409)
+    if not permissions.slum_allowed(request.user, row.slum):
+        raise PermissionDenied
+    return JsonResponse(shifted_challans.apply(request.user, row.slum, asked, api=api()))
 
 
 # -- old-date corrections from a file ----------------------------------------------------

@@ -6,6 +6,7 @@ from master.models import *
 from django.contrib import admin
 from django.db.models.fields.related import ManyToOneRel
 from mastersheet.models import *
+from mastersheet.writeoff import WRITTEN_OFF
 from sponsor.models import *
 
 
@@ -48,6 +49,12 @@ class ToiletConstructionForm(BaseForm, forms.ModelForm):
     class Meta:
         model = ToiletConstruction
         fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        """A write-off comes from AVNI: "Written-off" is offered only on a row that already is one."""
+        super().__init__(*args, **kwargs)
+        if "status" in self.fields and self.instance.status != WRITTEN_OFF:
+            self.fields["status"].choices = [choice for choice in self.fields["status"].choices if choice[0] != WRITTEN_OFF]
 
 
 class CommunityMobilizationForm(BaseForm, forms.ModelForm):

@@ -54,12 +54,33 @@ def plan_for(slum, item, api, cache):
         cache["challans"] = live.challans_at(slum_locations, api)
     context = {
         "form": cache.setdefault("form", form()), "households": households, "tracking": tracking,
-        "challans": cache["challans"], "numbers": copy_numbers(current + challan_plan.unique(wanted.get("remove"))),
+        "challans": cache["challans"], "last_change": last_change_by_others(fetched), "numbers": copy_numbers(current + challan_plan.unique(wanted.get("remove"))),
     }
     plan = challan_plan.build(fetched, wanted, context)
+    if item.get("shift"):       # set by shifted_challans only: the shift itself is checked again on AVNI's own records
+        from sanitation_desk.services import shifted_challans
+
+        plan.errors.extend(shifted_challans.live_problems(item["shift"], fetched, cache, api))
     if not plan.errors and not plan.is_empty and not cache.get("written_only"):
         overlay(cache["challans"], fetched, plan)
     return fetched, plan
+
+
+def last_change_by_others(fetched):
+    """(AVNI's stamp, who) of the last change of this challan that was not the desk's own logged save. A phone's change
+    that a desk save came after still counts: the way back goes through what each save found in AVNI."""
+    from sanitation_desk.models import RecordChange
+
+    stamp, who = live.modified(fetched), live.modified_by(fetched)
+    own = {record.avni_modified_after: record for record in RecordChange.objects.filter(
+        record_uuid=fetched.get("ID"), status="verified").exclude(avni_modified_after="").order_by("id")}
+    newest = stamp, who
+    while stamp in own:
+        before = own.pop(stamp).before
+        if not live.modified(before):
+            return newest       # what was there before that save is not known: AVNI's own stamp, so that the warning is given
+        stamp, who = live.modified(before), live.modified_by(before)
+    return stamp, who
 
 
 def accepted(cache, after):

@@ -13,6 +13,7 @@ from avni.jobs import resume as resuming
 from avni.jobs.steps import run_step
 from avni.sync import households, mobilization, program_encounters, structures
 from graphs.jobs import member_summary
+from sanitation_desk.services import shifted_challans
 from survey import connector, switches
 
 MEMBER_SUBJECT_TYPE = "Family Member"
@@ -91,6 +92,7 @@ STEPS = (
     ("duplicate_alerts", duplicate_records.alert_step, {}, None),
     ("member_summary", member_summary.refresh, {}, None),
     ("dashboard_figures", refresh_dashboard_figures, {}, None),
+    ("shifted_challans", shifted_challans.after_sync, {}, None),
     ("verification", refresh_verification, {}, None),
 )
 

@@ -85,6 +85,15 @@ def refresh_slum(slum, setting, now=None):
     return counts
 
 
+def same_delivery(one, other, days):
+    """Whether two challans of a house and phase, of these dates, can only be for one delivery. days: the days material of the
+    phase was given, more than one when extra material came. Each challan belongs to the nearest day."""
+    if len(days) < 2 or not one or not other:
+        return True
+    nearest, others = (min(days, key=lambda day: abs((day - date).days)) for date in (one, other))
+    return nearest == others and days.count(nearest) < 2
+
+
 def build(picture, today):
     """{(kind, record uuid, household uuid): Draft} for everything in scope in the slum."""
     challans, houses, toilets = picture["challans"], picture["houses"], picture["toilets"]
@@ -162,8 +171,14 @@ def build(picture, today):
                 "shifted": bool(toilet and toilet["shifted"]),
                 "comment": challan["comment"], "same_challan": list(other_phases), "saved": reader.iso(challan["modified_on"]),
             }
+            extra = toilet["extra_days"].get(challan["phase"], []) if toilet else []
+            days = [day for day in [toilet["dates"].get(challan["phase"])] + extra if day] if extra else []
+            if extra:
+                info["extra_days"] = [reader.iso(day) for day in extra]
+            if toilet and toilet["written_off"]:
+                info["written_off"] = True
             others = [other["number"] or "(no number)" for other in on_phase[(uuid, challan["phase"])]
-                      if other["uuid"] != challan["uuid"]]
+                      if other["uuid"] != challan["uuid"] and same_delivery(challan["day"], other["day"], days)]
             label = short("House {} on challan {}".format(facts["house"] or "?", number))
             add(Draft(CHALLAN_HOUSE, challan["uuid"], uuid, facts["house"], challan["phase"], label, facts, info,
                       system_checks.challan_house(facts, info, {"same_phase": others}), challan["by"], challan["on"]))
@@ -174,6 +189,8 @@ def build(picture, today):
             "house": house["number"], "head": house["head"], "day": reader.iso(toilet["agreement"]),
             "photos": toilet["photos"], "cancelled": reader.iso(toilet["cancelled"]), "is_cancelled": toilet["is_cancelled"],
         }
+        if toilet["written_off"]:
+            facts["written_off"] = True
         info = {
             "form": toilet["form"], "source": toilet["uuid"], "completed": reader.iso(toilet["completed"]),
             "phases": {phase: reader.iso(day) for phase, day in toilet["dates"].items()},

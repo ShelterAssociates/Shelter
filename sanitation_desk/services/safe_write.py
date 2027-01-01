@@ -434,6 +434,9 @@ def finish_undo(undone, handler, fetched, plan):
         if name == register.HOUSEHOLDS:
             plan.warn("U1", "The households on this challan were changed again after the change being undone. Only the households "
                             "that change added or took off are put back; check the list below.")
+        elif name == register.COMMENTS:
+            plan.warn("U1", "The comment was changed again after the change being undone. Only the line that change added or "
+                            "took out is put back; the rest of the comment stays.")
         else:
             plan.warn("U1", "{} was changed again after the change being undone: it is now {}, that change had left it as {}. "
                             "Undoing replaces the newer answer too.".format(name, told(held[name]), told(left[name])))
@@ -488,7 +491,19 @@ def challan_opposite(before, after):
         wanted["add"] = added_back
     if taken_off:
         wanted["remove"] = taken_off
+    if was.get(register.COMMENTS) != now.get(register.COMMENTS):
+        wanted.update(comment_opposite(was.get(register.COMMENTS), now.get(register.COMMENTS)))
     return wanted
+
+
+def comment_opposite(was, now):
+    """The desk only ever adds one line to a comment or takes it out again, so an undo touches that line and nothing else."""
+    was, now = (str(text or "").split("\n") if str(text or "").strip() else [] for text in (was, now))
+    for longer, shorter, key in ((now, was, "comment_remove"), (was, now, "comment_add")):
+        for index, line in enumerate(longer):
+            if longer[:index] + longer[index + 1:] == shorter:
+                return {key: line}
+    raise Refused("This change cannot be undone here: it changed the comment in more than one place. Correct the challan instead.")
 
 
 def purge_drafts(now=None):

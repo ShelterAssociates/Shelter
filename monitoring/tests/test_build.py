@@ -93,6 +93,16 @@ class LegacyTests(MonitoringCase):
         self.assertEqual(entries[("hh-42", "p2")].state, "missing")
         self.assertEqual(entries[("hh-42", "p2")].challan_state, "n/a")
 
+    def test_a_written_off_house_is_left_out_old_or_new(self):
+        CitySetting.objects.all().delete()
+        row = ToiletConstruction.objects.create(slum=self.slum, household_number="42", phase_one_material_date=DAY(2026, 12, 8))
+        ToiletConstruction.objects.create(slum=self.slum, household_number="43", status="7", phase_one_material_date=DAY(2026, 12, 8))
+        self.build()
+        self.assertEqual(set(self.entries(is_current=True)), {("hh-42", "p1")})
+        ToiletConstruction.objects.filter(pk=row.pk).update(status="7", written_off_uuid="trk-42")
+        self.build()
+        self.assertEqual(self.entries(is_current=True), {})
+
     @override_settings(MONITORING_LIST_FROM="2026-11-21")
     def test_days_before_verification_started_are_read_the_old_way_in_a_city_that_has_it(self):
         self.toilet(p2=DAY(2026, 12, 3))

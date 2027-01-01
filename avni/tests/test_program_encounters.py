@@ -102,6 +102,15 @@ class DailyReportingSaveTests(TestCase):
         self.assertEqual(row.source_uuid, "penc-1", "a Kobo-path update must not wipe the AVNI uuid")
         self.assertEqual(ToiletConstruction.objects.count(), 1)
 
+    def test_a_giving_house_seen_for_the_first_time_is_saved(self):
+        self.assertTrue(pe.save_daily_reporting({
+            "Date of agreement": "2026-01-05", "Date on which bricks are given": "2026-01-10",
+            "Is the material is shifted ?": "Yes, Within the Slum",
+            "House numbers of houses where PHASE 1 material bricks, sand and cement is given": "17",
+        }, "Lokmanya Nagar", "42", "penc-1"))
+        row = ToiletConstruction.objects.get()
+        self.assertEqual((row.household_number, row.p1_material_shifted_to, row.phase_one_material_date), ("42", "17", None))
+
     def test_single_answer_is_ignored(self):
         self.assertFalse(pe.save_daily_reporting({"Date of agreement": "2026-01-05"}, "Lokmanya Nagar", "42"))
         self.assertEqual(ToiletConstruction.objects.count(), 0)

@@ -12,6 +12,7 @@ from avni.client import AvniError, client
 from avni.locations import slum_and_city_ids
 from graphs.models import FollowupData, HouseholdData
 from mastersheet.models import ToiletConstruction
+from mastersheet.writeoff import frozen_q
 from notification.services import reporting
 from survey import duplicates, versioning
 from survey.store import parse_moment
@@ -167,7 +168,7 @@ def removes_all(record):
 
 def remove_records_under(record, row):
     """The family factsheet and toilet progress saved from a voided registration's own AVNI records leave
-    with it. A record with no such AVNI id - KoboToolbox era, typed in the mastersheet - stays."""
+    with it. A record with no such AVNI id - KoboToolbox era, typed in the mastersheet - stays, and so does an old write-off."""
     from survey.models import Record
 
     ids = set(Record.objects.filter(provider=household_checks.PROVIDER, kind="program_encounter",
@@ -177,7 +178,8 @@ def remove_records_under(record, row):
     if (row.ff_data or {}).get("ff_uuid") in ids:
         HouseholdData.objects.filter(id=row.id).update(ff_data=None)
         logger.info("Household %s in slum %s: factsheet of voided %s removed", row.household_number, row.slum_id, record["ID"])
-    toilets = ToiletConstruction.objects.filter(slum_id=row.slum_id, household_number=row.household_number, source_uuid__in=ids)
+    toilets = ToiletConstruction.objects.filter(slum_id=row.slum_id, household_number=row.household_number, source_uuid__in=ids) \
+        .exclude(frozen_q())
     if toilets.exists():
         toilets.delete()
         logger.info("Household %s in slum %s: toilet progress of voided %s removed", row.household_number, row.slum_id, record["ID"])
@@ -236,12 +238,13 @@ def held_by_another(rows, subject_uuid, slum_id, city_id, number, state):
 
 def carry_toilet_record(subject_uuid, old_slum_id, old_number, slum_id, number):
     """The toilet progress saved from a household's own Daily Reporting follows it to its new slum and
-    number, unless that number has a toilet record already. Returns True when it moved."""
+    number, unless that number has a toilet record already or it is an old write-off. Returns True when it moved."""
     from survey.models import Record
 
     ids = Record.objects.filter(provider=household_checks.PROVIDER, kind="program_encounter",
                                 subject_external_id=subject_uuid).values_list("external_id", flat=True)
-    toilets = ToiletConstruction.objects.filter(slum_id=old_slum_id, household_number=old_number, source_uuid__in=list(ids))
+    toilets = ToiletConstruction.objects.filter(slum_id=old_slum_id, household_number=old_number, source_uuid__in=list(ids)) \
+        .exclude(frozen_q())
     if not toilets.exists() or ToiletConstruction.objects.filter(slum_id=slum_id, household_number=number).exists():
         return False
     toilets.update(slum_id=slum_id, household_number=number)

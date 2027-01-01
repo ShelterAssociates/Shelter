@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, time
 
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
@@ -12,6 +13,7 @@ from graphs.models import HouseholdData
 from mastersheet.models import ToiletConstruction
 from mastersheet.sheet import visits
 from mastersheet.sheet.challans import PHASE_NAMES, REGISTER_PHASES
+from mastersheet.extra_material import DELIVERIES, OUTSIDE, SHIFTED, SHIFTED_ON, SHIFTED_TO, deliveries, shifted_away
 from mastersheet.sheet.legacy import normalize_household_number
 from survey.models import Answer, Record
 from survey.versions import current_version
@@ -34,8 +36,8 @@ CHALLAN_QUESTIONS = (NUMBER, DELIVERY_DATE, PHASE, SERVED, CHALLAN_PHOTO, CHALLA
 
 AGREEMENT_DATE = "Date of agreement"
 CANCELLED_DATE = "Date on which agreement is cancelled"
+WRITE_OFF = "Is the material written off ?"
 COMPLETED_DATE = "Date on which toilet construction is complete"
-SHIFTED = "Is the material is shifted ?"
 AGREEMENT_PHOTOS = ("Photo of Agreement - Front", "Photo of Agreement - Back", "Photo of Agreement")
 PHASE_DATES = {
     "p1": "Phase 1 delivery date (latest)",
@@ -44,6 +46,7 @@ PHASE_DATES = {
     "st": "Date on which septic tank is given",
 }
 TOILET_QUESTIONS = (AGREEMENT_DATE, CANCELLED_DATE, COMPLETED_DATE, SHIFTED) + AGREEMENT_PHOTOS + tuple(PHASE_DATES.values())
+TOILET_QUESTIONS += (SHIFTED_ON,) + tuple(SHIFTED_TO.values()) + (WRITE_OFF,) + tuple(DELIVERIES.values())
 TOILET_ROW_DATES = {
     "p1": "phase_one_material_date", "p2": "phase_two_material_date",
     "p3": "phase_three_material_date", "st": "septic_tank_date",
@@ -105,6 +108,12 @@ def day_of(found, name):
     return None
 
 
+def plain(found):
+    """{question: [value]} of read(): a day for a date answer, the text for the rest."""
+    return {question: [visits.visit_day(moment) if moment is not None else text for text, moment in values]
+            for question, values in found.items()}
+
+
 def photos(found, names):
     return [{"q": name, "url": url} for name in names for url in texts(found, name)]
 
@@ -144,7 +153,7 @@ def head_names(house_rows, slum_id):
 
 def toilet_rows(slum_id, numbers):
     """{normalised house number: ToiletConstruction row} for the houses asked for."""
-    rows = ToiletConstruction.objects.filter(slum_id=slum_id)
+    rows = ToiletConstruction.objects.filter(slum_id=slum_id).defer("written_off_uuid")     # works before the column is there
     return {
         normalize_household_number(row.household_number): row
         for row in rows if normalize_household_number(row.household_number) in numbers
@@ -166,14 +175,26 @@ def toilet_of(row, found, legacy):
         "agreement": agreement,
         "cancelled": cancelled,
         "is_cancelled": bool(cancelled) or bool(legacy is not None and legacy.agreement_cancelled),
+        # the entry writes the house off: agreement cancelled, material given and not shifted, toilet not completed
+        "written_off": settings.WRITE_OFF_FROM_AVNI and bool(cancelled) and text(found, WRITE_OFF) == "Yes"
+                       and not completed and not text(found, SHIFTED).lower().startswith("yes"),
         "completed": completed,
         "dates": dates,
+        "extra_days": extra_days(found),
         "shifted": text(found, SHIFTED).lower().startswith("yes"),
+        # phases whose challan names the receiving house: this house is not missing one
+        "gave": [phase for phase, away in shifted_away(plain(found)).items() if not away.outside],
         "photos": photos(found, AGREEMENT_PHOTOS),
         "by": (row or {}).get("created_by") or "",
         "on": (row or {}).get("created_at"),
         "saved": (row or {}).get("last_modified_at"),
     }
+
+
+def extra_days(found):
+    """{phase: [day of each extra delivery on top of the normal one]}, phases without any left out."""
+    days = {phase: [entry["day"] or entry["on"] for entry in deliveries(text(found, question))] for phase, question in DELIVERIES.items()}
+    return {phase: [day for day in listed if day] for phase, listed in days.items() if any(listed)}
 
 
 def later_saved(chosen, rows):

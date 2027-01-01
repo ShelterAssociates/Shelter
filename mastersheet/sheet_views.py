@@ -376,7 +376,7 @@ def household_members(slum_id, house):
 
 def phases_of(row):
     """A household's phases (delivery, challans, invoices, payment, monitoring) read back from its row."""
-    found = {}
+    found, received = {}, (row.get("received_phases") or "").split(", ")
     for phase in challans.PHASES:
         paid = row.get(phase + "_paid")
         found[phase] = {
@@ -389,6 +389,7 @@ def phases_of(row):
             "paid": None if not paid else paid == "Paid",
             "monitoring": row.get(phase + "_monitoring", ""),
             "monitored_on": row.get(phase + "_monitored_on"),
+            "received": phase in received,
         }
     return found
 
@@ -450,14 +451,17 @@ def sheet_household(request):
     })
 
 
+MOVED_KEYS = tuple(col["data"] for col in columns.MOVED_COLUMNS)
+
+
 def accounts_rows(data, table=None):
-    """One row per household with an agreement, a delivery, a challan or an invoice."""
+    """One row per household with an agreement, a delivery, a challan or an invoice, or completed with material not given."""
     wanted = ("Household_number", "group_og5bx85/Full_name_of_the_head_of_the_household", "agreement_date_str",
-              "material_support_type", "Funder", "status", "toilet_form")
+              "material_support_type", "Funder", "status", "toilet_form", "not_given", "shifted_to") + MOVED_KEYS
     rows = []
     for row in data["rows"] if table is None else table:
         phases = phases_of(row)
-        if not (row.get("agreement_date_str") or any(
+        if not (row.get("agreement_date_str") or row.get("not_given") or any(
                 p["delivered"] or p["challans"] or p["invoices"] for p in phases.values())):
             continue
         out = {key: row.get(key) for key in wanted}
@@ -471,7 +475,8 @@ def accounts_rows(data, table=None):
             out[phase + "_monitoring"] = p["monitoring"]
             out[phase + "_monitored_on"] = p["monitored_on"]
         out["checks"] = [key for key in row.get("checks") or []
-                         if key in ("no_challan", "challan_no_invoice", "invoice_no_delivery", "monitoring_due")]
+                         if key in ("no_challan", "challan_no_invoice", "invoice_no_delivery", "monitoring_due",
+                                 "completed_not_given")]
         rows.append(out)
     return rows
 
@@ -511,7 +516,9 @@ ACCOUNT_COLUMNS = [
     columns.column("Funder", "Funder"),
     columns.column("status", "Status"),
     columns.column("toilet_form", "Toilet form"),
-] + columns.phase_columns((
+    columns.column("not_given", "Not given", "flag"),
+    columns.column("shifted_to", "Shifted to"),
+] + columns.MOVED_COLUMNS + columns.phase_columns((
     ("delivered", "delivered", "date"), ("vendors", "vendors", ""), ("challans", "challans", ""),
     ("invoices", "invoices", ""), ("amount", "amount (₹)", "number"), ("paid", "paid", "paid"),
     ("monitoring", "monitoring", "status"), ("monitored_on", "monitored on", "date"),
