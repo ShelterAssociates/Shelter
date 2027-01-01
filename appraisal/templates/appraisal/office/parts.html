@@ -5,16 +5,31 @@
     </p></div>
   <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:questions_excel" %}">Upload Excel</a><a class="ph-btn ph-btn--primary" href="{% url "appraisal:part_add" %}">Add a part</a>
   </div></div>
+<div class="ao-filter"><input class="ph-input" type="search" aria-label="Find" data-find="[data-question]" placeholder="Find a question or code">
+  <select class="ph-select" data-pick aria-label="Show"><option value="">All questions</option><option value="open">With an open point</option><option value="untranslated">No Marathi yet</option></select>
+  <p class="ao-help" data-found aria-live="polite"></p></div>
 {% for part in parts %}<section class="ao-card{% if not part.is_active %} is-off{% endif %}" id="part-{{ part.pk }}">
   <div class="ao-head ao-head--small"><div><h2>{{ part.name }}{% if not part.is_active %} (not in use){% endif %}</h2>
       <p class="ao-soft">For: {% for one in part.audiences.all %}{{ one }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="ao-warn">nobody yet</span>{% endfor %}{% if part.replaces %}. They get only this part.
         {% endif %}</p></div>
   <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:part" part.pk %}">Who gets it</a><a class="ph-btn" href="{% url "appraisal:question_add" part.pk %}">Add a question</a>
   </div></div>
-  <ul class="ao-list">{% for question in part.questions.all %}<li class="ao-question{% if not question.is_active %} is-off{% endif %}">
-        <a href="{% url "appraisal:question" question.pk %}"><span class="ao-code">{{ question.code }}</span><span><b>{{ question.title_en }}</b>{% if not question.is_active %} (not in use){% endif %}<br>
-    <span class="ao-soft">{{ question.get_kind_display }}{% if question.asked != "both" %}, {{ question.get_asked_display|lower }}{% endif %}{% if not question.scored %}, does not count{% endif %}{% if question.rules.all %}, shows only if {% for rule in question.rules.all %}{{ rule.source.code }} {{ rule.get_test_display }} {{ rule.value }}{% if not forloop.last %}{% if question.show_match == "any" %} or {% else %} and {% endif %}{% endif %}{% endfor %}{% endif %}{% if not question.title_mr %}, no Marathi yet{% endif %}</span>
-    {% if question.to_settle %}<br><span class="ao-warn">Open point: {{ question.to_settle }}</span>{% endif %}</span></a></li>
-    {% empty %}<li class="ao-empty">No questions in this part yet.</li>{% endfor %}</ul>
+  {% if part.questions.all %}<table class="ao-table ao-questions"><thead><tr><th>Code</th><th>English</th><th>Marathi</th><th>Type</th><th>Who answers</th><th>Good to know</th></tr></thead><tbody>
+  {% for question in part.questions.all %}<tr{% if not question.is_active %} class="is-off"{% endif %} data-question data-is="{% if not question.title_mr %}untranslated {% endif %}{% if question.to_settle %}open{% endif %}" data-words="{{ question.code|lower }} {{ question.title_en|lower }} {{ question.title_mr }} {{ question.topic_en|lower }}">
+      <td data-label="Code"><b>{{ question.code }}</b></td><td data-label="English"><a href="{% url "appraisal:question" question.pk %}">{{ question.title_en }}</a>{% if not question.is_active %} (not in use){% endif %}</td>
+      <td data-label="Marathi" lang="mr">{% if question.title_mr %}{{ question.title_mr }}{% else %}<span class="ao-warn" lang="en">Not yet</span>{% endif %}</td>
+      <td data-label="Type">{{ question.get_kind_display }}</td><td data-label="Who answers">{% if question.asked == "all" %}Everybody{% elif question.asked == "both" %}Person and seniors{% elif question.asked == "colleagues" %}Only colleagues{% else %}{{ question.get_asked_display }}{% endif %}</td>
+      <td data-label="Good to know">{% if not question.scored %}Does not count in the mark. {% endif %}{% if question.rules.all %}Shows only if {% for rule in question.rules.all %}{{ rule.source.code }} {{ rule.get_test_display }} {{ rule.value }}{% if not forloop.last %}{% if question.show_match == "any" %} or {% else %} and {% endif %}{% endif %}{% endfor %}. {% endif %}{% if question.to_settle %}<span class="ao-warn">Open point: {{ question.to_settle }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="ao-empty">No questions in this part yet.</p>{% endif %}
 </section>{% empty %}<section class="ao-card ao-empty"><p>No questions yet. Upload them with Excel, or add a part and write them here.</p></section>{% endfor %}
+{% if circles %}<details class="ao-note"{% if problems %} open{% endif %}><summary>Which questions are colleagues asked too?</summary>
+    <form method="post" action="{% url "appraisal:parts" %}" class="ao-form" data-leave>{% csrf_token %}
+      <p>Ticked questions are also asked to people below and on the same level. Questions only for the person, the seniors or colleagues are not in this list.</p>
+      {% if problems %}<div role="alert"><p class="ao-wrong">Nothing is saved yet. A question and the one it depends on go together: tick both or neither.</p>
+        <ul class="ao-list">{% for text in problems %}<li class="ao-warn">{{ text }}</li>{% endfor %}</ul></div>{% endif %}
+      {% for part, rows in circles %}<fieldset class="ao-field" data-ticks><legend class="ao-label">{{ part.name }}</legend>
+        <button type="button" class="ph-btn ao-small" data-tick-all>Tick all</button> <button type="button" class="ph-btn ao-small" data-tick-none>Tick none</button>
+        {% for question, is_on in rows %}<input type="hidden" name="listed" value="{{ question.pk }}"><label class="ao-tick"><input type="checkbox" name="colleagues" value="{{ question.pk }}"{% if is_on %} checked{% endif %}><span>{{ question.code }} {{ question.title_en }}{% if not question.is_active %} (not in use){% endif %}{% for rule in question.rules.all %}<span class="ao-soft">{% if forloop.first %}, shows only after question {% else %}, {% endif %}{{ rule.source.code }}</span>{% endfor %}</span></label>
+        {% endfor %}</fieldset>{% endfor %}
+      <div class="ao-end"><button class="ph-btn ph-btn--primary">Save</button></div></form></details>{% endif %}
 {% endblock %}

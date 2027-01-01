@@ -23,8 +23,10 @@ button { cursor: pointer; }
 .ap-logo { width: 96px; height: auto; filter: grayscale(1) brightness(.35); flex: none; }
 .ap-top-end { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 .ap-top-end form { margin: 0; }
+.ap-languages { display: flex; align-items: center; }
 .ap-top-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--ap-accent-dark);
                font-size: 15px; font-weight: 600; text-decoration: none; border-radius: var(--ap-corner); }
+.ap-languages .ap-top-link:not(:only-of-type) { padding: 0 6px; }
 .ap-top-link:hover { background: var(--ap-accent-soft); }
 .ap-who { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .ap-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
@@ -143,3 +145,49 @@ dialog:not([open]) { display: none; }
 
 .ap-written { white-space: pre-line; }
 #ap-why { scroll-margin: 90px; }
+
+/* 360 feedback. */
+.ap-sums > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--ap-line); }
+.ap-sums dt { min-width: 0; overflow-wrap: anywhere; }
+.ap-sums dd { max-width: 60%; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.ap-said { padding: 0; list-style: none; }
+.ap-said li { padding: 12px 0; border-top: 1px solid var(--ap-line); overflow-wrap: anywhere; }
+.ap-question + .ap-links { margin: 20px 0 0; }
+.ap-choosing .ap-main { padding-bottom: calc(var(--ap-bar) + env(safe-area-inset-bottom, 0px) + 24px); }
+.ap-bar--one { grid-template-columns: 1fr; }
+
+/* Rounds where everybody evaluates together. */
+.ap-long { max-height: 45vh; overflow-y: auto; }
+.ap-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ap-pair > div { padding: 12px 14px; background: var(--ap-bg); border-radius: var(--ap-corner); }
+.ap-pair dt { overflow-wrap: anywhere; font-size: 15px; }
+.ap-pair dd { margin-top: 4px; font-size: 30px; line-height: 1.2; font-weight: 650; }
+.ap-pair dd .ap-soft { display: block; font-weight: 400; }
+
+.ap-guide { padding: 0 20px; }
+.ap-guide summary { min-height: 48px; padding: 12px 0; font-weight: 650; color: var(--ap-accent-dark); cursor: pointer; }
+.ap-guide ol { margin: 0; padding: 0 0 0 22px; }
+.ap-guide li { margin-bottom: 8px; }
+.ap-guide p { padding-bottom: 16px; }
+
+/* With a mouse everything can be smaller. Fingers keep the large fields. */
+@media (min-width: 760px) and (pointer: fine) {
+  body { font-size: 14.5px; }
+  h1 { font-size: 19px; }
+  h2 { font-size: 16px; }
+  h3 { font-size: 14px; }
+  .ap-main { padding-top: 20px; }
+  .ap-card { padding: 16px 18px; }
+  .ap-guide { padding: 0 18px; }
+  .ap-soft, .ap-note, .ap-papers, .ap-top-link, .ap-grid button, .ap-pair dt { font-size: 13.5px; }
+  .ap-step, .ap-must, .ap-hint, .ap-choice small, .ap-their b { font-size: 13px; }
+  .ap-who b { font-size: 14.5px; }
+  .ap-button, .ap-input, .ap-count, .ap-todo button { min-height: 38px; padding-top: 7px; padding-bottom: 7px; }
+  .ap-guide summary { min-height: 40px; padding: 10px 0; }
+  .ap-person { min-height: 50px; padding: 8px 0; }
+  .ap-choices { gap: 8px; }
+  .ap-choice { min-height: 42px; padding: 7px 12px; }
+  .ap-choice input, .ap-check input { width: 18px; height: 18px; }
+  .ap-title { font-size: 19px; }
+  .ap-final b, .ap-pair dd { font-size: 24px; }
+}

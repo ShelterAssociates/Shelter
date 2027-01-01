@@ -1,65 +1,66 @@
 {% extends "appraisal/office/base.html" %}
 {% block title %}{% if person.pk %}{{ person.name }}{% else %}Add a person{% endif %} | Staff appraisal{% endblock %}
 {% block page %}
-<p class="ao-back"><a href="{% url "appraisal:people" %}">All people</a></p>
-<div class="ao-head"><h1>{% if person.pk %}{{ person.name }}{% else %}Add a person{% endif %}</h1></div>
+<div class="ao-beside">{% include "appraisal/office/staff_list.html" %}<div>
+<div class="ao-head"><div><h1>{% if person.pk %}{{ person.name }}{% else %}Add a person{% endif %}</h1>{% if person.pk %}<p>{{ person.designation }}{% if person.team %}{% if person.designation %}, {% endif %}{{ person.team }}{% endif %}{% if person.boss %}{% if person.designation or person.team %}, {% endif %}reports to {{ person.boss }}{% endif %}</p>{% endif %}</div></div>
 <form method="post" autocomplete="off" class="ao-form" data-leave>{% csrf_token %}
   {% for error in form.non_field_errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
-  <section class="ao-card"><h2>Who it is</h2><div class="ao-fields">
-    {% include "appraisal/office/field.html" with field=form.name %}{% include "appraisal/office/field.html" with field=form.designation %}
-    {% include "appraisal/office/field.html" with field=form.personal_email %}{% include "appraisal/office/field.html" with field=form.mobile %}
-    {% include "appraisal/office/field.html" with field=form.language %}{% include "appraisal/office/switch.html" with field=form.is_active %}</div></section>
-  <section class="ao-card"><h2>Place in the hierarchy</h2><div class="ao-fields">
-    {% include "appraisal/office/field.html" with field=form.boss %}{% include "appraisal/office/field.html" with field=form.level %}
-    {% include "appraisal/office/field.html" with field=form.team %}
-    {% if form.groups.field.queryset.exists %}<fieldset class="ao-field ao-checks">
-        <legend class="ao-label">Groups</legend>{{ form.groups }}</fieldset>{% endif %}</div></section>
-  <section class="ao-card"><h2>Who checks the form</h2>
-    {% if person.pk %}<p>Today: {% for one in checkers %}<b>{{ one.name }}</b>{% if not forloop.last %}, then {% else %} (final){% endif %}{% empty %}nobody{% endfor %} <span class="ao-soft">({{ source }})</span>
-      </p>{% for hint in hints %}<p class="ao-warn">{{ hint|capfirst }}.</p>{% endfor %}{% endif %}
-    <p class="ao-help">Leave this empty to use the path of the group, team or level, or else the usual way up.</p>
-    {% if path_problem %}<p class="ao-wrong" role="alert">{{ path_problem }}</p>{% endif %}
-    {% include "appraisal/office/path.html" %}</section>
-  <section class="ao-card"><h2>Links to the system</h2><div class="ao-fields">
-    {% include "appraisal/office/field.html" with field=form.field_names %}{% include "appraisal/office/field.html" with field=form.username %}</div>
+  <section class="ao-card"><div class="ao-columns">
+    <div><h2>Who it is</h2>{% include "appraisal/office/field.html" with field=form.name %}{% include "appraisal/office/field.html" with field=form.designation %}
+      {% include "appraisal/office/field.html" with field=form.personal_email %}{% include "appraisal/office/field.html" with field=form.mobile %}</div>
+    <div><h2>Place</h2>{% include "appraisal/office/field.html" with field=form.boss %}{% include "appraisal/office/field.html" with field=form.level %}
+      {% include "appraisal/office/field.html" with field=form.team %}
+      {% if form.groups.field.queryset.exists %}<fieldset class="ao-field ao-checks">
+          <legend class="ao-label">Groups</legend>{{ form.groups }}</fieldset>{% endif %}</div>
+    <div><h2>Language and logins</h2>{% include "appraisal/office/field.html" with field=form.language %}
+      {% include "appraisal/office/field.html" with field=form.username %}{% include "appraisal/office/field.html" with field=form.field_names %}
+      {% include "appraisal/office/switch.html" with field=form.is_active %}</div></div>
     <datalist id="names">{% for name, count in papers %}<option value="{{ name }}">{{ count }} papers</option>{% endfor %}
     </datalist><datalist id="logins">{% for name in logins %}<option value="{{ name }}"></option>{% endfor %}
-    </datalist></section>
-  <div class="ao-bar"><button class="ph-btn ph-btn--primary">Save</button></div>
+    </datalist>
+    <details{% if by_steps or path_problem %} open{% endif %}><summary>Who checks the form <span class="ao-soft">only for evaluations where seniors check one after the other</span></summary>
+    {% if person.pk %}<p>Today: {% for one in checkers %}<b>{{ one.name }}</b>{% if not forloop.last %}, then {% else %} (final){% endif %}{% empty %}nobody{% endfor %} <span class="ao-soft">({{ source }})</span>
+      </p>{% for hint in hints %}<p class="ao-warn">{{ hint|capfirst }}.</p>{% endfor %}{% endif %}
+    {% if own %}<p class="ao-help">Somebody else of the office has to change who checks your own form.</p>{% else %}
+    <p class="ao-soft">Leave this empty to use the path of the group, team or level, or else the usual way up.</p>
+    {% if path_problem %}<p class="ao-wrong" role="alert">{{ path_problem }}</p>{% endif %}
+    {% include "appraisal/office/path.html" %}{% endif %}</details>
+    <div class="ao-foot"><button class="ph-btn ph-btn--primary">Save</button></div></section>
 </form>
 
 {% if person.pk %}
 <section class="ao-card" id="link"><h2>Link and password</h2>
-  <p>{% if password %}{{ person.name }} has a password, set on {{ password.set_at|date:"j M Y" }}{% if password.mailed_at %} and mailed{% else %} by hand, not mailed{% endif %}.{% else %}No password is set. The first mail sends one with the link.{% endif %} It opens only the appraisal, never the login of this site.
+  <p>{% if quiet %}You are or were one of the people in an evaluation, so this page does not say whether {{ person.name }} has a password.{% elif password %}{{ person.name }} has a password, set on {{ password.set_at|date:"j M Y" }}{% if password.mailed_at %} and mailed{% else %} by hand, not mailed{% endif %}.{% else %}No password is set. The first mail sends one with the link.{% endif %} It opens only the appraisal, never the login of this site.
   </p>
+  {% if near %}<p class="ao-warn">{{ person.name }} could be asked about you. Somebody else of the office has to change the email, mobile, login, level and boss, and give a new link or password.</p>{% endif %}
   {% for visit in visits %}
   <div class="ao-sub"><h3>{{ visit.round }}</h3>
     <p class="ao-soft">{% if visit.link.mailed_at %}Mailed on {{ visit.link.mailed_at|date:"j M Y, H:i" }}.{% else %}Not mailed yet.{% endif %}{% if visit.link.opened_at %} Opened on {{ visit.link.opened_at|date:"j M Y, H:i" }}.{% endif %}{% if visit.link.mail_error %} <span class="ao-warn">{{ visit.link.mail_error }}</span>
       {% endif %}</p>
-    <div class="ao-copy"><input class="ph-input" readonly value="{{ visit.address }}" aria-label="The link of {{ person.name }}"><button type="button" class="ph-btn" data-copy>Copy link</button>
-    </div>
+    {% if not near %}<div class="ao-copy"><input class="ph-input" readonly value="{{ visit.address }}" aria-label="The link of {{ person.name }}"><button type="button" class="ph-btn" data-copy>Copy link</button>
+    </div>{% endif %}
     <div class="ao-acts">
-      {% if person.mobile %}<a class="ph-btn" href="{% url "appraisal:whatsapp" person.pk visit.round.pk %}" target="_blank" rel="noopener">Send on WhatsApp</a>
+      {% if person.mobile and not near %}<a class="ph-btn" href="{% url "appraisal:whatsapp" person.pk visit.round.pk %}" target="_blank" rel="noopener">Send on WhatsApp</a>
       {% endif %}
       {% if person.personal_email %}<form method="post" action="{% url "appraisal:person_act" person.pk %}">{% csrf_token %}
-          <input type="hidden" name="round" value="{{ visit.round.pk }}"><button class="ph-btn" name="act" value="mail"{% if not password %} disabled{% endif %}>Mail the link only</button>
-        </form>
-      <form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Mail a new password?" data-text="A password is made and mailed to {{ person.name }} with the link.{% if password %} The old one stops working.{% endif %}" data-yes="Mail it">
-        {% csrf_token %}<input type="hidden" name="round" value="{{ visit.round.pk }}"><input type="hidden" name="act" value="mail_password"><button class="ph-btn{% if not password %} ph-btn--primary{% endif %}">Mail link and new password</button>
+          <input type="hidden" name="round" value="{{ visit.round.pk }}"><button class="ph-btn" name="act" value="mail"{% if not password and not quiet %} disabled{% endif %}>Mail the link only</button>
+        </form>{% endif %}
+      {% if person.personal_email and not near %}<form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Mail a new password?" data-text="A password is made and mailed to {{ person.name }} with the link.{% if password %} The old one stops working.{% endif %}" data-yes="Mail it">
+        {% csrf_token %}<input type="hidden" name="round" value="{{ visit.round.pk }}"><input type="hidden" name="act" value="mail_password"><button class="ph-btn{% if not password and not quiet %} ph-btn--primary{% endif %}">Mail link and new password</button>
       </form>{% endif %}
-      <form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Replace the link?" data-text="The link sent before stops working at once. Send the new one after this." data-yes="Replace">
+      {% if not near %}<form method="post" action="{% url "appraisal:person_act" person.pk %}" data-sure="Replace the link?" data-text="The link sent before stops working at once. Send the new one after this." data-yes="Replace">
         {% csrf_token %}<input type="hidden" name="round" value="{{ visit.round.pk }}"><input type="hidden" name="act" value="replace"><button class="ph-btn">Replace the link</button>
-      </form>
+      </form>{% endif %}
     </div>
-    {% if person.personal_email %}<details><summary>Type the password yourself</summary>
+    {% if person.personal_email and not near and not own %}<details><summary>Type the password yourself</summary>
         <form method="post" action="{% url "appraisal:person_act" person.pk %}" class="ao-inline" autocomplete="off">
           {% csrf_token %}<input type="hidden" name="round" value="{{ visit.round.pk }}">
           <div><label class="ao-label" for="password-{{ visit.round.pk }}">New password</label>
             <input class="ph-input" id="password-{{ visit.round.pk }}" name="password" minlength="8" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" required>
           </div><button class="ph-btn" name="act" value="mail_password">Set and mail it</button></form></details>{% endif %}
   </div>
-  {% empty %}<p class="ao-soft">There is no open round with this person, so there is no link now.</p>{% endfor %}
-  {% if not person.personal_email %}<form method="post" action="{% url "appraisal:person_act" person.pk %}" class="ao-inline" autocomplete="off">
+  {% empty %}<p class="ao-soft">There is no open evaluation with this person, so there is no link now.</p>{% endfor %}
+  {% if not person.personal_email and not near and not own %}<form method="post" action="{% url "appraisal:person_act" person.pk %}" class="ao-inline" autocomplete="off">
       {% csrf_token %}<div><label class="ao-label" for="password-hand">New password</label>
         <input class="ph-input" id="password-hand" name="password" minlength="8" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" required>
         <p class="ao-help">There is no personal email, so nothing is mailed. Tell the password yourself.</p></div>
@@ -69,4 +70,5 @@
     <ul>{% for event in history %}<li>{{ event.at|date:"j M Y, H:i" }}: {{ event.what }} by {{ event.who }}</li>{% endfor %}</ul></details>
 {% endif %}
 {% endif %}
+</div></div>
 {% endblock %}

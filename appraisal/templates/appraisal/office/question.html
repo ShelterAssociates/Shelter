@@ -1,42 +1,41 @@
 {% extends "appraisal/office/base.html" %}
 {% block title %}{% if is_new %}Add a question{% else %}Question {{ question.code }}{% endif %} | Staff appraisal{% endblock %}
 {% block page %}
-<p class="ao-back"><a href="{% url "appraisal:parts" %}#part-{{ part.pk }}">All questions</a></p>
+<div class="ao-beside"><nav class="ao-side" aria-label="Questions"><p class="ao-back"><a href="{% url "appraisal:parts" %}#part-{{ part.pk }}">All questions</a></p>
+  <input class="ph-input" type="search" aria-label="Find a question" data-find="#all-questions [data-words]" placeholder="Find a question">
+  <ul class="ao-side-list" id="all-questions">{% for one in listed %}<li data-words="{{ one.code|lower }} {{ one.title_en|lower }}"{% if not one.is_active %} class="is-off"{% endif %}><a href="{% url "appraisal:question" one.pk %}"{% if one.pk == question.pk %} aria-current="page"{% endif %}>{{ one.code }} {{ one.title_en|truncatechars:42 }}</a></li>{% endfor %}</ul></nav><div>
 <div class="ao-head"><div><h1>{% if is_new %}Add a question{% else %}Question {{ question.code }}{% endif %}</h1>
-    <p>In the part {{ part.name }}. Rounds that have started keep the question as it was.</p></div></div>
+    <p>In the part {{ part.name }}. Evaluations that have started keep the question as it was.</p></div></div>
 <form method="post" class="ao-form" id="question" data-leave>{% csrf_token %}
   {% for error in form.non_field_errors %}<p class="ao-wrong" role="alert">{{ error }}</p>{% endfor %}
-<section class="ao-card"><h2>The question</h2><div class="ao-fields">{% include "appraisal/office/field.html" with field=form.code %}
-    {% include "appraisal/office/field.html" with field=form.order %}{% include "appraisal/office/field.html" with field=form.title_en wide=1 %}
-    {% include "appraisal/office/field.html" with field=form.title_mr wide=1 %}
-    {% include "appraisal/office/field.html" with field=form.text_en wide=1 %}
-    {% include "appraisal/office/field.html" with field=form.text_mr wide=1 %}
-    {% include "appraisal/office/field.html" with field=form.topic_en %}{% include "appraisal/office/field.html" with field=form.topic_mr %}
+<section class="ao-card"><div class="ao-columns">
+    <div><h2>English</h2>{% include "appraisal/office/field.html" with field=form.title_en %}{% include "appraisal/office/field.html" with field=form.text_en %}{% include "appraisal/office/field.html" with field=form.topic_en %}</div>
+    <div><h2>Marathi</h2>{% include "appraisal/office/field.html" with field=form.title_mr %}{% include "appraisal/office/field.html" with field=form.text_mr %}{% include "appraisal/office/field.html" with field=form.topic_mr %}</div>
+    <div><h2>Hindi, optional</h2>{% include "appraisal/office/field.html" with field=form.title_hi %}{% include "appraisal/office/field.html" with field=form.text_hi %}{% include "appraisal/office/field.html" with field=form.topic_hi %}</div>
   </div></section>
-<section class="ao-card"><h2>The answer</h2><div class="ao-fields">{% include "appraisal/office/field.html" with field=form.kind %}
+<section class="ao-card"><h2>The answer</h2><div class="ao-fields ao-answer">{% include "appraisal/office/field.html" with field=form.kind %}
     {% include "appraisal/office/field.html" with field=form.asked %}{% include "appraisal/office/field.html" with field=form.max_chars kinds="text" %}
     {% include "appraisal/office/field.html" with field=form.min_value kinds="number" %}
     {% include "appraisal/office/field.html" with field=form.max_value kinds="number" %}
-    {% include "appraisal/office/field.html" with field=form.max_mark kinds="text number date" %}</div>
+    {% include "appraisal/office/field.html" with field=form.max_mark kinds="text number date" %}{% include "appraisal/office/field.html" with field=form.code %}{% include "appraisal/office/field.html" with field=form.order %}</div>
   <div class="ao-rows ao-options" data-rows data-most="{{ max_options }}" data-kinds="scale yes_no choice">
-    <h3>Answers to pick from</h3><p class="ao-help">The marks are what a senior gives with this answer. For a question where Yes is bad, give Yes fewer marks.
-    </p>
+    <h3>Answers to pick from <span class="ao-must">The marks count for the result. Where Yes is bad, give Yes fewer marks.</span></h3>
     <ul data-list>{% for option in option_rows %}<li data-row>{% include "appraisal/office/option.html" %}</li>{% endfor %}</ul>
     <template><li data-row>{% include "appraisal/office/option.html" with option=None %}</li></template>
     <button type="button" class="ph-btn" data-add>Add an answer</button></div>
   <div class="ao-fields">{% include "appraisal/office/switch.html" with field=form.required %}
     {% include "appraisal/office/switch.html" with field=form.allow_na %}{% include "appraisal/office/switch.html" with field=form.scored %}
   </div></section>
-<section class="ao-card"><h2>When it shows</h2><p class="ao-help">Without a condition it always shows. A condition looks at an earlier question.</p>
+<section class="ao-card"><h2>When it shows</h2><p class="ao-soft">Without a condition it always shows. A condition looks at an earlier question.</p>
   <div class="ao-rows" data-rows data-most="6" id="conditions"><ul data-list>
       {% for condition in conditions %}<li data-row>{% include "appraisal/office/condition.html" %}</li>{% endfor %}</ul>
     <template><li data-row>{% include "appraisal/office/condition.html" with condition=None %}</li></template>
     <button type="button" class="ph-btn" data-add>Add a condition</button></div>
-  <div class="ao-fields" id="match">{% include "appraisal/office/field.html" with field=form.show_match %}</div></section>
-<section class="ao-card"><div class="ao-fields">{% include "appraisal/office/field.html" with field=form.to_settle wide=1 %}
-    {% include "appraisal/office/switch.html" with field=form.is_active %}</div></section>
-<div class="ao-bar"><button class="ph-btn ph-btn--primary">Save</button></div></form>
-{% if not is_new %}<form method="post" data-sure="Remove question {{ question.code }}?" data-text="Rounds that have started keep their copy." data-yes="Remove">
+  <div class="ao-fields" id="match">{% include "appraisal/office/field.html" with field=form.show_match %}</div>
+  <div class="ao-fields">{% include "appraisal/office/field.html" with field=form.to_settle %}{% include "appraisal/office/switch.html" with field=form.is_active %}</div></section>
+<div class="ao-bar">{% if next %}<button class="ph-btn" name="then" value="{{ next.pk }}">Save and open {{ next.code }}</button>{% endif %}<button class="ph-btn ph-btn--primary">Save</button></div></form>
+{% if not is_new %}<form method="post" data-sure="Remove question {{ question.code }}?" data-text="Evaluations that have started keep their copy." data-yes="Remove">
     {% csrf_token %}<input type="hidden" name="act" value="delete"><button class="ph-btn">Remove this question</button></form>{% endif %}
-{{ source_options|json_script:"source-options" }}{{ source_dates|json_script:"source-dates" }}{{ defaults|json_script:"option-defaults" }}
+</div></div>
+{{ source_options|json_script:"source-options" }}{{ source_dates|json_script:"source-dates" }}{{ circles|json_script:"source-circles" }}{{ defaults|json_script:"option-defaults" }}
 {% endblock %}

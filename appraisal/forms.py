@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 
 from appraisal import constants as c
+from appraisal.access import would_be_near
 from appraisal.models import Level, Part, Person, Question, Round, StaffGroup, Team
 from appraisal.services import people, questions
 from helpers.financial_year import current_financial_year, financial_year_choices
@@ -21,9 +22,15 @@ def dressed(form):
     """The site's field classes on every box."""
     for field in form.fields.values():
         widget = field.widget
-        if isinstance(widget, (forms.CheckboxInput, forms.CheckboxSelectMultiple)):
+        if isinstance(widget, (forms.CheckboxInput, forms.CheckboxSelectMultiple, forms.RadioSelect)):
             continue
         widget.attrs.setdefault("class", "ph-select" if isinstance(widget, forms.Select) else "ph-input")
+
+
+NOT_BY_YOU = ("This person would be on your level, or report to you or to your boss, and could be asked about you. "
+              "Somebody else of the office has to do that.")
+OWN_LOCKED = ("username", "boss", "level", "team", "groups")
+NEAR_LOCKED = ("personal_email", "mobile", "username", "boss", "level", "is_active")
 
 
 class PersonForm(forms.ModelForm):
@@ -40,9 +47,11 @@ class PersonForm(forms.ModelForm):
         help_texts = {"personal_email": "The link and the password go here. Shown only on this page.",
                       "mobile": "For the WhatsApp button. Shown only on this page.", "boss": "Empty for the top of the hierarchy."}
 
-    def __init__(self, *args, own=False, **kwargs):
-        """own: the office member's own entry, whose login only a colleague changes (see access.py)."""
+    def __init__(self, *args, own=False, near=False, me=None, **kwargs):
+        """me: the office member's entry on the staff list; own: this is that entry; near: somebody who could write on their form (see access.could_write_on).
+        What would let them write in that person's name, or choose who checks them, is changed by a colleague."""
         super().__init__(*args, **kwargs)
+        self.me, self.near = me, near
         others = Person.objects.exclude(pk=self.instance.pk)
         self.fields["boss"].queryset = others.filter(is_active=True) | others.filter(pk=self.instance.boss_id)
         self.fields["boss"].empty_label = "Nobody"
@@ -56,9 +65,9 @@ class PersonForm(forms.ModelForm):
             self.initial["groups"] = list(self.instance.memberships.values_list("group_id", flat=True))
             self.initial["field_names"] = ", ".join(self.instance.field_names.values_list("name", flat=True))
             self.initial["username"] = self.instance.user.get_username() if self.instance.user else ""
-        if own:
-            self.fields["username"].disabled = True
-            self.fields["username"].help_text = "Somebody else of the office has to change this on your own entry."
+        for name in OWN_LOCKED if own else NEAR_LOCKED if near else ():
+            self.fields[name].disabled = True
+            self.fields[name].help_text = "Somebody else of the office has to change this{}.".format(" on your own entry" if own else "")
         dressed(self)
 
     def clean_personal_email(self):
@@ -82,6 +91,13 @@ class PersonForm(forms.ModelForm):
             raise ValidationError("This login already belongs to {}.".format(other.name))
         return user
 
+    def clean(self):
+        found = super().clean()
+        wanted = Person(pk=self.instance.pk, boss=found.get("boss"), level=found.get("level"))
+        if not self.near and would_be_near(self.me, wanted):
+            raise ValidationError(NOT_BY_YOU)
+        return found
+
     def store(self, who):
         """Saves through the service, which checks circles and doubles. Its ValidationError becomes a message of the form."""
         person = self.instance
@@ -92,8 +108,8 @@ class PersonForm(forms.ModelForm):
 class PartForm(forms.ModelForm):
     class Meta:
         model = Part
-        fields = ("name", "name_mr", "order", "replaces", "is_active")
-        labels = {"name_mr": "Name in Marathi", "order": "Place", "replaces": "Only this part", "is_active": "In use"}
+        fields = ("name", "name_mr", "name_hi", "order", "replaces", "is_active")
+        labels = {"name_mr": "Name in Marathi", "name_hi": "Name in Hindi (optional)", "order": "Place", "replaces": "Only this part", "is_active": "In use"}
         help_texts = {"replaces": "Whoever gets this part gets no other questions.", "order": "1 comes first in the form."}
 
     def __init__(self, *args, **kwargs):
@@ -104,17 +120,18 @@ class PartForm(forms.ModelForm):
 class QuestionForm(forms.ModelForm):
     class Meta:
         model = Question
-        fields = ("code", "order", "topic_en", "topic_mr", "title_en", "title_mr", "text_en", "text_mr", "kind", "asked", "required", "allow_na",
+        fields = ("code", "order", "topic_en", "topic_mr", "title_en", "title_mr", "text_en", "text_mr", "topic_hi", "title_hi", "text_hi", "kind", "asked", "required", "allow_na",
                   "max_chars", "min_value", "max_value", "scored", "max_mark", "show_match", "to_settle", "is_active")
         labels = {
             "order": "Place in this part", "topic_en": "Topic", "topic_mr": "Topic in Marathi", "title_en": "Question", "title_mr": "Question in Marathi",
-            "text_en": "Explanation", "text_mr": "Explanation in Marathi", "kind": "Type", "asked": "Who answers", "required": "Needs an answer",
+            "text_en": "Explanation", "text_mr": "Explanation in Marathi", "topic_hi": "Topic in Hindi (optional)", "title_hi": "Question in Hindi (optional)",
+            "text_hi": "Explanation in Hindi (optional)", "kind": "Type", "asked": "Who answers", "required": "Needs an answer",
             "allow_na": "Can be left out", "max_chars": "Most characters", "min_value": "Lowest", "max_value": "Highest", "scored": "Counts in the mark",
             "max_mark": "Most marks", "show_match": "Show it if", "to_settle": "Open point", "is_active": "In use"}
         help_texts = {
             "scored": "", "order": "", "required": "", "is_active": "", "code": "A short name that never changes, like 9A.", "allow_na": "Offers Does not apply; for a senior, I cannot say.",
-            "max_mark": "The most a senior can give. 0: the senior only reads it.", "to_settle": "Something still to decide. Asked before a round starts."}
-        widgets = {"text_en": forms.Textarea(attrs={"rows": 3}), "text_mr": forms.Textarea(attrs={"rows": 3, "lang": "mr"})}
+            "max_mark": "The most a senior can give. 0: the senior only reads it.", "to_settle": "Something still to decide. Asked before an evaluation starts."}
+        widgets = {"text_en": forms.Textarea(attrs={"rows": 2}), "text_mr": forms.Textarea(attrs={"rows": 2, "lang": "mr"}), "text_hi": forms.Textarea(attrs={"rows": 2, "lang": "hi"})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -142,38 +159,81 @@ class QuestionForm(forms.ModelForm):
         return value
 
 
+NOTICES_TOGETHER = {
+    "notice_en": "Your answers are read only by the appraisal office and by management. They are used only for your appraisal. For a complaint or a case of "
+                 "harassment, please do not use this form: speak to the office.",
+    "notice_mr": "तुमची उत्तरे फक्त मूल्यमापन कार्यालय आणि व्यवस्थापन वाचतात. ती फक्त तुमच्या मूल्यमापनासाठी वापरली जातात. तक्रार किंवा छळाची बाब असल्यास कृपया हा फॉर्म "
+                 "वापरू नका; थेट कार्यालयाशी बोला."}
+NOTICES = {"notice_en": c.NOTICE_EN, "notice_mr": c.NOTICE_MR}
+
+
 class RoundForm(forms.ModelForm):
+    WAYS = ((False, "Seniors check step by step, colleagues beside them"), (True, "Everybody together, one report per person"))
+    FEEDBACK = ("feedback_on", "feedback_choose", "feedback_same", "feedback_least")
+    WEIGHTS = ("weight_seniors", "weight_same", "weight_below")
+    # Kept from the start on: nobody sets these after seeing a result, and two results cannot be compared.
+    FIXED = ("year", "together", "levels", "lock_each", "feedback_on", "feedback_same", "feedback_least") + WEIGHTS
+    # These do nothing where everybody is counted together; they are not asked and stay as they are.
+    STEPS_ONLY = ("checks_due", "levels", "feedback_on", "feedback_choose", "feedback_same") + WEIGHTS
+    LEAST_STEPS, LEAST_TOGETHER = c.LEAST_GIVERS, c.LEAST_TOGETHER
+    LIMITS = {"levels": (1, c.MAX_STEPS), "feedback_same": (0, 30), "feedback_least": (c.LEAST_GIVERS, 10),
+              "weight_seniors": (0, 100), "weight_same": (0, 100), "weight_below": (0, 100)}
+
     class Meta:
         model = Round
-        fields = ("name", "year", "answers_due", "checks_due", "papers_from", "papers_until", "levels", "lock_each", "notice_en", "notice_mr")
+        fields = ("together", "name", "year", "answers_due", "checks_due", "papers_from", "papers_until", "levels", "lock_each", "feedback_on", "feedback_choose",
+                  "feedback_same", "feedback_least", "weight_seniors", "weight_same", "weight_below", "notice_en", "notice_mr")
         labels = {
             "answers_due": "Own answers until", "checks_due": "Seniors' marks until", "papers_from": "Count papers from", "papers_until": "Count papers until",
-            "levels": "Usual way up", "lock_each": "Lock every answer at once", "notice_en": "Text before the first question",
+            "levels": "Usual way up", "lock_each": "Lock every answer at once", "feedback_on": "Ask colleagues for feedback",
+            "feedback_choose": "People may pick somebody themselves", "feedback_same": "Colleagues of the same level",
+            "feedback_least": "Fewest people before a result shows", "weight_seniors": "Weight of the seniors", "weight_same": "Weight of the same level",
+            "weight_below": "Weight of those below", "notice_en": "Text before the first question",
             "notice_mr": "The same text in Marathi"}
         help_texts = {
             "papers_from": "Challans and agreements filled in these days are counted.", "levels": "How many levels above check somebody without a checking path.",
-            "lock_each": "Off: answers can be corrected until Send. On: each answer is final once confirmed."}
+            "feedback_least": "", "lock_each": "Off: answers can be corrected until Send. On: each answer is final once confirmed.",
+            "feedback_on": "Direct reports and colleagues of the same level say how they see a person.",
+            "feedback_choose": "Everybody may also give feedback about up to {} people of their own choice.".format(c.MOST_CHOSEN),
+            "feedback_same": "How many of them are asked about each person. Everybody who reports to the person is asked anyway.",
+            "weight_seniors": "How much the final mark of the seniors counts in the 360 mark.",
+            "weight_same": "How much the colleagues of the same level count.", "weight_below": "How much the people below count."}
         widgets = {name: DayInput() for name in ("answers_due", "checks_due", "papers_from", "papers_until")}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        fixed = bool(self.instance.started_at)
+        self.together_now = self.instance.together if fixed else self.data.get(self.add_prefix("together"), str(self.instance.together)) == "True"
+        self.fields["together"] = forms.TypedChoiceField(label="How people are evaluated", choices=self.WAYS, coerce=lambda value: value == "True",
+                                                         required=False, widget=forms.RadioSelect)
+        self.initial["together"] = str(self.instance.together)
+        self.limits = dict(self.LIMITS, feedback_least=(c.LEAST_TOGETHER if self.together_now else c.LEAST_GIVERS, 10))
         self.fields["year"] = forms.TypedChoiceField(label="Year", coerce=int, choices=financial_year_choices(), initial=current_financial_year())
-        self.fields["levels"].min_value, self.fields["levels"].max_value = 1, c.MAX_STEPS
+        for name, (lowest, highest) in self.limits.items():
+            self.fields[name].widget.attrs.update(min=lowest, max=highest)
         for name in ("notice_en", "notice_mr"):
             self.fields[name].widget = forms.Textarea(attrs={"rows": 4})
-        if self.instance.started_at:
-            for name in ("year", "levels", "lock_each"):
+        if fixed:
+            for name in self.FIXED:
                 self.fields[name].disabled = True
         dressed(self)
 
-    def clean_levels(self):
-        value = self.cleaned_data["levels"]
-        if not 1 <= value <= c.MAX_STEPS:
-            raise ValidationError("From 1 to {}.".format(c.MAX_STEPS))
-        return value
-
     def clean(self):
         found = super().clean()
+        found["together"] = self.together_now
+        if self.together_now:
+            for name in self.STEPS_ONLY:
+                self.errors.pop(name, None)
+                found[name] = getattr(self.instance, name)
+            found["checks_due"] = found.get("answers_due") or found["checks_due"]
+        usual, other = (NOTICES_TOGETHER, NOTICES) if self.together_now else (NOTICES, NOTICES_TOGETHER)
+        found.update({name: usual[name] for name in usual if found.get(name) == other[name]})
+        for name, (lowest, highest) in self.limits.items():
+            if name in found and not lowest <= found[name] <= highest:
+                self.add_error(name, "From {} to {}.".format(lowest, highest))
+        weights = [found.get(name) for name in self.WEIGHTS]
+        if None not in weights and sum(weights) != 100:
+            self.add_error(self.WEIGHTS[-1], "The three weights must be 100 together. Now they are {}.".format(sum(weights)))
         for first, last, text in (("answers_due", "checks_due", "The seniors' day cannot be before the day for the own answers."),
                                   ("papers_from", "papers_until", "This day cannot be before the first one.")):
             if found.get(first) and found.get(last) and found[first] > found[last]:

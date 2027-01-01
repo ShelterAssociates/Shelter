@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from appraisal import constants as c
+from appraisal.access import would_be_near
 from appraisal.models import Level, PathStep, Person, StaffGroup, Team
 from appraisal.services import excel, paths, people
 from appraisal.services.excel import Wrong
@@ -19,15 +20,14 @@ COLUMNS = [
 ]
 NEEDED = ("name",)
 PRIVATE = ("Personal email", "Personal mobile")
-LANGUAGE_WORDS = {"": c.ENGLISH, "english": c.ENGLISH, "en": c.ENGLISH, "marathi": c.MARATHI, "mr": c.MARATHI, "मराठी": c.MARATHI}
+# What the uploader cannot change on their own entry, and of people who could write on their form (access.could_write_on).
+OWN_LOCKED = ("Site username", "Reports to", "Level", "Team", "Groups", "Checked by")
+NEAR_LOCKED = PRIVATE + ("Site username", "Reports to", "Level", "Active")
+LANGUAGE_WORDS = {"": c.ENGLISH, "english": c.ENGLISH, "en": c.ENGLISH, "marathi": c.MARATHI, "mr": c.MARATHI, "मराठी": c.MARATHI, "hindi": c.HINDI, "hi": c.HINDI, "हिन्दी": c.HINDI, "हिंदी": c.HINDI}
 
 
 def split(text, sign=","):
     return [part.strip() for part in text.split(sign) if part.strip()]
-
-
-def same_text(one, other):
-    return one.strip().lower() == other.strip().lower()
 
 
 class Names:
@@ -100,7 +100,7 @@ def in_words(person):
         "level": person.level.name if person.level else "", "team": person.team.name if person.team else "", "groups": ", ".join(person.group_names()),
         "boss": (boss.personal_email or boss.name) if boss else "", "path": " > ".join(step_text(step) for step in path.steps.all()) if path else "",
         "user": person.user.get_username() if person.user else "", "field_names": ", ".join(row.name for row in person.field_names.all()),
-        "language": "Marathi" if person.language == c.MARATHI else "English", "is_active": "yes" if person.is_active else "no",
+        "language": {c.MARATHI: "Marathi", c.HINDI: "Hindi"}.get(person.language, "English"), "is_active": "yes" if person.is_active else "no",
     }
 
 
@@ -119,7 +119,7 @@ def check_row(row, names, levels):
     people.clean_email(row["personal_email"])
     people.clean_mobile(row["mobile"])
     if row["language"].lower() not in LANGUAGE_WORDS:
-        raise Wrong("Language must be English or Marathi.")
+        raise Wrong("Language must be English, Marathi or Hindi.")
     if excel.yes(row["is_active"], True) is None:
         raise Wrong("Active: write yes or no.")
     for key, name in (("level", "Level"), ("team", "Team")):
@@ -139,10 +139,10 @@ def check_row(row, names, levels):
             raise Wrong("There is no level {}.".format(value))
 
 
-def check(rows, own=None):
+def check(rows, own=None, near=()):
     """(one entry per row: {"row", "name", "action", "changes", "problem"}). Nothing is saved.
 
-    own: the Person who uploads; the login on their own entry cannot be changed here, see access.py."""
+    own: the Person who uploads; near: ids of the people who could write on their form."""
     names, nothing = Names(rows), {key: "" for key, _ in COLUMNS}
     levels = {name.lower() for name in Level.objects.values_list("name", flat=True)} | {row["level"].lower() for row in rows if row.get("level")}
     taken, plan = {}, []
@@ -153,8 +153,6 @@ def check(rows, own=None):
             person = entry["person"] = names.existing(row)
             full = entry["full"] = dict(in_words(person) if person else nothing, **row)
             check_row(full, names, levels)
-            if own and person and person.pk == own.pk and not same_text(full["user"], in_words(person)["user"]):
-                raise Wrong("Somebody else of the office has to change the login on your own entry.")
             key = person.pk if person else (row["name"].lower(), row.get("personal_email", "").lower())
             if key in taken:
                 raise Wrong("This is the same person as row {}.".format(taken[key]))
@@ -166,17 +164,29 @@ def check(rows, own=None):
             entry["problem"] = wrong.messages[0]
     if not any(entry["problem"] for entry in plan):
         before = {entry["person"].pk: shown(in_words(entry["person"]), names) for entry in plan if entry["person"]}
-        excel.tried(lambda: (store("check", plan), note_changes(plan, before)))
+        excel.tried(lambda: (store("check", plan), note_changes(plan, before, own, near)))
     return plan
 
 
-def note_changes(plan, before):
+def refused(person, before, now, own, near):
+    """Why the uploader may not change this person like that, or ''."""
+    mine = own and person.pk == own.pk
+    locked = OWN_LOCKED if mine else NEAR_LOCKED if person.pk in near else ()
+    changed = [name for name in locked if before[name] != now[name]]
+    return "{}: somebody else of the office has to change this{}.".format(", ".join(changed), " on your own entry" if mine else "") if changed else ""
+
+
+def note_changes(plan, before, own, near):
     after = Names()
     now = {person.pk: person for person in Person.objects.select_related("level", "team", "boss", "user")}
     for entry in plan:
         if entry["person"] and entry["person"].pk in before and not entry["problem"]:
-            entry["changes"] = excel.changes(before[entry["person"].pk], shown(in_words(now[entry["person"].pk]), after), PRIVATE)
+            old, new = before[entry["person"].pk], shown(in_words(now[entry["person"].pk]), after)
+            entry["problem"] = refused(entry["person"], old, new, own, near)
+            entry["changes"] = excel.changes(old, new, PRIVATE)
             entry["action"] = "change" if entry["changes"] else "same"
+        if not entry["problem"] and entry["saved"] not in near and would_be_near(own, now[entry["saved"]]):
+            entry["problem"] = "Would be on your level, or report to you or to your boss: somebody else of the office has to do that."
 
 
 def find(model, name, cache):
@@ -208,6 +218,7 @@ def store(who, plan):
             entry["problem"] = problem.messages[0]
             continue
         saved.append((entry, person))
+        entry["saved"] = person.pk
     after = Names()
     for entry, person in saved:
         boss = after.find(entry["full"]["boss"]) if entry["full"]["boss"] else None
@@ -239,8 +250,8 @@ def steps_for(person, text, names):
 
 
 @transaction.atomic
-def save(who, rows, own=None):
-    plan = check(rows, own)
+def save(who, rows, own=None, near=()):
+    plan = check(rows, own, near)
     if not any(entry["problem"] for entry in plan):
         store(who, plan)
     if any(entry["problem"] for entry in plan):

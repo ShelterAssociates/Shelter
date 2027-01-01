@@ -116,7 +116,8 @@ class SameAsBeforeTests(MenuCase):
         for user in users:
             self.assertEqual(self.new_menu_in_reference(user), self.expected(user), user.username)
         everything = self.new_menu(users[1])
-        self.assertEqual(len([entry for entry in everything if entry[0] == "item"]), len(ITEMS))
+        # The staff appraisal is not for super users as such (appraisal.models.Access).
+        self.assertEqual(len([entry for entry in everything if entry[0] == "item"]), len(ITEMS) - 1)
         self.assertEqual({entry[2] for entry in everything if entry[0] == "item" and entry[5] == "Trial"}, TRIAL_NOW)
         self.assertEqual(self.new_menu(users[0]), [("label", "Admin"), ("item", "/accounts/", "Database administration",
                                                                        "#icon-database", "Database administration", "", False, False)])

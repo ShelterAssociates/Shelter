@@ -102,7 +102,7 @@ class RunningTests(Case):
         self.fill("esha", "deepak")
         paths.save("person", self.people["esha"], paths.read(["person:{}".format(self.people["chitra"].pk), "person:{}".format(self.people["asha"].pk)]))
         Person.objects.filter(pk=self.people["deepak"].pk).update(is_active=False)
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
         self.client.post(reverse("appraisal:round_act", args=[self.round.pk]), {"act": "apply_paths", "form": self.form("esha").key})
         self.assertEqual(self.steps("esha"), [("deepak", c.SENT), ("chitra", c.OPEN), ("asha", c.WAITING)])
         self.assertNotIn("Esha Example", [form.name for form, _, _ in rounds.changed_paths(self.round)])
@@ -183,7 +183,7 @@ class RunningTests(Case):
         self.assertEqual(self.form("farhan").state, c.ANSWERING)
 
     def test_a_level_or_group_in_use_is_not_removed(self):
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
         group = StaffGroup.objects.create(name="Pilot")
         part = Question.objects.get(code="1").part
         part.audiences.create(kind=c.GROUP, group=group)
@@ -194,7 +194,7 @@ class RunningTests(Case):
 
     def test_start_close_show(self):
         self.refused("already started", rounds.start, "office", self.round.pk, set())
-        self.refused("Close the round", rounds.show_results, "office", self.round.pk)
+        self.refused("Close the evaluation", rounds.show_results, "office", self.round.pk)
         self.finish("farhan")
         rounds.close("office", self.round.pk)
         self.refused("closed", answers.save, self.review("esha").pk, "1", "1")

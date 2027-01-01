@@ -1,0 +1,19 @@
+{% extends "appraisal/plain.html" %}{% load donor_card appraisal_words %}
+{% block title %}{{ w.feedback_title|with_name:form.name }}{% endblock %}
+{% block head %}<script src="{% fresh_static "appraisal/sure.js" %}" defer></script>{% endblock %}
+{% block content %}
+<p class="ap-links"><a href="{% url "appraisal:home" %}">{{ w.to_my_tasks }}</a></p>
+<section class="ap-card">
+  <h1>{{ w.feedback_title|with_name:form.name }}</h1>
+  <p class="ap-soft">{% if form.designation %}{{ form.designation }}{% if side %}<br>{% endif %}{% endif %}{{ side }}</p>
+  {% include "appraisal/feedback_notice.html" %}
+  <p>{{ w.saved_by_itself }} {{ w.lock_end }}</p>
+  <a class="ap-button ap-wide" href="{% url "appraisal:feedback" row.key %}?page=form">{% if started %}{{ w.go_on }}{% else %}{{ w.start }}{% endif %}</a>
+  <form method="post" action="{% url "appraisal:feedback_decline" row.key %}" data-sure>{% csrf_token %}<button class="ap-button ap-quiet ap-wide">{{ w.unknown_person }}</button></form>
+</section>
+{% endblock %}
+{% block after %}
+<dialog class="ap-dialog" id="ap-sure" aria-labelledby="ap-sure-title"><h2 id="ap-sure-title">{{ w.sure_decline }}</h2><p>{{ w.sure_decline_text }}</p>
+  <div class="ap-dialog-end"><button type="button" class="ap-button ap-quiet" id="ap-sure-no" autofocus>{{ w.back }}</button><button type="button" class="ap-button" id="ap-sure-yes">{{ w.yes_decline }}</button>
+  </div></dialog>
+{% endblock %}

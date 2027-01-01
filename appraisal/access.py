@@ -1,8 +1,10 @@
 """Who may see and do what in the appraisal. Every page, export and mailed link asks here, and nothing else decides.
 
-- The office (group "Appraisal office", and superusers) prepares and runs rounds and sees everybody's results but their
+- The office (an Access row "full") prepares and runs rounds and sees everybody's results but their
   own. Nobody of the office changes their own form, its checkers or the password of those checkers.
-- Management (group "Appraisal management") sees every result and can export, but changes nothing.
+- Management (an Access row "reads") sees every result and can export, but changes nothing.
+- Being a super user gives nothing here. Only somebody with full access gives or takes access, in admin.
+- Colleagues give 360 feedback (Feedback). It gives no right to see anything of that form, and nobody is shown who wrote it.
 - A person answers their own form, marks the forms given to them, and sees results of the people below them.
 - A personal link with the person's password opens only that person's own forms. It is not a login to the site.
 """
@@ -12,6 +14,7 @@ from datetime import timedelta
 from functools import wraps
 
 from django.contrib.auth.views import redirect_to_login
+from django.db import ProgrammingError
 from django.db.models import Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
@@ -19,8 +22,9 @@ from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 
 from appraisal import constants as c
-from appraisal.models import Form, Link, Person, Review
+from appraisal.models import Access, Evaluator, Feedback, Form, Link, Person, Review, Round
 from appraisal.services import links, passwords
+from appraisal.services.paths import Paths
 from appraisal.services.people import Tree
 
 logger = logging.getLogger(__name__)
@@ -32,24 +36,25 @@ IDLE = timedelta(minutes=30)
 class Viewer:
     def __init__(self, person, user=None, link=None):
         self.person, self.user, self.link = person, user, link
-        self._groups = self._below = None
+        self._level = self._below = None
 
     @property
     def name(self):
         return self.person.name if self.person else self.user.get_username()
 
-    def groups(self):
-        if self._groups is None:
-            self._groups = set(self.user.groups.values_list("name", flat=True)) if self.user else set()
-        return self._groups
+    @property
+    def level(self):
+        if self._level is None:
+            self._level = Access.objects.filter(user_id=self.user.pk).values_list("level", flat=True).first() or "" if self.user else ""
+        return self._level
 
     @property
     def office(self):
-        return bool(self.user and (self.user.is_superuser or c.OFFICE_GROUP in self.groups()))
+        return self.level == c.FULL
 
     @property
     def management(self):
-        return self.office or c.MANAGEMENT_GROUP in self.groups()
+        return self.level in (c.FULL, c.READS)
 
     def below(self):
         if self._below is None:
@@ -109,9 +114,15 @@ def enter(request, link):
 
 def uses_appraisal(user):
     """For the side menu: the office, management, and everybody on the staff list."""
-    if Viewer(None, user=user).management:
-        return True
-    return Person.objects.filter(user=user, is_active=True).exists()
+    try:
+        return Viewer(None, user=user).management or Person.objects.filter(user_id=user.pk, user__isnull=False, is_active=True).exists()
+    except ProgrammingError:
+        return False  # the tables are not there yet, and every page of the site draws the menu
+
+
+def guards_login(user, other):
+    """True where `user` may not touch the login of `other` in admin: with a new password they would get in as them."""
+    return user.pk != other.pk and Access.objects.filter(user=other).exists() and not Viewer(None, user=user).office
 
 
 def my_reviews(viewer):
@@ -130,6 +141,31 @@ def review_for(viewer, key):
     return review
 
 
+def my_feedback(viewer):
+    """Colleagues this viewer was asked about, until the round closes for the first time. Who checks a form gives marks
+    there instead. Somebody taken out of the round gives none, except where the office named who evaluates whom."""
+    if viewer.person is None:
+        return Feedback.objects.none()
+    checked = Review.objects.filter(person=viewer.person).values("form_id")
+    left = Form.objects.filter(person=viewer.person, state=c.OUT, round__together=False).values("round_id")
+    rows = Feedback.objects.filter(person=viewer.person, form__round__started_at__isnull=False, form__round__closed_at__isnull=True,
+                                   form__round__feedback_over_at__isnull=True)
+    return rows.exclude(form__round__in=left).exclude(form__state=c.OUT).exclude(form_id__in=checked).select_related("form", "form__round")
+
+
+def feedback_for(viewer, key):
+    """Feedback this viewer writes, or 404."""
+    found = my_feedback(viewer).filter(key=key).exclude(state=c.DECLINED).first()
+    if found is None:
+        raise Http404
+    return found
+
+
+def sees_feedback(viewer, form):
+    """The 360 groups of somebody else's form: only when nothing can be swayed or worked out from day to day any more."""
+    return bool(form.round.closed_at) and is_settled(viewer, form)
+
+
 def results(viewer):
     """Forms whose result this viewer may see among other people's. Their own form is never in this list, also when
     their entry on the staff list is switched off."""
@@ -141,6 +177,7 @@ def results(viewer):
         return rows
     if not viewer.person:
         return rows.none()
+    rows = rows.exclude(round__together=True)  # a supervisor is one of the evaluators there, so reads no report
     mine = Form.objects.filter(reviews__person=viewer.person, reviews__step__gt=c.PERSON_STEP,
                                reviews__state__in=(c.OPEN, c.SENT)).values("id")
     return rows.filter(Q(person_id__in=viewer.below()) | Q(id__in=mine)).exclude(state=c.OUT)
@@ -197,12 +234,55 @@ def reads_office_remark(viewer, reviews, review):
     return viewer.management or (place is not None and review.step <= place) or review.person_id in viewer.below()
 
 
-def checks_own_form(viewer, person):
-    """True when this person checks a running form of the viewer, or is the viewer."""
-    if viewer.person is None:
+def own_entry(viewer):
+    """The viewer on the staff list, also while that entry is switched off: switching it off lifts no rule."""
+    return viewer.person or (Person.objects.filter(user=viewer.user).first() if viewer.user else None)
+
+
+def evaluated_together(person):
+    """Rounds in which everybody is counted together and this person is evaluated."""
+    if person is None:
+        return Round.objects.none()
+    return Round.objects.filter(together=True).filter(Q(pk__in=Evaluator.objects.filter(person=person).values("round_id")) | Q(pk__in=Form.objects.filter(person=person).values("round_id")))
+
+
+def kept_from(viewer, round):
+    """Whoever is evaluated in a round that counts everybody together cannot run it once it started: its numbers, days and
+    mails would tell who evaluates them."""
+    return bool(round.started_at) and evaluated_together(own_entry(viewer)).filter(pk=round.pk).exists()
+
+
+def could_write_on(viewer):
+    """Ids of everybody who marks the viewer's form or could be asked about them, whether or not they were: everybody
+    above, the checking path of today and of running rounds, direct reports, the same boss, the same level.
+
+    Whoever holds their email, login or password writes in their name, so the viewer changes none of these, also not in
+    the office. Never narrowed to who was asked: a refusal would then tell the viewer who writes about them."""
+    me = own_entry(viewer)
+    if me is None:
+        return set()
+    tree = Tree()
+    if evaluated_together(me).filter(closed_at__isnull=True).exists():
+        return set(tree.people) - {me.pk}  # anybody can be named there, and a shorter list would tell who was
+    me, groups = tree.people[me.pk], [(row.group_id, row.group.name) for row in me.memberships.select_related("group")]
+    found = set(tree.above(me.pk)) | {one.pk for one in Paths(tree).seniors(me, groups, c.MAX_STEPS)[0]}
+    found |= {one.pk for one in tree.people.values()
+              if one.boss_id and one.boss_id in (me.pk, me.boss_id) or one.level_id and one.level_id == me.level_id}
+    running = Form.objects.filter(person=me, round__started_at__isnull=False, round__closed_at__isnull=True)
+    found |= set(Review.objects.filter(form__in=running, step__gt=c.PERSON_STEP).values_list("person_id", flat=True))
+    # Who stood there when the round started, as the round asked all of them or some of them.
+    found |= set(Feedback.objects.filter(form__in=running, side=c.BELOW, chosen_by=c.BY_ROUND).values_list("person_id", flat=True))
+    for round_id, level in running.exclude(level_name="").values_list("round_id", "level_name"):
+        found |= set(Form.objects.filter(round=round_id, level_name=level).values_list("person_id", flat=True))
+    return found - {me.pk}
+
+
+def would_be_near(me, person):
+    """True when this person, as about to be saved, reports to the viewer, to the viewer's boss, or is on their level: the
+    round asks these people about the viewer, so the viewer puts nobody there."""
+    if me is None or person.pk == me.pk:
         return False
-    return person.pk == viewer.person.pk or Review.objects.filter(
-        person=person, step__gt=c.PERSON_STEP, form__person=viewer.person, form__round__closed_at__isnull=True).exists()
+    return person.boss_id == me.pk or bool(me.boss_id and person.boss_id == me.boss_id) or bool(me.level_id and person.level_id == me.level_id)
 
 
 # ---------------------------------------------------------------- guards

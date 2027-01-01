@@ -1,10 +1,8 @@
-"""Makes the two user groups of the staff appraisal. --example adds made-up people, questions and a round to an empty
-test database, to try every page; it refuses where anybody is on the staff list or where DEBUG is off."""
+"""Adds made-up people, questions and a round to an empty test database, to try every page. It refuses where anybody is on the staff list or where DEBUG is off."""
 
 import datetime
 
 from django.conf import settings
-from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -27,16 +25,17 @@ PEOPLE = (
 )
 # part, code, topic, question, question in Marathi, kind, who answers, more settings
 QUESTIONS = (
-    ("For everybody", "1", "Work", "Plans the day before starting", "काम सुरू करण्यापूर्वी दिवसाचे नियोजन करतो/करते", c.SCALE, c.BOTH, {}),
-    ("For everybody", "2", "Work", "Finishes work on the promised day", "ठरलेल्या दिवशी काम पूर्ण करतो/करते", c.SCALE, c.BOTH, {}),
-    ("For everybody", "3", "Work", "Is work often handed in late?", "काम वारंवार उशिरा दिले जाते का?", c.YES_NO, c.BOTH, {"options": [
+    ("For everybody", "1", "Work", "Plans the day before starting", "काम सुरू करण्यापूर्वी दिवसाचे नियोजन करतो/करते", c.SCALE, c.EVERYBODY, {}),
+    ("For everybody", "2", "Work", "Finishes work on the promised day", "ठरलेल्या दिवशी काम पूर्ण करतो/करते", c.SCALE, c.EVERYBODY, {}),
+    ("For everybody", "3", "Work", "Is work often handed in late?", "काम वारंवार उशिरा दिले जाते का?", c.YES_NO, c.EVERYBODY, {"options": [
         {"code": "yes", "en": "Yes", "mr": "हो", "points": 1}, {"code": "no", "en": "No", "mr": "नाही", "points": 4}]}),
     ("For everybody", "4", "Work", "What makes it late?", "उशीर कशामुळे होतो?", c.TEXT, c.BOTH, {"scored": False, "max_chars": 300, "rule": ("3", "eq", "yes")}),
-    ("For everybody", "5", "Team", "Helps others in the team", "टीममधील इतरांना मदत करतो/करते", c.SCALE, c.BOTH, {"allow_na": True}),
+    ("For everybody", "5", "Team", "Helps others in the team", "टीममधील इतरांना मदत करतो/करते", c.SCALE, c.EVERYBODY, {"allow_na": True}),
     ("For everybody", "6", "Learning", "Days of training this year", "या वर्षातील प्रशिक्षणाचे दिवस", c.NUMBER, c.PERSON_ONLY, {"min_value": 0, "max_value": 60, "scored": False}),
-    ("For those who lead", "7", "Leading", "Gives clear tasks to the team", "टीमला स्पष्ट कामे देतो/देते", c.SCALE, c.BOTH, {}),
+    ("For those who lead", "7", "Leading", "Gives clear tasks to the team", "टीमला स्पष्ट कामे देतो/देते", c.SCALE, c.EVERYBODY, {}),
     ("At the end", "8", "Ahead", "What do you want to learn next year?", "पुढील वर्षी तुम्हाला काय शिकायचे आहे?", c.TEXT, c.PERSON_ONLY, {"scored": False, "required": False}),
     ("At the end", "9", "Ahead", "Would you choose this person for your team again?", "", c.SCALE, c.CHECKERS_ONLY, {}),
+    ("At the end", "10", "Together", "Is easy to work with", "यांच्यासोबत काम करणे सोपे आहे", c.SCALE, c.COLLEAGUES, {}),
 )
 
 
@@ -44,17 +43,13 @@ class Command(BaseCommand):
     help = __doc__
 
     def add_arguments(self, parser):
-        parser.add_argument("--example", action="store_true", help="Made-up people, questions and a round, for an empty test database")
+        parser.add_argument("--example", action="store_true", required=True, help="Made-up people, questions and a round, for an empty test database")
 
     def handle(self, *args, **options):
-        for name in (c.OFFICE_GROUP, c.MANAGEMENT_GROUP):
-            _, made = Group.objects.get_or_create(name=name)
-            self.stdout.write("{}: {}".format(name, "added" if made else "already there"))
-        if options["example"]:
-            if not settings.DEBUG or Person.objects.exists() or Question.objects.exists():
-                raise CommandError("The example is only for an empty test database with DEBUG on.")
-            example()
-            self.stdout.write("Example people, questions and a round are added.")
+        if not settings.DEBUG or Person.objects.exists() or Question.objects.exists():
+            raise CommandError("The example is only for an empty test database with DEBUG on.")
+        example()
+        self.stdout.write("Example people, questions and a round are added.")
 
 
 @transaction.atomic

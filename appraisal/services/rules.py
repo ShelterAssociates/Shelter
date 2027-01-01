@@ -81,14 +81,26 @@ def shown(questions, values):
     return found
 
 
+def who_problem(asked, source_asked):
+    """Why a question for one circle cannot depend on a question for another, or ''. {}: the code of the source."""
+    if asked in (c.EVERYBODY, c.COLLEAGUES) and source_asked not in (c.EVERYBODY, c.COLLEAGUES):
+        return "Colleagues do not answer question {}, so a question for them cannot depend on it."
+    if source_asked == c.COLLEAGUES and asked != c.COLLEAGUES:
+        return "Question {} is answered only by colleagues, so this one cannot depend on it."
+    if source_asked == c.CHECKERS_ONLY and asked != c.CHECKERS_ONLY:
+        return "Question {} is answered only by seniors, so the person's form cannot depend on it."
+    return ""
+
+
 def problem(question_order, question, source, test, value):
     """Why a rule cannot be used, or ''. question_order: {question id: place} over all parts."""
     if source.id == question.id:
         return "A question cannot depend on itself."
     if question_order.get(source.id, 0) >= question_order.get(question.id, 10 ** 9):
         return "Question {} comes later. A question can only depend on an earlier one.".format(source.code)
-    if source.asked == c.CHECKERS_ONLY and question.asked != c.CHECKERS_ONLY:
-        return "Question {} is answered only by seniors, so the person's form cannot depend on it.".format(source.code)
+    trouble = who_problem(question.asked, source.asked)
+    if trouble:
+        return trouble.format(source.code)
     if test == "answered":
         return ""
     if value == "":

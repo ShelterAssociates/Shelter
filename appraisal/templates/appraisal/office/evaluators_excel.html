@@ -1,0 +1,29 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}Who evaluates whom from Excel | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:round" round.pk %}#who">{{ round }}</a></p>
+<div class="ao-head"><div><h1>Who evaluates whom from Excel</h1><p>One row per person: Name, Self rating, Supervisor rating, Colleague 1, Colleague 2 and as many more as you need, up to {{ most }} evaluators. Only the people in the file are changed.</p></div>
+  <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:evaluators_template" round.pk %}">Download the table as it is now</a></div></div>
+{% if problem %}<p class="ao-wrong" role="alert">{{ problem }}</p>{% endif %}
+<section class="ao-card"><h2>1. Pick the file</h2>
+  <form method="post" enctype="multipart/form-data" class="ao-inline">{% csrf_token %}
+    <div><label class="ao-label" for="file">Excel file (.xlsx)</label><input type="file" id="file" name="file" accept=".xlsx" required>
+    </div><button class="ph-btn{% if not plan %} ph-btn--primary{% endif %}" name="act" value="check">Check the file</button></form></section>
+{% if plan %}
+<section class="ao-card"><h2>2. Look at it, then save</h2>
+  <p>{{ plan|length }} {{ plan|length|pluralize:"row,rows" }} in the file.{% if adds %} {{ adds }} new.{% endif %}{% if changes %} {{ changes }} changed.{% endif %}{% if same %} {{ same }} as before.{% endif %}{% if bad %} <b class="ao-warn">{{ bad }} to put right.</b>{% endif %} Nothing is saved yet.</p>
+  {% if unread %}<p class="ao-warn">These columns are not read: {% for one in unread %}{{ one|truncatechars:60 }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+  {% if mine %}<p class="ao-warn">Your own row is left out. Somebody else of the office has to set who evaluates you.</p>{% endif %}
+  {% if bad %}<p>Correct the marked rows in the file and check it again.</p>{% endif %}
+  {% if names or not bad and to_save %}<form method="post">{% csrf_token %}<input type="hidden" name="act" value="save">
+  {% if names %}<h3>Who is meant?</h3><p>These names are not on the staff list as they are written, or fit more than one person. Look at the spelling before you add somebody new.</p>
+    <ul class="ao-list">{% for name in names %}<li><fieldset class="ao-field"><legend class="ao-label">{{ name.typed }} <span class="ao-must">in row {{ name.rows|join:", " }}</span></legend>
+      {% for one in name.offers %}<label class="ao-tick"><input type="radio" name="pick:{{ name.key }}" value="{{ one.pk }}" required{% if name.picked == one.pk|stringformat:"s" %} checked{% endif %}><span>This is {{ one.name }}{% if one.team or one.designation %} <span class="ao-soft">({{ one.team|default:one.designation }})</span>{% endif %}</span></label>{% endfor %}
+      {% if name.can_add %}<label class="ao-tick"><input type="radio" name="pick:{{ name.key }}" value="new" required{% if name.picked == "new" %} checked{% endif %}><span>A new person: add {{ name.typed }} to the staff list <span class="ao-soft">(only the name, the email comes later on the page People)</span></span></label>{% endif %}</fieldset></li>{% endfor %}</ul>{% endif %}
+  {% if not bad %}<button class="ph-btn ph-btn--primary">Save {{ to_save }} {{ to_save|pluralize:"row,rows" }}</button>{% elif names %}<button class="ph-btn">Check again with these names</button>{% endif %}</form>{% endif %}
+  <div class="ao-wide"><table class="ao-table"><thead><tr><th>Row</th><th>Name</th><th>Supervisor</th><th>Colleagues</th><th>What happens</th></tr></thead><tbody>
+  {% for entry in plan %}<tr{% if entry.problem %} class="is-bad"{% endif %}><td data-label="Row">{{ entry.row }}</td><td data-label="Name"><b>{{ entry.name }}</b></td>
+      <td data-label="Supervisor">{{ entry.supervisor }}</td><td data-label="Colleagues">{{ entry.colleagues|join:", " }}</td>
+      <td data-label="What happens">{% if entry.problem %}<span class="ao-warn">{{ entry.problem }}</span>{% elif entry.action == "add" %}Is added{% elif entry.action == "same" %}<span class="ao-soft">Stays as it is</span>{% else %}Is changed. Before: {{ entry.before }}{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
+{% endblock %}

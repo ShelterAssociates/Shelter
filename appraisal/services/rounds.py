@@ -8,8 +8,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from appraisal import constants as c
-from appraisal.models import Form, Person, Question, Review, Round
-from appraisal.services import marks, papers, questions
+from appraisal.models import Feedback, Form, Person, Question, Review, Round
+from appraisal.services import evaluators, feedback, marks, papers, passwords, questions
 from appraisal.services.answers import Refused
 from appraisal.services.audit import note
 from appraisal.services.paths import Paths
@@ -23,18 +23,41 @@ def groups_of(person):
 def plan(round, people=None):
     """What would happen if the round started now: a row for every active person, with problems (stop) and hints."""
     paths, parts = Paths(Tree()), questions.active_parts()
-    people = people if people is not None else list(
-        Person.objects.filter(is_active=True).select_related("level", "team").prefetch_related("memberships__group"))
+    if people is None:
+        active = Person.objects.filter(is_active=True).select_related("level", "team").prefetch_related("memberships__group")
+        people = list(active.filter(pk__in=round.evaluators.values("person_id")) if round.together else active)
     rows = []
     for person in people:
         copied, alone, problems = questions.copy_for(person, parts)
-        checkers, source, hints = paths.seniors(person, groups_of(person), round.levels)
-        if not checkers:
+        checkers, source, hints = ([], "", []) if round.together else paths.seniors(person, groups_of(person), round.levels)
+        asked, trouble = questions.feedback_for(person, parts) if round.feedback_on else ([], [])
+        if round.together:
+            count_the_same(copied, asked)
+        if not checkers and not round.together:
             hints.append("nobody checks, so no marks")
+        if round.feedback_on and not asked:
+            hints.append("no question for colleagues, so no 360 feedback")
         if not person.personal_email:
             hints.append("no personal email" + (", link by WhatsApp" if person.mobile else ""))
         rows.append({"person": person, "questions": copied, "alone": alone, "checkers": checkers, "source": source,
-                     "problems": problems, "hints": hints})
+                     "problems": problems + trouble, "hints": hints, "feedback_questions": asked, "givers": []})
+    return rows
+
+
+def count_the_same(own, asked):
+    """Self and others are compared, so only a question both sides answer counts in the percentages."""
+    both = {one["code"] for one in own if one["scored"]} & {one["code"] for one in asked if one["scored"]}
+    for question in own + asked:
+        question["scored"] = question["code"] in both
+
+
+def plan_all(round, left_out=()):
+    """The plan of everybody not left out, with the colleagues each is given ("givers": [(Person, side)])."""
+    rows = [row for row in plan(round) if row["person"].id not in left_out]
+    if round.together:
+        feedback.named(rows, round)
+    elif round.feedback_on:
+        feedback.choose(rows, round.feedback_same)
     return rows
 
 
@@ -55,10 +78,12 @@ def add_form(round, row):
         round=round, person=person, name=person.name, designation=person.designation,
         level_name=person.level.name if person.level else "", team_name=person.team.name if person.team else "",
         group_names=person.group_names(), questions=row["questions"], own_questions=row["alone"],
+        feedback_questions=row["feedback_questions"],
     )
     Review.objects.create(form=form, step=c.PERSON_STEP, person=person, name=person.name, state=c.OPEN)
     for step, checker in enumerate(row["checkers"], 1):
         Review.objects.create(form=form, step=step, person=checker, name=checker.name)
+    feedback.ask(form, row["givers"])
     return form
 
 
@@ -67,24 +92,35 @@ def start(who, round_id, left_out, settled=False):
     """Copies the questions and the seniors for everybody not left out. Safe against a second press."""
     round = Round.objects.select_for_update().get(pk=round_id)
     if round.started_at:
-        raise Refused("This round has already started.")
+        raise Refused("This evaluation has already started.")
     points = open_points()
     if any(point["stops"] for point in points):
         raise Refused("Some questions are not ready. They are listed on this page.")
+    if round.together and evaluators.untranslated():
+        raise Refused("Some questions have no Marathi words yet. They are listed on this page.")
     if points and not settled:
         raise Refused("Some questions have an open point. Settle them, or tick the box to start anyway.")
-    rows = [row for row in plan(round) if row["person"].id not in left_out]
+    rows = plan_all(round, left_out)
     if not rows:
-        raise Refused("Nobody is in this round.")
+        raise Refused("Nobody is in this evaluation.")
     bad = [row["person"].name for row in rows if row["problems"]]
     if bad:
         raise Refused("Put right or leave out: {}.".format(", ".join(bad[:10])))
     for row in rows:
         add_form(round, row)
+    if round.together:
+        forget_known_passwords(round)
     round.started_at = timezone.now()
     round.save()
-    note(who, "round started", round=round, people=len(rows), left_out=len(left_out))
+    note(who, "evaluation started", round=round, people=len(rows), left_out=len(left_out))
     return len(rows)
+
+
+def forget_known_passwords(round):
+    """Whoever is evaluated may have set the password of an evaluator before. The first mail of the round brings a new one."""
+    evaluated = Person.objects.filter(forms__round=round).select_related("user")
+    names = {name for person in evaluated for name in (person.name, person.user.get_username() if person.user else "") if name}
+    passwords.forget_those_of(names, Feedback.objects.filter(form__round=round).values("person_id"))
 
 
 def not_in(round):
@@ -94,20 +130,28 @@ def not_in(round):
 
 def must_be_running(round):
     if not round.is_open:
-        raise Refused("This round is not open.")
+        raise Refused("This evaluation is not open.")
 
 
 @transaction.atomic
 def add_late(who, round, person):
     round = Round.objects.select_for_update().get(pk=round.pk)
     must_be_running(round)
+    if round.together and round.feedback_over_at:
+        raise Refused("Answers about others are over in this evaluation, so nobody can be added.")
     if Form.objects.filter(round=round, person=person).exists():
-        raise Refused("{} is already in this round.".format(person.name))
+        raise Refused("{} is already in this evaluation.".format(person.name))
     row = plan(round, [Person.objects.select_related("level", "team").prefetch_related("memberships__group").get(pk=person.pk)])[0]
     if row["problems"]:
         raise Refused("{} {}.".format(person.name, "; ".join(row["problems"])))
+    if round.together:
+        feedback.named([row], round)
     form = add_form(round, row)
-    note(who, "person added to the round", round=round, form=form, person=person)
+    if round.together:
+        forget_known_passwords(round)
+    if round.takes_feedback and not round.together:
+        feedback.join(form)
+    note(who, "person added to the evaluation", round=round, form=form, person=person)
     return form
 
 
@@ -164,8 +208,10 @@ def set_path(who, form_id, people, reason, by_hand=True):
     unsent marks; those of a senior taken off are removed. Without any step left open the last sent step becomes final.
     """
     form = hold(form_id)
+    if form.round.together:
+        raise Refused("In this evaluation nobody checks step by step.")
     if form.state == c.OUT:
-        raise Refused("This person is taken out of the round.")
+        raise Refused("This person is taken out of the evaluation.")
     if not reason.strip():
         raise Refused("Write the reason.")
     if len({person.id for person in people}) != len(people):
@@ -262,7 +308,7 @@ def take_out(who, form_id, reason):
         raise Refused("Write the reason.")
     form.state = c.OUT
     form.save()
-    note(who, "taken out of the round", round=form.round, form=form, person=form.person, reason=reason.strip())
+    note(who, "taken out of the evaluation", round=form.round, form=form, person=form.person, reason=reason.strip())
     return form
 
 
@@ -270,8 +316,8 @@ def take_out(who, form_id, reason):
 def put_back(who, form_id):
     form = hold(form_id)
     if form.state != c.OUT:
-        raise Refused("This person is in the round.")
-    note(who, "put back into the round", round=form.round, form=form, person=form.person)
+        raise Refused("This person is in the evaluation.")
+    note(who, "put back into the evaluation", round=form.round, form=form, person=form.person)
     return move_on(form)
 
 
@@ -281,13 +327,15 @@ def close(who, round_id):
     round = Round.objects.select_for_update().get(pk=round_id)
     must_be_running(round)
     round.closed_at = timezone.now()
+    round.feedback_over_at = round.feedback_over_at or round.closed_at
     round.save()
     forms = list(round.forms.exclude(state=c.OUT).prefetch_related("reviews__answers"))
     for form_id, figures in papers.for_forms(forms, round).items():
         form = next(one for one in forms if one.id == form_id)
         form.papers = figures
         marks.settle(form, list(form.reviews.all()))
-    note(who, "round closed", round=round, people=len(forms), finished=sum(form.state == c.DONE for form in forms))
+        feedback.settle(form)
+    note(who, "evaluation closed", round=round, people=len(forms), finished=sum(form.state == c.DONE for form in forms))
     return round
 
 
@@ -295,12 +343,13 @@ def close(who, round_id):
 def open_again(who, round_id):
     round = Round.objects.select_for_update().get(pk=round_id)
     if not round.closed_at:
-        raise Refused("This round is not closed.")
+        raise Refused("This evaluation is not closed.")
     round.closed_at = round.results_at = None
     round.save()
     round.forms.exclude(state=c.DONE).update(papers={})
+    round.forms.update(percent_360=None)
     round.links.update(result_mailed_at=None)
-    note(who, "round opened again", round=round)
+    note(who, "evaluation opened again", round=round)
     return round
 
 
@@ -308,7 +357,7 @@ def open_again(who, round_id):
 def show_results(who, round_id):
     round = Round.objects.select_for_update().get(pk=round_id)
     if not round.closed_at:
-        raise Refused("Close the round first.")
+        raise Refused("Close the evaluation first.")
     if round.results_at:
         raise Refused("The results are already shown.")
     round.results_at = timezone.now()

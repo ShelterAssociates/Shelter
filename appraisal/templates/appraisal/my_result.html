@@ -6,16 +6,33 @@
 <section class="ap-card">
   <h1>{% if shown %}{{ w.my_result }}{% else %}{{ w.old_answers }}{% endif %}</h1>
   <p class="ap-soft">{{ form.round.name }} {{ form.round.year_label }}</p>
-  {% if not shown %}<p class="ap-soft">{{ w.no_result_yet }}</p>{% elif form.percent is None %}
-    <p>{{ w.no_mark }}</p>{% else %}<p class="ap-final"><span>{{ w.final_mark }}</span><b>{{ form.percent|percent }}%</b></p>{% endif %}
+  {% if not shown %}<p class="ap-soft">{{ w.no_result_yet }}</p>{% elif others %}
+    <dl class="ap-pair"><div><dt>{{ w.own_answers }}</dt><dd>{% if others.own is None %}<span class="ap-soft">{{ w.own_missing }}</span>{% else %}{{ others.own|percent }}%{% endif %}</dd></div>
+      {% if others.people %}<div><dt>{{ w.others_answers }}</dt><dd>{{ others.percent|percent }}%</dd></div>{% endif %}</dl>
+    {% if others.people %}<p>{{ others.count }}</p>{% elif others.enough %}<p>{{ w.no_360 }}</p>{% else %}<p>{{ w.feedback_few }}</p>{% endif %}
+    {% if others.enough %}{% url "appraisal:my_report" form.key as report %}{% if report %}<p class="ap-soft">{{ w.report_text }}</p><a class="ap-button ap-wide" href="{{ report }}">{{ w.report }}</a>{% endif %}{% endif %}
+  {% elif form.percent is None %}
+    <p>{{ w.no_final }}</p>{% else %}<p class="ap-final"><span>{{ w.final_mark }}</span><b>{{ form.percent|percent }}%</b></p>{% endif %}
 </section>
 {% if hidden %}<p class="ap-soft">{{ w.seniors_only }}</p>{% endif %}
 {% if remarks %}<section class="ap-card"><h2>{{ w.remarks }}</h2>{% for text in remarks %}<p class="ap-quote">{{ text|linebreaksbr }}</p>{% endfor %}</section>{% endif %}
-<section class="ap-card"><h2>{{ w.all_questions }}</h2>
+{% if circle %}<section class="ap-card"><h2>{{ w.feedback_360 }}</h2>
+  {% if circle.few %}<p>{{ w.feedback_few }}</p>{% else %}
+  {% if form.percent_360 is not None %}<p class="ap-final"><span>{{ w.mark_360 }}</span><b>{{ form.percent_360|percent }}%</b></p>{% elif circle.groups %}<p>{{ w.no_360 }}</p>{% endif %}
+  <dl class="ap-sums">{% if circle.own is not None %}<div><dt>{{ w.own_answers }}</dt><dd>{{ circle.own|percent }}%</dd></div>{% endif %}
+    {% if form.percent is not None %}<div><dt>{{ w.seniors_mark }}</dt><dd>{{ form.percent|percent }}%</dd></div>{% endif %}
+    {% for one in circle.groups %}<div><dt>{{ one.name }} <span class="ap-soft">{{ one.count }}</span></dt><dd>{{ one.percent|percent }}%</dd></div>{% endfor %}</dl>
+  {% if form.percent_360 is not None %}<p class="ap-soft">{{ circle.how }}</p>{% endif %}{% if circle.same %}<p class="ap-soft">{{ w.feedback_same_too }}</p>{% endif %}{% endif %}
+</section>
+{% for title, texts in circle.texts %}<section class="ap-card"><h2>{{ title }}</h2><ul class="ap-said">{% for text in texts %}<li>{{ text|linebreaksbr }}</li>{% endfor %}</ul></section>{% endfor %}
+{% if circle.rows %}<section class="ap-card"><h2>{{ w.feedback_360 }}: {{ w.by_question }}</h2>
+  {% for row in circle.rows %}<h3>{{ row.title }}</h3><dl class="ap-sums">{% for name, text in row.lines %}<div><dt>{{ name }}</dt><dd>{{ text|linebreaksbr }}</dd></div>{% endfor %}</dl>{% endfor %}
+</section>{% endif %}{% endif %}
+{% if rows %}<section class="ap-card"><h2>{{ w.all_questions }}</h2>
   <dl class="ap-list">{% for row in rows %}<div><dt>{{ row.title }}</dt>
     <dd>{% if row.own %}<span class="ap-soft">{{ w.own_answer }}:</span> {{ row.own|linebreaksbr }}{% endif %}{% if row.mark %}<br><span class="ap-soft">{{ w.given_mark }}:</span> <b>{{ row.mark }}</b> / {{ row.most }}
       {% endif %}</dd></div>{% endfor %}</dl>
-</section>
+</section>{% endif %}
 {% if shown %}<section class="ap-card">{% if form.reply %}<h2>{{ w.reply_sent }}</h2><p class="ap-quote">{{ form.reply|linebreaksbr }}</p>{% else %}
   <h2>{{ w.reply_title }}</h2><p class="ap-soft">{{ w.reply_text }}</p>
   <form method="post" data-sure>{% csrf_token %}<textarea class="ap-input" name="reply" rows="4" maxlength="{{ limit }}" aria-label="{{ w.reply_title }}" required></textarea><button class="ap-button ap-wide">{{ w.send }}</button></form>{% endif %}</section>{% endif %}

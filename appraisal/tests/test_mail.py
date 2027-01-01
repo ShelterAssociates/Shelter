@@ -8,8 +8,8 @@ from django.test import override_settings
 from django.urls import reverse
 
 from appraisal import constants as c
-from appraisal.models import Event, Link, Password, Person
-from appraisal.services import links, mail, passwords, rounds
+from appraisal.models import Event, Feedback, Link, Password, Person, Review
+from appraisal.services import feedback, links, mail, passwords, rounds
 from appraisal.tests.support import WORD, Case
 from notification.models import JobRequest
 from notification.services import queue as jobs
@@ -19,7 +19,7 @@ class MailTests(Case):
     def setUp(self):
         super().setUp()
         self.start()
-        self.office = self.sign_in("office", c.OFFICE_GROUP)
+        self.office = self.sign_in("office", c.FULL)
 
     def press(self, kind, password=mail.MISSING):
         self.client.post(reverse("appraisal:round_act", args=[self.round.pk]), {"act": "mail", "kind": kind, "password": password})
@@ -99,11 +99,35 @@ class MailTests(Case):
     def test_reminders_go_only_to_people_with_something_to_do(self):
         self.assertEqual(mail.people_for(mail.REMINDER, self.round).count(), 7)
         self.finish("farhan")
+        self.assertIn(self.people["farhan"], mail.people_for(mail.REMINDER, self.round), "colleagues still wait for feedback")
+        for row in Feedback.objects.filter(person=self.people["farhan"]):
+            feedback.decline(row.pk)
         self.assertNotIn(self.people["farhan"], mail.people_for(mail.REMINDER, self.round))
         self.press(mail.REMINDER)
         self.assertEqual(len(self.work()), 6)
         self.press(mail.REMINDER)
         self.assertEqual(JobRequest.objects.count(), 1, "nobody is reminded twice within hours")
+
+    def test_somebody_with_only_feedback_left_is_reminded_once(self):
+        gauri = self.people["gauri"]
+        self.finish("gauri")
+        Feedback.objects.exclude(person=gauri).delete()
+        Review.objects.exclude(person=gauri).update(state=c.SENT)
+        self.assertEqual(list(mail.people_for(mail.REMINDER, self.round)), [gauri])
+        self.assertIn(gauri, mail.people_for(mail.LINK, self.round))
+        self.assertEqual(mail.have_it(mail.REMINDER, self.round), set())
+        mail.send_to(mail.REMINDER, self.round, gauri, "office")
+        self.assertEqual(mail.have_it(mail.REMINDER, self.round), {gauri.pk})
+
+    def test_feedback_about_a_form_taken_out_or_checked_now_counts_no_more(self):
+        gauri = self.people["gauri"]
+        before = mail.task_counts(self.round, gauri)[2]
+        names = [name for name in ("esha", "farhan") if self.form(name).feedback.filter(person=gauri).exists()]
+        self.assertEqual(names, ["esha", "farhan"])
+        rounds.take_out("office", self.form("farhan").pk, "Left")
+        self.assertEqual(mail.task_counts(self.round, gauri)[2], before - 1)
+        rounds.set_path("office", self.form("esha").pk, [self.person("deepak"), self.person("gauri")], "Worked with both")
+        self.assertEqual(mail.task_counts(self.round, gauri)[2], before - 2)
 
     def test_results_are_mailed_only_once_shown(self):
         self.press(mail.RESULT)

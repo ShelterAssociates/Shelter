@@ -66,7 +66,7 @@ def questions_of(review, own=None):
 
 def clean(text):
     """What a page sent, as text the database can keep."""
-    return str(text if text is not None else "").replace("\r\n", "\n").replace("\x00", "")
+    return str(text if text is not None else "").replace("\r\n", "\n").replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
 
 
 def stamp(row):

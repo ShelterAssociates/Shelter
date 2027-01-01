@@ -1,0 +1,8 @@
+<table class="ao-table"><thead><tr><th>Name</th><th>Own answers</th><th class="ao-right">Self</th><th class="ao-right">Others</th><th class="ao-right">Difference</th>
+  <th>From others</th><th>Challans sent back</th><th>Agreements sent back</th><th>Report</th></tr></thead><tbody>
+{% for row in page %}<tr><td data-label="Name"><a href="{% url "appraisal:result" row.form.key %}"><b>{{ row.form.name }}</b></a> <span class="ao-soft">{{ row.form.team_name }}{% if found.year is None %} {{ row.form.round.year_label }}{% endif %}</span></td>
+  <td data-label="Own answers">{% if row.finished %}Sent{% elif row.form.state == "out" %}Taken out{% else %}Not sent{% endif %}</td>
+  <td data-label="Self" class="ao-right">{{ row.index.own }}</td><td data-label="Others" class="ao-right ao-final">{{ row.index.others }}</td><td data-label="Difference" class="ao-right">{{ row.index.difference }}</td>
+  <td data-label="From others">{% if row.feedback_later %}<span class="ao-soft">{{ row.feedback_later }}</span>{% elif row.feedback %}{{ row.feedback.sent }} of {{ row.feedback.asked }}{% if row.feedback.sent < row.least %}<br><span class="ao-soft">too few to show</span>{% endif %}{% endif %}</td>
+  <td data-label="Challans">{{ row.challans }}</td><td data-label="Agreements">{{ row.agreements }}</td><td data-label="Report">{% if row.report %}<a href="{% url "appraisal:report_pdf" row.form.key %}">Report (PDF)</a>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="9" class="ao-empty">{% if any_filter %}Nobody fits these filters.{% else %}There are no forms to see yet.{% endif %}</td></tr>{% endfor %}</tbody></table>

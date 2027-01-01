@@ -12,6 +12,7 @@ from django.contrib import admin
 
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.models import User
+from appraisal.login_guard import GuardedLogins
 from utils.dated import DatedAdminMixin
 from utils.validators import PlainTextAdminMixin
 from utils.uploads import file_extension, inspect_photo, validate_spreadsheet
@@ -170,7 +171,7 @@ except ImportError:
     BaseUserAdmin = UserAdmin
 
 
-class PatchedUserAdmin(BaseUserAdmin):
+class PatchedUserAdmin(GuardedLogins, BaseUserAdmin):
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
 

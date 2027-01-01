@@ -3,6 +3,13 @@
   "use strict";
   var form = document.querySelector("form[data-sure]"), dialog = document.getElementById("ap-sure"), opened = 0;
   if (!form || !dialog) return;
+  /* A text that is not sent yet outlives a change of the language. */
+  var text = form.querySelector("textarea"), languages = document.querySelector(".ap-languages"), place = "appraisal-unsent " + location.pathname;
+  if (text && languages) try {
+    text.value = text.value || sessionStorage.getItem(place) || "";
+    sessionStorage.removeItem(place);
+    languages.addEventListener("submit", function () { sessionStorage.setItem(place, text.value); });
+  } catch (error) { /* a phone that stores nothing */ }
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     if (!dialog.showModal) {

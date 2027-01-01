@@ -11,15 +11,16 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
+from django.db.models import Exists, F, OuterRef, Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from appraisal import constants as c
-from appraisal.models import Link, Person, Review, Round
+from appraisal.models import Feedback, Form, Link, Person, Review, Round
 from appraisal.services import links, passwords
 from appraisal.services.audit import note
-from appraisal.words import WORDS, day_words
+from appraisal.words import WORDS, day_words, words_for
 from notification.services import contacts
 
 logger = logging.getLogger(__name__)
@@ -53,22 +54,33 @@ def deliver(person, subject, context):
     message.send(fail_silently=False)
 
 
+def open_feedback(round):
+    """360 feedback still to give: the same rows as access.my_feedback, for everybody."""
+    if not round.takes_feedback:
+        return Feedback.objects.none()
+    left = Form.objects.filter(round=round, state=c.OUT, round__together=False).values("person_id")
+    checked = Review.objects.filter(form=OuterRef("form"), person=OuterRef("person"))
+    return Feedback.objects.filter(form__round=round, state=c.OPEN).exclude(form__state=c.OUT).exclude(person__in=left).filter(~Exists(checked))
+
+
 def task_counts(round, person):
-    """(own form still to send?, forms of others waiting for this person)."""
+    """(own form still to send?, forms of others waiting for this person's marks, colleagues waiting for their feedback)."""
     rows = Review.objects.filter(form__round=round, person=person, state=c.OPEN).exclude(form__state=c.OUT)
     steps = list(rows.values_list("step", flat=True))
-    return c.PERSON_STEP in steps, sum(1 for step in steps if step != c.PERSON_STEP)
+    return c.PERSON_STEP in steps, sum(1 for step in steps if step != c.PERSON_STEP), open_feedback(round).filter(person=person).count()
 
 
 def text_of(kind, round, person):
     """(subject, paragraphs, button words) in the person's language."""
-    words = WORDS[person.language]
-    own, others = task_counts(round, person)
+    words = words_for(person.language, round.together)
+    own, others, colleagues = task_counts(round, person)
     todo = []
     if own:
         todo.append(words["mail_own"].format(day=day_words(round.answers_due, person.language)))
     if others:
         todo.append(words["mail_others"].format(count=others, day=day_words(round.checks_due, person.language)))
+    if colleagues:
+        todo.append(words["mail_feedback"].format(count=colleagues, day=day_words(round.answers_due, person.language)))
     if kind == RESULT:
         return words["mail_result_subject"].format(round=round.name), [words["mail_result"].format(round=round.name)], words["mail_result_button"]
     subject = words["mail_reminder_subject" if kind == REMINDER else "mail_link_subject"].format(round=round.name)
@@ -110,11 +122,15 @@ def send_to(kind, round, person, who, password=""):
         passwords.save(person, password, who, mailed_at=timezone.now())
         note(who, "password set and mailed", round=round, person=person)
     now = timezone.now()
-    Link.objects.filter(pk=link.pk).update(mail_error="", **{"result_mailed_at" if kind == RESULT else "mailed_at": now})
+    Link.objects.filter(pk=link.pk).update(mail_error="")
+    if kind != REMINDER or link.mailed_at is None:
+        # A reminder changes no day on the office's page: it would show who has not written about the one who looks.
+        Link.objects.filter(pk=link.pk).update(**{"result_mailed_at" if kind == RESULT else "mailed_at": now})
     if kind == REMINDER:
         for review in Review.objects.filter(form__round=round, person=person, state=c.OPEN):
             review.reminded_at, review.reminders = now, review.reminders + 1
             review.save(update_fields=["reminded_at", "reminders"])
+        open_feedback(round).filter(person=person).update(reminded_at=now, reminders=F("reminders") + 1)
     return ""
 
 
@@ -132,15 +148,21 @@ def people_for(kind, round):
     if kind == REMINDER:
         reviews = reviews.filter(state=c.OPEN)
     elif kind == RESULT:
-        reviews = reviews.filter(step=c.PERSON_STEP, form__percent__isnull=False)
-    return Person.objects.filter(is_active=True, id__in=reviews.values("person_id"))
+        # Compared here, because the column holds JSON text.
+        forms = [form.pk for form in round.forms.all() if form.percent is not None or form.feedback_result.get("groups")]
+        reviews = reviews.filter(step=c.PERSON_STEP, form__in=forms)
+    wanted = Q(id__in=reviews.values("person_id"))
+    if kind != RESULT:
+        wanted |= Q(id__in=open_feedback(round).values("person_id"))
+    return Person.objects.filter(wanted, is_active=True)
 
 
-def queue(user, kind, round, people, choice=MISSING):
-    """One job for the queue runner, so a page never waits for a hundred mails."""
+def queue(user, kind, round, choice=MISSING):
+    """One job for the queue runner, so a page never waits for a hundred mails. Who gets one is worked out when it runs: a
+    list kept with the job would say who still has to evaluate."""
     from notification.services import queue as jobs
 
-    return jobs.enqueue(JOB_KEY, {"round": round.pk, "kind": kind, "people": [person.pk for person in people], "password": choice,
+    return jobs.enqueue(JOB_KEY, {"round": round.pk, "kind": kind, "password": choice,
                                   "who": user.get_username(), "asked_at": timezone.now().isoformat()}, user)
 
 
@@ -148,9 +170,9 @@ def have_it(kind, round):
     """Ids of the people already mailed: pressing Send twice, or a job that runs again, sends nobody the same mail twice."""
     if kind == REMINDER:
         since = timezone.now() - timedelta(hours=REMIND_AGAIN_HOURS)
-        rows = Review.objects.filter(form__round=round, state=c.OPEN, reminded_at__gt=since)
-    else:
-        rows = Link.objects.filter(**{"round": round, "result_mailed_at__isnull" if kind == RESULT else "mailed_at__isnull": False})
+        reviews = Review.objects.filter(form__round=round, state=c.OPEN, reminded_at__gt=since)
+        return {person for rows in (reviews, open_feedback(round).filter(reminded_at__gt=since)) for person in rows.values_list("person_id", flat=True)}
+    rows = Link.objects.filter(**{"round": round, "result_mailed_at__isnull" if kind == RESULT else "mailed_at__isnull": False})
     return set(rows.values_list("person_id", flat=True))
 
 
@@ -160,12 +182,12 @@ def run(recorder, params):
     kind, choice, since = params["kind"], params.get("password", MISSING), parse_datetime(params["asked_at"])
     done = have_it(kind, round)
     with recorder.step("mails") as step:
-        for person in Person.objects.filter(pk__in=params["people"], is_active=True).order_by("pk"):
+        for number, person in enumerate(people_for(kind, round).exclude(personal_email="").order_by("pk"), 1):
             new = needs_password(person, choice, since)
             if person.pk in done and not new:
                 step.skip(reason="already sent")
                 continue
-            with step.record(key="person {}".format(person.pk)) as record:
+            with step.record(key="mail {}".format(number)) as record:
                 problem = send_to(kind, round, person, params["who"], passwords.make() if new else "")
                 if problem:
                     record.mark_failed(problem)

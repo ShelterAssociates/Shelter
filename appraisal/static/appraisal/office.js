@@ -74,18 +74,65 @@
   all("[data-leave]").forEach(function (form) { form.addEventListener("input", function () { changed = true; }); });
   window.addEventListener("beforeunload", function (event) { if (changed) { event.preventDefault(); event.returnValue = ""; } });
 
-  /* Filter a list while typing. */
-  all("[data-find]").forEach(function (box) {
-    var rows = all(box.dataset.find), line = box.parentNode.querySelector("[data-found]");
-    box.addEventListener("input", function () {
-      var wanted = box.value.trim().toLowerCase(), shown = 0;
-      rows.forEach(function (row) { row.hidden = row.dataset.words.indexOf(wanted) < 0; shown += row.hidden ? 0 : 1; });
-      line.textContent = wanted ? shown + " found" : "";
+  /* Tick or clear a whole list. */
+  all("[data-ticks]").forEach(function (box) {
+    box.addEventListener("click", function (event) {
+      var button = event.target.closest("button");
+      if (!button) return;
+      all("input[type=checkbox]", box).forEach(function (one) { one.checked = button.hasAttribute("data-tick-all"); });
+      changed = true;
     });
   });
 
-  /* On a phone the filters start folded, unless one is on. */
-  if (window.matchMedia("(max-width: 760px)").matches) all("details[data-fold]").forEach(function (one) { one.open = false; });
+  /* Filter a list while typing. */
+  all("[data-find]").forEach(function (box) {
+    var rows = all(box.dataset.find), line = box.parentNode.querySelector("[data-found]"), pick = box.parentNode.querySelector("[data-pick]");
+    function fit() {
+      var wanted = box.value.trim().toLowerCase(), only = pick ? pick.value : "", shown = 0;
+      rows.forEach(function (row) {
+        row.hidden = row.dataset.words.indexOf(wanted) < 0 || Boolean(only) && row.dataset.is.split(" ").indexOf(only) < 0;
+        shown += row.hidden ? 0 : 1;
+      });
+      if (line) line.textContent = wanted || only ? shown + " found" : "";
+    }
+    box.addEventListener("input", fit);
+    if (pick) pick.addEventListener("change", fit);
+    /* After Back the browser fills the boxes in again. */
+    window.addEventListener("pageshow", fit);
+  });
+
+  /* The list beside a page starts at the one that is open. */
+  all(".ao-side-list a[aria-current]").forEach(function (one) { var list = one.closest(".ao-side-list"); list.scrollTop = one.offsetTop - list.offsetTop - list.clientHeight / 3; });
+
+  /* A round shows only the settings of the picked way. What is hidden is not sent. */
+  all("[data-ways]").forEach(function (box) {
+    function fit() {
+      var way = box.querySelector("input:checked").value === "True" ? "together" : "steps", least = document.querySelector("[name=feedback_least]");
+      all("[data-way]").forEach(function (one) {
+        one.hidden = one.dataset.way !== way;
+        all("input", one).forEach(function (field) { field.disabled = one.hidden; });
+        if (one.dataset.least && !one.hidden) least.min = one.dataset.least;
+      });
+    }
+    box.addEventListener("change", fit);
+    window.addEventListener("pageshow", fit);
+    fit();
+  });
+
+  /* How to use: one section at a time, picked on the left. The ids go, or the browser would scroll past the top. */
+  all("[data-guide]").forEach(function (box) {
+    var parts = all("[data-part]", box), links = all(".ao-side a", box);
+    parts.forEach(function (one) { one.dataset.part = one.id; one.removeAttribute("id"); });
+    function show() {
+      var wanted = parts.filter(function (one) { return "#" + one.dataset.part === window.location.hash; })[0] || parts[0];
+      parts.forEach(function (one) { one.hidden = one !== wanted; });
+      links.forEach(function (link) {
+        if (link.hash === "#" + wanted.dataset.part) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
+      });
+    }
+    window.addEventListener("hashchange", function () { show(); window.scrollTo(0, 0); });
+    show();
+  });
 
   /* Results: a picked filter shows at once. */
   all("form[data-go] select").forEach(function (box) { box.addEventListener("change", function () { box.form.submit(); }); });
@@ -118,12 +165,22 @@
       row.querySelector("[name=option_code]").value = option.code;
       row.querySelector("[name=option_en]").value = option.en;
       row.querySelector("[name=option_mr]").value = option.mr;
+      row.querySelector("[name=option_hi]").value = option.hi || "";
       row.querySelector("[name=option_points]").value = option.points;
     });
   }
   options.addEventListener("input", function () { untouched = false; });
   kind.addEventListener("change", function () { fit(); fillUsual(); });
   fit();
+
+  /* A condition offers only questions that fit who answers this one. The one already picked stays, and the server says why if it does not fit. */
+  var asked = question.querySelector("[name=asked]"), circles = json("source-circles");
+  function offer() {
+    all("[name=rule_source]", conditions).forEach(function (box) {
+      all("option[data-asked]", box).forEach(function (one) { one.hidden = one.disabled = !one.selected && circles[asked.value].indexOf(one.dataset.asked) < 0; });
+    });
+  }
+  asked.addEventListener("change", offer);
 
   /* A condition on a question with answers to pick from offers those answers. */
   function dress(row) {
@@ -141,12 +198,14 @@
   function dressAll() {
     var rows = all("[data-row]", conditions);
     rows.forEach(dress);
+    offer();
     document.getElementById("match").hidden = rows.length < 2;
   }
   conditions.addEventListener("change", function (event) {
     var row = event.target.closest("[data-row]");
     if (event.target.hasAttribute("data-answers")) row.querySelector("[name=rule_value]").value = event.target.value;
     dress(row);
+    offer();
   });
   conditions.addEventListener("rows", dressAll);
   dressAll();

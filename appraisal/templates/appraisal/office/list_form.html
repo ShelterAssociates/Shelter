@@ -5,7 +5,7 @@
   {% if kind == "level" %}<div class="ao-field"><label class="ao-label" for="rank-{{ id }}">Place, 1 is the top</label>
       <input class="ph-input ao-number" type="number" min="1" max="99" id="rank-{{ id }}" name="rank" value="{{ row.row.rank|default:"1" }}">
     </div>{% endif %}</div>
-  <h3>Checking path</h3>{% include "appraisal/office/path.html" %}
+  <details{% if steps %} open{% endif %}><summary>Checking path</summary>{% include "appraisal/office/path.html" %}</details>
   <div class="ao-end"><button class="ph-btn ph-btn--primary" name="act" value="save">Save</button></div></form>
 {% if row and not row.people %}<form method="post" data-sure="Remove {{ row.row.name }}?" data-text="Nobody is in it now." data-yes="Remove">
     {% csrf_token %}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="pk" value="{{ row.row.pk }}"><input type="hidden" name="act" value="delete"><button class="ph-btn">Remove</button>

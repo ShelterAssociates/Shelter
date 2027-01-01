@@ -1,31 +1,49 @@
 {% extends "appraisal/office/base.html" %}
 {% block title %}{{ round.name }} | Staff appraisal{% endblock %}
 {% block page %}
-<p class="ao-back"><a href="{% url "appraisal:rounds" %}">All rounds</a></p>
+<p class="ao-back"><a href="{% url "appraisal:rounds" %}">All evaluations</a></p>
 <div class="ao-head"><div><h1>{{ round.name }} {{ round.year_label }}</h1>
-    <p>Being prepared. Own answers until {{ round.answers_due|date:"j M Y" }}, marks until {{ round.checks_due|date:"j M Y" }}. {% if round.lock_each %}Every answer locks at once.{% else %}Answers lock at Send.
+    <p>Being prepared. {% if round.together %}Own answers and answers about others until {{ round.answers_due|date:"j M Y" }}. {% else %}Own answers until {{ round.answers_due|date:"j M Y" }}, marks until {{ round.checks_due|date:"j M Y" }}. {% endif %}{% if round.lock_each %}Every answer locks at once.{% else %}Answers lock at Send.
       {% endif %}</p></div>
-<div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:round_edit" round.pk %}">Change</a>
-  <form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Remove this round?" data-text="It has not started, so nothing is lost." data-yes="Remove">
+<div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:round_edit" round.pk %}">Change days and text</a>
+  <form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Remove this evaluation?" data-text="It has not started, so nothing is lost." data-yes="Remove">
     {% csrf_token %}<input type="hidden" name="act" value="delete"><button class="ph-btn">Remove</button></form></div></div>
-{% if points %}<section class="ao-card ao-points"><h2>Questions to look at</h2>
-    <ul class="ao-list">{% for point in points %}<li><a href="{% url "appraisal:question" point.question.pk %}"><b>{{ point.question.code }} {{ point.question.title_en }}</b></a><br>{% if point.stops %}<span class="ao-warn">Stops the start: this question {{ point.text }}.</span>{% else %}{{ point.text }}
-          {% endif %}</li>{% endfor %}</ul></section>{% endif %}
-{% if for_nobody %}<p class="ao-warn">Nobody gets these questions yet: {% for part in for_nobody %}<a href="{% url "appraisal:part" part.pk %}">{{ part.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.
-  </p>{% endif %}
-<form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Start the round?" data-text="Everybody gets a form with the questions and seniors of today, except the people ticked under Leave out. Nobody is mailed yet." data-yes="Start">
+<section class="ao-card">{% include "appraisal/office/way.html" %}</section>
+{% if points or topics or for_nobody or mine or no_entry or few or no_mail or bad or gone %}<section class="ao-card"><h2>Look at this before you start</h2><ul class="ao-list">
+  {% if mine %}<li><span class="ao-warn">You are one of the people in this evaluation.</span> You can prepare it, but somebody else of the office has to start and run it.</li>{% endif %}
+  {% for point in points %}<li><a href="{% url "appraisal:question" point.question.pk %}"><b>{{ point.question.code }} {{ point.question.title_en }}</b></a>: {% if point.stops %}<span class="ao-warn">Stops the start: this question {{ point.text }}.</span>{% else %}{{ point.text }}{% endif %}</li>{% endfor %}
+  {% if bad %}<li><span class="ao-warn">{{ bad }} people have something to put right.</span> See the last column below. Correct it or leave them out.</li>{% endif %}
+  {% if few %}<li><span class="ao-warn">{{ few }} {{ few|pluralize:"person has,people have" }} {% if round.together %}fewer than {{ round.least }} evaluators.</span> Their report would hold only their own answers.{% else %}few colleagues.</span> See the last column below.{% endif %}</li>{% endif %}
+  {% if no_mail %}<li><span class="ao-warn">These evaluators have no personal email,</span> so no link can be mailed to them: {% for one in no_mail %}<a href="{% url "appraisal:person" one.pk %}">{{ one.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.</li>{% endif %}
+  {% if gone %}<li><span class="ao-warn">Does not work here now, so gets no form:</span> {% for one in gone %}{{ one.name }}{% if not forloop.last %}, {% endif %}{% endfor %}.</li>{% endif %}
+  {% if topics %}<li>These topics have no Marathi words and show in English: {{ topics|join:", " }}. Add them on the page of the question.</li>{% endif %}
+  {% if for_nobody %}<li>Nobody gets these questions yet: {% for part in for_nobody %}<a href="{% url "appraisal:part" part.pk %}">{{ part.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.</li>{% endif %}
+  {% if no_entry %}<li>These logins see every result and belong to nobody on the staff list: {% for one in no_entry %}{{ one.username }}{% if not forloop.last %}, {% endif %}{% endfor %}. If one of these people is evaluated, set the login on their page first. Otherwise they can see who evaluates them.</li>{% endif %}</ul></section>{% endif %}
+<form method="post" action="{% url "appraisal:round_act" round.pk %}" data-sure="Start the evaluation?" data-text="{% if round.together %}Everybody in the list gets a form with the questions of today, except the people ticked under Leave out. Nobody is mailed yet.{% else %}Everybody gets a form with the questions and seniors of today, except the people ticked under Leave out. Nobody is mailed yet.{% endif %}" data-yes="Start">
   {% csrf_token %}<input type="hidden" name="act" value="start">
-<section class="ao-card"><h2>Who takes part</h2>{% if bad %}<p class="ao-warn">{{ bad }} people have something to put right. Correct it or leave them out.</p>{% endif %}
-  <table class="ao-table"><thead><tr><th>Leave out</th><th>Name</th><th>Questions</th><th>Checked by</th><th>Look at</th></tr></thead><tbody>
-  {% for row in plan %}<tr{% if row.problems %} class="is-bad"{% endif %}>
+<section class="ao-card" id="who"><div class="ao-filter"><h2>{% if round.together %}Who evaluates whom{% else %}Who takes part{% endif %}</h2>
+    {% if plan %}<input class="ph-input" type="search" aria-label="Find" data-find="#plan [data-words]" placeholder="Find a name"><p class="ao-help" data-found aria-live="polite"></p>{% endif %}
+    {% if round.together %}<div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:evaluators_template" round.pk %}">Download Excel</a><a class="ph-btn" href="{% url "appraisal:evaluators_excel" round.pk %}">Upload Excel</a>
+      <a class="ph-btn" href="{% url "appraisal:evaluators_add" round.pk %}">Add a person</a></div>{% endif %}</div>
+  <p class="ao-soft">{% if round.together %}Everybody in this table gets a form. Supervisor and colleagues evaluate at the same time and count alike. The report never says who they were. Somebody you leave out gets no form, but still evaluates the others.{% elif round.feedback_on %}Everybody who reports to a person and up to {{ round.feedback_same }} of the same level are asked about them. You can add more on a person's form after the start.{% if round.feedback_choose %} People may also pick somebody themselves.{% endif %}{% endif %}</p>
+  <table class="ao-table" id="plan"><thead><tr><th>Leave out</th><th>Name</th><th>Questions</th>{% if round.together %}<th>Supervisor</th><th>Colleagues</th>{% else %}<th>Checked by</th>{% if round.feedback_on %}<th>360 feedback from</th>{% endif %}{% endif %}<th>Look at</th>{% if round.together %}<th></th>{% endif %}</tr></thead><tbody>
+  {% for row in plan %}<tr{% if row.problems or round.together and row.few %} class="is-bad"{% endif %} data-words="{{ row.person.name|lower }} {{ row.person.team.name|lower }}{% if not row.is_mine %}{% for one in row.supervisors %} {{ one.name|lower }}{% endfor %}{% for one in row.colleagues %} {{ one.name|lower }}{% endfor %}{% endif %}">
       <td data-label="Leave out"><label class="ao-tick ao-tick--only"><input type="checkbox" name="left_out" value="{{ row.person.pk }}"><span class="ao-hidden">Leave out {{ row.person.name }}</span>
-        </label></td><td data-label="Name"><a href="{% url "appraisal:person" row.person.pk %}"><b>{{ row.person.name }}</b></a><br><span class="ao-soft">{{ row.person.team|default:"" }}{% if row.person.level %} ({{ row.person.level }}){% endif %}</span>
+        </label></td><td data-label="Name"><a href="{% url "appraisal:person" row.person.pk %}"><b>{{ row.person.name }}</b></a> <span class="ao-soft">{{ row.person.team|default:"" }}</span>
       </td><td data-label="Questions">{{ row.questions|length }}{% if row.alone %} (own questions){% endif %}</td>
-    <td data-label="Checked by">{% for one in row.checkers %}{{ one.name }}{% if not forloop.last %}, then {% endif %}{% empty %}Nobody{% endfor %}<br><span class="ao-soft">{{ row.source }}</span>
-    </td><td data-label="Look at">{% for text in row.problems %}<span class="ao-warn">{{ text|capfirst }}</span><br>{% endfor %}{% for text in row.hints %}<span class="ao-soft">{{ text|capfirst }}</span><br>
-      {% endfor %}</td></tr>
-  {% empty %}<tr><td colspan="5" class="ao-empty">Nobody is on the list of people yet.</td></tr>{% endfor %}</tbody></table></section>
-<div class="ao-bar">{% if points and not stops %}<label class="ac-switch">
+    {% if round.together %}{% if row.is_mine %}<td colspan="2"><span class="ao-soft">This is you. Somebody else of the office sets who evaluates you.</span></td>
+      {% else %}<td data-label="Supervisor">{% for one in row.supervisors %}{{ one.name }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="ao-soft">Nobody</span>{% endfor %}</td>
+      <td data-label="Colleagues">{% for one in row.colleagues %}{{ one.name }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="ao-soft">Nobody</span>{% endfor %}</td>{% endif %}
+    {% else %}<td data-label="Checked by">{% for one in row.checkers %}{{ one.name }}{% if not forloop.last %}, then {% endif %}{% empty %}Nobody{% endfor %}<br><span class="ao-soft">{{ row.source }}</span>
+    </td>{% if round.feedback_on %}<td data-label="360 feedback from">{% if row.is_mine %}{{ row.givers|length }} {{ row.givers|length|pluralize:"colleague,colleagues" }}<br><span class="ao-soft">This is you, so no names</span>
+        {% else %}{% for side, people in row.sides %}<span class="ao-soft">{{ side }}:</span> {% for one in people %}{{ one.name }}{% if not forloop.last %}, {% endif %}{% endfor %}<br>{% empty %}Nobody{% endfor %}{% endif %}</td>{% endif %}{% endif %}
+    <td data-label="Look at">{% if row.few %}<span class="ao-warn">{{ row.few|capfirst }}</span><br>{% endif %}{% for text in row.problems %}<span class="ao-warn">{{ text|capfirst }}</span><br>{% endfor %}{% for text in row.hints %}<span class="ao-soft">{{ text|capfirst }}</span><br>
+      {% endfor %}</td>{% if round.together %}<td>{% if not row.is_mine %}<a href="{% url "appraisal:evaluators_edit" round.pk row.person.pk %}">Change<span class="ao-hidden"> who evaluates {{ row.person.name }}</span></a>{% endif %}</td>{% endif %}</tr>
+  {% empty %}<tr><td colspan="7" class="ao-empty">{% if round.together %}Nobody is in the table yet. Add a person, or upload the whole table with Excel.{% else %}Nobody is on the list of people yet.{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% if given %}<details><summary>How many {% if round.together %}people{% else %}forms{% endif %} each one {% if round.together %}evaluates{% else %}gets{% endif %}</summary>
+    <p class="ao-soft">{% if round.together %}Your own row is not counted.{% else %}Besides the forms they check. Whoever you leave out is not asked, and others get these forms. Your own form is not counted.{% endif %}</p>
+    <p>{% for person, forms in given %}{{ person.name }} <b>{{ forms }}</b>{% if not forloop.last %}, {% endif %}{% endfor %}</p></details>{% endif %}</section>
+<div class="ao-bar">{% if to_settle and not stops %}<label class="ac-switch">
       <input type="checkbox" name="settled" value="1" required><span class="ac-switch-track"></span><span>Start with the open points as they are</span>
-    </label>{% endif %}<button class="ph-btn ph-btn--primary"{% if stops %} disabled{% endif %}>Start the round</button></div></form>
+    </label>{% endif %}<button class="ph-btn ph-btn--primary"{% if stops or mine %} disabled{% endif %}>Start the evaluation</button></div></form>
 {% endblock %}

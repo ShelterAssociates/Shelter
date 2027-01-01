@@ -1,0 +1,2 @@
+{% load appraisal_report %}<p class="w-name beside">{{ t.self_wrote|said }}</p>{% if row.own %}<div class="said-text beside">{% for one in row.own %}{% if one.lang %}{{ one.text }} &nbsp; {% else %}{{ one.text|linebreaksbr }}{% endif %}{% endfor %}</div>{% endif %}
+{% if row.own_comment %}<div class="said-text">{{ row.own_comment|linebreaksbr }}</div>{% endif %}{% if not row.own and not row.own_comment %}<p class="beside soft">{{ t.nothing|said }}</p>{% endif %}

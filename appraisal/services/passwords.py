@@ -48,6 +48,11 @@ def save(person, text, who, mailed_at=None):
     return row
 
 
+def forget_those_of(names, people):
+    """Ends the passwords of these people that one of `names` set: they could still know them."""
+    return Password.objects.filter(person__in=people, set_by__in=names).delete()[0]
+
+
 def stamp(person):
     row = kept(person)
     return row.serial if row else 0

@@ -26,7 +26,7 @@ def file_of(columns, rows, name="list.xlsx"):
 class UploadCase(Case):
     def setUp(self):
         super().setUp()
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
 
     def check(self, view, columns, rows):
         return self.client.post(reverse("appraisal:" + view), {"act": "check", "file": file_of(columns, rows)})
@@ -47,7 +47,7 @@ class QuestionUploadTests(UploadCase):
         rules = list(Question.objects.order_by("code").values_list("code", "rules__source__code", "rules__test", "rules__value"))
         content = self.get("questions_template").content
         response = self.client.post(reverse("appraisal:questions_excel"), {"act": "check", "file": SimpleUploadedFile("q.xlsx", content)})
-        self.assertEqual(self.problems(response), [""] * 9)
+        self.assertEqual(self.problems(response), [""] * 10)
         self.assertEqual(self.save("questions_excel").url, reverse("appraisal:parts"))
         self.assertEqual(list(Question.objects.order_by("code").values_list("code", "rules__source__code", "rules__test", "rules__value")), rules)
         for old, new in zip(before, Question.objects.order_by("code").values()):
@@ -83,6 +83,23 @@ class QuestionUploadTests(UploadCase):
         self.assertEqual(Question.objects.get(code="41").rules.get().value, "2026-03-31")
         rows[1]["show"] = "40 > soon"
         self.assertIn("is a date", self.problems(self.upload(*rows))[1])
+
+    def test_who_answers_in_every_word_and_an_old_file_keeps_its_meaning(self):
+        words = {"everybody": c.EVERYBODY, "both": c.BOTH, "person": c.PERSON_ONLY, "seniors": c.CHECKERS_ONLY, "colleagues": c.COLLEAGUES, "": c.BOTH}
+        rows = [{"code": "5{}".format(place), "part": "P", "title_en": "x", "kind": "scale", "asked": word} for place, word in enumerate(words)]
+        self.assertEqual(self.problems(self.upload(*rows)), [""] * 6)
+        self.save("questions_excel")
+        for row in rows:
+            self.assertEqual(Question.objects.get(code=row["code"]).asked, words[row["asked"]], row["asked"])
+        self.assertIn("everybody, both, person, seniors, colleagues", self.problems(self.upload(dict(rows[0], asked="boss")))[0])
+        book = openpyxl.load_workbook(io.BytesIO(self.get("questions_template").content))
+        self.assertIn('"everybody,both,person,seniors,colleagues"', [rule.formula1 for rule in book["Questions"].data_validations.dataValidation])
+
+    def test_a_question_for_colleagues_cannot_depend_on_one_they_do_not_answer(self):
+        rows = [{"code": "50", "part": "P", "title_en": "x", "kind": "scale", "asked": "both"}, {"code": "51", "part": "P", "title_en": "y", "kind": "scale", "asked": "everybody", "show": "50 = 1"}]
+        self.assertIn("Colleagues do not answer question 50", self.problems(self.upload(*rows))[1])
+        rows[0]["asked"] = "everybody"
+        self.assertEqual(self.problems(self.upload(*rows)), ["", ""])
 
     def test_nothing_is_saved_by_the_check(self):
         self.upload({"code": "20", "part": "New part", "title_en": "Is kind", "kind": "scale"})
@@ -213,7 +230,7 @@ class ReportTests(Case):
         review = self.review("farhan", "deepak")
         answers.save_end(review.pk, False, "", "Keep going", "=HYPERLINK(\"http://x\")")
         self.fill("farhan", "deepak", q1="1", q2="1")
-        self.sign_in("boss", c.MANAGEMENT_GROUP)
+        self.sign_in("boss", c.READS)
 
     def book(self, view="results_export", *args, **query):
         response = self.get(view, *args, **query)

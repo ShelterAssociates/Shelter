@@ -7,14 +7,14 @@ import datetime
 import json
 
 from django.conf import settings
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from appraisal import constants as c
 from appraisal.management.commands.seed_appraisal import example
-from appraisal.models import Form, Person, Review, Round
+from appraisal.models import Access, Form, Person, Review, Round
 from appraisal.services import answers, links, passwords, rounds
 
 WORD = "khr4-mw7p"
@@ -45,10 +45,10 @@ class Case(TestCase):
     def review(self, name, by=None):
         return Review.objects.get(form=self.form(name), person=self.people[by or name])
 
-    def user(self, name, *groups, person=None, superuser=False):
+    def user(self, name, *levels, person=None, superuser=False):
         user = User.objects.create_user(name, password="pw-of-the-site", is_superuser=superuser, is_staff=superuser)
-        for group in groups:
-            user.groups.add(Group.objects.get_or_create(name=group)[0])
+        for level in levels:
+            Access.objects.create(user=user, level=level, given_by="test")
         if person:
             Person.objects.filter(pk=self.people[person].pk).update(user=user)
         return user
@@ -82,8 +82,8 @@ class Case(TestCase):
         for review in self.form(name).reviews.filter(step__gt=c.PERSON_STEP).order_by("step"):
             self.fill(name, next(key for key, person in self.people.items() if person.pk == review.person_id))
 
-    def sign_in(self, name, *groups, **more):
-        user = User.objects.filter(username=name).first() or self.user(name, *groups, **more)
+    def sign_in(self, name, *levels, **more):
+        user = User.objects.filter(username=name).first() or self.user(name, *levels, **more)
         self.client.force_login(user)
         return user
 

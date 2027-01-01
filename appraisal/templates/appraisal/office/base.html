@@ -6,10 +6,11 @@
   <nav class="ao-tabs" aria-label="Staff appraisal">
     {% if viewer.person %}<a href="{% url "appraisal:home" %}">My forms</a>{% endif %}
     <a href="{% url "appraisal:results" %}"{% if tab == "results" %} aria-current="page"{% endif %}>Results</a>
-    {% if viewer.office %}<a href="{% url "appraisal:rounds" %}"{% if tab == "rounds" %} aria-current="page"{% endif %}>Rounds</a>
+    {% if viewer.office %}<a href="{% url "appraisal:rounds" %}"{% if tab == "rounds" %} aria-current="page"{% endif %}>Evaluations</a>
     <a href="{% url "appraisal:people" %}"{% if tab == "people" %} aria-current="page"{% endif %}>People</a>
     <a href="{% url "appraisal:lists" %}"{% if tab == "lists" %} aria-current="page"{% endif %}>Levels and teams</a>
-    <a href="{% url "appraisal:parts" %}"{% if tab == "questions" %} aria-current="page"{% endif %}>Questions</a>{% endif %}
+    <a href="{% url "appraisal:parts" %}"{% if tab == "questions" %} aria-current="page"{% endif %}>Questions</a>
+    <a href="{% url "appraisal:guide" %}"{% if tab == "guide" %} aria-current="page"{% endif %}>How to use</a>{% endif %}
   </nav>
   {% block page %}{% endblock %}
 </div>

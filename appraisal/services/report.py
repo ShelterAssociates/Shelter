@@ -13,7 +13,7 @@ from openpyxl.utils import get_column_letter
 from appraisal import access
 from appraisal import constants as c
 from appraisal.models import Person, Review, Round
-from appraisal.services import excel, marks, papers
+from appraisal.services import excel, marks, papers, person_report
 
 PAGE_SIZE = 50
 
@@ -36,8 +36,10 @@ def chosen(query):
         value = query.get(name, "")
         return int(value) if value.isdecimal() and len(value) < 10 else None
 
-    found = {name: query.get(name, "").strip()[:120] for name in ("team", "level", "group", "q", "state", "papers")}
+    found = {name: query.get(name, "").strip()[:120] for name in ("team", "level", "group", "q", "state", "papers", "mark")}
     found.update({name: number(name) for name in ("year", "round", "checker", "from", "to")})
+    if found["mark"] != "360" or found["from"] is None and found["to"] is None:
+        found["mark"] = ""
     return found
 
 
@@ -93,6 +95,21 @@ def back_total(figures):
     return figures["challans_back"] + figures["agreements_back"] if figures.get("known") and not figures.get("nothing_checked") else -1
 
 
+def feedback_of(viewer, form):
+    """The 360 part of a row. Empty until this viewer may read it; "feedback_later" then says when that is."""
+    round, seen = form.round, access.sees_feedback(viewer, form)
+    result = (form.feedback_result or {}) if seen else {}
+    weights = {c.SAME: round.weight_same, c.BELOW: round.weight_below, c.MIXED: round.weight_same + round.weight_below}
+    groups = [dict(one, name=c.GROUP_NAMES[one["group"]], weight=weights[one["group"]]) for one in result.get("groups", [])]
+    there = {one["group"] for one in groups}
+    later = "after the evaluation closes" if viewer.management else "when results are shown"
+    return {
+        "percent_360": form.percent_360 if result else None, "groups": groups, "feedback": result, "least": round.least,
+        "no_marks_from": [c.GROUP_NAMES[name] for name in (c.SAME, c.BELOW) if there and not there & {name, c.MIXED}],
+        "feedback_later": later if not seen and round.feedback_on and form.feedback_questions else "",
+    }
+
+
 def row_of(viewer, form, figures):
     """One line of the results table, holding only what this viewer may read."""
     reviews = list(form.reviews.all())
@@ -105,7 +122,7 @@ def row_of(viewer, form, figures):
     percents = [one["percent"] for one in checkers if one["percent"] is not None]
     challans, agreements = paper_cells(figures)
     turn = next((row for row in reviews if row.state == c.OPEN), None)
-    return {
+    row = {
         "form": form, "own": marks.own_percent(form, own) if own and own.pk in seen else None, "checkers": checkers,
         "percent": form.percent if final else None, "core": form.core_percent if final else None, "final_shown": final,
         "few": final and marks.few_answers(form), "overall": bool(final and checkers and percents and form.percent is not None and not form.countable),
@@ -113,6 +130,18 @@ def row_of(viewer, form, figures):
         "papers": figures, "turn": turn, "finished": form.state == c.DONE,
         "with": turn.name if turn and turn.step != c.PERSON_STEP else "",
     }
+    row.update(feedback_of(viewer, form))
+    if form.round.together:
+        row["index"] = person_report.index_of(row["own"], row["percent_360"])
+    # Only the office and management get these rows at all (access.results).
+    row["report"] = bool(form.round.together and form.round.closed_at and form.state != c.OUT)
+    return row
+
+
+def all_together(rows, rounds):
+    """True when the page shows only rounds in which everybody is counted together: these have no seniors and no final mark."""
+    rounds = [row["form"].round for row in rows] or rounds
+    return bool(rounds) and all(round.together for round in rounds)
 
 
 def rows_for(viewer, forms, found):
@@ -120,10 +149,11 @@ def rows_for(viewer, forms, found):
     forms = loaded(forms)
     figures = figures_of(forms)
     rows = [row_of(viewer, form, figures[form.pk]) for form in forms]
+    mark = lambda row: row["percent_360"] if found["mark"] == "360" or row["form"].round.together else row["percent"]
     if found["from"] is not None:
-        rows = [row for row in rows if row["percent"] is not None and row["percent"] >= found["from"]]
+        rows = [row for row in rows if mark(row) is not None and mark(row) >= found["from"]]
     if found["to"] is not None:
-        rows = [row for row in rows if row["percent"] is not None and row["percent"] <= found["to"]]
+        rows = [row for row in rows if mark(row) is not None and mark(row) <= found["to"]]
     if found["papers"] == "back":
         rows = [row for row in rows if back_total(row["papers"]) > 0]
         rows.sort(key=lambda row: -back_total(row["papers"]))
@@ -137,7 +167,10 @@ def team_rows(rows):
         teams.setdefault((row["form"].round, row["form"].team_name or "No team"), []).append(row)
     found = []
     for (round, team), group in teams.items():
-        percents = [float(row["percent"]) for row in group if row["percent"] is not None and row["finished"]]
+        if round.together:
+            percents = [float(row["percent_360"]) for row in group if row["percent_360"] is not None]
+        else:
+            percents = [float(row["percent"]) for row in group if row["percent"] is not None and row["finished"]]
         known = [row["papers"] for row in group if row["papers"].get("known") and not row["papers"].get("nothing_checked")]
         found.append({
             "round": round, "team": team, "people": len(group), "finished": sum(row["finished"] for row in group),
@@ -203,23 +236,47 @@ def sheet(book, title, header, rows, first=False):
     return made
 
 
+TOGETHER_ABOUT = [
+    ("Self", "How the person rated themselves, out of 100."),
+    ("Others", "The average of everybody who evaluated the person, out of 100. They are always counted together. It shows only after the evaluation is "
+               "closed, and only when enough people answered."),
+    ("Difference", "Others minus Self. With a minus the others gave a lower rating."),
+    ("Self and others: names", "This file never says who evaluated whom or who wrote what. Comments are in the order of the alphabet, as they were written."),
+]
+
+
 def about_rows(viewer, rows, filters):
     rounds = OrderedDict((row["form"].round, None) for row in rows)
     found = [("Made by", viewer.name), ("Made on", timezone.localtime().strftime("%d %b %Y, %H:%M")), ("People in this file", len(rows)),
              ("Filters", ", ".join("{}: {}".format(name, value) for name, value in filters) or "none"),
-             ("Not in this file", "People taken out of a round, unless that state was picked, and the appraisal of the person who made the file.")]
+             ("Not in this file", "People taken out of an evaluation, unless that state was picked, and the appraisal of the person who made the file.")]
     for one in rounds:
-        found.append(("Round", "{} {}: {}. Papers from {} to {}.".format(one.name, one.year_label, one.state, one.papers_from, one.papers_until)))
+        found.append(("Evaluation", "{} {}: {}. Papers from {} to {}.".format(one.name, one.year_label, one.state, one.papers_from, one.papers_until)))
+    if any(round.together for round in rounds):
+        found += TOGETHER_ABOUT
+    if rows and all(round.together for round in rounds):
+        return found + [papers_about()]
+    for one in OrderedDict((row["form"].round, None) for row in rows if row["feedback"] and not row["form"].round.together):
+        found.append(("Weights of the 360 mark", "{} {}: seniors {}, same level {}, below {}. A group needs at least {} colleagues.".format(
+            one.name, one.year_label, one.weight_seniors, one.weight_same, one.weight_below, max(one.feedback_least, c.LEAST_GIVERS))))
     found += [
         ("Mark %", "Marks given / most marks possible, over the questions that showed, count and were marked. Blank, hidden and "
                    "does-not-apply questions are left out."),
         ("Final mark", "For each question the highest senior who marked it decides; an overall mark by the highest senior replaces them."),
         ("Common %", "Only questions that everybody gets. Use it to compare people with different questions."),
         ("Own answers %", "How the person marked themselves. It never counts."),
-        ("Papers", "Challans and agreements filled by the person in the period, and how many of them the data team sent back at least "
-                   "once. Checking began on {}. Never part of a mark.".format(papers.checking_since() or "no day yet")),
+        ("360 %", "The seniors' final mark and the marks of the colleagues' groups, each by its weight in the evaluation. The weight of a group "
+                  "without marks is left out. The final mark stays as it is."),
+        ("360 groups", "Each colleague counts the same inside a group. A group with too few colleagues is put together with the other one as "
+                       "\"Colleagues together\"; if they are still too few, nothing shows."),
+        ("360 and names", "This file never says who wrote what. Texts are in the order of the alphabet. 360 figures are in the file only after the evaluation is closed."),
     ]
-    return found
+    return found + [papers_about()]
+
+
+def papers_about():
+    return ("Papers", "Challans and agreements filled by the person in the period, and how many of them the data team sent back at least "
+                      "once. Checking began on {}. Never part of a mark.".format(papers.checking_since() or "no day yet"))
 
 
 def most_checkers(rows):
@@ -228,11 +285,13 @@ def most_checkers(rows):
 
 def summary_sheet(book, rows):
     seniors = most_checkers(rows)
-    header = ["Year", "Round", "Name", "Designation", "Team", "Level", "Groups", "Own questions", "State", "With", "Own answers sent",
+    header = ["Year", "Evaluation", "Name", "Designation", "Team", "Level", "Groups", "Own questions", "State", "With", "Own answers sent",
               "Questions counted", "Questions that count", "Few answers", "Own answers %"]
     for number in range(1, seniors + 1):
         header += ["Senior {}".format(number), "Senior {} %".format(number)]
-    header += ["Gap between seniors", "Final %", "Common %", "One overall mark", "Challans filled", "Challans sent back", "Agreements filled",
+    header += ["Gap between seniors", "Final %", "Common %", "One overall mark", "360 %"]
+    header += ["{} %".format(name) for name in c.GROUP_NAMES.values()] + ["Colleagues asked", "Colleagues sent"]
+    header += ["Challans filled", "Challans sent back", "Agreements filled",
                "Agreements sent back", "Sent back %", "Papers note", "Remarks for the person", "Remarks for management", "Result opened", "Reply of the person"]
     lines = []
     for row in rows:
@@ -247,7 +306,8 @@ def summary_sheet(book, rows):
             one = row["checkers"][number] if number < len(row["checkers"]) else None
             line += [one["name"] if one else "", whole(one["percent"]) if one else None]
         remarks = [one["review"] for one in row["checkers"] if one["seen"] and one["sent"]]
-        line += [whole(row["gap"]), whole(row["percent"]), whole(row["core"]), "Yes" if row["overall"] else ""]
+        line += [whole(row["gap"]), whole(row["percent"]), whole(row["core"]), "Yes" if row["overall"] else "", whole(row["percent_360"])]
+        line += by_group({one["group"]: whole(one["percent"]) for one in row["groups"]}) + [row["feedback"].get("asked"), row["feedback"].get("sent")]
         line += [figures["challans"], figures["challans_back"], figures["agreements"], figures["agreements_back"]] if known else [None] * 4
         line += [round(100.0 * back_total(figures) / filled) if known and filled >= c.ENOUGH_PAPERS else None,
                  "" if known else "AVNI name not set" if not figures.get("known") else "Nothing was checked in this period",
@@ -255,6 +315,86 @@ def summary_sheet(book, rows):
                  "\n".join("{}: {}".format(one.name, one.remark_office) for one in remarks if one.remark_office), day(form.seen_at), form.reply]
         lines.append(line)
     return sheet(book, "Summary", header, lines)
+
+
+def by_group(values):
+    """One cell for each group, in the order of the headings."""
+    return [values.get(group) for group in c.GROUP_NAMES]
+
+
+def feedback_lines(row):
+    """360 question by question, in marks: own, the seniors' final ones, each group's average, and who is furthest from own."""
+    form, result = row["form"], row["feedback"]
+    if not row["groups"]:
+        return []
+    reviews = list(form.reviews.all())
+    own = next((one for one in reviews if one.step == c.PERSON_STEP and one.state == c.SENT), None)
+    mine = {one.code: one.points for one in own.answers.all()} if own else {}
+    final, on_form = marks.final_marks(form, reviews), {question["code"] for question in form.questions}
+    questions, lines = {question["code"]: question for question in form.feedback_questions}, []
+    for one in result["questions"]:
+        code, points = one["code"], one["points"]
+        line = {"question": questions[code], "own": mine.get(code), "final": final[code][0] if code in final else None, "points": points, "most": one["most"],
+                "groups": [(group["name"], points.get(group["group"])) for group in row["groups"]], "only_colleagues": code not in on_form, "apart": None}
+        apart = [(round(float(value) - float(line["own"]), 2), name) for name, value in [("Seniors", line["final"])] + line["groups"] if value is not None and line["own"] is not None]
+        if any(number for number, _ in apart):
+            number, name = max(apart, key=lambda pair: abs(pair[0]))
+            line["apart"] = {"number": abs(number), "higher": number > 0, "name": name, "share": abs(number) / float(one["most"])}
+        lines.append(line)
+    return lines
+
+
+def feedback_texts(row):
+    """[(heading, [texts])] of the 360 feedback, without any order that could tell whose they are."""
+    result = row["feedback"]
+    titles = {question["code"]: question["title"] for question in row["form"].feedback_questions}
+    found = [("Goes well", result.get("good")), ("Could be better", result.get("better"))]
+    return [(name, texts) for name, texts in found + [(titles[one["code"]], one["texts"]) for one in result.get("texts", [])] if texts]
+
+
+def feedback_sheets(book, rows):
+    """Left out of a file in which nobody has a 360 result to show."""
+    rows = [row for row in rows if row["feedback"]]
+    if not rows:
+        return
+    who = lambda row: [row["form"].round.year_label, row["form"].round.name, row["form"].name]
+    sheet(book, "360 by question", ["Year", "Evaluation", "Name", "Question", "Question text", "Own marks", "Seniors' final marks"] + list(c.GROUP_NAMES.values()) + ["Out of"],
+          [who(row) + [line["question"]["code"], line["question"]["title"], line["own"], line["final"]] + by_group(line["points"]) + [line["most"]]
+           for row in rows for line in feedback_lines(row)])
+    sheet(book, "360 texts", ["Year", "Evaluation", "Name", "Kind", "Text"],
+          [who(row) + [name, one] for row in rows for name, texts in feedback_texts(row) for one in texts])
+
+
+# ---------------------------------------------------------------- Excel of rounds where everybody is counted together
+
+def together_sheets(book, rows):
+    """Results, every question, and everything written. The same figures as in each person's report."""
+    who = lambda row: [row["form"].round.year_label, row["form"].round.name, row["form"].name]
+    results, lines, texts = [], [], []
+    for row in rows:
+        form, figures, found = row["form"], row["papers"], person_report.data(row["form"])
+        known = figures.get("known") and not figures.get("nothing_checked")
+        own = next((one for one in form.reviews.all() if one.step == c.PERSON_STEP), None)
+        results.append(who(row) + [form.designation, form.team_name, form.level_name, ", ".join(form.group_names), day(own.sent_at) if own else None]
+                       + list(found["index"]["numbers"]) + [found["asked"], found["sent"], "" if found["enough"] else "Too few answers" if found["closed"] else "Shows after the evaluation closes"]
+                       + ([figures[name] for name in ("challans", "challans_back", "agreements", "agreements_back")] if known else [None] * 4) + [day(form.seen_at), form.reply])
+        for one in (one for group in found["rated"] for one in group["rows"]):
+            lines.append(who(row) + [one["code"], first(one["part"]), first(one["topic"]), first(one["title"]), first(one["own_answer"])] + list(one["numbers"]) + [float(one["most"] or 0)]
+                         + ["\n".join("{}: {}".format(first(option["said"]), option["count"]) for option in one["options"]) if one["line"] else "", one["cannot_say"] if one["line"] else None, "" if one["counted"] else "Does not count in the mark"])
+            texts += [who(row) + [one["code"], first(one["title"]), "Comment", side, text] for side, said in (("Self", [one["own_comment"]]), ("Others", one["comments"])) for text in said if text]
+        for one in found["written"]:
+            texts += [who(row) + [one["code"], first(one["title"]), "Answer", side, text] for side, said in (("Self", [first(one["own"]), one["own_comment"]]), ("Others", [first(answer) for answer in one["others"]]))
+                      for text in said if text]
+    head = ["Year", "Evaluation", "Name"]
+    sheet(book, "Self and others", head + ["Designation", "Team", "Level", "Groups", "Own answers sent", "Self", "Others", "Difference", "Evaluators asked", "Evaluators who sent", "Note",
+                                          "Challans filled", "Challans sent back", "Agreements filled", "Agreements sent back", "Result opened", "Reply of the person"], results)
+    sheet(book, "Self and others by question", head + ["Question", "Part", "Topic", "Question text", "Own answer", "Self", "Others", "Difference", "Out of", "Answers of the others", "Could not say", "Note"], lines)
+    sheet(book, "Comments and texts", head + ["Question", "Question text", "Kind", "From", "Text"], texts)
+
+
+def first(said):
+    """A text of the report in English, or as it was written."""
+    return said[0]["text"] if said else ""
 
 
 def words_of(question, row):
@@ -288,7 +428,7 @@ def question_rows(row):
     return [line for _, _, line in sorted(lines, key=lambda one: one[:2])]
 
 
-QUESTION_HEADER = ["Year", "Round", "Name", "Team", "Level", "Question", "Part", "Topic", "Question text", "Type", "Given by", "Role", "Answer",
+QUESTION_HEADER = ["Year", "Evaluation", "Name", "Team", "Level", "Question", "Part", "Topic", "Question text", "Type", "Given by", "Role", "Answer",
                    "Marks", "Out of", "State", "One tap Agree", "Remark", "Day"]
 
 
@@ -317,27 +457,38 @@ def year_rows(rows):
             lines.append([after["form"].name, before["form"].round.year_label, whole(before["percent"]), whole(before["core"]),
                           after["form"].round.year_label, whole(after["percent"]), whole(after["core"]),
                           whole(after["core"]) - whole(before["core"]) if after["core"] is not None and before["core"] is not None else None,
-                          "Yes" if same else "No", "Yes" if last(before) == last(after) else "No"])
+                          "Yes" if same else "No", "Yes" if last(before) == last(after) else "No", whole(before["percent_360"]), whole(after["percent_360"])])
     return lines
+
+
+def senior_sheets(book, rows):
+    sheet(book, "Seniors", ["Year", "Evaluation", "Senior", "Forms", "Sent", "Average % given", "Lowest %", "Highest %", "Marks by one tap Agree %", "One overall mark"],
+          [[row["round"].year_label, row["round"].name, row["name"], row["forms"], row["sent"], whole(row["average"]), whole(row["lowest"]),
+            whole(row["highest"]), whole(row["agreed"]), row["overall"]] for row in checker_rows(rows)])
+    sheet(book, "Year to year", ["Name", "Year before", "Final %", "Common %", "Year after", "Final % after", "Common % after", "Change in common %",
+                                 "Same questions", "Same last senior", "360 %", "360 % after"], year_rows(rows))
 
 
 def workbook(viewer, rows, filters):
     """(file name, bytes) of the full report."""
     with_reviews(viewer, rows)
+    together, stepwise = [row for row in rows if row["form"].round.together], [row for row in rows if not row["form"].round.together]
     book = openpyxl.Workbook()
     sheet(book, "About", ["What", "Text"], about_rows(viewer, rows, filters), first=True)
-    summary_sheet(book, rows)
-    sheet(book, "Marks by question", QUESTION_HEADER, [line for row in rows for line in question_rows(row)])
-    sheet(book, "Teams", ["Year", "Round", "Team", "People", "Finished", "Middle final %", "Lowest %", "Highest %", "Papers filled", "Papers sent back",
+    if together:
+        together_sheets(book, together)
+    if stepwise or not together:
+        summary_sheet(book, stepwise)
+        sheet(book, "Marks by question", QUESTION_HEADER, [line for row in stepwise for line in question_rows(row)])
+        feedback_sheets(book, stepwise)
+    middle = ["Own answers sent", "Middle of Others"] if together and not stepwise else ["Finished", "Middle final %"]
+    sheet(book, "Teams", ["Year", "Evaluation", "Team", "People"] + middle + ["Lowest %", "Highest %", "Papers filled", "Papers sent back",
                           "People with known papers"],
           [[row["round"].year_label, row["round"].name, row["team"], row["people"], row["finished"], whole(row["middle"]), whole(row["lowest"]),
             whole(row["highest"]), row["filled"], row["back"], row["known"]] for row in team_rows(rows)])
-    sheet(book, "Seniors", ["Year", "Round", "Senior", "Forms", "Sent", "Average % given", "Lowest %", "Highest %", "Marks by one tap Agree %", "One overall mark"],
-          [[row["round"].year_label, row["round"].name, row["name"], row["forms"], row["sent"], whole(row["average"]), whole(row["lowest"]),
-            whole(row["highest"]), whole(row["agreed"]), row["overall"]] for row in checker_rows(rows)])
-    sheet(book, "Year to year", ["Name", "Year before", "Final %", "Common %", "Year after", "Final % after", "Common % after", "Change in common %",
-                                 "Same questions", "Same last senior"], year_rows(rows))
-    sheet(book, "Still open", ["Year", "Round", "Name", "Team", "Waiting for", "Step", "Since", "Reminders"],
+    if stepwise or not together:
+        senior_sheets(book, stepwise)
+    sheet(book, "Still open", ["Year", "Evaluation", "Name", "Team", "Waiting for", "Step", "Since", "Reminders"],
           [[row["form"].round.year_label, row["form"].round.name, row["form"].name, row["form"].team_name, row["turn"].name,
             "Own answers" if row["turn"].step == c.PERSON_STEP else "Senior {}".format(row["turn"].step), since(row), row["turn"].reminders]
            for row in rows if row["turn"] and row["form"].round.is_open])
@@ -384,6 +535,10 @@ def one_workbook(viewer, row):
     form = row["form"]
     book = openpyxl.Workbook()
     sheet(book, "About", ["What", "Text"], about_rows(viewer, [row], []), first=True)
+    name = "appraisal-{}-{}.xlsx".format(form.round.year_label, form.pk)
+    if form.round.together:
+        together_sheets(book, [row])
+        return name, excel.saved(book)
     summary_sheet(book, [row])
     header = ["Question", "Topic", "Question text", "Own answer"]
     for review in found["steps"]:
@@ -395,4 +550,5 @@ def one_workbook(viewer, row):
             cells += [cell["words"], cell["points"], cell["note"]]
         lines.append(cells + [line["final"], line["question"]["most"] if line["final"] is not None else None])
     sheet(book, "Questions", header + ["Final marks", "Out of"], lines)
-    return "appraisal-{}-{}.xlsx".format(form.round.year_label, form.pk), excel.saved(book)
+    feedback_sheets(book, [row])
+    return name, excel.saved(book)

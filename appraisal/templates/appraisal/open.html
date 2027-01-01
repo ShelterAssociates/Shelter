@@ -1,15 +1,12 @@
-{% extends "appraisal/plain.html" %}{% load donor_card appraisal_words %}
+{% extends "appraisal/plain.html" %}{% load donor_card %}
 {% block head %}<script src="{% fresh_static "appraisal/open.js" %}" defer></script>{% endblock %}
 {% block content %}
-{% both_words "opening" as opening %}{% both_words "link_bad" as bad %}{% both_words "link_bad_text" as bad_text %}
-{% both_words "other_user" as other %}{% both_words "other_user_text" as other_text %}
-{% both_words "need_script" as script %}
 <section class="ap-card ap-message" id="ap-opening" aria-live="polite">
-  <h1>{% for line in opening %}<span{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</span>{% endfor %}</h1>
-<noscript>{% for line in script %}<p>{{ line }}</p>{% endfor %}</noscript></section>
-<section class="ap-card ap-message" id="ap-bad" hidden><h1>{% for line in bad %}<span{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</span>{% endfor %}</h1>
-{% for line in bad_text %}<p{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</p>{% endfor %}</section>
-<section class="ap-card ap-message" id="ap-other" hidden><h1>{% for line in other %}<span{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</span>{% endfor %}</h1>
-{% for line in other_text %}<p{% if forloop.last %} lang="mr"{% endif %}>{{ line }}</p>{% endfor %}
+  <h1>{% for code, words in all_words %}<span lang="{{ code }}">{{ words.opening }}</span>{% endfor %}</h1>
+<noscript>{% for code, words in all_words %}<p lang="{{ code }}">{{ words.need_script }}</p>{% endfor %}</noscript></section>
+<section class="ap-card ap-message" id="ap-bad" hidden><h1>{% for code, words in all_words %}<span lang="{{ code }}">{{ words.link_bad }}</span>{% endfor %}</h1>
+{% for code, words in all_words %}<p lang="{{ code }}">{{ words.link_bad_text }}</p>{% endfor %}</section>
+<section class="ap-card ap-message" id="ap-other" hidden><h1>{% for code, words in all_words %}<span lang="{{ code }}">{{ words.other_user }}</span>{% endfor %}</h1>
+{% for code, words in all_words %}<p lang="{{ code }}">{{ words.other_user_text }}</p>{% endfor %}
 <p><a class="ap-button" href="{% url "logout" %}">Log out</a></p></section>
 {% endblock %}

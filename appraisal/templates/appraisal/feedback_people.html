@@ -1,0 +1,5 @@
+<ul class="ap-people">{% for entry in entries %}<li>{% if entry.sent %}<div class="ap-person"><span class="ap-person-name">{{ entry.row.form.name }}</span><span class="ap-soft">{{ entry.line }}</span></div>
+      {% else %}<a class="ap-person" href="{% url "appraisal:feedback" entry.row.key %}">
+      <span class="ap-person-name">{{ entry.row.form.name }}</span>{% if entry.side %}<span class="ap-soft">{{ entry.side }}</span>{% endif %}
+      <span class="{% if entry.late %}ap-late{% else %}ap-soft{% endif %}">{{ entry.line }} · {{ entry.due }}</span>
+      <span class="ap-go">{{ entry.button }}</span></a>{% endif %}</li>{% endfor %}</ul>

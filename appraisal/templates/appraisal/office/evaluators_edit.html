@@ -1,0 +1,24 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}{{ person.name|default:"Add a person" }} | Staff appraisal{% endblock %}
+{% block page %}
+<p class="ao-back"><a href="{% url "appraisal:round" round.pk %}#who">{{ round }}</a></p>
+<div class="ao-head"><div><h1>{% if is_new %}Add a person{% else %}Who evaluates {{ person.name }}{% endif %}</h1>
+    <p>A result shows from {{ round.least }} evaluators on, supervisor and colleagues counted together.</p></div>
+  {% if not is_new %}<div class="ao-acts"><form method="post" data-sure="Take {{ person.name }} out of the table?" data-text="Without a row here they get no form in this evaluation." data-yes="Take out">
+    {% csrf_token %}<input type="hidden" name="act" value="remove"><button class="ph-btn">Take out of the table</button></form></div>{% endif %}</div>
+{% if problem %}<p class="ao-wrong" role="alert">{{ problem }}</p>{% endif %}
+<form method="post" class="ao-form" data-leave>{% csrf_token %}<input type="hidden" name="act" value="save">
+<section class="ao-card"><div class="ao-fields">
+  {% if is_new %}<div class="ao-field"><label class="ao-label" for="person">Who is evaluated <span class="ao-must">needed</span></label>
+    <select class="ph-select" id="person" name="person" required>{% include "appraisal/office/evaluator_options.html" with people=can_be_added picked=person.pk %}</select></div>{% endif %}
+  <div class="ao-field"><label class="ao-label" for="supervisor">Supervisor</label>
+    <select class="ph-select" id="supervisor" name="supervisor">{% include "appraisal/office/evaluator_options.html" with people=can_evaluate picked=supervisor %}</select>
+    <p class="ao-help">Can stay empty.</p></div></div></section>
+<section class="ao-card"><h2>Colleagues</h2>
+  <div class="ao-rows ao-evaluators" data-rows data-most="{{ most }}">
+    <ol data-list>{% for one in colleagues %}<li data-row>{% include "appraisal/office/evaluator_pick.html" with picked=one %}</li>{% endfor %}</ol>
+    <template><li data-row>{% include "appraisal/office/evaluator_pick.html" with picked=None %}</li></template>
+    <button type="button" class="ph-btn" data-add>Add a colleague</button>
+    <p class="ao-help">As many as you need, up to {{ most }}. Empty ones are left out.</p></div></section>
+<div class="ao-bar"><button class="ph-btn ph-btn--primary">Save</button></div></form>
+{% endblock %}

@@ -1,8 +1,7 @@
 """How many challans and agreements of a person were sent back, counted from the data team's checks."""
 
-from appraisal import constants as c
 from appraisal.management.commands.seed_appraisal import example
-from appraisal.models import FieldName, Person, Round
+from appraisal.models import Access, FieldName, Person, Round
 from appraisal.services import papers
 from verification.models import Event, Item
 from verification.tests import support
@@ -55,7 +54,8 @@ class PapersTests(support.Case):
         rounds.start("office", round.pk, set())
         self.reject(Item.objects.filter(kind="challan").first())
         form = self.esha.forms.get()
-        office = self.user("hr", c.OFFICE_GROUP)
+        office = self.user("hr")
+        Access.objects.create(user=office, given_by="test")
         self.client.force_login(office)
         page = self.client.get("/appraisal/results/{}/".format(form.key))
         self.assertContains(page, "1 of 4")

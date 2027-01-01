@@ -135,6 +135,7 @@ class Part(Dated):
 
     name = models.CharField(max_length=120, unique=True)
     name_mr = models.CharField(max_length=160, blank=True)
+    name_hi = models.CharField(max_length=160, blank=True)
     order = models.PositiveSmallIntegerField(default=1)
     replaces = models.BooleanField(default=False, help_text="Whoever gets this part gets only this part")
     is_active = models.BooleanField(default=True)
@@ -171,10 +172,13 @@ class Question(Dated):
     order = models.PositiveSmallIntegerField(default=1)
     topic_en = models.CharField(max_length=160, blank=True)
     topic_mr = models.CharField(max_length=240, blank=True)
+    topic_hi = models.CharField(max_length=240, blank=True)
     title_en = models.CharField(max_length=240)
     title_mr = models.CharField(max_length=360, blank=True)
+    title_hi = models.CharField(max_length=360, blank=True)
     text_en = models.TextField(blank=True)
     text_mr = models.TextField(blank=True)
+    text_hi = models.TextField(blank=True)
     kind = models.CharField(max_length=10, choices=c.KINDS, default=c.SCALE)
     options = JSONField(default=list, blank=True)
     asked = models.CharField(max_length=10, choices=c.ASKED, default=c.BOTH)
@@ -187,7 +191,7 @@ class Question(Dated):
     max_mark = models.DecimalField(max_digits=6, decimal_places=2, default=0,
                                    help_text="Text, number and date questions: the most marks a senior can give")
     show_match = models.CharField(max_length=3, choices=c.MATCHES, default=c.MATCH_ALL)
-    to_settle = models.CharField(max_length=300, blank=True, help_text="An open point; the round asks about it before it starts")
+    to_settle = models.CharField(max_length=300, blank=True, help_text="An open point; the evaluation asks about it before it starts")
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -220,6 +224,15 @@ class Round(Dated):
     levels = models.PositiveSmallIntegerField(default=2, help_text="For people without a checking path: how many levels above check")
     papers_from = models.DateField()
     papers_until = models.DateField()
+    together = models.BooleanField(default=False, help_text="Supervisor and colleagues evaluate at once and count as one; nobody is named, one report per person")
+    feedback_on = models.BooleanField(default=True, help_text="Colleagues below and on the same level give feedback too")
+    feedback_same = models.PositiveSmallIntegerField(default=5, help_text="How many colleagues of the same level are asked about each person")
+    feedback_choose = models.BooleanField(default=True, help_text="Everybody may also pick somebody to give feedback about")
+    feedback_least = models.PositiveSmallIntegerField(default=c.LEAST_GIVERS, help_text="A group with fewer givers is never shown by itself")
+    feedback_over_at = models.DateTimeField(null=True, blank=True, editable=False, help_text="The first close; feedback never opens again")
+    weight_seniors = models.PositiveSmallIntegerField(default=50)
+    weight_same = models.PositiveSmallIntegerField(default=25)
+    weight_below = models.PositiveSmallIntegerField(default=25)
     notice_en = models.TextField(blank=True, default=c.NOTICE_EN)
     notice_mr = models.TextField(blank=True, default=c.NOTICE_MR)
     started_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -233,6 +246,16 @@ class Round(Dated):
     def __str__(self):
         return "{} ({})".format(self.name, self.year_label)
 
+    def save(self, *args, **kwargs):
+        if self.together:
+            self.feedback_on, self.feedback_choose = True, False
+        super().save(*args, **kwargs)
+
+    @property
+    def least(self):
+        """Under this many evaluators nothing of a result shows."""
+        return max(self.feedback_least, c.LEAST_TOGETHER if self.together else c.LEAST_GIVERS)
+
     @property
     def year_label(self):
         return "{}-{:02d}".format(self.year, (self.year + 1) % 100)
@@ -242,12 +265,31 @@ class Round(Dated):
         return bool(self.started_at and not self.closed_at)
 
     @property
+    def takes_feedback(self):
+        """Until the first close only: one more or one less giver after a result was read would tell what that one said."""
+        return self.is_open and self.feedback_on and not self.feedback_over_at
+
+    @property
     def state(self):
         if not self.started_at:
             return "Being prepared"
         if not self.closed_at:
             return "Open"
         return "Results shown" if self.results_at else "Closed"
+
+
+class Evaluator(models.Model):
+    """Who evaluates whom in a round where everybody is counted together. Read at the start; later changes go to Feedback."""
+
+    round = models.ForeignKey(Round, on_delete=models.CASCADE, related_name="evaluators")
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="evaluated_by")
+    giver = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="evaluates")
+    role = models.CharField(max_length=10, choices=c.ROLES, default=c.SAME)
+    order = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ("person__name", "person_id", "order", "id")
+        constraints = [models.UniqueConstraint(fields=["round", "person", "giver"], name="ap_evaluator_once")]
 
 
 class Form(models.Model):
@@ -262,6 +304,7 @@ class Form(models.Model):
     team_name = models.CharField(max_length=80, blank=True)
     group_names = JSONField(default=list)
     questions = JSONField(default=list)
+    feedback_questions = JSONField(default=list)
     own_questions = models.BooleanField(default=False, help_text="Got a part that replaces the others")
     state = models.CharField(max_length=10, choices=c.FORM_STATES, default=c.ANSWERING)
     points = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
@@ -270,6 +313,8 @@ class Form(models.Model):
     core_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     counted = models.PositiveSmallIntegerField(default=0)
     countable = models.PositiveSmallIntegerField(default=0)
+    percent_360 = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, help_text="Seniors and colleagues together")
+    feedback_result = JSONField(default=dict, help_text="Set when the evaluation closes: groups, never who said what")
     papers = JSONField(default=dict)
     path_by_hand = models.BooleanField(default=False, help_text="The office changed who checks this one form")
     seen_at = models.DateTimeField(null=True, blank=True, help_text="The person opened the result")
@@ -328,6 +373,42 @@ class Answer(models.Model):
         unique_together = (("review", "code"),)
 
 
+class Feedback(models.Model):
+    """What one colleague says about one person (360), beside the checking path. Who wrote it is shown to nobody: the
+    office sees only who was asked and who has sent; results show groups (appraisal/services/feedback.py)."""
+
+    key = models.CharField(max_length=24, unique=True, default=new_key, editable=False)
+    form = models.ForeignKey(Form, on_delete=models.CASCADE, related_name="feedback")
+    person = models.ForeignKey(Person, on_delete=models.PROTECT, related_name="feedback_given")
+    side = models.CharField(max_length=10, choices=c.SIDES)
+    chosen_by = models.CharField(max_length=10, choices=c.CHOSEN_BY, default=c.BY_ROUND)
+    state = models.CharField(max_length=10, choices=c.FEEDBACK_STATES, default=c.OPEN)
+    good = models.TextField(blank=True)
+    better = models.TextField(blank=True)
+    opened_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    reminded_at = models.DateTimeField(null=True, blank=True)
+    reminders = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ("id",)
+        constraints = [models.UniqueConstraint(fields=["form", "person"], name="ap_feedback_once")]
+
+
+class FeedbackAnswer(models.Model):
+    feedback = models.ForeignKey(Feedback, on_delete=models.CASCADE, related_name="answers")
+    code = models.CharField(max_length=20)
+    value = models.TextField(blank=True)
+    not_applicable = models.BooleanField(default=False)
+    points = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    note = models.TextField(blank=True, help_text="Comment, in evaluations where everybody is counted together")
+    saved_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("id",)
+        constraints = [models.UniqueConstraint(fields=["feedback", "code"], name="ap_feedback_answer_once")]
+
+
 class Link(models.Model):
     """A person's own link for one round. The link itself is never stored: appraisal/services/links.py works it out."""
 
@@ -355,6 +436,30 @@ class Password(models.Model):
     wrong_tries = models.PositiveSmallIntegerField(default=0)
     tried_at = models.DateTimeField(null=True, blank=True)
     mailed_at = models.DateTimeField(null=True, blank=True)
+
+
+class Access(models.Model):
+    """A login that sees the appraisal of everybody. Nothing else gives this right, also not being a super user. Given and
+    taken in admin by those who have it (appraisal/admin.py). PROTECT: take the access away before deleting the login."""
+
+    user = models.OneToOneField(User, on_delete=models.PROTECT, related_name="appraisal_access", verbose_name="login")
+    level = models.CharField("what they can do", max_length=10, choices=c.ACCESS_LEVELS, default=c.FULL)
+    given_by = models.CharField(max_length=150)
+    given_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("user__username",)
+        verbose_name = verbose_name_plural = "appraisal access"
+
+    def __str__(self):
+        return "{}: {}".format(self.user.get_username(), self.get_level_display().lower())
+
+
+class PdfToEmpty(models.Model):
+    """A report that may still lie with the PDF service. The row goes once an empty page is written over it."""
+
+    report_id = models.CharField(max_length=48, unique=True)
+    made_at = models.DateTimeField(default=timezone.now)
 
 
 class Event(AppendOnly):

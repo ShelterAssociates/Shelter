@@ -24,14 +24,20 @@ COLUMNS = [
     ("text_mr", "Explanation (Marathi)"), ("kind", "Type"), ("options", "Answers"), ("asked", "Who answers"), ("required", "Required"),
     ("allow_na", "Does not apply"), ("max_chars", "Most characters"), ("min_value", "Lowest number"), ("max_value", "Highest number"),
     ("scored", "Counts"), ("max_mark", "Most marks"), ("show", "Show only if"), ("to_settle", "Open point"),
+    ("topic_hi", "Topic (Hindi)"), ("title_hi", "Question (Hindi)"), ("text_hi", "Explanation (Hindi)"),
 ]
 NEEDED = ("code", "part", "title_en", "kind")
+TEXTS = ("topic_en", "topic_mr", "topic_hi", "title_en", "title_mr", "title_hi", "text_en", "text_mr", "text_hi", "to_settle")
 ANSWER = re.compile(r"^\s*([^=]+?)\s*=\s*(.*?)\s*=\s*([^=]+?)\s*$")
 KIND_WORDS = {
     c.SCALE: ("4 point scale", "scale"), c.YES_NO: ("yes/no", "yes no", "yes / no"), c.CHOICE: ("choice", "one of several"),
     c.NUMBER: ("number",), c.DATE: ("date",), c.TEXT: ("text", "free text"),
 }
-ASKED_WORDS = {c.BOTH: ("both", ""), c.PERSON_ONLY: ("person", "self"), c.CHECKERS_ONLY: ("seniors", "senior")}
+# "both" means what it meant in files from before the 360 feedback: no colleagues.
+ASKED_WORDS = {
+    c.EVERYBODY: ("everybody", "all"), c.BOTH: ("both", ""), c.PERSON_ONLY: ("person", "self"), c.CHECKERS_ONLY: ("seniors", "senior"),
+    c.COLLEAGUES: ("colleagues", "colleague"),
+}
 SIGNS = (("has answer", "answered"), (">=", "gte"), ("<=", "lte"), ("!=", "ne"), ("<>", "ne"), (">", "gt"), ("<", "lt"), ("=", "eq"))
 SIGN_OF = {"gte": ">=", "lte": "<=", "ne": "!=", "gt": ">", "lt": "<", "eq": "="}
 
@@ -42,7 +48,7 @@ def word_key(words, text):
 
 
 def options_of(kind, text):
-    """Answers like "1 = Rarely / क्वचितच = 1; 2 = Sometimes / कधीकधी = 2": code = English / Marathi = marks."""
+    """Answers like "1 = Rarely / क्वचितच = 1; 2 = Sometimes / कधीकधी = 2": code = English / Marathi = marks. Hindi can follow after one more /."""
     if not text:
         return [dict(option) for option in c.DEFAULT_OPTIONS[kind]]
     found = []
@@ -51,15 +57,17 @@ def options_of(kind, text):
             continue
         parts = ANSWER.match(piece)
         if parts is None:
-            raise Wrong('Write each answer as "code = English / Marathi = marks", with ; between them.')
+            raise Wrong('Write each answer as "code = English / Marathi / Hindi = marks" (Hindi only if you have it), with ; between them.')
         code, words, marks = parts.groups()
-        english, _, marathi = words.partition(" / ")
-        found.append(questions.option_of(code, english, marathi, marks))
+        english, marathi, hindi, *more = words.split(" / ") + ["", ""]
+        if any(more):
+            raise Wrong("Answer {} has more than three languages.".format(code))
+        found.append(questions.option_of(code, english, marathi, marks, hindi))
     return questions.checked_options(found)
 
 
 def options_text(question):
-    return "; ".join("{} = {}{} = {:g}".format(one["code"], one["en"], " / " + one["mr"] if one.get("mr") else "", one["points"])
+    return "; ".join("{} = {}{} = {:g}".format(one["code"], one["en"], "".join(" / " + one.get(name, "") for name in ("mr", "hi")[:2 if one.get("hi") else 1 if one.get("mr") else 0]), one["points"])
                      for one in question.options) if question.kind in c.PICK_KINDS else ""
 
 
@@ -111,7 +119,8 @@ def flag(row, key, name, default):
 
 def limits(row):
     for key, name, most in (("topic_en", "Topic", 160), ("topic_mr", "Topic in Marathi", 240), ("title_en", "Question", 240), ("title_mr", "Question in Marathi", 360),
-                            ("part", "Part", 120), ("to_settle", "Open point", 300), ("text_en", "Explanation", 4000), ("text_mr", "Explanation in Marathi", 4000)):
+                            ("part", "Part", 120), ("to_settle", "Open point", 300), ("text_en", "Explanation", 4000), ("text_mr", "Explanation in Marathi", 4000),
+                            ("topic_hi", "Topic in Hindi", 240), ("title_hi", "Question in Hindi", 360), ("text_hi", "Explanation in Hindi", 4000)):
         if len(row[key]) > most:
             raise Wrong("{} is longer than {} characters.".format(name, most))
 
@@ -128,8 +137,8 @@ def fields(row):
         raise Wrong("Type must be one of: {}.".format(", ".join(words[0] for words in KIND_WORDS.values())))
     asked = word_key(ASKED_WORDS, row["asked"])
     if asked is None:
-        raise Wrong("Who answers must be both, person or seniors.")
-    found = {name: row[name] for name in ("topic_en", "topic_mr", "title_en", "title_mr", "text_en", "text_mr", "to_settle")}
+        raise Wrong("Who answers must be one of: {}.".format(", ".join(words[0] for words in ASKED_WORDS.values())))
+    found = {name: row[name] for name in TEXTS}
     found.update({
         "kind": kind, "asked": asked, "options": options_of(kind, row["options"]) if kind in c.PICK_KINDS else [],
         "required": flag(row, "required", "Required", True), "allow_na": flag(row, "allow_na", "Does not apply", False),
@@ -278,28 +287,27 @@ READ_ME = [
     ("Code", "A short name that never changes, for example 9A. The same code changes that question; a new code adds one. Nothing is deleted by an upload, and a column you leave out changes nothing."),
     ("Part", "The list the question belongs to, for example For everybody. Who gets a part is set on the Questions page."),
     ("Type", "4 point scale, yes/no, choice, number, date or text."),
-    ("Answers", "For scale, yes/no and choice. code = English / Marathi = marks, with ; between them. Empty: the usual answers."),
-    ("Who answers", "both (the person answers, the seniors mark), person (only the person) or seniors (only the seniors)."),
+    ("Answers", "For scale, yes/no and choice. code = English / Marathi = marks, with ; between them; Hindi can follow as English / Marathi / Hindi. Empty: the usual answers."),
+    ("Who answers", "everybody (the person, the seniors, and colleagues in the 360 feedback), both (the person answers, the seniors mark; no colleagues), person (only the person), seniors (only the seniors) or colleagues (only the 360 feedback)."),
     ("Does not apply", "yes: the person can pick Does not apply, a senior I cannot say. Such a question is left out of the mark."),
     ("Most characters", "For text. Empty: {}.".format(c.DEFAULT_TEXT_LENGTH)),
     ("Lowest and Highest number", "For number. Empty: any number."),
     ("Counts", "no: the question never counts in the mark."),
     ("Most marks", "For text, number and date: the most marks a senior can give. Empty or 0: the senior only presses Checked."),
-    ("Show only if", "A condition on an earlier question: 13 = yes, 5 >= 3, 5 < 2, 7 has answer. ; between two means both, | means either."),
-    ("Open point", "Something still to decide. The round shows it before it starts."),
+    ("Show only if", "A condition on an earlier question: 13 = yes, 5 >= 3, 5 < 2, 7 has answer. ; between two means both, | means either. A question colleagues answer can only depend on one they answer too."),
+    ("Open point", "Something still to decide. The evaluation shows it before it starts."),
 ]
-WIDTHS = {"code": 9, "part": 24, "title_en": 38, "title_mr": 38, "text_en": 50, "text_mr": 50, "options": 46, "topic_en": 24, "topic_mr": 24, "kind": 15, "to_settle": 44, "show": 20}
+WIDTHS = {"code": 9, "part": 24, "title_en": 38, "title_mr": 38, "title_hi": 38, "text_hi": 50, "topic_hi": 24, "text_en": 50, "text_mr": 50, "options": 46, "topic_en": 24, "topic_mr": 24, "kind": 15, "to_settle": 44, "show": 20}
 
 
 def row_values(question):
-    asked = {c.BOTH: "both", c.PERSON_ONLY: "person", c.CHECKERS_ONLY: "seniors"}
     number = lambda value: None if value is None else float(value)
     return {
-        "code": question.code, "part": question.part.name, "kind": KIND_WORDS[question.kind][0], "options": options_text(question), "asked": asked[question.asked],
+        "code": question.code, "part": question.part.name, "kind": KIND_WORDS[question.kind][0], "options": options_text(question), "asked": ASKED_WORDS[question.asked][0],
         "required": "yes" if question.required else "no", "allow_na": "yes" if question.allow_na else "no", "max_chars": question.max_chars if question.kind == c.TEXT else None,
         "min_value": number(question.min_value), "max_value": number(question.max_value), "scored": "yes" if question.scored else "no",
         "max_mark": float(question.max_mark) or None, "show": conditions_text(question),
-        **{name: getattr(question, name) for name in ("topic_en", "topic_mr", "title_en", "title_mr", "text_en", "text_mr", "to_settle")},
+        **{name: getattr(question, name) for name in TEXTS},
     }
 
 
@@ -321,7 +329,7 @@ def template(rows=None):
             cell.alignment = Alignment(wrap_text=True, vertical="top")
             if cell.data_type == "f":
                 cell.data_type = "s"
-    lists = (("kind", [words[0] for words in KIND_WORDS.values()]), ("asked", ["both", "person", "seniors"]), ("required", ["yes", "no"]), ("allow_na", ["yes", "no"]), ("scored", ["yes", "no"]))
+    lists = (("kind", [words[0] for words in KIND_WORDS.values()]), ("asked", [words[0] for words in ASKED_WORDS.values()]), ("required", ["yes", "no"]), ("allow_na", ["yes", "no"]), ("scored", ["yes", "no"]))
     letters = {}
     for place, (key, _) in enumerate(COLUMNS, 1):
         letters[key] = sheet.cell(1, place).column_letter

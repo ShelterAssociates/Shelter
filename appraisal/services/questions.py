@@ -12,18 +12,21 @@ CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$")
 CODE_WORDS = "The code must be 1 to 20 letters, digits, points or dashes, without spaces."
 
 
-def option_of(code, english, marathi, marks):
+def option_of(code, english, marathi, marks, hindi=""):
     """One answer to pick from, checked; the marks as text."""
-    english, marathi = english.strip(), marathi.strip()
+    english, marathi, hindi = english.strip(), marathi.strip(), hindi.strip()
     try:
         points = float(marks or 0)
     except ValueError:
         raise ValidationError("The marks of answer {} are not a number.".format(english or code))
     if not 0 <= points <= 999:
         raise ValidationError("The marks of answer {} must be from 0 to 999.".format(english or code))
-    if ";" in english + marathi + code or "=" in code:
+    if ";" in english + marathi + hindi + code or "=" in code:
         raise ValidationError("An answer cannot hold the sign ; because the Excel file needs it.")
-    return {"code": code.strip()[:20], "en": english[:200], "mr": marathi[:300], "points": int(points) if points == int(points) else points}
+    if any(" / " in words for words in (english, marathi, hindi)):
+        raise ValidationError("An answer cannot hold / with spaces around it: the Excel file puts it between the languages.")
+    found = {"code": code.strip()[:20], "en": english[:200], "mr": marathi[:300], "points": int(points) if points == int(points) else points}
+    return dict(found, hi=hindi[:300]) if hindi else found
 
 
 def checked_options(options):
@@ -69,12 +72,14 @@ def most_marks(question):
 
 
 def frozen(part, question, core):
+    """The copy a form keeps. A form knows only its person and the seniors, so a question for everybody is "both" there."""
     return {
-        "code": question.code, "part": part.name, "part_mr": part.name_mr or part.name,
-        "topic": question.topic_en, "topic_mr": question.topic_mr, "title": question.title_en, "title_mr": question.title_mr,
-        "text": question.text_en, "text_mr": question.text_mr, "kind": question.kind,
+        "code": question.code, "part": part.name, "part_mr": part.name_mr or part.name, "part_hi": part.name_hi,
+        "topic": question.topic_en, "topic_mr": question.topic_mr, "topic_hi": question.topic_hi,
+        "title": question.title_en, "title_mr": question.title_mr, "title_hi": question.title_hi,
+        "text": question.text_en, "text_mr": question.text_mr, "text_hi": question.text_hi, "kind": question.kind,
         "options": [dict(option) for option in question.options] if question.kind in c.PICK_KINDS else [],
-        "asked": question.asked, "required": question.required, "na": question.allow_na, "max_chars": question.max_chars,
+        "asked": c.BOTH if question.asked in (c.EVERYBODY, c.COLLEAGUES) else question.asked, "required": question.required, "na": question.allow_na, "max_chars": question.max_chars,
         "min": None if question.min_value is None else float(question.min_value),
         "max": None if question.max_value is None else float(question.max_value),
         "scored": question.scored and question.asked != c.PERSON_ONLY and most_marks(question) > 0,
@@ -83,23 +88,40 @@ def frozen(part, question, core):
     }
 
 
-def copy_for(person, parts, group_ids=None):
-    """([frozen question], replaces others?, [problem])."""
-    chosen, trouble = parts_for(person, parts, group_ids)
-    problems = [trouble] if trouble else []
-    questions = []
+def copied(chosen, wanted):
+    """Frozen copies of the active questions whose "who answers" wanted() takes."""
+    found = []
     for part in chosen:
         core = any(audience.kind == c.EVERYONE for audience in part.audiences.all())
-        for question in part.questions.all():
-            if question.is_active:
-                questions.append(frozen(part, question, core))
-    codes = set()
+        found += [frozen(part, question, core) for question in part.questions.all() if question.is_active and wanted(question.asked)]
+    return found
+
+
+def out_of_place(questions):
+    """Problems with questions that depend on one that is not before them in this list."""
+    problems, codes = [], set()
     for question in questions:
         missing = [rule["source"] for rule in question["rules"] if rule["source"] not in codes]
         if missing:
             problems.append("question {} depends on question {}, which is not before it in this form".format(
                 question["code"], missing[0]))
         codes.add(question["code"])
+    return problems
+
+
+def feedback_for(person, parts, group_ids=None):
+    """([frozen question], [problem]): what colleagues are asked about this person. Everything can be left with "I cannot say"."""
+    chosen, _ = parts_for(person, parts, group_ids)
+    # Colleagues only give marks by picking an answer; what they write is read, not marked.
+    questions = [dict(question, na=True, scored=question["scored"] and question["kind"] in c.PICK_KINDS) for question in copied(chosen, lambda asked: asked in (c.EVERYBODY, c.COLLEAGUES))]
+    return questions, ["for colleagues, " + text for text in out_of_place(questions)]
+
+
+def copy_for(person, parts, group_ids=None):
+    """([frozen question], replaces others?, [problem])."""
+    chosen, trouble = parts_for(person, parts, group_ids)
+    questions = copied(chosen, lambda asked: asked != c.COLLEAGUES)
+    problems = ([trouble] if trouble else []) + out_of_place(questions)
     if not any(question["asked"] != c.CHECKERS_ONLY for question in questions):
         problems.append("gets no questions")
     return questions, bool(chosen and chosen[0].replaces), problems

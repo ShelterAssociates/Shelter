@@ -1,4 +1,6 @@
-/* The appraisal form: one question per screen. All questions come with the page, so Next never waits for the network.
+/* The appraisal form: one question per screen, for the person, for a senior (data.checker) and for a colleague who gives
+   360 feedback (data.rater). In a round where everybody evaluates together (data.together) a picked answer can have a
+   comment. All questions come with the page, so Next never waits for the network.
    Each answer is saved by itself; one that could not be sent stays on this phone and is tried again until it arrives.
    The server checks every rule again (services/rules.py, services/answers.py). */
 (function () {
@@ -16,8 +18,11 @@
   var waiting = {};         // code -> what still has to reach the server
   var refused = {};         // code -> why the server said no
   var drafts = {};          // code -> something typed that cannot be saved: {text, why}
+  var before = {};          // code -> the text "I cannot say" took away; unticking it brings that back
   var lastSaid = null, movedAt = 0;
   var timer = null, sending = false, leaving = false, unloading = false;
+  var END_FIELDS = data.rater ? ["good", "better"] : ["usesOverall", "overall", "person", "office"];
+  var NOT_SAID = data.checker || data.rater ? "cannot_say" : "does_not_apply";
   var endBase = JSON.stringify(data.end || null);   // the last page as the server has it
   var box = document.getElementById("ap-question");
   var grid = document.getElementById("ap-grid"), sure = document.getElementById("ap-sure");
@@ -32,7 +37,7 @@
     return text;
   }
 
-  function said(question, name) { return (language === "mr" && question[name + "_mr"]) || question[name] || ""; }
+  function said(question, name) { return question[name + "_" + language] || question[name] || ""; }
 
   function make(tag, attributes, children) {
     var node = document.createElement(tag);
@@ -56,6 +61,7 @@
 
   function answer(code) { return data.answers[code] || {value: "", na: false, note: "", agreed: false, locked: false}; }
   function isFilled(code) { var row = answer(code); return !drafts[code] && (row.na || row.value.trim() !== ""); }
+  function endOf(found) { var copy = {}; END_FIELDS.forEach(function (name) { copy[name] = found[name]; }); return copy; }
   function isToMark(question) { return !data.checker || question.asked !== "person"; }
 
   // ---------------------------------------------------------------- condition rules (as services/rules.py)
@@ -156,7 +162,7 @@
       }
       else {
         delete refused[code];
-        if (code === END) endBase = JSON.stringify({usesOverall: body.usesOverall, overall: body.overall, person: body.person, office: body.office});
+        if (code === END) endBase = JSON.stringify(endOf(body));
         else if (result.found.answer && result.found.answer.locked) { data.answers[code] = result.found.answer; if (here === code) draw(); }
         else if (data.answers[code]) data.answers[code].saved = result.found.answer ? result.found.answer.saved : "";
         if (waiting[code]) waiting[code].base = code === END ? endBase : answer(code).saved || "";
@@ -214,7 +220,7 @@
 
   function dayWords(text) {
     var parts = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
-    return parts ? Number(parts[3]) + " " + data.months[language][Number(parts[2]) - 1] + " " + parts[1] : text;
+    return parts ? Number(parts[3]) + " " + (data.months[language] || data.months.en)[Number(parts[2]) - 1] + " " + parts[1] : text;
   }
 
   function problem(text) {
@@ -240,7 +246,7 @@
     var list = question.options.map(function (option) {
       return {value: option.code, text: option[language] || option.en, small: data.checker ? word(option.points === 1 ? "point" : "points", {n: option.points}) : ""};
     });
-    if (question.na) list.push({value: null, text: word(data.checker ? "cannot_say" : "does_not_apply"), small: ""});
+    if (question.na) list.push({value: null, text: word(NOT_SAID), small: ""});
     return make("fieldset", {"class": "ap-choices"}, [make("legend", {text: heading, "class": data.checker ? false : "ap-hidden"})].concat(list.map(function (option) {
       var picked = option.value === null ? row.na : !row.na && row.value === option.value;
       return make("label", {"class": "ap-choice" + (picked ? " is-picked" : "")}, [
@@ -256,9 +262,11 @@
   function notApplicable(question, row, locked) {
     if (!question.na) return null;
     return make("label", {"class": "ap-check"}, [make("input", {type: "checkbox", checked: row.na, disabled: locked, on: {change: function (event) {
-      delete drafts[question.code];
-      change(question.code, {na: event.target.checked, value: "", agreed: false}, 0); draw(".ap-check input");
-    }}}), make("span", {text: word(data.checker ? "cannot_say" : "does_not_apply")})]);
+      var code = question.code, on = event.target.checked;
+      delete drafts[code];
+      if (on && data.together) before[code] = answer(code).value;
+      change(code, {na: on, value: on ? "" : before[code] || "", agreed: false}, 0); draw(".ap-check input");
+    }}}), make("span", {text: word(NOT_SAID)})]);
   }
 
   function countLeft(node, limit, text) {
@@ -267,15 +275,23 @@
     node.classList.toggle("is-bad", left < 0);
   }
 
+  /* A long text grows with what is written, up to a good part of the screen; after that it scrolls. */
+  function grow(node) {
+    if (!data.together || !node.scrollHeight) return;
+    node.style.height = "auto";
+    node.style.height = node.scrollHeight + 2 + "px";
+  }
+
   function textBox(code, field, limit, locked, label) {
     var count = make("span"), row = answer(code), started = row[field];
     if (data.readOnly) return [make("p", {"class": "ap-text ap-written", text: row[field] || word("no_answer")})];
     countLeft(count, limit, started);
     return [
-      make("textarea", {"class": "ap-input", rows: field === "note" ? 3 : 7, value: started, disabled: locked, "aria-label": label, "aria-describedby": "ap-hint ap-problem", on: {input: function (event) {
+      make("textarea", {"class": "ap-input" + (data.together ? " ap-long" : ""), rows: field === "note" ? 3 : 7, value: started, disabled: locked, "aria-label": label, "aria-describedby": "ap-hint ap-problem", on: {input: function (event) {
         var text = event.target.value, values = {}, length = Array.from(text).length;
         if (length > limit) event.target.value = text = Array.from(text).slice(0, limit).join("");
         countLeft(count, limit, text);
+        grow(event.target);
         values[field] = text;
         if (field === "value") values.na = false;
         change(code, values, SAVE_WAIT);
@@ -343,6 +359,12 @@
       .concat(textBox(question.code, "note", data.noteLength, locked, word("remark"))));
   }
 
+  /* Can be written before an answer is picked, and is saved by itself like one. */
+  function comment(question, locked) {
+    return make("div", {}, [make("p", {"class": "ap-label", text: word("comment")}), make("p", {"class": "ap-soft", text: word("comment_hint")})]
+      .concat(textBox(question.code, "note", data.noteLength, locked, word("comment"))));
+  }
+
   function questionParts(question, place, total) {
     var row = answer(question.code), locked = data.readOnly || row.locked;
     var below = data.checker && data.below[question.code];
@@ -358,6 +380,7 @@
       parts.push(agreeButton(question, row, locked));
     }
     parts = parts.concat(field(question, row, locked));
+    if (data.rater && data.together && PICK[question.kind]) parts.push(comment(question, locked));
     parts.push(make("p", {"class": "ap-problem", id: "ap-problem", role: "alert", hidden: !reasonWrong(question.code), text: reasonWrong(question.code)}));
     if (data.checker) parts.push(remark(question, row, locked));
     return parts;
@@ -384,7 +407,7 @@
       .filter(function (one) { return one.why; });
   }
 
-  function saveEnd(wait) { put(END, {usesOverall: data.end.usesOverall, overall: data.end.overall, person: data.end.person, office: data.end.office}, wait); }
+  function saveEnd(wait) { put(END, endOf(data.end), wait); }
 
   function endField(name, label, rows) {
     return make("label", {}, [make("span", {"class": "ap-label", text: label}), make(rows ? "textarea" : "input", {"class": "ap-input", rows: rows || false, inputmode: rows ? false : "decimal",
@@ -409,6 +432,10 @@
       if (data.end.usesOverall) parts.push(endField("overall", word("overall_mark")));
       else if (data.belowName && !data.readOnly) parts.push(make("button", {type: "button", "class": "ap-button ap-quiet ap-wide", text: word("keep_all", {name: data.belowName}), on: {click: keepAll}}));
       parts.push(endField("person", word("remark_person", {name: data.name}), 3), endField("office", word("remark_office"), 3));
+    }
+    if (data.rater && data.end) {
+      if (!data.readOnly) parts.push(make("p", {"class": "ap-soft", text: word("feedback_last")}));
+      parts.push(endField("good", word("feedback_good"), 4), endField("better", word("feedback_better"), 4));
     }
     if (data.readOnly) return parts;
     parts.push(make("div", {id: "ap-state"}), make("p", {"class": "ap-problem", id: "ap-problem", role: "alert", hidden: !refused[END], text: refused[END] || ""}));
@@ -461,7 +488,7 @@
   }
 
   function askSend() {
-    ask("send", word("sure_send_text"), "yes_send").then(function (yes) {
+    ask("send", word(data.rater ? "sure_feedback_text" : "sure_send_text"), "yes_send").then(function (yes) {
       if (!yes) return;
       var button = byId("ap-send"), seen = {};
       button.disabled = true;
@@ -483,8 +510,9 @@
     leaving = true;
     try { window.localStorage.removeItem(STORE); } catch (error) { /* nothing was kept */ }
     byId("ap-bar").hidden = true;
+    if (byId("ap-unknown")) byId("ap-unknown").hidden = true;
     say(null);
-    fill(box, [make("h1", {"class": "ap-title", text: word("sent_title")}), make("p", {text: word(data.checker ? "sent_marks_text" : "sent_text")})]);
+    fill(box, [make("h1", {"class": "ap-title", text: word("sent_title")}), make("p", {text: word(data.checker ? "sent_marks_text" : data.rater ? "sent_feedback_text" : "sent_text")})]);
     if (next) box.appendChild(make("a", {"class": "ap-button ap-wide", href: next.url, text: word("next_person", {name: next.name})}));
     box.appendChild(make("a", {"class": "ap-button ap-wide" + (next ? " ap-quiet" : ""), href: data.urls.home, text: word("to_my_tasks")}));
     box.focus();
@@ -493,7 +521,7 @@
   // ---------------------------------------------------------------- moving about
 
   /* A form only to read has no last page for the person: there is nothing to send. */
-  function places() { return shown().map(function (question) { return question.code; }).concat(data.readOnly && !data.checker ? [] : [END]); }
+  function places() { return shown().map(function (question) { return question.code; }).concat(data.readOnly && !data.end ? [] : [END]); }
 
   function progress() {
     var list = shown().filter(isToMark), filled = list.filter(function (question) { return isFilled(question.code); }).length;
@@ -507,6 +535,7 @@
     var place = list.indexOf(here), locked = here !== END && (data.readOnly || answer(here).locked);
     box.classList.toggle("is-locked", Boolean(locked));
     fill(box, here === END ? endParts() : questionParts(byCode[here], place, total));
+    box.querySelectorAll("textarea").forEach(grow);
     endState();
     byId("ap-back").textContent = word("back");
     byId("ap-back").disabled = place === 0;
@@ -515,13 +544,31 @@
     byId("ap-next").disabled = false;
     byId("ap-all").textContent = here === END ? word("all_questions") : (place + 1) + " / " + total;
     byId("ap-all").setAttribute("aria-label", word("all_questions"));
-    byId("ap-language").textContent = word("other_language");
+    drawLanguages();
     byId("ap-close").textContent = word("close");
     document.documentElement.lang = language;
-    if (!data.checker) byId("ap-name").textContent = word("my_form");
+    if (byId("ap-name")) byId("ap-name").textContent = word("my_form");
+    if (byId("ap-unknown")) byId("ap-unknown").textContent = word("unknown_person");
     progress();
     var wanted = focus && box.querySelector(focus);
     if (wanted) wanted.focus({preventScroll: true});
+  }
+
+  /* The other languages of this form. What is written stays: it is kept by question, not by what the screen shows. */
+  function drawLanguages() {
+    fill(byId("ap-languages"), data.languages.filter(function (one) { return one[0] !== language; }).map(function (one) {
+      return make("button", {type: "button", "class": "ap-top-link", lang: one[0], text: one[1], on: {click: function () { speak(one[0]); }}});
+    }));
+  }
+
+  function speak(wanted) {
+    language = wanted;
+    draw();
+    byId("ap-languages").firstChild.focus({preventScroll: true});
+    if (lastSaid) say(lastSaid[0], lastSaid[1]);
+    var form = new FormData();
+    form.append("language", language);
+    fetch(data.urls.language, {method: "POST", credentials: "same-origin", body: form}).catch(function () {});
   }
 
   function go(code, direction, isBack) {
@@ -594,14 +641,6 @@
   byId("ap-next").addEventListener("click", function () { step(1); });
   byId("ap-all").addEventListener("click", openGrid);
   byId("ap-grid-close").addEventListener("click", function () { closeGrid(); });
-  byId("ap-language").addEventListener("click", function () {
-    language = language === "en" ? "mr" : "en";
-    draw();
-    if (lastSaid) say(lastSaid[0], lastSaid[1]);
-    var form = new FormData();
-    form.append("language", language);
-    fetch(data.urls.language, {method: "POST", credentials: "same-origin", body: form}).catch(function () {});
-  });
   window.addEventListener("popstate", function (event) {
     var at = event.state && event.state.at;
     if (leaving) { window.location.href = data.urls.home; return; }
@@ -619,7 +658,7 @@
     Object.keys(kept).forEach(function (code) {
       var base = kept[code].base;
       if (base !== undefined && base !== (code === END ? endBase : answer(code).saved || "")) return;
-      if (code === END && data.checker) { waiting[END] = kept[END]; data.end = {usesOverall: kept[END].usesOverall, overall: kept[END].overall, person: kept[END].person, office: kept[END].office}; }
+      if (code === END && data.end) { waiting[END] = kept[END]; data.end = endOf(kept[END]); }
       else if (byCode[code] && !answer(code).locked) { waiting[code] = kept[code]; data.answers[code] = {value: kept[code].value, na: kept[code].na, note: kept[code].note, agreed: kept[code].agreed, locked: false, saved: kept[code].base}; }
     });
     keepOnPhone();

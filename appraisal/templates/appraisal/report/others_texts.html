@@ -1,0 +1,1 @@
+{% load appraisal_report %}<p class="w-name beside">{{ t.others_wrote|said }}</p>{% if row.others %}<ol class="comments">{% for text in row.others %}<li>{% for one in text %}{{ one.text|linebreaksbr }} {% endfor %}</li>{% endfor %}</ol>{% else %}<p class="beside soft">{{ t.nothing|said }}</p>{% endif %}

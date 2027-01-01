@@ -15,7 +15,7 @@ class PagesTests(Case):
         return response
 
     def test_office_pages_before_a_round_starts(self):
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
         question = Question.objects.get(code="4")
         for view, args in (("rounds", ()), ("round", (self.round.pk,)), ("round_add", ()), ("round_edit", (self.round.pk,)), ("people", ()), ("person_add", ()),
                            ("person", (self.people["esha"].pk,)), ("people_excel", ()), ("people_template", ()), ("lists", ()), ("parts", ()), ("part_add", ()),
@@ -26,7 +26,7 @@ class PagesTests(Case):
     def test_pages_of_a_running_and_a_finished_round(self):
         self.start()
         self.finish("esha")
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
         key = self.form("esha").key
         for view, args in (("round", (self.round.pk,)), ("office_form", (key,)), ("results", ()), ("results_export", ()), ("result", (key,)),
                            ("result_export", (key,)), ("person", (self.people["esha"].pk,))):

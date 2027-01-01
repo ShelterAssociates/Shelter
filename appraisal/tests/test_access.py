@@ -10,7 +10,7 @@ from appraisal.models import Event, Password, Person, Review
 from appraisal.services import links, passwords, rounds
 from appraisal.tests.support import WORD, Case
 
-OFFICE_PAGES = ("rounds", "round_add", "people", "person_add", "people_excel", "people_template", "lists", "parts", "part_add", "questions_excel",
+OFFICE_PAGES = ("guide", "rounds", "round_add", "people", "person_add", "people_excel", "people_template", "lists", "parts", "part_add", "questions_excel",
                 "questions_template")
 
 
@@ -33,8 +33,8 @@ class MatrixTests(Case):
             self.assertEqual(self.seen("result", self.key), wanted, name)
             self.assertEqual(self.seen("result_export", self.key), 403, name)
             self.assertEqual(self.seen("results_export"), 403, name)
-        for group in (c.OFFICE_GROUP, c.MANAGEMENT_GROUP):
-            self.sign_in(group.split()[1], group)
+        for group in (c.FULL, c.READS):
+            self.sign_in(group, group)
             for view in ("result", "result_export"):
                 self.assertEqual(self.seen(view, self.key), 200, group)
 
@@ -70,7 +70,7 @@ class MatrixTests(Case):
 
     def test_management_that_checks_a_form_waits_like_any_senior(self):
         self.fill("esha", "bharat")
-        self.sign_in("deepak-login", c.MANAGEMENT_GROUP, person="deepak")
+        self.sign_in("deepak-login", c.READS, person="deepak")
         self.assertContains(self.get("result", self.key), "Shown later")
         rounds.close("office", self.round.pk)
         self.assertNotContains(self.get("result", self.key), "Shown later")
@@ -88,18 +88,18 @@ class MatrixTests(Case):
             (self.assertContains if sees else self.assertNotContains)(self.get("result", self.key), "Only for those above")
 
     def test_the_office_cannot_touch_their_own_form(self):
-        self.sign_in("office", c.OFFICE_GROUP, person="esha")
+        self.sign_in("office", c.FULL, person="esha")
         act = reverse("appraisal:form_act", args=[self.key])
         for body in ({"act": "path", "step": "person:{}".format(self.people["farhan"].pk), "reason": "x"}, {"act": "reopen", "number": "0", "reason": "x"},
                      {"act": "out", "reason": "x"}):
             self.assertContains(self.client.post(act, body, follow=True), "your own form")
         self.assertEqual([review.person.name for review in self.form("esha").reviews.all()], ["Esha Example", "Deepak Example", "Bharat Example"])
-        for name, allowed in (("bharat", False), ("esha", False), ("gauri", True)):
+        for name, allowed in (("bharat", False), ("esha", False), ("gauri", False), ("chitra", True)):
             self.client.post(reverse("appraisal:person_act", args=[self.people[name].pk]), {"act": "password", "password": "typed-by-hand-4"})
             self.assertEqual(bool(passwords.kept(self.person(name))), allowed, name)
 
     def test_the_login_on_the_own_entry_is_changed_by_a_colleague(self):
-        user = self.sign_in("office", c.OFFICE_GROUP, person="esha")
+        user = self.sign_in("office", c.FULL, person="esha")
         page = reverse("appraisal:person", args=[self.people["esha"].pk])
         body = {"name": "Esha Example", "personal_email": "esha@example.org", "language": "en", "is_active": "on", "username": ""}
         self.client.post(page, body)
@@ -107,13 +107,13 @@ class MatrixTests(Case):
         self.client.post(page, dict(body, is_active=""))
         self.assertFalse(self.person("esha").is_active)
         self.assertEqual(self.seen("result", self.key), 404, "also when switched off")
-        self.sign_in("other", c.OFFICE_GROUP)
+        self.sign_in("other", c.FULL)
         self.client.post(page, body)
         self.assertIsNone(self.person("esha").user)
         self.assertIn("user_id", Event.objects.filter(what="person changed").first().detail["fields"])
 
     def test_nobody_opens_their_own_form_as_a_result_not_even_the_office(self):
-        user = self.sign_in("office", c.OFFICE_GROUP, person="esha")
+        user = self.sign_in("office", c.FULL, person="esha")
         for view in ("result", "result_export"):
             self.assertEqual(self.seen(view, self.key), 404)
         self.assertNotContains(self.get("results"), "Esha Example")
@@ -143,10 +143,11 @@ class MatrixTests(Case):
     def test_set_up_pages_and_acts_are_for_the_office_only(self):
         pages = [(name, ()) for name in OFFICE_PAGES] + [
             ("round", (self.round.pk,)), ("round_edit", (self.round.pk,)), ("office_form", (self.key,)), ("person", (self.people["esha"].pk,)),
-            ("whatsapp", (self.people["esha"].pk, self.round.pk))]
+            ("whatsapp", (self.people["esha"].pk, self.round.pk)), ("evaluators_add", (self.round.pk,)),
+            ("evaluators_edit", (self.round.pk, self.people["esha"].pk)), ("evaluators_excel", (self.round.pk,)), ("evaluators_template", (self.round.pk,))]
         acts = [("round_act", (self.round.pk,)), ("form_act", (self.key,)), ("person_act", (self.people["esha"].pk,)), ("lists", ())]
-        for who in (lambda: self.sign_in("management", c.MANAGEMENT_GROUP), lambda: self.sign_in("deepak-login", person="deepak"),
-                    lambda: self.sign_in("stranger", "Team Leader")):
+        for who in (lambda: self.sign_in("management", c.READS), lambda: self.sign_in("deepak-login", person="deepak"),
+                    lambda: self.sign_in("stranger", superuser=True)):
             who()
             for view, args in pages:
                 self.assertEqual(self.seen(view, *args), 403, view)
@@ -179,7 +180,7 @@ class MatrixTests(Case):
         self.assertGreater(checked, 25)
 
     def test_personal_contact_shows_only_on_the_persons_own_set_up_page(self):
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
         self.finish("farhan")
         pages = [self.get("people"), self.get("round", self.round.pk), self.get("results"), self.get("result", self.key), self.get("office_form", self.key),
                  self.get("lists"), self.get("parts")]
@@ -225,7 +226,7 @@ class LinkTests(Case):
         self.assertEqual(self.enter("esha", word="farhans-word-9").status_code, 200)
 
     def test_the_password_has_nothing_to_do_with_the_login_of_the_site(self):
-        user = self.user("deepak-login", c.OFFICE_GROUP, person="deepak", superuser=True)
+        user = self.user("deepak-login", c.FULL, person="deepak", superuser=True)
         before = user.password
         self.assertEqual(self.enter("deepak", word="pw-of-the-site").status_code, 200, "the site's password does not open the link")
         self.assertEqual(self.enter("deepak").status_code, 302)
@@ -321,7 +322,7 @@ class LinkTests(Case):
         words = "\n".join(log.output)
         for text in (secret, WORD, "a-wrong-secret", "private words", "in-address", "typed-by-hand", "esha@example.org"):
             self.assertNotIn(text, words)
-        self.sign_in("office", c.OFFICE_GROUP)
+        self.sign_in("office", c.FULL)
         self.client.post(reverse("appraisal:person_act", args=[self.people["esha"].pk]), {"act": "password", "password": "set-by-hand-8"})
         self.assertTrue(passwords.is_right(self.person("esha"), "set-by-hand-8"))
         self.assertNotIn("set-by-hand-8", json.dumps(list(Event.objects.values_list("what", "detail"))))

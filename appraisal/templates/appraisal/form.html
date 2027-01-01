@@ -1,11 +1,11 @@
 {% extends "appraisal/plain.html" %}{% load donor_card appraisal_words %}
-{% block title %}{% if checker %}{{ form.name }}{% else %}{{ w.my_form }}{% endif %}{% endblock %}
+{% block title %}{% if checker %}{{ form.name }}{% elif rater %}{{ w.feedback_title|with_name:form.name }}{% else %}{{ w.my_form }}{% endif %}{% endblock %}
 {% block head %}<script src="{% fresh_static "appraisal/form.js" %}" defer></script>{% endblock %}
 {% block body_class %}ap-filling{% endblock %}
 {% block top %}
-  <div class="ap-who">{% if checker %}<b>{{ form.name }}</b>{% else %}<b id="ap-name">{{ w.my_form }}</b>{% endif %}<span id="ap-saved" role="status" aria-live="polite"></span>
+  <div class="ap-who">{% if checker or rater %}<b>{{ form.name }}</b>{% else %}<b id="ap-name">{{ w.my_form }}</b>{% endif %}<span id="ap-saved" role="status" aria-live="polite"></span>
   </div>
-  <div class="ap-top-end"><button type="button" class="ap-top-link" id="ap-language"></button>
+  <div class="ap-top-end"><div class="ap-languages" id="ap-languages"></div>
     <a class="ap-top-link" href="{% url "appraisal:home" %}" id="ap-close">{{ w.close }}</a></div>
 {% endblock %}
 {% block content %}
@@ -16,6 +16,7 @@
       <p>{{ w.reasons }}:</p><ul>{% for text, count in papers.reasons %}<li>{{ text }} ({{ count }})</li>{% endfor %}</ul>{% endif %}
     <p>{{ papers.since }}</p>{% endif %}<p class="ap-soft">{{ w.papers_why }}</p></details>{% endif %}
 <section class="ap-question" id="ap-question" tabindex="-1" aria-live="off"></section>
+{% if rater and rater.state == "open" %}<p class="ap-links"><a id="ap-unknown" href="{% url "appraisal:feedback" rater.key %}?page=start">{{ w.unknown_person }}</a></p>{% endif %}
 <noscript><p>{{ w.need_script }}</p></noscript>
 {% endblock %}
 {% block after %}

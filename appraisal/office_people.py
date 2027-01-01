@@ -3,7 +3,7 @@
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db.models import Count, ProtectedError
+from django.db.models import Count, ProtectedError, Q
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.debug import sensitive_post_parameters
@@ -12,7 +12,7 @@ from django.views.decorators.http import require_GET, require_POST
 from appraisal import access
 from appraisal import constants as c
 from appraisal.forms import NameForm, PersonForm
-from appraisal.models import Audience, Level, Person, Review, Round, Team
+from appraisal.models import Audience, Feedback, Level, Person, Review, Round
 from appraisal.services import excel, links, mail, papers, passwords, paths
 from appraisal.services import people_excel as people_file
 from appraisal.services.audit import note
@@ -21,6 +21,8 @@ from appraisal.services.people import Tree
 PEOPLE_ROWS, QUESTION_ROWS = "appraisal_people_rows", "appraisal_question_rows"
 UPLOADS = {PEOPLE_ROWS, QUESTION_ROWS}
 USUAL_LEVELS = 2
+NOT_YOURS = "You are one of the people in this evaluation, so somebody else of the office runs it."
+TOO_NEAR = "{} could be asked about you, so somebody else of the office has to do that."
 
 
 def office(request, viewer, template, context, tab, status=200):
@@ -36,6 +38,12 @@ def usual_levels():
     return getattr(Round.objects.first(), "levels", USUAL_LEVELS)
 
 
+def by_steps():
+    """Do seniors check one after the other in the newest round? Only then do checking paths matter today."""
+    newest = Round.objects.first()
+    return bool(newest and not newest.together)
+
+
 def pairs_of(person):
     """[(group id, group name)] for finding the checking path."""
     return [(row.group_id, row.group.name) for row in person.memberships.all()]
@@ -49,18 +57,18 @@ def people(request, viewer):
     found = paths.Paths(tree)
     usual = usual_levels()
     groups = {}
-    for person in Person.objects.prefetch_related("memberships__group", "field_names"):
-        groups[person.pk] = (pairs_of(person), bool(person.field_names.all()))
-    have = set(Person.objects.filter(password__isnull=False).values_list("pk", flat=True))
-    rows = []
+    for person in Person.objects.prefetch_related("memberships__group"):
+        groups[person.pk] = pairs_of(person)
+    rows, steps = [], by_steps()
     for depth, person in tree.rows():
-        mine, known = groups[person.pk]
-        checkers, source, hints = found.seniors(person, mine, usual)
+        mine = groups[person.pk]
+        checkers, _, hints = found.seniors(person, mine, usual)
         missing = [words for words, lacks in (("email", not person.personal_email), ("mobile", not person.mobile)) if lacks]
-        rows.append({"person": person, "depth": min(depth, 6), "checkers": checkers, "source": source, "hints": hints, "missing": missing, "known": known,
-                     "groups": [name for _, name in mine], "has_password": person.pk in have})
+        missing += [words for words, lacks in (("level", not person.level_id), ("team", not person.team_id)) if lacks]
+        rows.append({"person": person, "depth": min(depth, 6), "boss": tree.people.get(person.boss_id), "checkers": checkers,
+                     "missing": (missing + hints if steps else missing) if person.is_active else [], "groups": [name for _, name in mine]})
     return office(request, viewer, "people.html", {
-        "rows": rows, "working": sum(row["person"].is_active for row in rows), "teams": Team.objects.all(), "levels": Level.objects.all(),
+        "rows": rows, "working": sum(row["person"].is_active for row in rows), "by_steps": steps,
         "unmatched": papers.unmatched(30)}, "people")
 
 
@@ -68,13 +76,16 @@ def people(request, viewer):
 def person(request, viewer, pk=None):
     pk = int(pk) if pk else None
     found = get_object_or_404(Person.objects.select_related("user"), pk=pk) if pk else Person()
-    form = PersonForm(request.POST or None, instance=found, own=bool(pk and viewer.person and viewer.person.pk == pk))
+    me = access.own_entry(viewer)
+    own, near = bool(pk and me and me.pk == pk), pk in access.could_write_on(viewer)
+    form = PersonForm(request.POST or None, instance=found, own=own, near=near, me=me)
     before = found.personal_email
     path = getattr(found, "path", None) if pk else None
     steps = [paths.step_value(step) for step in path.steps.all()] if path else []
     trouble = ""
     if request.method == "POST":
-        steps = [value for value in request.POST.getlist("step") if value]
+        if not own:
+            steps = [value for value in request.POST.getlist("step") if value]
         try:
             read = paths.read(steps)
             if any(step.kind == c.NAMED and step.person.pk == pk for step in read):
@@ -95,13 +106,15 @@ def person(request, viewer, pk=None):
                 return redirect("appraisal:person", pk=saved.pk)
     context = {"form": form, "person": found, "steps": steps, "path_problem": trouble, "path_choices": paths.choices(pk),
                "logins": User.objects.filter(is_active=True, appraisal_person__isnull=True).order_by("username").values_list("username", flat=True),
-               "papers": papers.unmatched(200)}
+               "papers": papers.unmatched(200), "own": own, "near": near, "by_steps": by_steps()}
+    tree = Tree()
+    context["staff"] = [(min(depth, 6), one) for depth, one in tree.rows()]
     if pk:
-        tree = Tree()
         context["checkers"], context["source"], context["hints"] = paths.Paths(tree).seniors(tree.people[pk], pairs_of(found), usual_levels())
-        context["password"] = passwords.kept(found)
-        context["visits"] = visits(found)
-        context["history"] = found.events.select_related("round")[:20]
+        context["quiet"] = not own and access.evaluated_together(me).exclude(started_at=None).exists()
+        context["password"] = None if context["quiet"] else passwords.kept(found)
+        context["visits"] = visits(found, me, with_address=not near)
+        context["history"] = history(found, me)
     return office(request, viewer, "person.html", context, "people")
 
 
@@ -111,21 +124,32 @@ def after_saving(person, pk, email_before):
         waiting = Review.objects.filter(person=person, state__in=(c.OPEN, c.WAITING), form__round__started_at__isnull=False,
                                         form__round__closed_at__isnull=True).exclude(form__state=c.OUT).count()
         if waiting:
-            yield "{} forms still wait for {}. Change who checks them on the round's page.".format(waiting, person.name)
-    elif pk and email_before != person.personal_email and person.links.exists():
-        yield "The link and the password sent before no longer work. Mail new ones below."
+            yield "{} forms still wait for {}. Change who checks them on the evaluation's page.".format(waiting, person.name)
+    elif pk and email_before != person.personal_email:
+        yield "A link or password sent before no longer works."
     if not pk and Person.objects.filter(name__iexact=person.name).exclude(pk=person.pk).exists():
         yield "There is now more than one {} on the list.".format(person.name)
 
 
-def visits(person):
-    """The person's link of every round that is open or whose results can be read."""
-    rounds = Round.objects.filter(pk__in=Review.objects.filter(person=person).exclude(form__state=c.OUT).values("form__round"))
+def history(person, me):
+    """What was done with this entry. Mails and passwords of a round where the viewer is evaluated would hint at who was asked."""
+    mine = access.evaluated_together(me)
+    if person == me or not mine.exists():
+        return person.events.select_related("round")[:20]
+    return [] if mine.filter(closed_at__isnull=True).exists() else person.events.exclude(round__in=mine).select_related("round")[:20]
+
+
+def visits(person, me, with_address=True):
+    """The person's link of every round that is open or whose results can be read. Of somebody asked only about the viewer, none."""
+    asked = Feedback.objects.filter(person=person, form__round__closed_at__isnull=True).exclude(form__state=c.OUT).exclude(form__person=me)
+    rounds = Round.objects.filter(Q(pk__in=Review.objects.filter(person=person).exclude(form__state=c.OUT).values("form__round")) | Q(pk__in=asked.values("form__round")))
+    if person != me:
+        rounds = rounds.exclude(pk__in=access.evaluated_together(me).values("pk"))
     found = []
     for round in rounds:
         link = links.for_person(round, person)
         if links.is_usable(link):
-            found.append({"round": round, "link": link, "address": links.address(link)})
+            found.append({"round": round, "link": link, "address": links.address(link) if with_address else ""})
     return found
 
 
@@ -138,9 +162,13 @@ def person_act(request, viewer, pk):
     act, back = request.POST.get("act"), redirect("appraisal:person", pk=pk)
     back["Location"] += "#link"
     round = Round.objects.filter(pk=request.POST["round"]).first() if request.POST.get("round", "").isdecimal() else None
-    if request.POST.get("password") and access.checks_own_form(viewer, found):
-        # Whoever knows a password can write marks in that person's name.
-        messages.error(request, "Somebody else of the office has to type a password for {}, who checks your own form.".format(found.name))
+    me = access.own_entry(viewer)
+    if (act != "mail" or request.POST.get("password")) and found.pk in access.could_write_on(viewer):
+        messages.error(request, TOO_NEAR.format(found.name))
+    elif round and found != me and access.kept_from(viewer, round):
+        messages.error(request, NOT_YOURS)
+    elif request.POST.get("password") and me and me.pk == found.pk:
+        messages.error(request, "Somebody else of the office has to type a password for you.")
     elif act in ("mail", "mail_password"):
         if round is None:
             raise Http404
@@ -174,6 +202,9 @@ def person_act(request, viewer, pk):
 def whatsapp(request, viewer, pk, round_pk):
     """Opens WhatsApp with the message and the link written; nothing is sent from here."""
     found, round = get_object_or_404(Person, pk=pk, is_active=True), get_object_or_404(Round, pk=round_pk)
+    if found.pk in access.could_write_on(viewer) or found != access.own_entry(viewer) and access.kept_from(viewer, round):
+        messages.error(request, TOO_NEAR.format(found.name))
+        return redirect("appraisal:person", pk=pk)
     link = links.for_person(round, found)
     if not found.mobile or not links.is_usable(link):
         messages.error(request, "There is no mobile number, or the link is switched off.")
@@ -187,8 +218,9 @@ def whatsapp(request, viewer, pk, round_pk):
 @access.office_page
 def people_excel(request, viewer):
     context = {"title": "People from Excel", "template_url": "appraisal:people_template", "back": "appraisal:people", "what": "people", "keeps": PEOPLE_ROWS, "words": "One row per person. A person already on the list is changed, a new one is added. Nobody is removed."}
-    return upload(request, viewer, context, people_file, lambda rows: people_file.check(rows, viewer.person),
-                  lambda rows: people_file.save(viewer.name, rows, viewer.person))
+    own, near = access.own_entry(viewer), access.could_write_on(viewer)
+    return upload(request, viewer, context, people_file, lambda rows: people_file.check(rows, own, near),
+                  lambda rows: people_file.save(viewer.name, rows, own, near))
 
 
 def upload(request, viewer, context, file, check, save):

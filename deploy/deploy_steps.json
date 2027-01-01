@@ -262,12 +262,12 @@
       "pick_when_new": false
     },
     {
-      "id": "appraisal-groups",
-      "label": "Staff appraisal: make the two user groups (Appraisal office, Appraisal management)",
+      "id": "appraisal-setup",
+      "label": "Staff appraisal: fill the levels, the teams and the questions (no people, no logins)",
       "args": [
-        "seed_appraisal"
+        "seed_appraisal_setup"
       ],
-      "when": "Once, after migrate of appraisal. Safe to run again. Add the people of the office and of management to the groups in admin; people, questions and rounds are entered on the appraisal's own pages (docs/staff-appraisal.md).",
+      "when": "After migrate of appraisal. Safe on every deploy: fills only a list that is empty.",
       "pick_when_new": true
     }
   ]

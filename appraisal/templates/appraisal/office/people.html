@@ -4,20 +4,19 @@
 <div class="ao-head"><div><h1>People</h1><p>{{ working }} people work here. Everybody stands below the person they report to.</p></div>
   <div class="ao-acts"><a class="ph-btn" href="{% url "appraisal:people_excel" %}">Upload Excel</a><a class="ph-btn ph-btn--primary" href="{% url "appraisal:person_add" %}">Add a person</a>
   </div></div>
+<section class="ao-card">
+  <div class="ao-filter"><input class="ph-input" type="search" id="find" aria-label="Find" data-find="#people [data-words]" placeholder="Find a name, team or level">
+    <select class="ph-select" data-pick aria-label="Show"><option value="">Everybody</option><option value="missing">Something is missing</option><option value="away">Does not work here now</option></select>
+    <p class="ao-help" data-found aria-live="polite"></p></div>
+  <table class="ao-table" id="people"><thead><tr><th>Name</th><th>Designation</th><th>Team</th><th>Level</th><th>Reports to</th>{% if by_steps %}<th>Checked by</th>{% endif %}<th>Missing</th></tr></thead><tbody>
+  {% for row in rows %}<tr class="ao-depth-{{ row.depth }}{% if not row.person.is_active %} is-off{% endif %}" data-is="{% if row.missing %}missing {% endif %}{% if not row.person.is_active %}away{% endif %}" data-words="{{ row.person.name|lower }} {{ row.person.designation|lower }} {{ row.person.team.name|lower }} {{ row.person.level.name|lower }} {{ row.groups|join:" "|lower }}">
+      <td class="ao-in" data-label="Name"><a href="{% url "appraisal:person" row.person.pk %}"><b>{{ row.person.name }}</b></a>{% if not row.person.is_active %} (does not work here now){% endif %}</td>
+      <td data-label="Designation">{{ row.person.designation }}</td><td data-label="Team">{{ row.person.team|default:"" }}</td><td data-label="Level">{{ row.person.level|default:"" }}</td>
+      <td data-label="Reports to">{{ row.boss|default:"" }}</td>{% if by_steps %}<td data-label="Checked by">{% if row.person.is_active %}{% for one in row.checkers %}{{ one.name }}{% if not forloop.last %}, then {% endif %}{% empty %}Nobody{% endfor %}{% endif %}</td>{% endif %}
+      <td data-label="Missing">{% if row.missing %}<span class="ao-warn">{{ row.missing|join:", "|capfirst }}</span>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="7" class="ao-empty">Nobody is on the list yet. Add a person, or upload everybody with Excel.</td></tr>{% endfor %}</tbody></table>
+</section>
 {% if unmatched %}<details class="ao-note"><summary>{{ unmatched|length }}{% if unmatched|length == 30 %} or more{% endif %} AVNI names belong to nobody yet
     </summary><p>Papers filled under these names are not counted for anybody. Open the person and add the name.</p>
-    <ul>{% for name, count in unmatched %}<li>{{ name }} ({{ count }} papers)</li>{% endfor %}</ul></details>{% endif %}
-<section class="ao-card">
-  <div class="ao-filter"><label class="ao-label" for="find">Find</label><input class="ph-input" type="search" id="find" data-find="#people [data-words]" placeholder="Name, team or level">
-    <p class="ao-help" data-found aria-live="polite"></p></div>
-  <ul class="ao-tree" id="people">
-  {% for row in rows %}<li class="ao-tree-row ao-depth-{{ row.depth }}{% if not row.person.is_active %} is-off{% endif %}" data-words="{{ row.person.name|lower }} {{ row.person.designation|lower }} {{ row.person.team.name|lower }} {{ row.person.level.name|lower }} {{ row.groups|join:" "|lower }}">
-    <a href="{% url "appraisal:person" row.person.pk %}"><b>{{ row.person.name }}</b>{% if not row.person.is_active %} (does not work here now){% endif %}</a>
-    <span class="ao-soft">{{ row.person.designation }}{% if row.person.team %}{% if row.person.designation %}, {% endif %}{{ row.person.team }}{% endif %}{% if row.person.level %} ({{ row.person.level }}){% endif %}</span>
-    {% if row.person.is_active %}<span class="ao-soft">Checked by {% for one in row.checkers %}{{ one.name }}{% if not forloop.last %}, then {% endif %}{% empty %}nobody{% endfor %}{% if not row.known %}. No AVNI name{% endif %}</span>
-    {% if row.missing or row.hints %}<span class="ao-warn">{% if row.missing %}Missing: {{ row.missing|join:", " }}{% endif %}{% for hint in row.hints %} {{ hint }}{% endfor %}</span>
-    {% endif %}{% endif %}
-  </li>{% empty %}<li class="ao-empty">Nobody is on the list yet. Add a person, or upload everybody with Excel.</li>{% endfor %}
-  </ul>
-</section>
+    <p class="ao-soft">{% for name, count in unmatched %}{{ name }} ({{ count }} papers){% if not forloop.last %}, {% endif %}{% endfor %}</p></details>{% endif %}
 {% endblock %}
