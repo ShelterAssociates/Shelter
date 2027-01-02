@@ -55,7 +55,7 @@ def copy_problems_changed(problems, store=None):
 
 def daily(recorder, params=None):
     test_to = (params or {}).get("test_to")
-    since = last_run(recorder.model, recorder.model.started_on)
+    since = last_run(recorder.model, recorder.model.started_on, "accounts_answers")
     with recorder.step("accounts_answers", loggers=LOGGERS) as step:
         if not step.disabled and routine.may_send("answers to Accounts", test_to):
             mails = mail.accounts_mails(since, datetime.date.today(), test_to)

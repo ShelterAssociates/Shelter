@@ -2,13 +2,17 @@
 
 import io
 import re
+from datetime import timedelta
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core import mail as django_mail
 from django.core.management import call_command
 from django.test import override_settings
+from django.utils import timezone
 
-from notification.models import EmailPurpose, EmailRecipient
+from avni.tests.support import make_city, make_slum
+from notification.models import EmailPurpose, EmailRecipient, JobRun
 from notification.services import reporting
 from verification.models import AGREEMENT, CHALLAN, Gap, Item, Responsible, Step
 from verification.services import decide, jobs, mail
@@ -27,7 +31,6 @@ class MailCase(Case):
         self.household()
         self.toilet(p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 9))
         self.challan()
-        from django.utils import timezone
         self.refresh(timezone.now())
 
     def on(self, *keys):
@@ -76,11 +79,11 @@ class SwitchTests(MailCase):
 
 
 class DailyTests(MailCase):
-    def test_a_level_with_nobody_named_goes_to_the_data_team_with_the_others_in_cc(self):
+    def test_a_level_with_nobody_named_goes_to_the_data_team(self):
         self.on("verification_daily")
         message, = self.run_job("daily")
         self.assertEqual(message.to, ["data@shelter-associates.org"])
-        self.assertEqual(sorted(message.cc), ["developer@shelter-associates.org", "dhana@shelter-associates.org"])
+        self.assertEqual(message.cc, ["developer@shelter-associates.org"])
         html = self.html(message)
         self.assertIn("Challan 351", html)
         self.assertIn("Agreement, house 42", html)
@@ -93,7 +96,7 @@ class DailyTests(MailCase):
         for step in Step.objects.filter(group__name="Data"):
             Responsible.objects.create(step=step, user=meera)
         message, = self.run_job("daily")
-        self.assertIn("Thane", message.subject)
+        self.assertIn("Thane: 3 waiting, 3 new", self.html(message))
         self.assertEqual((message.to, message.cc), ([meera.email], ["developer@shelter-associates.org"]))
 
     def test_accounts_hear_about_a_challan_only_when_it_reaches_them(self):
@@ -121,12 +124,42 @@ class DailyTests(MailCase):
         self.assertEqual(self.run_job("daily"), [])
         self.assertIn(self.run.status, ("partial", "failed"))
 
-    def test_what_still_waits_is_mailed_again_the_next_day_without_the_new_list(self):
+    def test_what_still_waits_is_not_mailed_again_until_something_new_comes(self):
+        self.on("verification_daily")
+        self.assertEqual(self.run_job("daily")[0].subject, "Data verification: 3 waiting for you, 3 new")
+        self.assertEqual(self.run_job("daily"), [], "nothing new since")
+        self.challan("ch-352", number="352")
+        self.refresh(timezone.now())
+        message, = self.run_job("daily")
+        self.assertEqual(message.subject, "Data verification: 5 waiting for you, 2 new")
+        self.assertIn("Challan 352", self.html(message))
+        self.assertNotIn("Challan 351", self.html(message))
+
+    def test_an_email_that_failed_or_was_held_back_is_new_again_the_next_day(self):
+        self.on("verification_daily")
+        with mock.patch.object(mail, "send_email", side_effect=OSError("mail server away")):
+            self.run_job("daily")
+        EmailPurpose.objects.filter(key="routine_emails").update(is_active=False)
+        self.assertEqual(self.run_job("daily"), [])
+        EmailPurpose.objects.filter(key="routine_emails").update(is_active=True)
+        JobRun.objects.update(started_on=timezone.now() + timedelta(hours=1))
+        with mock.patch.object(jobs, "timedelta", lambda hours: timedelta(hours=2 * hours)):
+            self.assertEqual(self.run_job("daily")[0].subject, "Data verification: 3 waiting for you, 3 new")
+
+    def test_every_city_is_in_one_email_and_a_city_with_nothing_new_in_one_line(self):
         self.on("verification_daily")
         self.run_job("daily")
+        self.city = make_city("Pune")
+        self.slum = make_slum(self.city)
+        seed()
+        self.household("hh-9", "9")
+        self.toilet("hh-9")
+        self.refresh(timezone.now())
         message, = self.run_job("daily")
-        self.assertEqual(message.subject, "Data verification, Thane: 3 waiting for you")
-        self.assertNotIn("New since the last email", self.html(message))
+        html = self.html(message)
+        self.assertEqual(message.subject, "Data verification: 4 waiting for you, 1 new")
+        self.assertIn("Pune: 1 waiting, 1 new", html)
+        self.assertRegex(html, r"Nothing new, still waiting: <a [^>]*>Thane</a> 3\.")
 
     def test_the_email_links_to_your_list_and_to_challans_checked_and_not_checked(self):
         self.on("verification_daily")
@@ -311,8 +344,8 @@ class WeeklyTests(MailCase):
         item = self.item(AGREEMENT)
         decide.verify_with_exception(self.data, item.pk, item.fingerprint, 1, "paper_lost", "The agreement was lost in the flood")
         message, = self.run_job("weekly")
-        self.assertEqual((sorted(message.to), message.cc), (["data@shelter-associates.org", "developer@shelter-associates.org",
-                                                             "dhana@shelter-associates.org"], []))
+        self.assertEqual((sorted(message.to), message.cc), (["data@shelter-associates.org", "developer@shelter-associates.org"],
+                                                            ["dhana@shelter-associates.org"]))
         self.assertEqual(message.subject, "Data verification: weekly overview, 2 waiting")
         html = self.html(message)
         self.assertIn("The agreement was lost in the flood", html)
@@ -357,7 +390,20 @@ class PeopleTests(MailCase):
                                           .values_list("contact__email", flat=True))
         self.assertEqual(emails(mail.team_purpose("Thane"), "to"), emails("duplicates-thane", "to"))
         self.assertEqual(emails(mail.team_purpose("Thane"), "cc"), ["data@shelter-associates.org",
-                         "developer@shelter-associates.org", "dhana@shelter-associates.org"])
+                         "developer@shelter-associates.org"])
+
+    def test_the_team_email_leaves_accounts_and_dhana_out(self):
+        self.on("verification-team-thane")
+        self.name_the_team()
+        self.reject_challan()
+        message = next(message for message in self.run_job("daily") if message.to == ["arvind@shelter-associates.org"])
+        self.assertEqual(sorted(message.cc), ["data@shelter-associates.org", "developer@shelter-associates.org"])
+
+    def test_dhana_is_on_no_daily_email(self):
+        keys = EmailRecipient.objects.filter(contact__email="dhana@shelter-associates.org").values_list("purpose__key", flat=True)
+        daily = [key for key in keys if key in ("job_digest", "verification_daily") or key.startswith("verification-team-")]
+        self.assertEqual(daily, [])
+        self.assertIn("verification_status", keys)
 
 
 class OverviewTests(MailCase):

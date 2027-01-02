@@ -75,7 +75,7 @@
   </div>
 </div>
 
-{% mail_words "The city team is told in the next 9 AM email (Monday to Friday) and every working day until it is corrected." "Scheduled mails are off, so tell the city team yourself. The paper stands under Tasks, Sent back to the team." as told %}{% json_block "vf-told" told %}
+{% mail_words "The city team is told in the next 9 AM email (Monday to Friday)." "Scheduled mails are off, so tell the city team yourself. The paper stands under Tasks, Sent back to the team." as told %}{% json_block "vf-told" told %}
 {% json_block "vf-categories" categories %}
 <script type="application/json" id="vf-urls" nonce="{{ csp_nonce }}">{
   "queue": "{% url 'verification:queue_json' %}",

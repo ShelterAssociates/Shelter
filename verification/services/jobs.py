@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from django.db import transaction
 
-from notification.models import JobRun
+from notification.models import JobStep
 from notification.services import reporting, routine
 from verification.services import mail
 
@@ -14,12 +14,16 @@ logger = logging.getLogger(__name__)
 LOGGERS = [__name__]
 
 
-def last_run(current_run, until):
-    """Start of the last successful scheduled run, or 24 hours back."""
-    previous = JobRun.objects.filter(
-        job_key=current_run.job_key, status__in=("success", "partial"), trigger__in=("cron", "chained")
-    ).exclude(pk=current_run.pk).order_by("-started_on").first()
-    return previous.started_on if previous else until - timedelta(hours=24)
+def last_run(current_run, until, step_name):
+    """Start of the last scheduled run whose mails of this step all went, or 24 hours back. A run that failed to send, or
+    was held back by the switch, does not count, so what was new then is still new now."""
+    done = JobStep.objects.filter(
+        name=step_name, status="success", run__job_key=current_run.job_key, run__trigger__in=("cron", "chained")
+    ).exclude(run=current_run).select_related("run").order_by("-run__started_on")
+    for step in done[:60]:
+        if "emails" not in (step.extras or {}):
+            return step.run.started_on
+    return until - timedelta(hours=24)
 
 
 def send_each(step, mails, send, test_to):
@@ -35,7 +39,7 @@ def send_each(step, mails, send, test_to):
 
 def daily(recorder, params=None):
     test_to = (params or {}).get("test_to")
-    since = last_run(recorder.model, recorder.model.started_on)
+    since = last_run(recorder.model, recorder.model.started_on, "new_to_check")
     with recorder.step("new_to_check", loggers=LOGGERS) as step:
         if not step.disabled and not routine.may_send("data verification lists to check", test_to):
             close_checks()

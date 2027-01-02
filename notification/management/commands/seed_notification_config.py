@@ -52,7 +52,7 @@ PURPOSES = [
         "display_name": "Scheduled job daily digest",
         "description": "9 AM summary of every scheduled job run.",
         "to": ["developer", "data"],
-        "cc": ["info", "dhana"],
+        "cc": ["info"],
     },
     {
         "key": "job_failure",
@@ -334,12 +334,11 @@ def verification_purposes():
     checkers = [{
         "key": DAILY,
         "display_name": "Data verification: waiting to check",
-        "description": "Monday to Friday, 9 AM (run by deploy/MORNING_DIGEST.sh; Monday's covers the weekend), only to "
-                       "the people named as responsible on each "
-                       "level in Admin -> Verification -> Levels: what waits for them, what came in since, and the "
-                       "city's challans checked and not checked. A level with nobody named goes to these contacts.",
+        "description": "Monday to Friday, 9 AM (run by deploy/MORNING_DIGEST.sh; Monday's covers the weekend), one email of "
+                       "every city to the people of the level where the papers wait (Data verification -> Levels), only "
+                       "when something new came to them. A level with nobody named goes to these contacts.",
         "to": ["data"],
-        "cc": ["dhana", "developer"],
+        "cc": ["developer"],
         "is_active": True,
     }, {
         "key": STATUS,
@@ -347,8 +346,8 @@ def verification_purposes():
         "description": "Mondays, 9 AM (run by deploy/MORNING_DIGEST.sh): challans and agreements of the week in every "
                        "city: came in, checked, verified, with exception, sent back, waiting; exceptions and households "
                        "held back from donors.",
-        "to": ["developer", "dhana", "data"],
-        "cc": [],
+        "to": ["developer", "data"],
+        "cc": ["dhana"],
         "is_active": True,
     }]
     teams = [{
@@ -358,7 +357,7 @@ def verification_purposes():
                        "correct from before with how long they have waited, and material given with no challan."
                        .format(city),
         "to": DUPLICATE_TEAMS.get(city, []),
-        "cc": ["dhana", "developer", "data"],
+        "cc": ["developer", "data"],
         "is_active": True,
     } for city in DUPLICATE_CITIES]
     return checkers + teams

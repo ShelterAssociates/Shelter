@@ -454,8 +454,7 @@ class SeedTests(TestCase):
         call_command("seed_notification_config", stdout=StringIO())
         self.assertEqual(JobDefinition.objects.get(key="job_digest").expected_times, "09:00")
         self.assertEqual(JobDefinition.objects.get(key="morning_digest").expected_times, "09:00")
-        self.assertEqual(sorted(contacts.recipients_for("job_digest")[1]),
-                         ["dhana@shelter-associates.org", "info@shelter-associates.org"])
+        self.assertEqual(contacts.recipients_for("job_digest")[1], ["info@shelter-associates.org"])
         self.assertFalse(EmailPurpose.objects.get(key="design_studio_batch").is_active)
 
     def test_seed_switches_the_digest_off_for_jobs_already_created_on_first_sight(self):
