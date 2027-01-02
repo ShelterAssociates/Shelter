@@ -21,6 +21,7 @@ from avni.sync import encounters, holders, households, members, mobilization, pr
 from graphs.models import HouseholdData, MemberData, MemberEncounterData, MemberProgramData
 from notification.services import reporting
 from survey import contracts, identity, switches
+from survey.models import Record
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,7 @@ def sync_context(api=None):
 # Subject types whose "First name" is not a house number: a member's is her name, a challan's is the challan number.
 # They never hold a household's number in the copy, so they cannot collide with the household that has it.
 REGISTER_SUBJECT_TYPE = "Material Delivery Register"
+HOUSEHOLDS_SERVED = "Households served"
 NOT_A_HOUSEHOLD = (MEMBER_SUBJECT_TYPE, REGISTER_SUBJECT_TYPE)
 
 
@@ -485,7 +487,10 @@ class AvniProvider(contracts.Provider):
 
     def subjects_needed_first(self, kind, raw, context):
         """A Family Member's enrolment or visit needs her in the member tables; she needs
-        her household in the mastersheet, when that household type is synced at all."""
+        her household in the mastersheet, when that household type is synced at all. A challan needs
+        the households it names in our copy."""
+        if kind == "subject" and raw.get("Subject type") == REGISTER_SUBJECT_TYPE:
+            return self.households_not_in_copy(raw)
         if raw.get("Subject type") != MEMBER_SUBJECT_TYPE:
             return ()
         if kind != "subject":
@@ -498,15 +503,26 @@ class AvniProvider(contracts.Provider):
             return ()
         return (household.record["ID"],)
 
+    def households_not_in_copy(self, challan):
+        """Ids of the households a live challan names that our copy does not hold, voided ones included."""
+        served = (challan.get("observations") or {}).get(HOUSEHOLDS_SERVED) or []
+        named = [served] if isinstance(served, str) else [uuid for uuid in served if isinstance(uuid, str)]
+        if challan.get("Voided") or not named or not switches.is_enabled("Household", "subject", provider=self.key):
+            return ()
+        held = set(Record.objects.filter(provider=self.key, kind="subject", external_id__in=named).values_list("external_id", flat=True))
+        return tuple(uuid for uuid in dict.fromkeys(named) if uuid not in held)
+
     def save_in_full(self, subject_external_id, context):
         return holders.save_in_full(subject_external_id, context)
 
     def legacy_missing(self, kind, raw):
         """A record the legacy tables should hold and do not: a household with no row under its
         slum and number, or a Family Member record - the member, her household number when AVNI
-        names a household, her enrolment, or any visit."""
+        names a household, her enrolment, or any visit. A challan counts while a household it names is missing."""
         if raw.get("Voided"):
             return False
+        if kind == "subject" and raw.get("Subject type") == REGISTER_SUBJECT_TYPE:
+            return bool(self.households_not_in_copy(raw))
         if kind == "subject" and raw.get("Subject type") in LEGACY_HOUSEHOLD_TYPES:
             return household_row_missing(raw)
         if raw.get("Subject type") != MEMBER_SUBJECT_TYPE:

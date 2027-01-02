@@ -137,6 +137,10 @@ HOUSE_NOTES = (
                            "counts; decide by hand)"),
     ("new_agreement_not_used", "New agreements in AVNI that do not count, because the write-off is the later visit or the Tracking form "
                                "(correct the visit date or decide by hand)"),
+    ("dates_not_in_sheet", "Dates in AVNI that the mastersheet does not have (the next sync skips these houses; the developer saves "
+                           "them again)"),
+    ("dates_not_in_sheet_before", "First check of dates in AVNI that the mastersheet does not have (the list is in Django admin, "
+                                  "\"Houses with a date missing in the mastersheet\")"),
     ("not_saved", "Entries that could not be saved after several tries (correct the entry in AVNI or tell the developer)"),
 )
 

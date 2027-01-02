@@ -20,6 +20,7 @@ from .models import (
     AvniFollowUpRule,
     AvniRuleFilter,
     AvniRuleFilterRow,
+    MissingSheetDate,
 )
 from utils.dated import DatedAdminMixin
 
@@ -189,6 +190,25 @@ class AvniAppReleaseAdmin(admin.ModelAdmin):
     list_display = ("min_version", "latest_version", "is_active", "created_on")
     list_filter = ("is_active",)
     fields = ("min_version", "latest_version", "message", "is_active")
+
+
+@admin.register(MissingSheetDate)
+class MissingSheetDateAdmin(admin.ModelAdmin):
+    """Read only: the nightly check adds a house and takes it off once the mastersheet has its dates."""
+
+    list_display = ("slum", "household_number", "dates", "encounter_type", "found_on")
+    list_filter = ("encounter_type", "found_on")
+    list_select_related = ("slum",)
+    search_fields = ("household_number", "slum__name", "record_uuid")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(AvniFollowUpRule)

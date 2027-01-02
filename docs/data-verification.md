@@ -336,7 +336,9 @@ The desk corrects wrong data in AVNI; verification checks papers before a donor.
   check screen, in Tasks, in Challans and on the household file. AVNI asks for its own login.
 - Photos are signed within the same server-wide AVNI limit the desk and the syncs use (`AVNI_CALLS_PER_MINUTE_ALL`),
   and within verification's own `VERIFICATION_PHOTO_CALLS_PER_MINUTE`.
-- Challans come into the synced copy through the desk's nightly step `material_challans`.
+- Challans come into the synced copy through the desk's nightly step `material_challans`. A household that a challan names
+  and the copy does not hold is read from AVNI with it, one call each; when that fails, it is tried again the next time the
+  challan is read.
 
 ## Agreement check in AVNI
 

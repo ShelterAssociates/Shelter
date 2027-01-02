@@ -394,3 +394,22 @@ class AvniAppRelease(models.Model):
 
     def __str__(self):
         return "min {}{}".format(self.min_version, "" if self.is_active else " (off)")
+
+
+class MissingSheetDate(models.Model):
+    """A house whose toilet entry has dates the mastersheet lacks. Kept by avni.sync.missing_dates; gone once they are in."""
+
+    record_uuid = models.CharField(max_length=100, unique=True, verbose_name="AVNI entry")
+    encounter_type = models.CharField(max_length=300, verbose_name="form")
+    slum = models.ForeignKey("master.Slum", on_delete=models.CASCADE)
+    household_number = models.CharField(max_length=20)
+    dates = models.CharField(max_length=200, verbose_name="dates not in the mastersheet")
+    found_on = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-found_on", "slum", "household_number")
+        verbose_name = "House with a date missing in the mastersheet"
+        verbose_name_plural = "Houses with a date missing in the mastersheet"
+
+    def __str__(self):
+        return "{} {} ({})".format(self.slum, self.household_number, self.dates)

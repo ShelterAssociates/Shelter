@@ -40,3 +40,29 @@ removed by a void.
 Without `--apply` a command only lists or counts. The rows file holds
 mastersheet answers: it is internal data and must stay out of the repository and
 off public storage.
+
+## Dates in AVNI that the mastersheet does not have
+
+The sync skips an entry that did not change. A date that leaves the mastersheet
+afterwards, because another entry of the house was voided or an empty one was
+saved, therefore stays away and no step fails. The last step of the nightly sync,
+`missing_dates` (`avni/sync/missing_dates.py`), looks for these houses.
+
+- It compares the toilet entries in our copy with the toilet table: agreement,
+  1st material, 2nd material, door and completion. It makes no AVNI call and
+  changes no toilet row.
+- Left out: cancelled agreements, shifted material, write-offs, an old form entry
+  of a house on the Tracking form, and slums whose sync is off. A renumbered house
+  is looked up under its number of today.
+- The nightly sync email (9 AM) names a house with its dates when it is first
+  found. The first check only gives the number of houses.
+- The full list is in Django admin, "Houses with a date missing in the
+  mastersheet". A house leaves it once the dates are in.
+
+An entry that never reached our copy, or a date that is filled in both places
+but differs, is not found this way.
+
+To bring the dates back, `resync_households --city ID --slum ID [--apply]` reads
+the whole slum from AVNI again, unchanged entries included. Look at the entries
+first: with two Daily Reporting entries for one house, the one saved last counts,
+even when it is empty.
