@@ -673,16 +673,16 @@ def bill_cancel(request, pk):
 
 @accounts_required
 @require_POST
-def bill_shift(request, pk, record, action):
-    """Accounts' click on a bill whose material was shifted: change the house of a paid bill, or put the first house back."""
+def bill_shift(request, pk, record):
+    """Accounts' click on a bill whose shift AVNI took back: the first house again."""
     from invoices import shifted_bills
     from invoices.models import ShiftedBill
 
     found = get_object_or_404(ShiftedBill.objects.select_related("invoice__vendor"), pk=record, invoice_id=pk)
     try:
-        done = (shifted_bills.confirm if action == "confirm" else shifted_bills.put_back)(found, request.user)
+        shifted_bills.put_back(found, request.user)
         messages.success(request, "Bill {} names house {} now. The amounts are the same.".format(
-            found.invoice.bill_number, done.receiver_number if action == "confirm" else done.giver_number))
+            found.invoice.bill_number, found.giver_number))
     except bills.Refused as problem:
         messages.error(request, problem.message + ".")
     return redirect(reverse("invoices:invoice", args=[pk]))

@@ -2,7 +2,7 @@
 
 work_out(slum)      what each shift asks of the bills, from the web app's copy only; nothing is written
 follow(slum)        changes the bills without any doubt and keeps one ShiftedBill for every bill (the flag on the bill)
-confirm / put_back  one click of Accounts: a paid bill, or a shift AVNI took back
+put_back(...)       one click of Accounts, when AVNI took the shift back
 after_sync()        the step of the nightly run, after the challans were changed
 
 Only the house changes: quantity, rate, shares, totals and the paid state stay. A bill of the old screen changes there too."""
@@ -147,8 +147,6 @@ def judge(picture, shifted, slum, shift, invoice, rows, doubt):
                                         "(Sanitation desk, Shifted houses)".format(challan["number"], shift.giver_number, number)
     if invoice.source == "copied" and invoice.old_invoice_id and not old_items(invoice, slum, shift.phase, shift.giver_number):
         return ShiftedBill.CHECK, "House {} is not found for {} on the bill in the old screen".format(shift.giver_number, name)
-    if invoice.status == "paid":
-        return ShiftedBill.CONFIRM, "The bill is paid: Accounts change the house with one click, and it stays paid"
     return CHANGE, ""
 
 
@@ -305,19 +303,6 @@ def own_record(record, user, state):
     return record
 
 
-def confirm(record, user):
-    """Accounts agree that a paid bill names the new house."""
-    with transaction.atomic():
-        record = own_record(record, user, ShiftedBill.CONFIRM)
-        picture = compose.Picture(record.slum.electoral_ward.administrative_ward.city, timezone.localdate())
-        one = next((one for one in work_out(record.slum, picture) if one["invoice"].pk == record.invoice_id and one["shift"].phase == record.phase
-                    and one["shift"].giver_number == record.giver_number and one["state"] == ShiftedBill.CONFIRM), None)
-        if one is None:
-            raise bills.Refused(409, "AVNI says something else about this shift now. It is looked at again after the next sync")
-        change(picture, record.slum, one, user)
-        return keep(record.slum, one, ShiftedBill.CHANGED, user=user)
-
-
 def put_back(record, user):
     """The shift was a mistake: the bill names the first house again."""
     with transaction.atomic():
@@ -371,12 +356,11 @@ def after_sync(from_date=None):
 # ---------- the flag ----------
 
 def shown(invoice):
-    """[ShiftedBill] the bill's page says, with the words and the button of each."""
+    """[ShiftedBill] the bill's page says, with its words, and the button when there is one."""
     found = []
     for record in invoice.shifted.filter(state__in=ShiftedBill.SHOWN).select_related("changed_by", "slum").order_by("id"):
         record.words = words(record.phase, record.giver_number, record.receiver_number, record.shifted_on)
-        record.button = {ShiftedBill.CONFIRM: ("confirm", "Change {} to {}".format(record.giver_number, record.receiver_number)),
-                         ShiftedBill.TAKEN_BACK: ("put-back", "Put house {} back".format(record.giver_number))}.get(record.state)
+        record.button = "Put house {} back".format(record.giver_number) if record.state == ShiftedBill.TAKEN_BACK else ""
         found.append(record)
     return found
 
