@@ -1,0 +1,16 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<section class="ql-card ql-install" aria-labelledby="ql-install-title">
+  <h2 id="ql-install-title">Install the Shelter plugin in QGIS</h2>
+  {% if only_looking %}<p class="ql-note">This is the page a GIS member sees, with a download button here. You have no sharing profile yourself, so there is no file for you.</p>{% endif %}
+  {% if offer or only_looking %}
+  {% if offer %}<p><a class="ql-btn ql-btn--main" href="{% url 'qgis:install_file' %}">Download the plugin, version {{ offer.version }}</a></p>{% endif %}
+  <ol>
+    <li>In QGIS 3.34 or newer, open <strong>Plugins</strong>, then <strong>Manage and Install Plugins</strong>, then <strong>Install from ZIP</strong>.</li>
+    <li>Choose the downloaded file and press <strong>Install Plugin</strong>.</li>
+    <li>Open <strong>Shelter</strong> in the menu and sign in with your own website name and password. The first time on a laptop, the office approves it before you get data.</li>
+  </ol>
+  <p class="ql-small">You need this page once for each laptop. Later versions come by themselves. Please do not pass the file on.</p>
+  {% else %}<p class="ql-empty">No version is ready for you yet. Ask the developer.</p>{% endif %}
+</section>
+{% endblock %}

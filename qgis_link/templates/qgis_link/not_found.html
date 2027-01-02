@@ -1,0 +1,7 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<section class="ql-card" aria-labelledby="ql-gone">
+  <h2 id="ql-gone">This is not here any more</h2>
+  <p>It was deleted, or the address is not complete.{% if tabs %} Choose a tab above, or go to <a href="{% url 'qgis:control' %}">the first one</a>.{% endif %}</p>
+</section>
+{% endblock %}

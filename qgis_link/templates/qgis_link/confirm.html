@@ -1,0 +1,14 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<section class="ql-card ql-confirm" aria-labelledby="ql-confirm-title">
+  <h2 id="ql-confirm-title">{{ title }}</h2>
+  <p>{{ text }}</p>
+  <form method="post" class="ql-row">
+    {% csrf_token %}
+    {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <input type="hidden" name="confirmed" value="1">
+    <a class="ql-btn" href="{{ back }}">Cancel</a>
+    <button class="ql-btn ql-btn--stop">{{ button }}</button>
+  </form>
+</section>
+{% endblock %}

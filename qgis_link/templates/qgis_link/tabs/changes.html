@@ -1,0 +1,51 @@
+{% extends "qgis_link/base.html" %}
+{% load donor_card %}
+{% block page %}
+{% if covers_none %}{% include "qgis_link/partials/no_city.html" %}{% else %}
+{% include "qgis_link/partials/marks.html" %}
+<form method="get" action="{% url 'qgis:tab' 'changes' %}" class="ql-filters" aria-label="Filters">
+  <label>City<select name="city"><option value="">{% if manages %}All cities{% else %}All my cities{% endif %}</option>{% for item in cities %}<option value="{{ item.id }}"{% if city and item.id == city.id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+  <label>Slum, with map<select name="slum"><option value="">All slums</option>{% if slum and not slum_listed %}<option value="{{ slum.pk }}" selected>{{ slum.name }} (0)</option>{% endif %}{% for item in slums %}<option value="{{ item.id }}"{% if slum and item.id == slum.pk %} selected{% endif %}>{{ item.city }}: {{ item.name }} ({{ item.houses }})</option>{% endfor %}</select></label>
+  <label>Person<select name="person"><option value="">Everyone</option>{% if filters.user_id and not person_listed %}<option value="{{ filters.user_id }}" selected>Someone without a change</option>{% endif %}{% for item in people %}<option value="{{ item.id }}"{% if item.id == filters.user_id %} selected{% endif %}>{{ item.username }}</option>{% endfor %}</select></label>
+  <label>State<select name="state"><option value="">Every state</option>{% for key, title in states %}<option value="{{ key }}"{% if key == state %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+  <label>From<input type="date" name="start" value="{{ filters.start|date:'Y-m-d' }}"></label>
+  <label>To<input type="date" name="end" value="{{ filters.end|date:'Y-m-d' }}"></label>
+  <button class="ql-btn ql-btn--main">Show</button>
+  <a class="ql-link" href="{% url 'qgis:tab' 'changes' %}">Clear</a>
+</form>
+<div class="ql-under">
+  <span class="ql-periods">{% for period in periods %}<a href="?{{ period.query }}"{% if period.current %} class="is-current" aria-current="true"{% endif %}>{{ period.title }}</a>{% endfor %}</span>
+  {% if changes %}<a class="ql-btn" href="{{ excel }}">Download Excel</a>{% endif %}
+</div>
+{% if lead %}
+<p class="ql-lead">{{ lead }}</p>
+<ul class="ql-legend" aria-label="Changes by state">{% for item in counts %}<li>{% include "qgis_link/partials/mark.html" with state=item.key %} <span><strong>{{ item.number }}</strong> {{ item.title|lower }}</span></li>{% endfor %}</ul>
+{% endif %}
+<p class="ql-small">Only the developer, the data team of the city and the person who asked see these values. Everyone else keeps the old value in QGIS until AVNI is corrected and has synced.{% if reviews %} Answer a request on <a href="{% url 'qgis:tab' 'reports' %}">Reports and requests</a>.{% endif %}</p>
+
+{% if slum %}{% include "qgis_link/partials/changes_map.html" %}{% endif %}
+
+<section class="ql-section" aria-labelledby="ql-changes">
+  <h2 id="ql-changes">{% if slum %}Every change in {{ slum.name }}{% else %}Every change{% endif %}</h2>
+  {% if changes %}
+  <table class="ql-table" aria-label="Changes">
+    <thead><tr><th scope="col">Sent</th><th scope="col">Slum and house</th><th scope="col">Answer</th><th scope="col">Old value</th><th scope="col">New value</th><th scope="col">Reason</th><th scope="col">State</th></tr></thead>
+    <tbody>
+    {% for change in changes %}<tr>
+      <td data-label="Sent"><span class="ql-when">{{ change.row.sent_on|date:"j M Y, g:i A" }}</span> <span class="ql-by">{% if sees_usage and change.row.user_id %}<a href="{% url 'qgis:person' change.row.user_id %}">{{ change.row.username }}</a>{% else %}{{ change.row.username }}{% endif %}</span></td>
+      <td data-label="Slum and house">{{ change.row.slum_title }}, <a href="{{ change.sheet }}">house {{ change.row.house_no }}</a> <span class="ql-muted">{{ change.row.city_title|default:"" }}</span>{% if not slum %} <a class="ql-by" href="?{% if other_slums %}{{ other_slums }}&amp;{% endif %}slum={{ change.row.slum_id }}#ql-map">Show on the map</a>{% endif %}</td>
+      <td data-label="Answer">{{ change.row.column_title }}</td>
+      <td data-label="Old value">{{ change.row.old_value|default:"(empty)" }}</td>
+      <td data-label="New value"><strong>{{ change.row.new_value|default:"(empty)" }}</strong></td>
+      <td data-label="Reason">{{ change.row.reason }}</td>
+      <td data-label="State"><span class="ql-state">{% include "qgis_link/partials/mark.html" with state=change.state %} {{ change.title }}</span>
+        {% if change.row.answered_on %}<span class="ql-by ql-muted">{{ change.row.answered_on|date:"j M Y" }}{% if change.answered_by %}, answered by {{ change.answered_by }}{% endif %}</span>{% endif %}{% if change.row.note %}<span class="ql-by">{{ change.row.note }}</span>{% endif %}</td>
+    </tr>{% endfor %}
+    </tbody>
+  </table>
+  {% include "qgis_link/partials/pages.html" %}
+  {% else %}<p class="ql-empty">{% if filters.start or filters.end or filters.user_id or city or slum or state %}No change matches these filters.{% else %}Nobody has asked for a change yet.{% endif %}</p>{% endif %}
+</section>
+{% if slum %}<script src="{% fresh_static "qgis_link/changes_map.js" %}" defer></script>{% endif %}
+{% endif %}
+{% endblock %}

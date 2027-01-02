@@ -1,0 +1,94 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<section class="ql-section" aria-labelledby="ql-waiting">
+  <h2 id="ql-waiting">Laptops waiting for approval</h2>
+  {% for row in waiting %}
+  <article class="ql-card ql-wait">
+    <div>
+      <h3>{{ row.name }} <span class="ql-muted">{{ row.person.username }}</span></h3>
+      <p>{{ row.laptop }}, asked {{ row.laptop.asked_on|date:"j M Y, g:i A" }}{% if row.laptop.asked_from %} from {{ row.laptop.asked_from }}{% endif %}</p>
+      {% if row.others %}<p class="ql-small">Already uses {% for other in row.others %}{{ other }}{% if not forloop.last %}, {% endif %}{% endfor %}. Approve switches that off, unless you keep it.</p>{% endif %}
+    </div>
+    <form method="post" action="{% url 'qgis:laptop_decide' row.laptop.pk %}" class="ql-row">{% csrf_token %}
+      <button class="ql-btn ql-btn--main" name="act" value="approve">Approve</button>
+      {% if row.others %}<button class="ql-btn" name="act" value="approve_keep">Approve and keep the other laptop</button>{% endif %}
+      <button class="ql-btn ql-btn--quiet" name="act" value="refuse">Refuse</button>
+    </form>
+  </article>
+  {% empty %}<p class="ql-empty">No laptop is waiting.</p>{% endfor %}
+</section>
+
+<section class="ql-section" aria-labelledby="ql-people">
+  <h2 id="ql-people">People</h2>
+  <form method="post" action="{% url 'qgis:person_profile' %}" class="ql-filters">{% csrf_token %}
+    <label>Add a person<select name="user" required><option value="">Choose an account</option>{% for person in without %}<option value="{{ person.id }}">{{ person.username }}{% if person.name %} ({{ person.name }}){% endif %}</option>{% endfor %}</select></label>
+    <label>Profile<select name="profile" required><option value="">Choose a profile</option>{% for profile in profiles %}<option value="{{ profile.pk }}">{{ profile.name }}</option>{% endfor %}</select></label>
+    <button class="ql-btn ql-btn--main">Give this profile</button>
+  </form>
+  {% if not profiles %}<p class="ql-note">There is no sharing profile yet. <a href="{% url 'qgis:tab' 'sharing' %}">Make one on the Sharing tab</a> first.</p>{% endif %}
+  <p class="ql-small">Shared logins are not listed: each person needs their own account.</p>
+
+  {% for row in rows %}
+  <article class="ql-card ql-person" id="person-{{ row.person.pk }}">
+    <header class="ql-head">
+      <h3><a href="{% url 'qgis:person' row.person.pk %}">{{ row.name }}</a> <span class="ql-muted">{{ row.person.username }}</span></h3>
+      <span class="ql-muted">{% if row.last_used %}Last used {{ row.last_used|date:"j M Y, g:i A" }}{% else %}Not signed in now{% endif %}</span>
+    </header>
+    {% if row.shared %}<p class="ql-note ql-note--stop">This is a shared login. The plugin refuses it. Take its profile away.</p>{% endif %}
+    {% if not row.person.is_active %}<p class="ql-note ql-note--stop">This account is switched off on the website, so the plugin refuses it too.</p>
+    {% elif row.profile and not row.sees %}<p class="ql-note">This account can't open the mastersheet on the website, so the plugin gives it the houses and no household data.</p>{% endif %}
+    <div class="ql-person-body">
+      <div class="ql-block">
+        <h4>Profile</h4>
+        <form method="post" action="{% url 'qgis:person_profile' %}" class="ql-row">{% csrf_token %}
+          <input type="hidden" name="user" value="{{ row.person.pk }}">
+          <label class="ql-sr" for="ql-profile-{{ row.person.pk }}">Profile of {{ row.name }}</label>
+          <select id="ql-profile-{{ row.person.pk }}" name="profile"><option value="">No profile (no data)</option>{% for profile in profiles %}<option value="{{ profile.pk }}"{% if row.profile and profile.pk == row.profile.pk %} selected{% endif %}>{{ profile.name }}</option>{% endfor %}</select>
+          <button class="ql-btn ql-btn--small">Save</button>
+        </form>
+      </div>
+      <div class="ql-block">
+        <h4>Changes</h4>
+        <form method="post" action="{% url 'qgis:access_save' row.person.pk %}" class="ql-row">{% csrf_token %}
+          {% if row.access %}
+          <button class="ql-switch is-on" role="switch" aria-checked="true" name="act" value="off"><span class="ql-track" aria-hidden="true"></span>Allow changes for {{ period }}<span class="ql-sr"> for {{ row.name }}</span></button>
+          <p class="ql-until">On until <strong>{{ row.access.ends_on|date:"j M Y, g:i A" }}</strong></p>
+          <button class="ql-btn ql-btn--small" name="act" value="off">End it now</button>
+          <button class="ql-btn ql-btn--small" name="act" value="on">Start {{ period }} again</button>
+          {% elif row.profile and row.sees and not row.shared and row.person.is_active %}
+          <button class="ql-switch" role="switch" aria-checked="false" name="act" value="on"><span class="ql-track" aria-hidden="true"></span>Allow changes for {{ period }}<span class="ql-sr"> for {{ row.name }}</span></button>
+          <p class="ql-until">Read only</p>
+          {% else %}<p class="ql-until">Read only.{% if row.shared %} A shared login can't change data.{% elif not row.person.is_active %} The account is switched off.{% elif not row.profile %} A profile is needed first.{% else %} It has no household data to change.{% endif %}</p>{% endif %}
+        </form>
+      </div>
+      <div class="ql-block">
+        <h4>Slums today</h4>
+        <p{% if row.stopped %} class="ql-stop-text"{% endif %}>{{ row.slums }} of {{ limit }}{% if row.lifted %}, limit lifted today{% elif row.stopped %}, stopped{% endif %}</p>
+        {% if not row.lifted %}<form method="post" action="{% url 'qgis:limit_lift' row.person.pk %}">{% csrf_token %}<button class="ql-btn ql-btn--small">Lift today's limit</button></form>{% endif %}
+      </div>
+    </div>
+    <h4>Laptops</h4>
+    {% if row.laptops %}
+    <table class="ql-table" aria-label="Laptops of {{ row.name }}">
+      <thead><tr><th scope="col">Laptop</th><th scope="col">State</th><th scope="col">Plugin</th><th scope="col">Last used</th><th scope="col"><span class="ql-sr">Actions</span></th></tr></thead>
+      <tbody>
+      {% for item in row.laptops %}
+        <tr>
+          <td data-label="Laptop">{{ item.laptop }}</td>
+          <td data-label="State"><span class="ql-tag{% if item.laptop.state == 'approved' %} ql-tag--ok{% elif item.laptop.state == 'refused' %} ql-tag--stop{% endif %}">{{ item.laptop.get_state_display }}</span></td>
+          <td data-label="Plugin">{{ item.version|default:"–" }}{% if item.behind %} <span class="ql-tag ql-tag--wait">behind {{ newest }}</span>{% endif %}</td>
+          <td data-label="Last used">{% for sign_in in item.sign_ins|slice:":1" %}{{ sign_in.last_used_on|date:"j M Y, g:i A" }}{% empty %}Not signed in{% endfor %}</td>
+          <td class="ql-acts">
+            {% for sign_in in item.sign_ins %}<form method="post" action="{% url 'qgis:sign_in_end' sign_in.pk %}">{% csrf_token %}<button class="ql-btn ql-btn--small">Sign out<span class="ql-sr"> {{ item.laptop }}</span></button></form>{% endfor %}
+            <form method="post" action="{% url 'qgis:laptop_decide' item.laptop.pk %}">{% csrf_token %}{% if item.laptop.state == 'approved' %}<button class="ql-btn ql-btn--small ql-btn--quiet" name="act" value="refuse">Refuse<span class="ql-sr"> {{ item.laptop }}</span></button>{% else %}<button class="ql-btn ql-btn--small" name="act" value="approve">Approve<span class="ql-sr"> {{ item.laptop }}</span></button>{% endif %}</form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if row.approved %}<form method="post" action="{% url 'qgis:laptops_end' row.person.pk %}" class="ql-row">{% csrf_token %}<button class="ql-btn ql-btn--small ql-btn--quiet">End all laptops<span class="ql-sr"> of {{ row.name }}</span></button></form>{% endif %}
+    {% else %}<p class="ql-empty">No laptop yet. After they sign in from QGIS, it waits here for your approval.</p>{% endif %}
+  </article>
+  {% empty %}<p class="ql-empty">Nobody has a profile yet. Choose an account and a profile above.</p>{% endfor %}
+</section>
+{% endblock %}

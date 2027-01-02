@@ -77,10 +77,11 @@ class SwitchTests(TestCase):
 class SenderTests(SimpleTestCase):
     """A new sender of mail has to be added here, as stopped by the switch or kept on purpose."""
     STOPPED = {"avni/jobs/duplicates.py", "deploy/reminder.sh", "invoices/mail.py", "monitoring/services/mail.py",
-               "notification/services/morning_digest.py", "verification/services/mail.py"}
+               "notification/services/morning_digest.py", "qgis_link/mail.py", "verification/services/mail.py"}
     BOTH = {"notification/services/email.py"}       # the nightly digest is stopped, failure alerts are kept
     KEPT = {"appraisal/services/mail.py", "component/views.py", "design_studio/services/email.py", "helpers/views.py",
-            "helpers/services/send_email.py", "invoices/bills.py", "mastersheet/views.py", "photos/services/email.py"}
+            "helpers/services/send_email.py", "invoices/bills.py", "mastersheet/views.py", "photos/services/email.py",
+            "qgis_link/alerts.py"}
 
     def test_every_sender_is_known(self):
         files = subprocess.check_output(["git", "ls-files", "-co", "--exclude-standard", "*.py", "*.sh"],

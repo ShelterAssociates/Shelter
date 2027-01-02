@@ -1,0 +1,32 @@
+<section class="ql-card ql-map" id="ql-map" aria-labelledby="ql-map-title" data-ql-map>
+  <div class="ql-head"><h2 id="ql-map-title">{{ map.name }} <span class="ql-muted">{{ map.houses|length }} house{{ map.houses|length|pluralize }} with a change</span></h2>
+    <a class="ql-link" href="?{{ other_slums }}">Back to every slum</a></div>
+  {% if map.states %}<ul class="ql-legend" aria-label="Legend">
+    {% for item in map.states %}<li>{% include "qgis_link/partials/mark.html" with state=item.key %} <span><strong>{{ item.title }}</strong>, {{ item.meaning }}</span></li>{% endfor %}
+    <li><svg class="ql-mark" viewBox="-10 -10 20 20" width="17" height="17" aria-hidden="true" focusable="false"><rect class="ql-plain" x="-7" y="-7" width="14" height="14"/></svg> <span>House without a change</span></li>
+  </ul>{% endif %}
+  <div class="ql-map-body">
+    <div class="ql-map-side">
+      {% if map.drawable %}
+      <div class="ql-map-tools" role="toolbar" aria-label="Move the map" hidden>
+        <button type="button" class="ql-btn ql-btn--small" data-ql-move="in">Zoom in</button><button type="button" class="ql-btn ql-btn--small" data-ql-move="out">Zoom out</button><button type="button" class="ql-btn ql-btn--small" data-ql-move="all">Whole slum</button>
+        <span class="ql-arrows"><button type="button" class="ql-btn ql-btn--small" data-ql-move="left" aria-label="Left">←</button><button type="button" class="ql-btn ql-btn--small" data-ql-move="up" aria-label="Up">↑</button><button type="button" class="ql-btn ql-btn--small" data-ql-move="down" aria-label="Down">↓</button><button type="button" class="ql-btn ql-btn--small" data-ql-move="right" aria-label="Right">→</button></span>
+      </div>
+      <div class="ql-stage" tabindex="0" role="group" aria-label="Map. Plus and minus zoom, the arrow keys move, 0 shows the whole slum." hidden>
+        <svg role="img" aria-label="Houses of {{ map.name }}. The houses with a change are in the list beside the map."></svg>
+      </div>
+      <p class="ql-small" data-ql-map-off>The map needs JavaScript. The list has the same houses.</p>
+      <p class="ql-sr" role="status" data-ql-map-said></p>
+      {% else %}<p class="ql-empty">No house of this slum is drawn yet, so there is no map.</p>{% endif %}
+    </div>
+    <div class="ql-scroll ql-houses" tabindex="0" role="region" aria-label="Houses with a change">
+      {% if map.houses %}<ul>
+        {% for house in map.houses %}<li data-ql-item="{{ house.no }}">
+          <div class="ql-head"><button type="button" class="ql-house" data-ql-house="{{ house.no }}" disabled>House {{ house.no }}<span class="ql-sr">, show on the map</span></button>{% if not house.drawn %}<span class="ql-muted">Not drawn on the map</span>{% endif %}</div>
+          {% for change in house.changes %}<p>{% include "qgis_link/partials/mark.html" with state=change.state %} <strong>{{ change.title }}:</strong> {{ change.row.column_title }} from {{ change.row.old_value|default:"(empty)" }} to <strong>{{ change.row.new_value|default:"(empty)" }}</strong> <span class="ql-muted">{{ change.row.username }}</span></p>{% endfor %}
+        </li>{% endfor %}
+      </ul>{% else %}<p class="ql-empty">No house of this slum has a change that matches these filters.</p>{% endif %}
+    </div>
+  </div>
+  {{ map.data|json_script:"ql-map-data" }}
+</section>

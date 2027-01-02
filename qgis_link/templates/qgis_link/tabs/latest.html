@@ -1,0 +1,20 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<p class="ql-lead">Syncs from the field that GIS members started themselves. The nightly sync runs as always.</p>
+<p class="ql-small">{% if profiles %}Allowed for the profile{{ profiles|length|pluralize }} {% for profile in profiles %}{{ profile.name }} (at most {{ profile.latest_daily_limit }} a day, {{ profile.latest_gap_minutes }} minutes apart){% if not forloop.last %}, {% endif %}{% endfor %}.{% else %}No profile allows it now.{% endif %} Change this on the <a href="{% url 'qgis:tab' 'sharing' %}">Sharing</a> tab.</p>
+{% if rows %}
+<table class="ql-table" aria-label="Syncs asked for from QGIS">
+  <thead><tr><th scope="col">Asked</th><th scope="col">Who</th><th scope="col">Slums</th><th scope="col">State</th><th scope="col">Finished</th></tr></thead>
+  <tbody>
+  {% for row in rows %}<tr{% if row.state == "failed" %} class="is-stop"{% endif %}>
+    <td data-label="Asked" class="ql-when">{{ row.asked_on|date:"j M Y, g:i A" }}</td>
+    <td data-label="Who">{{ row.username }} <span class="ql-muted">{{ row.laptop }}</span></td>
+    <td data-label="Slums">{{ row.slums|join:", " }}</td>
+    <td data-label="State"><span class="ql-tag{% if row.state == 'done' %} ql-tag--ok{% elif row.state == 'failed' %} ql-tag--stop{% else %} ql-tag--wait{% endif %}">{% if row.state == "done" %}Done{% elif row.state == "failed" %}Failed{% elif row.state == "running" %}Running{% else %}Waiting{% endif %}</span></td>
+    <td data-label="Finished">{% if row.finished_on %}{{ row.finished_on|date:"j M Y, g:i A" }}{% else %}–{% endif %}</td>
+  </tr>{% endfor %}
+  </tbody>
+</table>
+<p class="ql-small">The newest {{ shown }} are shown. Older ones are on the <a href="{% url 'qgis:tab' 'usage' %}?kind=latest">Usage</a> tab.</p>
+{% else %}<p class="ql-empty">Nobody has started a sync from QGIS yet.</p>{% endif %}
+{% endblock %}

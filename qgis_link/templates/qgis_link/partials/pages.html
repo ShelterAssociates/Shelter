@@ -1,0 +1,7 @@
+{% if page.has_other_pages %}
+<nav class="ql-pages" aria-label="Pages">
+  {% if page.has_previous %}<a class="ql-btn ql-btn--small" href="?{% if page.query %}{{ page.query }}&amp;{% endif %}{{ page.name }}={{ page.previous_page_number }}{% if anchor %}#{{ anchor }}{% endif %}">{{ before|default:"Newer" }}</a>{% endif %}
+  <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a class="ql-btn ql-btn--small" href="?{% if page.query %}{{ page.query }}&amp;{% endif %}{{ page.name }}={{ page.next_page_number }}{% if anchor %}#{{ anchor }}{% endif %}">{{ after|default:"Older" }}</a>{% endif %}
+</nav>
+{% endif %}

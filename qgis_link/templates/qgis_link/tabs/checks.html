@@ -1,0 +1,20 @@
+{% extends "qgis_link/base.html" %}
+{% block page %}
+<p class="ql-lead">Which data checks the GIS team sees on a household, and which of them mark it "needs care" on the map.</p>
+<p class="ql-small">A check added to the mastersheet later starts hidden, until you tick it here.</p>
+{% if rows %}
+<form method="post" action="{% url 'qgis:checks_save' %}">{% csrf_token %}
+  <table class="ql-table" aria-label="Data checks">
+    <thead><tr><th scope="col">Check</th><th scope="col">Show to GIS</th><th scope="col">Needs care</th></tr></thead>
+    <tbody>
+    {% for row in rows %}<tr>
+      <td data-label="Check">{{ row.title }}</td>
+      <td data-label="Show to GIS"><label class="ql-check"><input type="checkbox" name="show" value="{{ row.key }}"{% if row.show_to_gis %} checked{% endif %}><span class="ql-sr">Show {{ row.title }} to GIS</span></label></td>
+      <td data-label="Needs care"><label class="ql-check"><input type="checkbox" name="care" value="{{ row.key }}"{% if row.needs_care %} checked{% endif %}><span class="ql-sr">{{ row.title }} needs care</span></label></td>
+    </tr>{% endfor %}
+    </tbody>
+  </table>
+  <div class="ql-row ql-save"><button class="ql-btn ql-btn--main">Save checks</button></div>
+</form>
+{% else %}<p class="ql-empty">There is no data check yet.</p>{% endif %}
+{% endblock %}
