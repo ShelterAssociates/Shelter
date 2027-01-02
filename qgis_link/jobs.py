@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from avni.jobs import manual_sync
 from master.models import City, Slum
-from notification.services import reporting
+from notification.services import reporting, routine
 from qgis_link import gaps, mail, usage
 from qgis_link.models import HouseCount
 
@@ -48,7 +48,7 @@ def house_gaps_monthly(recorder, params=None):
         if not step.disabled:
             count_all(month)
     with recorder.step("mail", loggers=LOGGERS) as step:
-        if not step.disabled:
+        if not step.disabled and routine.may_send("houses not on the map, monthly", test_to):
             mail.send_house_gaps(month, test_to=test_to)
     with recorder.step("clear_old", loggers=LOGGERS) as step:
         if not step.disabled and not test_to:

@@ -11,7 +11,7 @@ EXTRA = (
     ("no_household", "No household"),
 )
 NEEDS_CARE = ("number_used_twice", "open_duplicate", "no_registration", "date_order", "incorrect_cpod", "open_report")
-ACCOUNTS = ("no_challan", "challan_no_invoice", "invoice_no_delivery")
+ACCOUNTS = ("no_challan", "challan_no_invoice", "invoice_no_delivery", "completed_not_given")
 # Menstrual hygiene of one house. Stays in as long as columns.NEVER_GROUPS holds "mhm"; no setting shows these.
 NEVER_CHECKS = ("cup_take_back", "cup_followup_overdue")
 # Checks someone has looked at and found fit for GIS. A check the mastersheet gains later starts hidden.
