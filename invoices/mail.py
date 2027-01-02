@@ -201,13 +201,13 @@ def accountants(city_id):
 
 
 def accounts_mails(since, day, test_to=None, now=None):
-    """[(to, cc, context)]: once a day, per city, the requests the data team answered, to that city's accountants
-    (and the purpose's To). A city with nobody to tell is skipped."""
+    """[(to, cc, context)]: once a day, the requests the data team answered, to the accountants of their cities (and the
+    purpose's To): one email for the cities with the same readers. A city with nobody to tell is skipped."""
     if not is_on(ACCOUNTS) and not test_to:
         return []
     now = now or timezone.now()
     to_extra, cc, _ = contacts.recipients_for(ACCOUNTS)
-    found = []
+    found = {}
     for city_id, city in cities():
         answered = in_city(ChangeRequest.objects.filter(answered_on__gte=since, status__in=("done", "rejected", "corrected")),
                            city_id).select_related("slum", "material", "invoice", "asked_by").order_by("answered_on")
@@ -217,9 +217,10 @@ def accounts_mails(since, day, test_to=None, now=None):
         if not to and not test_to:
             continue
         rows = [request_row(change, now) for change in answered]
-        found.append((to, cc, {"cities": [{"city": str(city), "answered": rows}], "answered": rows,
-                               "link": absolute("invoices:requests")}))
-    return found
+        context = found.setdefault(tuple(to), {"cities": [], "answered": [], "link": absolute("invoices:requests")})
+        context["cities"].append({"city": str(city), "answered": rows})
+        context["answered"].extend(rows)
+    return [(list(to), cc, context) for to, context in found.items()]
 
 
 def send_accounts(to, cc, context, test_to=None):

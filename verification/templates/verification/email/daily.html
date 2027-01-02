@@ -1,11 +1,12 @@
 {% extends "verification/email/base.html" %}
-{% block title %}{{ city }}: {{ waiting }} waiting for you{% endblock %}
+{% block title %}{{ waiting }} waiting for you{% endblock %}
 {% block body %}
-<p>Hello, {{ waiting }} {{ waiting|pluralize:"paper is,papers are" }} waiting for you in {{ city }}{% if late %}, {{ late }} of them overdue{% endif %}.
+<p>Hello, {{ waiting }} {{ waiting|pluralize:"paper is,papers are" }} waiting for you{% if late %}, {{ late }} of them overdue{% endif %}.
 <a href="{{ mine }}"><strong>Open your list</strong></a> to check them: each opens the photos with the Verify and Reject buttons.</p>
-<h3>Challans in {{ city }}</h3>
+{% for city in cities %}{% with accounts=city.accounts %}
+<h3>{{ city.city }}: {{ city.waiting }} waiting{% if city.new %}, {{ city.new }} new{% endif %}</h3>
 <table class="data">
-  {% for row in summary %}<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.count }}</td></tr>{% endfor %}
+  {% for row in city.summary %}<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.count }}</td></tr>{% endfor %}
 </table>
 {% if accounts %}
 <h3>From Accounts: {{ accounts.open }} change request{{ accounts.open|pluralize }} open{% if accounts.oldest %}, oldest {{ accounts.oldest }} day{{ accounts.oldest|pluralize }}{% endif %}</h3>
@@ -16,7 +17,7 @@
 </table>{% endif %}
 {% if accounts.checks %}<p><strong>Accounts asked you to check these first:</strong> {% for check in accounts.checks %}{{ check.what }} ({{ check.slum }}, {{ check.days }} day{{ check.days|pluralize }}){% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
 {% endif %}
-{% for section in sections %}
+{% for section in city.sections %}
 <h3>New since the last email, {{ section.title }}: {{ section.count }}</h3>
 <table class="data">
   <tr><th>What</th><th>Slum</th><th>Details</th><th>Uploaded by</th></tr>
@@ -29,6 +30,8 @@
   </tr>
   {% endfor %}
 </table>
-{% if section.more %}<p class="muted">and {{ section.more }} more in <a href="{{ mine }}">your list</a>.</p>{% endif %}
+{% if section.more %}<p class="muted">and {{ section.more }} more in <a href="{{ city.mine }}">your list</a>.</p>{% endif %}
 {% endfor %}
+{% endwith %}{% endfor %}
+{% if others %}<p>Nothing new, still waiting: {% for row in others %}<a href="{{ row.mine }}">{{ row.city }}</a> {{ row.waiting }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 {% endblock %}

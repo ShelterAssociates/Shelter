@@ -82,7 +82,7 @@ class DataSectionTests(MailCase):
         since = timezone.now()
         self.ask(self.draft())
         mails = verification_mail.daily_mails(since)
-        self.assertTrue(any(context.get("accounts") and context["accounts"]["open"] == 1 for to, cc, context in mails))
+        self.assertTrue(any(city.get("accounts") and city["accounts"]["open"] == 1 for _, _, context in mails for city in context["cities"]))
 
 
 class AccountsTests(MailCase):
@@ -93,6 +93,7 @@ class AccountsTests(MailCase):
         mails = mail.accounts_mails(since, TODAY)
         self.assertEqual(len(mails), 1)
         self.assertEqual(mails[0][2]["answered"][0]["status"], "Rejected")
+        self.assertEqual([city["city"] for city in mails[0][2]["cities"]], [str(self.city)])
 
     def test_nothing_answered_no_email(self):
         self.ask(self.draft())

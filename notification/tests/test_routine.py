@@ -229,7 +229,7 @@ class VerificationAndInvoicesTests(Case):
         self.assertEqual(self.item(AGREEMENT).reminder_count, 1)
         checkers = [message for message in sent if message not in team]
         self.assertEqual(len(checkers), 1)
-        self.assertNotIn(" new", checkers[0].subject)     # what came while it was off is not called new
+        self.assertIn(" new", checkers[0].subject, "what came while it was off was never mailed, so it is new now")
 
 
 class MonitoringTests(ListCase):

@@ -306,7 +306,7 @@ money rule (A25) still goes. When the switch is on:
 |---|---|---|
 | Data verification daily list gets a section **From Accounts** (open change requests, new ones, papers Accounts asked to check first) | Mon–Fri 9 AM, inside `verification_daily` | the Data-level responsible people of the city |
 | **Bills waiting for checks** (purpose `invoices_weekly_data`): per city the challans, houses on challans and agreements still to check that hold bills, open and answered requests, priority checks, material given with no challan; Excel of every pending paper | Mondays 9 AM, job `invoices_weekly` | data@ (CC dhana, developer) |
-| **Answers from the data team** (purpose `invoices_accounts_daily`): requests answered since the last email | Mon–Fri 9 AM, job `invoices_daily`, only when something was answered | the Accounts people added as To in Admin → Email purposes |
+| **Answers from the data team** (purpose `invoices_accounts_daily`): requests answered since the last email, every city of the same readers in one | Mon–Fri 9 AM, job `invoices_daily`, only when something was answered | the Accounts people added as To in Admin → Email purposes |
 
 Every job takes `--params '{"test_to": "address"}'` to send to one address only.
 
