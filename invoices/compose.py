@@ -123,13 +123,15 @@ class Picture:
         return self.or_elsewhere(own, group, entry, material, vendor, invoice, practice)
 
     def on_old_bill(self, group, entry, material, vendor, invoice, practice, slum_ids):
-        """The hold of an old-screen bill that has this phase of the house under other items."""
+        """The hold of an old-screen bill that has this phase of the house, or of the house it came from, under other items."""
         house, phase = entry["facts"], group["phase"]
         if not group["challan"] or house.get("parts") or house.get("delivery") or periods.several(house, phase):
             return None
-        row = self.holding(slum_ids or {group["slum_id"]}, invoice, practice).on_old_bill(
-            group["slum_id"], house, phase, material.id, vendor, group["challan"]["day"])
-        return row and holding.Hold(holding.HELD, "House {}: its {} material is already on {}, so {} is not billed again. Is it missing "
+        held, day = self.holding(slum_ids or {group["slum_id"]}, invoice, practice), group["challan"]["day"]
+        row = held.on_old_bill(group["slum_id"], house, phase, material.id, vendor, day)
+        if row is None:
+            return self.shifted(held, group["slum_id"]).on_old_bill(house["uuid"], phase, material, vendor, day)
+        return holding.Hold(holding.HELD, "House {}: its {} material is already on {}, so {} is not billed again. Is it missing "
                                     "there? Add it to that bill in the old screen".format(
                                         house["number"], PHASE_NAMES.get(phase, phase), holding.on_bill(row), material.name), "")
 
