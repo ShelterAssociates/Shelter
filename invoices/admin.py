@@ -6,7 +6,7 @@ from django.core.validators import validate_email
 from django.utils import timezone
 
 from invoices.models import (AvniCount, AvniSponsorName, AvniVendorName, BillEntrySwitch, ChangeRequest, ChangeRequestEvent,
-                             CheckRequest, CitySetting, CitySettingChange, DeletedTrialBill, Invoice, QuantityReason, InvoiceEvent, InvoiceHouse, InvoiceLine, KitItem,
+                             CheckRequest, CitySetting, CitySettingChange, DeletedTrialBill, Invoice, QuantityReason, InvoiceEvent, InvoiceHouse, InvoiceLine, KitItem, ShiftedBill,
                              Material, Vendor, VendorRate, clean_gstin, shown)
 from utils.validators import PlainTextAdminMixin
 from utils.dated import DatedAdminMixin
@@ -161,6 +161,13 @@ class CitySettingChangeAdmin(ReadOnly):
 class DeletedTrialBillAdmin(ReadOnly):
     list_display = ("bill_number", "vendor_name", "city", "bill_date", "bill_total", "houses", "user", "at")
     list_filter = ("city",)
+
+
+@admin.register(ShiftedBill)
+class ShiftedBillAdmin(ReadOnly):
+    list_display = ("invoice", "slum", "phase", "giver_number", "receiver_number", "shifted_on", "state", "told", "changed_on", "changed_by")
+    list_filter = ("state", "phase")
+    search_fields = ("invoice__bill_number", "slum__name", "giver_number", "receiver_number")
 
 
 @admin.register(KitItem)

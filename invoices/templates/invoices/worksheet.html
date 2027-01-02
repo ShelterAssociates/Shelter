@@ -25,6 +25,7 @@
 <p class="ws-message" id="inv-message" role="status" aria-live="polite"></p>
 {% if mode_banner %}<p class="ws-banner ws-banner--mode" id="inv-mode">{{ mode_banner }}</p>{% endif %}
 <p class="ws-banner ws-banner--locked" id="inv-locked" hidden></p>
+{% include "invoices/partials/shifted.html" %}
 
 <div class="ws-grid">
   <div class="ws-main">

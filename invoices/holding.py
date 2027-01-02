@@ -293,12 +293,44 @@ class Shifted:
     def undated(self, row, giver, receiver, phase, material_id, days):
         """A copied bill names no challan: it is for the shifted material, unless the giving house got new material since."""
         house = self.houses.get(giver)
-        own = house["toilet"]["dates"].get(phase) if house else None
-        if own is None or not days or any(extra.near(own, day) for day in days) or (row.bill_date and own > row.bill_date):
+        if self.only_delivery(row, house, phase, days):
             return HELD
         entry = self.parts.entry(giver, receiver, phase) if self.parts else None
         given = entry["counts"].get(material_id) if entry else None
         return HELD if given is not None and given == row.quantity != house["counts"].get(material_id) else ASK
+
+    @staticmethod
+    def only_delivery(row, house, phase, days):
+        """Whether the giving house had no new material of its own before this bill."""
+        own = house["toilet"]["dates"].get(phase) if house else None
+        return own is None or not days or any(extra.near(own, day) for day in days) or bool(row.bill_date and own > row.bill_date)
+
+    def on_old_bill(self, uuid, phase, material, vendor, day):
+        """Held.on_old_bill of the houses the material came from: the old bill may call this item differently there too."""
+        house = self.houses[uuid]
+        if (self.slum_id, house_key(house["number"]), material.id, phase) in self.held.own:
+            return None
+        found = self.old_bill_of_giver(uuid, phase, material.id, vendor, day)
+        if found is None:
+            return None
+        state, row, number = found
+        text = "House {}: its {} material came from house {} and is already on {}".format(
+            house["number"], PHASE_NAMES.get(phase, phase), number, on_bill(row))
+        if state == ASK:
+            return Hold(ASK, text + NO_CHALLAN.format(number, who_changes(row)), "")
+        return Hold(HELD, text + ", so {} is not billed again. Is it missing there? Add it to that bill in the old screen".format(material.name), "")
+
+    def old_bill_of_giver(self, uuid, phase, material_id, vendor, day, seen=()):
+        """(held | ask, row, number of the giving house), or None when no old bill has the phase of any house it passed."""
+        for giver, number, _ in givers(self.houses, self.given_by, uuid, phase):
+            row = self.held.on_old_bill(self.slum_id, {"number": number}, phase, material_id, vendor, day)
+            if row is not None:
+                return HELD if self.only_delivery(row, self.houses.get(giver), phase, [day]) else ASK, row, number
+            if giver in self.houses and giver not in seen:
+                found = self.old_bill_of_giver(giver, phase, material_id, vendor, day, seen + (uuid,))
+                if found:
+                    return found
+        return None
 
     def undone(self, house, phase, material_id, challan, given):
         """The material was billed at the house it had been shifted to, and the shift was taken back since."""

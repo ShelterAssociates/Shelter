@@ -5,6 +5,7 @@ clears it. Each test that expects a stop also does what the text says and sees t
 from invoices import api, bills, requests, sources
 from invoices.models import InvoiceHouse, InvoiceLine
 from invoices.tests.avni_support import DAY
+from invoices.tests.support import make_material
 from invoices.tests.test_extra_material_bills import BRICKS, FIRST, KRUPA, LATER, NAVKAR, D, ExtraCase, delivery, shift_note
 from mastersheet.models import ToiletConstruction
 from survey.models import Answer, Record
@@ -478,6 +479,58 @@ class GivingHouseStartsAgainTests(ExtraCase):
         self.bill("ch-orig", invoice=self.saved)
         self.bill("ch-new", number="B/2", bill_date="2026-12-11")
         self.assertEqual(self.on_bills(), [(KRUPA, "161", D(130)), (KRUPA, "43", D(90))])
+
+
+class OldBillWithOtherItemNamesTests(ExtraCase):
+    """House 43 was billed on the old screen, which calls its item differently ("Crush Sand 2"); then its material went to 161."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.bill("ch-orig", number="OLD/1")
+        other = make_material("Bricks 2", "p1", "3", 9)
+        type(self.old).objects.filter(pk=self.old.pk).update(source="copied")
+        InvoiceLine.objects.update(challan_uuid="", challan_number="", challan_date=None, material=other)
+        InvoiceHouse.objects.update(material=other)
+        self.shift()
+
+    def old_bill(self, **fields):
+        type(self.old).objects.filter(pk=self.old.pk).update(**fields)
+
+    def test_the_receiving_house_is_not_billed_again(self):
+        draft = self.draft("ch-orig")
+        self.assertEqual(self.got(draft), [])
+        self.assertIn("House 161: its Phase 1 material came from house 43 and is already on bill OLD/1 (Shree Sai Krupa Enterprises), so "
+                      "Bricks-230 Phase-1 is not billed again. Is it missing there? Add it to that bill in the old screen", self.said(draft, "A1"))
+        self.assertNotIn("201", self.ready(self.vendor))
+
+    def test_nor_when_the_material_moved_on_once_more(self):
+        self.household("hh-162", "162")
+        last = self.tracking("hh-162", bricks=130, cement=None, kit="Other")
+        self.answer(last, NOTE, text=shift_note(("hh-161", "161")))
+        self.gave(self.receiver, "hh-162")
+        self.served(self.original, "hh-162")
+        self.assertEqual(self.got(self.draft("ch-orig")), [])
+
+    def test_a_bill_from_before_the_challan_does_not_hold_it(self):
+        self.old_bill(bill_date=DAY(2026, 12, 1))
+        self.assertEqual(self.got(self.draft("ch-orig")), [("201", "161", D(130))])
+
+    def test_a_bill_of_another_vendor_does_not_hold_it(self):
+        self.old_bill(vendor=self.navkar)
+        self.assertEqual(self.got(self.draft("ch-orig")), [("201", "161", D(130))])
+
+    def test_a_person_decides_when_the_giving_house_got_new_material_before_the_bill(self):
+        self.set(self.giver, "Phase 1 delivery date (latest)", day=DAY(2026, 12, 11))
+        self.old_bill(bill_date=DAY(2026, 12, 15))
+        self.assertIn("House 43 got material twice, and it cannot be told which one that bill is for", self.refused("ch-orig", number="B/2"))
+        self.old_bill(bill_date=DAY(2026, 12, 9))
+        self.assertEqual(self.got(self.draft("ch-orig")), [])
+
+    def test_a_saved_bill_keeps_the_receiving_house(self):
+        self.old_bill(bill_date=DAY(2026, 12, 1))
+        saved = self.bill("ch-orig", number="B/2")
+        self.old_bill(bill_date=DAY(2026, 12, 6))
+        self.assertEqual(self.got(self.draft("ch-orig", invoice=saved, bill_number="B/2")), [("201", "161", D(130))])
 
 
 class OlderBillOfTheGivingHouseTests(ExtraCase):

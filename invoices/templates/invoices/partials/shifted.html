@@ -1,0 +1,5 @@
+{# What a shift did, or asks, on this bill: give shifts (shifted_bills.shown). #}
+{% for shift in shifts %}<div class="ws-banner inv-shift{% if shift.state == "changed" %} inv-shift--done{% endif %}">
+  <p><strong>{{ shift.words }}.</strong> {% if shift.state == "changed" %}This bill names house {{ shift.receiver_number }} instead of {{ shift.giver_number }}; the amounts are the same. Changed by {% if shift.changed_by %}{{ shift.changed_by.get_full_name|default:shift.changed_by.username }}{% else %}the system{% endif %} on {{ shift.changed_on|date:"d-M-Y" }}.{% else %}{{ shift.reason }}.{% endif %}</p>
+  {% if shift.button %}<form method="post" action="{% url 'invoices:bill_shift' shift.invoice_id shift.pk shift.button.0 %}">{% csrf_token %}<button class="inv-btn" data-confirm="{{ shift.button.1 }} on this bill? The amounts stay the same.">{{ shift.button.1 }}</button></form>{% endif %}
+</div>{% endfor %}

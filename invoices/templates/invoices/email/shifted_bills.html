@@ -1,0 +1,19 @@
+{% extends "verification/email/base.html" %}
+{% block title %}Invoices: material shifted to another house{% endblock %}
+{% block body %}
+{% if changed %}<p>Hello, this is only to let you know: the material below was shifted to another house in AVNI, and the invoices that have it are now changed to the new house too. Nothing needs to be done for these.</p>
+<p>Only the house number changed. The amounts are the same, and the material will not be billed again.</p>
+<h3>Invoices changed to the new house</h3>
+<table class="data">
+  <tr><th>Slum</th><th>Challan</th><th>Invoice</th><th>Phase</th><th>House</th><th>Shifted on</th></tr>
+  {% for row in changed %}<tr><td>{{ row.slum }}<br><span class="muted">{{ row.city }}</span></td><td>{{ row.challan|default:"—" }}</td><td><a href="{{ row.link }}">{{ row.bill }}</a><br><span class="muted">{{ row.vendor }}, {{ row.status }}</span></td><td>{{ row.phase }}</td><td><strong>{{ row.giver }} → {{ row.receiver }}</strong></td><td>{{ row.day }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if waiting %}{% if changed %}<h3>Not changed yet</h3>
+<p>The material on these invoices was shifted too, but the house number could not be changed by itself. The last column says what is needed.</p>
+{% else %}<p>Hello, the material below was shifted to another house in AVNI. These invoices still have the first house: the number could not be changed by itself. The last column says what is needed.</p>
+{% endif %}<table class="data">
+  <tr><th>Slum</th><th>Challan</th><th>Invoice</th><th>Shifted</th><th>What to do</th></tr>
+  {% for row in waiting %}<tr><td>{{ row.slum }}<br><span class="muted">{{ row.city }}</span></td><td>{{ row.challan|default:"—" }}</td><td><a href="{{ row.link }}">{{ row.bill }}</a><br><span class="muted">{{ row.vendor }}, {{ row.status }}</span></td><td>{{ row.phase }}<br><strong>{{ row.giver }} → {{ row.receiver }}</strong><br><span class="muted">{{ row.day }}</span></td><td>{{ row.reason }}.</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}
+{% block footer_link %}Open invoices{% endblock %}

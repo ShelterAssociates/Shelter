@@ -51,6 +51,12 @@ class HouseTests(AvniCase):
         self.assertEqual(house["vendors"], {"p1": {self.vendor.id}, "p2": {self.navkar.id}})
         self.assertEqual(house["number"], "416")
 
+    def test_the_door_vendor_of_the_old_form(self):
+        """Daily Reporting asks it as "Third Phase Vendor <city>", without the word door."""
+        entry = self.daily("hh-2", {"Bricks": "Shree Sai Krupa Enterprises"})
+        self.answer(entry, "Third Phase Vendor NMMC", coded="Navkar hardware", alias=True)
+        self.assertEqual(sources.houses(self.slum.id)["hh-2"]["vendors"], {"p1": {self.vendor.id}, "p3": {self.navkar.id}})
+
     def test_newest_tracking_record_wins(self):
         self.tracking("hh-1", when=DAY(2026, 12, 1), kit="Type B - 2 walls and 1 door wall", uuid="tr-old")
         self.tracking("hh-1", when=DAY(2026, 12, 9), kit="Type C - 1 wall and 1 door wall", uuid="tr-new")

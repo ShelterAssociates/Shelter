@@ -687,6 +687,10 @@ select.ws-input { height: auto; min-height: 38px; line-height: 1.3; padding: 7px
 .inv-badge--paid { color: var(--inv-green); background: #d5ead9; border-color: #b7d8be; white-space: nowrap; }
 .inv-badge--unpaid { color: #614600; background: #f8eac0; border-color: #e6d092; white-space: nowrap; }
 .inv-badge--missing { color: #8c2f27; background: var(--inv-red-soft); border-color: #e6bfbb; }
+.inv-badge--shifted { color: #2f5575; background: #dfe9f2; border-color: #c3d4e4; white-space: nowrap; }
+.inv-shift { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.inv-shift p { margin: 0; flex: 1 1 320px; }
+.inv-shift--done { background: var(--ws-line-soft); color: var(--ws-ink); }
 .inv-badge--quiet { color: var(--inv-muted); font-weight: 400; padding-left: 0; padding-right: 0; }
 .inv-table tr.is-paid > td { background: #eef6f0; }
 .inv-excel { margin-left: auto; }

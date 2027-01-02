@@ -94,6 +94,7 @@ def completed_not_given(city, today, asked=None):
 
 
 def figures(user, city, month, today):
+    from invoices import shifted_bills
     from invoices.house_report import Funders
 
     bills = list(counted(city))
@@ -153,6 +154,10 @@ def figures(user, city, month, today):
     if held.exists():
         for_you.append({"kind": "held", "text": "{} bill{} cannot be paid yet: requests still open".format(
             held.count(), "s" if held.count() != 1 else ""), "invoice": None})
+    waits = shifted_bills.waiting_in(city)
+    if waits:
+        for_you.append({"kind": "shifted", "text": "{} for a house change: material was shifted".format(
+            "1 bill waits" if waits == 1 else "{} bills wait".format(waits)), "invoice": None})
     for_you += [{"kind": "answer", "text": "Data team {}: house {} ({})".format(
         "corrected" if request.status == "done" else "rejected", request.household_number, request.get_what_display().lower()),
         "invoice": request.invoice_id} for request in answered]

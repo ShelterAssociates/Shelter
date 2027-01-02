@@ -25,7 +25,8 @@ QUANTITY_STEP = Decimal("0.001")
 NEARLY = Decimal("0.05")
 NO_CHALLAN = "No challan (old screen)"
 COPY_KINDS = ("copied", "recopied")
-MARK_KINDS = ("note", "collected", "uncollect", "payment")      # kept over a copy, and no change of the bill itself
+# Kept over a copy, and no change of the bill itself; a shift changes the old bill too (shifted_bills).
+MARK_KINDS = ("note", "collected", "uncollect", "payment", "shifted")
 
 
 class Report:
@@ -62,12 +63,21 @@ def vendor_for(old, report):
     return vendor
 
 
+def named_phase(item):
+    return material_phase(item.material_type.name, Counter([item.phase] if item.phase else [])) or "p1"
+
+
+def material_phase_of(item):
+    """The phase of an old item that names none: its material's."""
+    material = Material.objects.filter(old_material=item.material_type).first()
+    return material.phase if material else named_phase(item)
+
+
 def material_for(item, report):
     material = Material.objects.filter(old_material=item.material_type).first()
     if material is None:
         material = Material.objects.create(
-            name=tidy_name(item.material_type.name)[:200], unit=item.unit or "3", is_active=False,
-            phase=material_phase(item.material_type.name, Counter([item.phase] if item.phase else [])) or "p1",
+            name=tidy_name(item.material_type.name)[:200], unit=item.unit or "3", is_active=False, phase=named_phase(item),
             display_order=int(item.material_type.display_order or 0), old_material=item.material_type)
         report.created_materials.append(material.name)
     return material
@@ -75,7 +85,9 @@ def material_for(item, report):
 
 def old_lines(old, report, held, number):
     """Draft-shaped lines of an old bill; unreadable houses are skipped and listed, repeats kept with a reason."""
-    found = []
+    from invoices.shifted_bills import came_from_of
+
+    found, came_from = [], came_from_of(old.pk)
     for item in old.invoiceitems_set.select_related("material_type").order_by("id"):
         material = material_for(item, report)
         phase = OLD_PHASES.get(item.phase or "", material.phase)
@@ -95,8 +107,9 @@ def old_lines(old, report, held, number):
             if repeat:
                 report.repeats.append({"number": number, "house": stored, "material": material.name})
             held.add(key)
+            giver = came_from.get((item.slum_id, house_key(stored), phase), "")
             houses.append({"uuid": "", "number": stored, "quantity": quantity, "qty_source": "copied",
-                           "kit_type": "", "avni_vendors": [], "shifted_from": "", "sponsor": None, "sponsor_project": None,
+                           "kit_type": "", "avni_vendors": [], "shifted_from": giver, "came_from": [giver] if giver else [], "sponsor": None, "sponsor_project": None,
                            "avni_sponsor": "", "problems": [], "eligible": None, "repeat_reason": repeat})
         tax = money.to_decimal(item.tax)
         figures = money.line([house["quantity"] for house in houses], rate, tax, tax > 0)

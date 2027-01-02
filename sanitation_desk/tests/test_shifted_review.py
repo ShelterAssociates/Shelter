@@ -234,7 +234,9 @@ class TrialBillTests(ShiftCase):
         line = InvoiceLine.objects.create(invoice=invoice, slum=self.slum, material=bricks, phase="p1", source="toilet", rate=1, gst_percent=0)
         InvoiceHouse.objects.create(line=line, slum=self.slum, household_number="43", material=bricks, phase="p1", quantity=1,
                                     qty_source="kit", is_active=False)
-        self.refused("Bill T-1 (Krupa) holds Phase 1 of house 43.")
+        self.assertEqual(self.one()["reason"], "", "it takes the new house when it is opened")
+        InvoiceHouse.objects.update(household_number="161", household_key="161")
+        self.refused("Bill T-1 (Krupa) holds Phase 1 of house 161.")
         Invoice.objects.update(status="cancelled")
         self.assertEqual(self.one()["reason"], "")
 
