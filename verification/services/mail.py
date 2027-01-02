@@ -187,36 +187,54 @@ def challan_summary(city_id, cache):
 
 
 def daily_mails(since, test_to=None):
-    """[(to, cc, context)]: per city, one email for each group of responsible people with something waiting at their
-    levels, to them only: a later level hears only about papers the levels before it have passed. A level with nobody
-    named goes to the purpose's To and CC."""
+    """[(to, cc, context)]: one email of every city for each group of responsible people, only when something came to their
+    levels since the last one. A later level hears only about papers the levels before it have passed. A level with
+    nobody named goes to the purpose's To and CC."""
     if not is_on(DAILY) and not test_to:
         return []
-    cache, now, mails = steps.chains(), timezone.now(), []
+    cache, now, readers = steps.chains(), timezone.now(), OrderedDict()
+
+    def part(people, city_id, city_name):
+        cities = readers.setdefault(people, OrderedDict())
+        return cities.setdefault(city_id, {"city": city_name, "sections": [], "waiting": 0, "late": 0, "new": 0,
+                                           "mine": link("workbench", tab=CHALLAN, status="todo", city=city_id)})
+
     for city_id, city_name in sorted(city_names().items(), key=lambda pair: pair[1]):
-        audiences = OrderedDict()
         for (step, _), items in due_items([(step, city_id) for step in city_steps(city_id, cache)], cache).items():
-            audience = audiences.setdefault(tuple(without(addresses_of(step, city_id), [])),
-                                            {"sections": [], "waiting": 0, "late": 0})
-            audience["waiting"] += len(items)
-            audience["late"] += sum(1 for item in items if (now - item.due_since).days > step.due_days)
+            row = part(tuple(without(addresses_of(step, city_id), [])), city_id, city_name)
+            row["waiting"] += len(items)
+            row["late"] += sum(1 for item in items if (now - item.due_since).days > step.due_days)
             fresh = [item for item in items if item.due_since >= since]
             if fresh:
                 lines = daily_lines(fresh, step, steps.chain(step.kind, city_id, cache)[0].order)
-                audience["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
-                                             "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
+                row["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
+                                        "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
+                row["new"] += len(fresh)
         section = accounts_section(city_id, since)
         if section:
             chain = steps.chain(CHALLAN, city_id, cache)
             people = tuple(without(addresses_of(chain[0], city_id), [])) if chain else ()
-            audiences.setdefault(people, {"sections": [], "waiting": 0, "late": 0})["accounts"] = section
-        summary = challan_summary(city_id, cache) if audiences else []
-        for people, audience in audiences.items():
-            to, cc = (list(people), []) if people else to_and_cc(DAILY, [])
-            mails.append((to, cc, dict(audience, city=city_name, summary=summary,
-                                       mine=link("workbench", tab=CHALLAN, status="todo", city=city_id),
-                                       new=sum(section["count"] for section in audience["sections"]))))
-    return mails
+            part(people, city_id, city_name)["accounts"] = section
+    return [daily_mail(people, list(cities.items()), cache) for people, cities in readers.items()
+            if test_to or any(is_new(row) for row in cities.values())]
+
+
+def is_new(row):
+    asked = row.get("accounts")
+    return bool(row["sections"] or asked and (asked["new"] or any(check["new"] for check in asked["checks"])))
+
+
+def daily_mail(people, cities, cache):
+    """(to, cc, context): the cities with something new in full, the others in one line."""
+    to, cc = (list(people), []) if people else to_and_cc(DAILY, [])
+    rows = [row for _, row in cities]
+    return to, cc, {
+        "cities": [dict(row, summary=challan_summary(city_id, cache)) for city_id, row in cities if is_new(row)],
+        "others": [row for row in rows if row["waiting"] and not is_new(row)],
+        "waiting": sum(row["waiting"] for row in rows), "late": sum(row["late"] for row in rows),
+        "new": sum(row["new"] for row in rows), "asked": sum(row["accounts"]["open"] for row in rows if row.get("accounts")),
+        "mine": link("workbench", tab=CHALLAN, status="todo"),
+    }
 
 
 def accounts_section(city_id, since):
@@ -234,10 +252,9 @@ def accounts_section(city_id, since):
 
 
 def send_daily(to, cc, context, test_to=None):
-    asked = context.get("accounts")
-    subject = "Data verification, {}: {} waiting for you{}{}".format(
-        context["city"], context["waiting"], ", {} new".format(context["new"]) if context["new"] else "",
-        ", {} request{} from Accounts".format(asked["open"], "" if asked["open"] == 1 else "s") if asked and asked["open"] else "")
+    subject = "Data verification: {} waiting for you{}{}".format(
+        context["waiting"], ", {} new".format(context["new"]) if context["new"] else "",
+        ", {} request{} from Accounts".format(context["asked"], "" if context["asked"] == 1 else "s") if context["asked"] else "")
     deliver(to, cc, subject, "verification/email/daily.html", context, test_to)
 
 
@@ -376,8 +393,6 @@ def send_team(city_id, city_name, test_to=None):
     to, cc, bcc = contacts.recipients_for(purpose)
     if not to and not test_to:
         raise LookupError("No To contact on the email purpose {}".format(purpose))
-    cache = steps.chains()
-    checkers = [address for step in city_steps(city_id, cache) for address in addresses_of(step, city_id)]
     context = {
         "city": city_name, "fresh": fresh[:SHOWN], "fresh_total": len(fresh), "pending": pending[:SHOWN],
         "pending_total": len(pending), "total": total, "shown_rows": SHOWN, "again": again, "most": most_often(rejected),
@@ -386,7 +401,7 @@ def send_team(city_id, city_name, test_to=None):
     new = len(fresh) + new_missing
     subject = "{}: {} papers to upload or correct in AVNI ({} new, {} still from before)".format(
         city_name, total, new, total - new)
-    deliver(to, without(cc + checkers, to), subject, "verification/email/team_daily.html", context, test_to,
+    deliver(to, without(cc, to), subject, "verification/email/team_daily.html", context, test_to,
             [workbook(city_name, rejected, gaps)], bcc)
     if not test_to:
         stamp(rejected, gaps)
