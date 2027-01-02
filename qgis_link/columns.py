@@ -9,7 +9,11 @@ PERSONAL_KEYS = (
     "group_og5bx85/Full_name_of_the_head_of_the_household", "group_el9cl08/Enter_the_10_digit_mobile_number",
     "group_el9cl08/Aadhar_number", "name", "phone_number", "aadhar_number",
 )
-# "overview" repeats other groups and holds the name; "mhm" is menstrual hygiene data of one house.
+# Which house got a menstrual cup, and when. Off until an administrator ticks it, like a personal detail.
+CUP_KEYS = ("mhm_cup_given", "mhm_first_cup")
+CUP_GROUP = "mhm"
+OWN_TICK_KEYS = PERSONAL_KEYS + CUP_KEYS
+# "overview" repeats other groups and holds the name; "mhm" is menstrual hygiene data of one house: only CUP_KEYS may leave it.
 NEVER_GROUPS = ("invoices", "deliveries", "overview", "mhm")
 NEVER_KEYS = tuple(AMOUNT_KEYS) + (
     "family_photo_url", "toilet_photo_url", "ff_url", "ff_uuid", "rhs_uuid", "Household_id", "tc_id", "sbm_id",
@@ -25,7 +29,7 @@ STARTING_NAME = "GIS standard"
 
 VISIT_PREFIX = "visit:"
 # Menstrual hygiene is not shared, so a form or activity about it is not shared by its name either.
-HEALTH_WORDS = re.compile(r"menstru|\bmhm\b", re.IGNORECASE)
+HEALTH_WORDS = re.compile(r"menstru|masik|(?<![a-z])(?:m\.?h\.?m|cups?)(?![a-z])|मासिक|पाळी|मेन्स्ट्रु|कप(?!ड)", re.IGNORECASE)
 
 DATE_KEYS = (
     "Date_of_survey", "agreement_date_str", "septic_tank_date_str", "phase_one_material_date_str",
@@ -76,7 +80,8 @@ def ticked(value):
 def shared_groups(profile):
     """Group keys this profile shares, in the mastersheet's order."""
     chosen = ticked(profile.groups)
-    return [group["key"] for group in fixed_groups() if group["key"] in chosen and group["key"] in OFFERED_GROUPS]
+    found = [group["key"] for group in fixed_groups() if group["key"] in chosen and group["key"] in OFFERED_GROUPS]
+    return found + ([CUP_GROUP] if ticked(profile.personal) & set(CUP_KEYS) else [])
 
 
 def dynamic_column_may_leave(group_key, key, known):
@@ -92,7 +97,7 @@ def may_leave(key, profile):
     """The last question before a value is sent, asked again whatever was decided before."""
     if key in NEVER_KEYS:
         return False
-    return key not in PERSONAL_KEYS or key in ticked(profile.personal)
+    return key not in OWN_TICK_KEYS or key in ticked(profile.personal)
 
 
 def chosen_columns(profile, groups):
@@ -105,12 +110,14 @@ def chosen_columns(profile, groups):
     found, seen = [], set()
     for group in groups:
         group = fixed.get(group) if isinstance(group, str) else group
-        if not group or group["key"] not in shared or group["key"] in NEVER_GROUPS:
+        if not group or group["key"] not in shared or (group["key"] in NEVER_GROUPS and group["key"] != CUP_GROUP):
             continue
         for column in group["columns"]:
             key = column["data"]
-            if key in PERSONAL_KEYS:
+            if key in OWN_TICK_KEYS:
                 allowed = key in ticked(profile.personal)
+            elif group["key"] == CUP_GROUP:
+                allowed = False
             elif group["key"] in DYNAMIC_GROUPS:
                 allowed = dynamic_column_may_leave(group["key"], key, known)
             else:
@@ -135,12 +142,22 @@ def shared_now(profile):
 
 def page_groups():
     """What the sharing page can offer: no group or column that never leaves, and no personal one."""
-    hidden = set(NEVER_KEYS) | set(PERSONAL_KEYS)
+    hidden = set(NEVER_KEYS) | set(OWN_TICK_KEYS)
     return [{
         "key": group["key"], "title": group["title"], "dynamic": group["key"] in DYNAMIC_GROUPS,
         "columns": [{"key": column["data"], "title": column["title"]} for column in group["columns"]
                     if column["data"] not in hidden],
     } for group in fixed_groups() if group["key"] in OFFERED_GROUPS]
+
+
+def cup_columns():
+    titles = {column["data"]: column["title"] for group in fixed_groups() if group["key"] == CUP_GROUP for column in group["columns"]}
+    return [{"key": key, "title": titles.get(key, key)} for key in CUP_KEYS]
+
+
+def group_titles():
+    """{key: title} of every group a profile can share."""
+    return dict({group["key"]: group["title"] for group in page_groups()}, **{CUP_GROUP: "Menstrual cups"})
 
 
 def personal_columns():

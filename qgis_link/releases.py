@@ -8,14 +8,17 @@ import struct
 import zipfile
 import zlib
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from qgis_link import activity
 from qgis_link.models import PluginRelease
 from utils.uploads import validate_zip
 
 FOLDER = "shelter_qgis"
+TRIAL_FILE = FOLDER + "/plugin.env"      # names the trial server; only in a zip from trial/start.sh
 OLDEST_QGIS = (3, 34)
 VERSION = re.compile(r"(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})")
 QGIS_VERSION = re.compile(r"([0-9]{1,3})\.([0-9]{1,3})(?:\.[0-9]{1,3})?")
@@ -49,10 +52,12 @@ def highest(versions):
     return max(versions, key=lambda version: version_key(version) or (), default="")
 
 
-def minimum():
-    """The highest minimum among the releases everyone gets, or "". A pilot forces nobody but its own people."""
-    return highest(PluginRelease.objects.filter(stage="everyone").exclude(min_version="")
-                   .values_list("min_version", flat=True))
+def minimum(user=None):
+    """The highest minimum among the releases everyone gets, or "". A pilot forces nobody but its own people: give the `user`."""
+    may = Q(stage="everyone")
+    if user is not None:
+        may |= Q(stage="pilot", pk__in=PluginRelease.pilot_users.through.objects.filter(user=user).values("pluginrelease"))
+    return highest(PluginRelease.objects.filter(may).exclude(min_version="").values_list("min_version", flat=True))
 
 
 def offer_for(user):
@@ -97,6 +102,7 @@ def inspect(file):
             check_entries(archive.infolist())
             broken = archive.testzip()
             metadata = metadata_of(archive)
+            check_trial(archive.namelist())
     except NotAPlugin:
         raise
     except UNREADABLE:
@@ -136,6 +142,15 @@ def check_name(name):
         raise NotAPlugin("The ZIP file must hold one folder named {}.".format(FOLDER))
 
 
+def check_trial(names):
+    """A trial zip on the live server would send every laptop to the trial computer, and the other way round."""
+    if (TRIAL_FILE in names) == settings.QGIS_TRIAL:
+        return
+    if settings.QGIS_TRIAL:
+        raise NotAPlugin("This is the trial server. Upload the zip whose name ends in -trial, made with trial/start.sh.")
+    raise NotAPlugin("This is a trial zip, which works only with the trial server. Upload the zip made with package.py.")
+
+
 def metadata_of(archive):
     names = archive.namelist()
     for needed in ("metadata.txt", "__init__.py"):
@@ -160,20 +175,16 @@ def metadata_of(archive):
     return {"version": version, "qgis_minimum": qgis_minimum}
 
 
-def save(file, min_version, message, by, now):
+def save(file, message, by, now):
     """Keep an uploaded plugin zip as a pilot for nobody yet. ValueError, with a sentence for the page, when it can't be used."""
     version = inspect(file)["version"]
-    min_version, message = (min_version or "").strip(), " ".join((message or "").replace("\x00", "").split())
-    if min_version and version_key(min_version) is None:
-        raise ValueError("The minimum version must be three numbers, like 1.0.0.")
-    if older(version, min_version):
-        raise ValueError("The minimum version can't be newer than this release, {}.".format(version))
+    message = " ".join((message or "").replace("\x00", "").split())
     if len(message) > MESSAGE_AT_MOST:
         raise ValueError("The message can't be longer than {} characters.".format(MESSAGE_AT_MOST))
     taken = "Version {} was uploaded before. Give the plugin a new version.".format(version)
     if PluginRelease.objects.filter(version=version).exists():
         raise ValueError(taken)
-    release = PluginRelease(version=version, min_version=min_version, message=message, sha256=checksum(file),
+    release = PluginRelease(version=version, message=message, sha256=checksum(file),
                             size=size_of(file), stage="pilot", created_on=now)
     release.file.save("{}-{}.zip".format(FOLDER, version), file, save=False)
     try:
@@ -186,14 +197,17 @@ def save(file, min_version, message, by, now):
     return release
 
 
-def set_stage(release, stage, users, by, now):
-    """pilot (for `users`), everyone or withdrawn. The pilot's people are kept when `users` is None."""
+def set_stage(release, stage, users, by, now, compulsory=False):
+    """pilot (for `users`), everyone or withdrawn. The pilot's people are kept when `users` is None.
+
+    compulsory: the people who get it can't go on with an older version."""
     if stage not in dict(PluginRelease.STAGES):
         raise ValueError("Unknown stage: {}".format(stage))
     with transaction.atomic():
         release = PluginRelease.objects.select_for_update().get(pk=release.pk)
         release.stage = stage
-        release.save(update_fields=["stage"])
+        release.min_version = release.version if compulsory and stage != "withdrawn" else ""
+        release.save(update_fields=["stage", "min_version"])
         if stage == "pilot" and users is not None:
             release.pilot_users.set(users)
         note(release, by)
@@ -201,4 +215,5 @@ def set_stage(release, stage, users, by, now):
 
 
 def note(release, by):
-    activity.note("release", by, detail={"version": release.version, "stage": release.stage})
+    activity.note("release", by, detail={
+        "version": release.version, "stage": release.stage, **({"compulsory": True} if release.min_version else {})})

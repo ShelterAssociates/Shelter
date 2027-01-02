@@ -132,14 +132,16 @@ class SignInTests(SignInCase):
         make_person("lata.gis", password=short + "x")
         self.assert_answer(self.sign_in("lata.gis", short + "x"), 403, "laptop_waiting")
 
-    def test_old_plugin_is_told_before_the_password_is_looked_at(self):
+    def test_old_plugin_may_sign_in_but_gets_only_its_update(self):
         PluginRelease.objects.create(version="2.0.0", min_version="1.1.0", file="a.zip", sha256="0" * 64, size=1,
                                      stage="everyone", created_on=timezone.now())
-        for password in (PASSWORD, WRONG):
-            response = self.sign_in(password=password)
-            self.assertEqual((response.status_code, response.json()),
-                             (426, {"error": "update_plugin", "min_plugin": "1.1.0"}))
-        self.assertEqual(self.sign_in(plugin_version="1.1.0").status_code, 200)
+        self.assert_answer(self.sign_in(password=WRONG), 401, "wrong_password")
+        response = self.sign_in()
+        self.assertEqual(response.status_code, 200)
+        headers = headers_for(response.json()["token"])
+        refused = self.client.get(CITIES, **headers)
+        self.assertEqual((refused.status_code, refused.json()), (426, {"error": "update_plugin", "min_plugin": "1.1.0"}))
+        self.assertEqual(self.client.get("/qgis/api/plugin/", **headers).json()["version"], "2.0.0")
 
     def test_unreadable_bodies_are_bad_requests(self):
         for fields in ({"username": None}, {"username": ["asha.gis"]}, {"username": " "}, {"username": "a\x00b"},

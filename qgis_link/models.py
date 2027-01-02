@@ -49,6 +49,7 @@ class Profile(models.Model):
     groups = JSONField(default=list, blank=True)
     columns = JSONField(default=list, blank=True)
     personal = JSONField(default=list, blank=True)
+    may_make_maps = models.BooleanField(default=False)
     may_get_latest = models.BooleanField(default=False)
     latest_gap_minutes = models.PositiveIntegerField(default=60)
     latest_daily_limit = models.PositiveIntegerField(default=5)

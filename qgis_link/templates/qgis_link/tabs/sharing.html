@@ -2,15 +2,16 @@
 {% block page %}
 <section class="ql-section" aria-labelledby="ql-profiles">
   <div class="ql-head"><h2 id="ql-profiles">Sharing profiles</h2><a class="ql-btn" href="{% url 'qgis:tab' 'sharing' %}?profile=new#ql-editor">New profile</a></div>
-  <p class="ql-small">A profile says which data a person receives. People get theirs on the <a href="{% url 'qgis:tab' 'people' %}">People and laptops</a> tab.</p>
+  <p class="ql-small">A profile says which data a person receives. People get theirs on the <a href="{% url 'qgis:tab' 'people' %}">People and laptops</a> tab. The switch turns the making of factsheet and city maps in QGIS on or off for everybody with that profile.</p>
   {% if profiles %}
   <table class="ql-table" aria-label="Sharing profiles">
-    <thead><tr><th scope="col">Profile</th><th scope="col">Given to</th><th scope="col" class="ql-num">Groups</th><th scope="col" class="ql-num">Columns</th><th scope="col">Personal details</th><th scope="col">Get latest</th><th scope="col">Changed</th></tr></thead>
+    <thead><tr><th scope="col">Profile</th><th scope="col">Given to</th><th scope="col" class="ql-num">Groups</th><th scope="col" class="ql-num">Columns</th><th scope="col">Personal details</th><th scope="col">Factsheet and city maps</th><th scope="col">Get latest</th><th scope="col">Changed</th></tr></thead>
     <tbody>
     {% for row in profiles %}<tr{% if row.current %} class="is-current"{% endif %}>
       <td data-label="Profile"><a href="{% url 'qgis:tab' 'sharing' %}?profile={{ row.profile.pk }}#ql-editor">{{ row.profile.name }}</a></td>
       <td data-label="Given to">{{ row.people }}</td><td data-label="Groups" class="ql-num">{{ row.groups }}</td><td data-label="Columns" class="ql-num">{{ row.columns }}</td>
       <td data-label="Personal details">{% if row.personal %}<span class="ql-tag ql-tag--stop">{{ row.personal }} shared</span>{% else %}None{% endif %}</td>
+      <td data-label="Factsheet and city maps">{% if row.may_edit %}<form method="post" action="{% url 'qgis:profile_maps' row.profile.pk %}">{% csrf_token %}<button class="ql-switch{% if row.profile.may_make_maps %} is-on{% endif %}" role="switch" aria-checked="{{ row.profile.may_make_maps|yesno:"true,false" }}" name="on" value="{{ row.profile.may_make_maps|yesno:"0,1" }}"><span class="ql-track" aria-hidden="true"></span>{{ row.profile.may_make_maps|yesno:"On,Off" }}<span class="ql-sr">: factsheet and city maps for {{ row.profile.name }}</span></button></form>{% else %}{{ row.profile.may_make_maps|yesno:"On,Off" }}{% endif %}</td>
       <td data-label="Get latest">{{ row.profile.may_get_latest|yesno:"Yes,No" }}</td><td data-label="Changed">{{ row.profile.changed_on|date:"j M Y" }}</td>
     </tr>{% endfor %}
     </tbody>
@@ -25,7 +26,7 @@
 <section class="ql-section ql-card" id="ql-editor" aria-labelledby="ql-editor-title">
   <h2 id="ql-editor-title">{% if editor.profile %}{{ editor.profile.name }}{% else %}New profile{% endif %}</h2>
   {% if editor.errors %}<ul class="ql-note ql-note--stop" role="alert">{% for error in editor.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
-  {% if not editor.may_edit %}<p class="ql-note">This profile shares personal details, so only an administrator can change it.</p>
+  {% if not editor.may_edit %}<p class="ql-note">This profile shares personal details or cup data, so only an administrator can change it.</p>
   {% else %}
   <form method="post" action="{% if editor.profile %}{% url 'qgis:profile_save' editor.profile.pk %}{% else %}{% url 'qgis:profile_new' %}{% endif %}" id="ql-profile-form">{% csrf_token %}
     <label class="ql-field">Name<input type="text" name="name" maxlength="80" required value="{{ editor.values.name }}"></label>
@@ -53,7 +54,17 @@
       <p><strong>Keep these off unless a map truly needs one.</strong> Names, phone numbers and Aadhaar numbers then lie on every laptop with this profile. Each download with them is marked.</p>
       <div class="ql-columns">{% for column in editor.personal %}<label class="ql-check"><input type="checkbox" name="personal" value="{{ column.key }}"{% if column.ticked %} checked{% endif %}> {{ column.title }}</label>{% endfor %}</div>
     </fieldset>
-    {% else %}<p class="ql-small">Off. Only an administrator can share names, phone numbers or Aadhaar numbers.</p>{% endif %}
+    <h3>Menstrual cups</h3>
+    <fieldset class="ql-group ql-group--stop">
+      <legend class="ql-sr">Menstrual cups</legend>
+      <p>For the map of houses where a cup was given. This is health data of one house: tick it only for the people who make that map. What a woman said about using the cup is never shared.</p>
+      <div class="ql-columns">{% for column in editor.cups %}<label class="ql-check"><input type="checkbox" name="personal" value="{{ column.key }}"{% if column.ticked %} checked{% endif %}> {{ column.title }}</label>{% endfor %}</div>
+    </fieldset>
+    {% else %}<p class="ql-small">Off. Only an administrator can share names, phone numbers, Aadhaar numbers or menstrual cups.</p>{% endif %}
+
+    <h3>Making maps</h3>
+    <label class="ql-check"><input type="checkbox" name="may_make_maps" value="1"{% if editor.values.may_make_maps %} checked{% endif %}> May make factsheet maps, city maps and pages</label>
+    <p class="ql-small">Shows the buttons that make a picture, a PDF or a page. Without it a person still sees the layers of every factsheet map and city map, in QGIS only.</p>
 
     <h3>Get latest from the field</h3>
     <div class="ql-row">

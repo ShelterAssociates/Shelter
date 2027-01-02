@@ -33,6 +33,7 @@ class ProfileForm(forms.Form):
     groups = KeysField()
     columns = KeysField()
     personal = KeysField()
+    may_make_maps = forms.BooleanField(required=False)
     may_get_latest = forms.BooleanField(required=False)
     latest_gap_minutes = forms.IntegerField(min_value=1, max_value=1440, required=False,
                                             error_messages=out_of_range("Minutes between two syncs", 1, 1440))
@@ -56,8 +57,8 @@ class ProfileForm(forms.Form):
     def clean_personal(self):
         wanted = self.cleaned_data["personal"]
         if wanted and not self.by.is_superuser:
-            raise ValidationError("Only an administrator can share names, phone numbers or Aadhaar numbers.")
-        offered = [column["key"] for column in columns.personal_columns()]
+            raise ValidationError("Only an administrator can share names, phone numbers, Aadhaar numbers or menstrual cups.")
+        offered = [column["key"] for column in columns.personal_columns() + columns.cup_columns()]
         return [key for key in offered if key in wanted]
 
     def clean_latest_gap_minutes(self):
@@ -77,14 +78,15 @@ class ProfileForm(forms.Form):
             groups.append(group["key"])
             for column in group["columns"]:
                 key = column["key"]
-                if key in ticked and key not in kept and key not in columns.NEVER_KEYS and key not in columns.PERSONAL_KEYS:
+                if key in ticked and key not in kept and key not in columns.NEVER_KEYS and key not in columns.OWN_TICK_KEYS:
                     kept.append(key)
         found["groups"], found["columns"] = groups, kept
         return found
 
     def save(self):
         profile = self.profile or Profile()
-        for name in ("name", "groups", "columns", "personal", "may_get_latest", "latest_gap_minutes", "latest_daily_limit"):
+        for name in ("name", "groups", "columns", "personal", "may_make_maps", "may_get_latest", "latest_gap_minutes",
+                     "latest_daily_limit"):
             setattr(profile, name, self.cleaned_data[name])
         profile.save()
         return profile
@@ -150,7 +152,6 @@ class ReleaseForm(forms.Form):
 
     file = forms.FileField(error_messages={
         "required": "Choose the plugin's zip file.", "empty": "This file is empty. Choose the plugin's zip file."})
-    min_version = forms.CharField(max_length=20, required=False, error_messages=too_long("The oldest version", 20))
     message = forms.CharField(max_length=500, required=False, error_messages=too_long("What is new", 500))
 
 
@@ -159,6 +160,7 @@ class StageForm(forms.Form):
         "required": "Choose who gets it.", "invalid_choice": "Choose who gets it from the list."})
     users = forms.ModelMultipleChoiceField(User.objects.filter(is_active=True, qgis_profiles__isnull=False).distinct(), required=False,
                                            error_messages={"invalid_choice": "One of the chosen people has no sharing profile."})
+    compulsory = forms.BooleanField(required=False)
 
     def clean(self):
         found = super().clean()

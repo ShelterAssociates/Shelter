@@ -1,13 +1,17 @@
-"""Houses and boundaries as GeoJSON: longitude and latitude (EPSG:4326), flat, about 1 cm exact."""
+"""Houses, the other drawn layers and boundaries as GeoJSON: longitude and latitude (EPSG:4326), flat, about 1 cm exact."""
 
 from component.kmlparser import HOUSE_BASE_LAYER_CODE
-from component.models import Component
+from component.models import Component, Metadata
+from component.views import HIDE_POST_SBM_SLUM_IDS, HIDE_SBM_CITY_IDS, SBM_FILTER_NAMES, survey_shops
 from master.models import AdministrativeWard, ElectoralWard, Slum
 from qgis_link.numbers import drawn_key
 
 HOUSE_LAYER_CODE = HOUSE_BASE_LAYER_CODE
 SHOP_LAYER_NAME = "Shops"
 DECIMALS = 7
+# Sent on their own, or not a part of one slum's map.
+NO_MAP_STATUSES = ("sra", "road_widening")      # the slum map shows only a notice for these
+OTHER_LAYER_CODES = (HOUSE_LAYER_CODE, "SlumBoundary", "AdminArea")
 
 
 def house_components(slum):
@@ -67,6 +71,62 @@ def houses(slum):
         skipped += not parts
         features += [feature(part, {"house_no": drawn_key(raw), "raw": raw}) for part in parts]
     return collection(features, total=len(features), skipped=skipped)
+
+
+def place(point):
+    return [round(point[0], DECIMALS), round(point[1], DECIMALS)]
+
+
+def line(points):
+    """The line without heights and repeated points, or None when it has no length."""
+    found = []
+    for point in points:
+        if not found or found[-1] != place(point):
+            found.append(place(point))
+    return found if len(found) > 1 else None
+
+
+def drawn_parts(shape):
+    """[(GeoJSON type, coordinates)] of every point, line and polygon of a shape."""
+    if shape is None or shape.empty:
+        return []
+    if shape.geom_type == "Point":
+        return [("Point", place(shape.coords))]
+    if shape.geom_type in ("LineString", "LinearRing"):
+        found = line(shape.coords)
+        return [("LineString", found)] if found else []
+    if shape.geom_type == "Polygon":
+        return [("Polygon", part) for part in polygons(shape)]
+    return [part for one in shape for part in drawn_parts(one)]
+
+
+def layers_shown(slum):
+    """The drawn layers that the slum map (component.views.get_component) shows to everyone for this slum."""
+    shown = Metadata.objects.filter(type="C", visible=True, authenticate=False).exclude(name="Shops" if survey_shops(slum) else "Shop")
+    hides_sbm = slum.electoral_ward.administrative_ward.city_id in HIDE_SBM_CITY_IDS
+    if hides_sbm or str(slum.pk) in HIDE_POST_SBM_SLUM_IDS:
+        shown = shown.exclude(section__name="Status of sanitation (post SBM)")
+    return shown.exclude(name__in=SBM_FILTER_NAMES) if hides_sbm else shown
+
+
+def site(slum):
+    """The slum's other layers, as the public map shows them: {"kinds": [...], "features": [...]}. A feature names its kind by
+    its place in the list."""
+    if slum.current_status in NO_MAP_STATUSES:
+        return {"kinds": [], "features": []}
+    shown = layers_shown(slum).exclude(code__in=OTHER_LAYER_CODES).select_related("section")
+    rows = Component.objects.filter(component_slum=slum, metadata__in=list(shown.values_list("pk", flat=True)))
+    kinds, places = [], {}
+    for layer in shown.filter(pk__in=rows.order_by().values("metadata")).order_by("section__order", "order", "pk"):
+        look = layer.blob if isinstance(layer.blob, dict) else {}
+        places[layer.pk] = len(kinds)
+        kinds.append({"code": layer.code or "", "name": " ".join(layer.name.split()), "section": " ".join(layer.section.name.split()),
+                      "fill": str(look.get("polycolor") or ""), "line": str(look.get("linecolor") or "")})
+    features = []
+    for layer_id, name, shape in rows.order_by("id").values_list("metadata", "housenumber", "shape").iterator():
+        features += [{"type": "Feature", "geometry": {"type": kind, "coordinates": part},
+                      "properties": {"kind": places[layer_id], "name": name or ""}} for kind, part in drawn_parts(shape)]
+    return {"kinds": kinds, "features": features}
 
 
 def outlines(rows, *names):

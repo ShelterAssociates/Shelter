@@ -40,7 +40,9 @@ def note_refused(why, user, who):
 
 
 class SignInView(SwitchedView):
-    """Before a correct password every refusal reads the same, whoever's name was typed."""
+    """Before a correct password every refusal reads the same, whoever's name was typed.
+
+    An outdated plugin may sign in: without a key it could not fetch its own update. Every data route still refuses it."""
 
     def post(self, request):
         now = timezone.now()
@@ -52,7 +54,6 @@ class SignInView(SwitchedView):
         version = text_of(body, "plugin_version", 20)
         if not FINGERPRINT.fullmatch(fingerprint):
             raise Refused(400, "bad_request")
-        check_version(version)
         user = self.person(request, username, password)
         self.check_person(user, username, password)
         laptop = self.laptop(request, user, fingerprint, laptop_name, now)
@@ -109,13 +110,13 @@ class Plugin(KeyView):
     any_version = True
 
     def get(self, request):
-        minimum, withdrawn = releases.minimum(), releases.withdrawn()
+        minimum, withdrawn = releases.minimum(request.user), releases.withdrawn()
         release = releases.offer_for(request.user)
         if release is None:
             return Response({"version": "", "min_plugin": minimum, "message": "", "sha256": "", "size": 0,
                              "withdrawn": withdrawn})
         return Response({
-            "version": release.version, "min_plugin": releases.highest([minimum, release.min_version]),
+            "version": release.version, "min_plugin": minimum,
             "message": release.message, "sha256": release.sha256, "size": release.size, "withdrawn": withdrawn,
         })
 

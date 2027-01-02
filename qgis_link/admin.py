@@ -1,9 +1,9 @@
-"""Lists to read in the admin. Changes are made on the control page; only a laptop can be decided on here too."""
+"""Lists to read in the admin. Changes are made on the control page; here too a laptop can be decided on and map making switched on or off."""
 
 from django.contrib import admin, messages
 from django.utils import timezone
 
-from qgis_link import access, laptops
+from qgis_link import access, laptops, views_sharing
 from qgis_link.models import Activity, DayLift, Download, Laptop, PluginRelease, Profile, SignIn
 
 
@@ -30,9 +30,31 @@ class ReadOnly(admin.ModelAdmin):
 
 @admin.register(Profile)
 class ProfileAdmin(ReadOnly):
-    list_display = ("name", "may_get_latest", "changed_on")
-    fields = ("name", "users", "groups", "columns", "personal", "may_get_latest", "latest_gap_minutes",
-              "latest_daily_limit", "changed_on")
+    list_display = ("name", "may_make_maps", "may_get_latest", "changed_on")
+    fields = ("name", "users", "groups", "columns", "personal", "may_make_maps", "may_get_latest",
+              "latest_gap_minutes", "latest_daily_limit", "changed_on")
+    actions = ("maps_on", "maps_off")
+
+    def has_manage_permission(self, request):
+        return access.can_manage(request.user)
+
+    def switch(self, request, queryset, on):
+        for profile in queryset:
+            if views_sharing.may_edit(request.user, profile):
+                views_sharing.switch_maps(profile, on, request.user)
+            else:
+                self.message_user(request, "{} shares personal details, so only an administrator can change it.".format(profile.name), messages.WARNING)
+        self.message_user(request, "Done. The list shows who may make maps. Laptops follow at their next check, within an hour.", messages.SUCCESS)
+
+    def maps_on(self, request, queryset):
+        self.switch(request, queryset, True)
+
+    def maps_off(self, request, queryset):
+        self.switch(request, queryset, False)
+
+    maps_on.short_description = "Turn factsheet and city maps on"
+    maps_off.short_description = "Turn factsheet and city maps off"
+    maps_on.allowed_permissions = maps_off.allowed_permissions = ("manage",)
 
 
 @admin.register(Laptop)

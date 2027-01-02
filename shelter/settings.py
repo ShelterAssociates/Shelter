@@ -256,6 +256,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # QGIS plugin (qgis_link). Off until a server's local_settings.py sets QGIS_ENABLED = True.
 QGIS_ENABLED = False
+# True only on a trial server: its Plugin tab takes trial zips and no others.
+QGIS_TRIAL = False
 QGIS_SIGN_IN_DAYS = 7
 QGIS_SIGN_IN_MAX_DAYS = 30
 QGIS_OFFLINE_DAYS = 7

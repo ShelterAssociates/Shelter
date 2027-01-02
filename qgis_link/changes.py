@@ -156,7 +156,7 @@ def changeable(profile, groups=None):
     if profile is None:
         return {}
     shared = [group for group in shared_groups() if groups is None or group["key"] in groups]
-    never = set(NOT_CHANGED) | set(rows.FREE_TEXT_KEYS) | set(columns.PERSONAL_KEYS) | set(columns.NEVER_KEYS)
+    never = set(NOT_CHANGED) | set(rows.FREE_TEXT_KEYS) | set(columns.OWN_TICK_KEYS) | set(columns.NEVER_KEYS)
     allowed = set(columns.allowed_keys(profile, shared)) - never
     found = {}
     for group in shared:

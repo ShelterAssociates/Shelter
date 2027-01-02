@@ -24,6 +24,7 @@ from qgis_link.numbers import in_order, match_key
 
 logger = logging.getLogger(__name__)
 
+PARENT = "Parent_household_number"
 SURVEYED = "Surveyed"
 NOT_SURVEYED = "Not surveyed"
 CONSENT_NOT_GIVEN = "Consent not given"
@@ -189,7 +190,7 @@ def kind_of(column_key):
 
 def value_text(row, column_key):
     """One value as text, for change requests: Yes/No, YYYY-MM-DD, a plain number or the text itself."""
-    if column_key in columns.NEVER_KEYS or column_key in columns.PERSONAL_KEYS:
+    if column_key in columns.NEVER_KEYS or column_key in columns.OWN_TICK_KEYS:
         return ""
     value, as_typed, readable = cell(row, column_key, kind_of(column_key))
     return text_of(value) if readable else (as_typed or "")
@@ -214,12 +215,28 @@ def sheet_of(slum):
     """The slum's freshly built sheet, alone on the server. An error is told by kind and place: its text may hold an answer."""
     with building():
         try:
-            yield build.build(slum.pk)
+            data = build.build(slum.pk)
+            for row in data["rows"]:
+                leave_out_health(row)
+            yield data
         except Refused:
             raise
         except Exception as problem:
             logger.error("Household data of slum %s failed: %s at %s", slum.pk, type(problem).__name__, place_of(problem))
             raise Refused(500, "server") from None
+
+
+def leave_out_health(row):
+    """Takes what is about menstruation out of the sums too: an activity or a visit that is not shared is not counted either."""
+    names = [name for name in (row.get("mob_attended") or "").split(", ") if name]
+    shared = [name for name in names if not columns.HEALTH_WORDS.search(name)]
+    if len(shared) < len(names):
+        row["activities"] = len(shared) or None
+        row["mob_last"] = max((typed(row.get(name), "date")[0] or "" for name in shared), default="") or None
+    for key in [key for key in row if key.startswith(columns.VISIT_PREFIX) and columns.HEALTH_WORDS.search(key)]:
+        told = VISIT_VALUE.match(str(row.pop(key)))
+        if told and isinstance(row.get("visits_total"), int):
+            row["visits_total"] = row["visits_total"] - int(told.group(1)) or None
 
 
 def toilet_visits_only(row, made):
@@ -243,6 +260,16 @@ def toilet_visits_only(row, made):
     others = int(told.group(1)) - len(toilet)
     if others > 0 and isinstance(row.get("visits_total"), int):
         row["visits_total"] = row["visits_total"] - others or None
+
+
+def fill_parents(rows, slum):
+    """The mastersheet keeps the parent's number only for occupied houses. Without it an unoccupied part of a house that is drawn
+    would count as missing on the map."""
+    parents = dict(gaps.households_of([slum.pk])[slum.pk])
+    for row in rows:
+        parent = parents.get(match_key(row.get("Household_number")), "")
+        if not row.get(PARENT) and parent not in ("", "0"):
+            row[PARENT] = parent
 
 
 def registered(row):
@@ -276,6 +303,7 @@ def household_table(slum, profile, wanted_groups, now, open_keys=()):
     with sheet_of(slum) as data:
         chosen = chosen_from(data, profile, wanted_groups)
         made = monitoring.visits_by_house(slum.pk)
+        fill_parents(data["rows"], slum)
         for row in data["rows"]:
             toilet_visits_only(row, made.get(row.get("Household_number"), []))
         kept = [(match_key(row.get("Household_number")), row) for row in data["rows"]
@@ -305,13 +333,13 @@ def household_table(slum, profile, wanted_groups, now, open_keys=()):
         "unreadable": unreadable,
         "households": households,
         "unregistered": len(table) - households,
-        "personal": any(column["key"] in columns.PERSONAL_KEYS for column in chosen),
+        "personal": any(column["key"] in columns.OWN_TICK_KEYS for column in chosen),
     }, values
 
 
 def value_of(slum, house_no, column_key):
     """(found, text) of one answer on the server now. A personal or never shared column is not found."""
-    if column_key in columns.NEVER_KEYS or column_key in columns.PERSONAL_KEYS:
+    if column_key in columns.NEVER_KEYS or column_key in columns.OWN_TICK_KEYS:
         return False, ""
     wanted = match_key(house_no)
     with sheet_of(slum) as data:

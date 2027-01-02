@@ -53,6 +53,21 @@ class ColumnTests(TestCase):
         self.assertNotIn("mhm_cup_given", self.allowed())
         self.assertEqual({group["key"] for group in columns.page_groups()} & set(columns.NEVER_GROUPS), set())
 
+    def test_cups_need_their_own_tick(self):
+        """Ticked anywhere else they stay on the server. What was said about using a cup never leaves."""
+        self.profile.personal = ["mhm_cup_given", "mhm_last_answers", "mhm_cup_status"]
+        found = [(column["data"], column["group"]) for column in columns.chosen_columns(self.profile, self.groups) if column["data"].startswith("mhm")]
+        self.assertEqual(found, [("mhm_cup_given", "mhm")])
+        self.assertIn("mhm", columns.shared_groups(self.profile))
+        self.assertIn("mhm_cup_given", columns.shared_now(self.profile)["columns"])
+        self.assertFalse(columns.may_leave("mhm_cup_given", Profile(groups=["mhm"], columns=["mhm_cup_given"])))
+
+    def test_no_activity_tells_about_cups(self):
+        for name in ("Cup Distribution", "cup follow-up", "M.Ma.Masik Pali Game", "MHM Board Game", "cup_distribution", "MHM1", "M.H.M. session", "मासिक पाळी"):
+            self.assertFalse(columns.dynamic_column_may_leave("mobilisation", name, set()), name)
+        self.assertTrue(columns.dynamic_column_may_leave("mobilisation", "Cupboard talk", set()))
+        self.assertTrue(columns.dynamic_column_may_leave("mobilisation", "कपडे वाटप", set()))
+
     def test_check_titles_and_a_visits_own_words_never_leave(self):
         self.profile.columns += ["check_titles", "mon_issue"]
         self.assertEqual(self.allowed() & {"check_titles", "mon_issue"}, set())

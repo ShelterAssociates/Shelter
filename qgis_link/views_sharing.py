@@ -14,17 +14,17 @@ from qgis_link.views_base import back, button_of, confirm, confirmed, counted, g
 
 def values_of(profile):
     if profile is None:
-        return {"name": "", "groups": [], "columns": [], "personal": [], "may_get_latest": False, "latest_gap_minutes": 60,
-                "latest_daily_limit": 5}
+        return {"name": "", "groups": [], "columns": [], "personal": [], "may_make_maps": False, "may_get_latest": False,
+                "latest_gap_minutes": 60, "latest_daily_limit": 5}
     return {name: getattr(profile, name) for name in (
-        "name", "groups", "columns", "personal", "may_get_latest", "latest_gap_minutes", "latest_daily_limit")}
+        "name", "groups", "columns", "personal", "may_make_maps", "may_get_latest", "latest_gap_minutes", "latest_daily_limit")}
 
 
 def values_sent(form):
     """What the browser sent, to show the form again after a mistake."""
     sent = form.data
     return {"name": sent.get("name", ""), "groups": sent.getlist("groups"), "columns": sent.getlist("columns"),
-            "personal": sent.getlist("personal"), "may_get_latest": bool(sent.get("may_get_latest")),
+            "personal": sent.getlist("personal"), "may_make_maps": bool(sent.get("may_make_maps")), "may_get_latest": bool(sent.get("may_get_latest")),
             "latest_gap_minutes": sent.get("latest_gap_minutes", ""), "latest_daily_limit": sent.get("latest_daily_limit", "")}
 
 
@@ -43,7 +43,8 @@ def editor(request, profile, form=None):
         for group in columns.page_groups()
     ]
     personal = [dict(column, ticked=column["key"] in ticked["personal"]) for column in columns.personal_columns()]
-    return {"profile": profile, "values": values, "groups": groups, "personal": personal, "may_edit": may_edit(request.user, profile),
+    cups = [dict(column, ticked=column["key"] in ticked["personal"]) for column in columns.cup_columns()]
+    return {"profile": profile, "values": values, "groups": groups, "personal": personal, "cups": cups, "may_edit": may_edit(request.user, profile),
             "superuser": request.user.is_superuser,
             "errors": [error for errors in form.errors.values() for error in errors] if form is not None else []}
 
@@ -56,7 +57,7 @@ def sharing_tab(request, form=None, profile=None):
         profile = get_object_or_404(Profile, pk=whole(wanted))
     return {
         "profiles": [{"profile": row, "people": counted(row.people, "person", "people"), "groups": len(row.groups or []),
-                      "columns": len(row.columns or []), "personal": len(row.personal or []),
+                      "columns": len(row.columns or []), "personal": len(row.personal or []), "may_edit": may_edit(request.user, row),
                       "current": bool(profile and row.pk == profile.pk)} for row in profiles],
         "editor": editor(request, profile, form) if form is not None or profile or wanted == "new" else None,
     }
@@ -87,6 +88,25 @@ def profile_save(request, pk=None):
         activity.note("sharing", request.user, detail={"profile": saved.name, "act": "changed" if pk else "made"})
     messages.success(request, "{} is saved. Laptops follow at their next update.".format(saved.name))
     return back("sharing", profile=saved.pk)
+
+
+def switch_maps(profile, on, user):
+    """Map making on or off for everybody with this profile, from the Sharing tab and from the admin."""
+    with transaction.atomic():
+        profile.may_make_maps = on
+        profile.save(update_fields=["may_make_maps", "changed_on"])
+        activity.note("sharing", user, detail={"profile": profile.name, "act": "maps on" if on else "maps off"})
+
+
+@guarded("manage")
+@button_of("sharing")
+def profile_maps(request, pk):
+    profile, on = get_object_or_404(Profile, pk=pk), request.POST.get("on") == "1"
+    if not may_edit(request.user, profile):
+        raise PermissionDenied
+    switch_maps(profile, on, request.user)
+    messages.success(request, "Map making is {} for {}. Laptops follow at their next check, within an hour.".format("on" if on else "off", profile.name))
+    return back("sharing")
 
 
 @guarded("manage")

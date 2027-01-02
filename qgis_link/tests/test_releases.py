@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from avni.tests.support import make_city
 from qgis_link import releases
-from qgis_link.models import Activity, PluginRelease
+from qgis_link.models import Activity, PluginRelease, SignIn
 from qgis_link.tests.support import make_person, only_own_tables, signed_in
 from qgis_link.tests.test_release_page import METADATA, plugin_zip
 
@@ -56,9 +56,9 @@ class ReleaseCase(TestCase):
         _, self.headers = signed_in(self.asha)
         _, self.ravis = signed_in(self.ravi, "GIS-PC-2")
 
-    def release(self, version, stage="everyone", users=(), min_version="", message=""):
-        release = releases.save(plugin_zip(version), min_version, message, self.boss, timezone.now())
-        return releases.set_stage(release, stage, list(users), self.boss, timezone.now())
+    def release(self, version, stage="everyone", users=(), compulsory=False, message=""):
+        release = releases.save(plugin_zip(version), message, self.boss, timezone.now())
+        return releases.set_stage(release, stage, list(users), self.boss, timezone.now(), compulsory)
 
     def offer(self, headers=None):
         response = self.client.get(PLUGIN, **(headers or self.headers))
@@ -72,12 +72,12 @@ class OfferTests(ReleaseCase):
         self.assertEqual(self.client.get(file_address("1.0.0"), **self.headers).status_code, 404)
 
     def test_a_new_upload_is_offered_to_nobody(self):
-        releases.save(plugin_zip(), "", "", self.boss, timezone.now())
+        releases.save(plugin_zip(), "", self.boss, timezone.now())
         self.assertEqual(self.offer()["version"], "")
 
     def test_pilot_release_only_for_pilot_users(self):
         self.release("1.0.0")
-        self.release("1.1.0", "pilot", [self.asha], min_version="1.1.0")
+        self.release("1.1.0", "pilot", [self.asha], compulsory=True)
         self.assertEqual((self.offer()["version"], self.offer()["min_plugin"]), ("1.1.0", "1.1.0"))
         self.assertEqual((self.offer(self.ravis)["version"], self.offer(self.ravis)["min_plugin"]), ("1.0.0", ""))
         self.assertEqual(self.client.get(file_address("1.1.0"), **self.headers).status_code, 200)
@@ -142,7 +142,7 @@ class FileTests(ReleaseCase):
             self.assertNotEqual(self.client.get(address).status_code, 200, address)
 
     def test_old_plugin_can_still_fetch_the_update(self):
-        self.release("2.0.0", min_version="2.0.0")
+        self.release("2.0.0", compulsory=True)
         self.assertEqual(self.client.get(CITIES, **self.headers).status_code, 426)
         offer = self.offer()
         self.assertEqual((offer["version"], offer["min_plugin"]), ("2.0.0", "2.0.0"))
@@ -172,18 +172,47 @@ class SaveTests(ReleaseCase):
     def test_same_version_is_taken_once(self):
         self.release("1.0.0")
         with self.assertRaisesMessage(ValueError, "Version 1.0.0 was uploaded before"):
-            releases.save(plugin_zip("1.0.0"), "", "", self.boss, timezone.now())
+            releases.save(plugin_zip("1.0.0"), "", self.boss, timezone.now())
         self.assertEqual((PluginRelease.objects.count(), len(os.listdir(self.folder))), (1, 1))
 
-    def test_minimum_must_be_a_version_and_not_above_the_file(self):
-        for minimum in ("1.0", "abc", "1.0.1"):
-            with self.assertRaises(ValueError):
-                releases.save(plugin_zip("1.0.0"), minimum, "", self.boss, timezone.now())
-        self.assertEqual((PluginRelease.objects.count(), os.listdir(self.folder)), (0, []))
+    def test_compulsory_can_be_switched_on_and_off_later(self):
+        release = self.release("1.1.0")
+        self.assertEqual((releases.minimum(), self.client.get(CITIES, **self.headers).status_code), ("", 200))
+        releases.set_stage(release, "everyone", [], self.boss, timezone.now(), compulsory=True)
+        self.assertEqual((releases.minimum(), self.client.get(CITIES, **self.headers).status_code), ("1.1.0", 426))
+        self.release("1.2.0")
+        self.assertEqual(releases.minimum(), "1.1.0", "a later optional version leaves the earlier one compulsory")
+        releases.set_stage(release, "everyone", [], self.boss, timezone.now())
+        self.assertEqual((releases.minimum(), self.client.get(CITIES, **self.headers).status_code), ("", 200))
+
+    def test_a_compulsory_pilot_closes_the_older_version_of_its_people_only(self):
+        release = releases.save(plugin_zip("1.1.0"), "", self.boss, timezone.now())
+        releases.set_stage(release, "pilot", [self.boss], self.boss, timezone.now(), compulsory=True)
+        self.assertEqual(self.client.get(CITIES, **self.headers).status_code, 200)
+        releases.set_stage(release, "pilot", [self.asha], self.boss, timezone.now(), compulsory=True)
+        self.assertEqual((releases.minimum(), self.client.get(CITIES, **self.headers).status_code), ("", 426))
+
+    def test_an_updated_laptop_shows_its_new_version_at_once(self):
+        self.client.get(CITIES, **dict(self.headers, HTTP_X_SHELTER_PLUGIN="1.1.0"))
+        self.assertEqual(SignIn.objects.get(user=self.asha).plugin_version, "1.1.0")
+
+    def test_withdrawing_ends_compulsory(self):
+        release = self.release("1.1.0", compulsory=True)
+        releases.set_stage(release, "withdrawn", None, self.boss, timezone.now(), compulsory=True)
+        self.assertEqual((releases.minimum(), PluginRelease.objects.get().min_version), ("", ""))
+
+    def test_a_trial_zip_stays_on_the_trial_server(self):
+        trial = lambda: zip_of(usual() + [("shelter_qgis/plugin.env", "SERVER_ADDRESS = https://10.0.0.1:8443")])
+        with self.assertRaisesMessage(ValueError, "This is a trial zip"):
+            releases.save(trial(), "", self.boss, timezone.now())
+        with override_settings(QGIS_TRIAL=True):
+            with self.assertRaisesMessage(ValueError, "This is the trial server"):
+                releases.save(plugin_zip("1.0.0"), "", self.boss, timezone.now())
+            self.assertEqual(releases.save(trial(), "", self.boss, timezone.now()).version, "1.0.0")
 
     def test_a_long_message_is_refused(self):
         with self.assertRaises(ValueError):
-            releases.save(plugin_zip(), "", "x" * 501, self.boss, timezone.now())
+            releases.save(plugin_zip(), "x" * 501, self.boss, timezone.now())
 
 
 class ReleaseFolderTests(SimpleTestCase):

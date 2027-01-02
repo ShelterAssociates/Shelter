@@ -35,7 +35,8 @@ class PrivacyTests(SlumCase):
         draw(self.slum, "35")
 
     def addresses(self):
-        return ["groups/", "cities/", "cities/{}/slums/".format(self.city.pk), "cities/{}/boundaries/".format(self.city.pk)] + [
+        return ["groups/", "cities/", "cities/{}/slums/".format(self.city.pk), "cities/{}/boundaries/".format(self.city.pk),
+                "cities/{}/map/".format(self.city.pk)] + [
             "slums/{}/{}/".format(self.slum.pk, last) for last in ("data", "houses", "health")]
 
     def assert_no_marker(self, content, but=()):

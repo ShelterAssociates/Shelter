@@ -9,7 +9,7 @@ from rest_framework.response import Response
 
 from component.area_summary import SKIP_STATUSES
 from master.models import Slum
-from qgis_link import access, activity, alerts, changes, codes, columns, gaps, health, laptops, rows, shapes
+from qgis_link import access, activity, alerts, changes, city_map, codes, columns, gaps, health, laptops, rows, shapes
 from qgis_link.answers import Refused
 from qgis_link.api import KeyView
 from qgis_link.models import Download, SlumVerdict
@@ -64,7 +64,7 @@ class Slums(KeyView):
             activity.note("check", request.user, laptop=request.auth.laptop, city=city, detail={"slums": len(ids)})
         until = changes.may_change_until(request.user, timezone.now())
         return Response({"ward_code": codes.ward_code(city), "may_change_until": until, "households": sees,
-                         "shared": columns.shared_now(profile), "slums": [dict(
+                         "may_make_maps": bool(profile and profile.may_make_maps), "shared": columns.shared_now(profile), "slums": [dict(
             code[pk], id=pk, marks=marks.get(pk, ""), name=name, code=slum_code or "", admin_ward=admin_ward,
             electoral_ward=electoral_ward, active=bool(status) and current_status not in SKIP_STATUSES, houses=counted[pk]["houses"],
             households=counted[pk]["households"] if sees else None, synced_on=iso(synced.get(pk)),
@@ -79,6 +79,13 @@ class Boundaries(KeyView):
         return Response(dict(shapes.boundaries(city), ward_code=codes.ward_code(city)))
 
 
+class CityMap(KeyView):
+    """Everything the city map needs in one answer: outlines and figures of the slums and wards, no household."""
+
+    def get(self, request, city_id):
+        return Response(city_map.city_map(access.city_for(request.user, city_id), access.may_see_households(request.user)))
+
+
 class Houses(KeyView):
     def get(self, request, slum_id):
         slum = access.slum_for(request.user, slum_id)
@@ -86,14 +93,14 @@ class Houses(KeyView):
         shape = codes.shape_codes([slum.pk])[slum.pk]
         found = shapes.houses(slum)
         note_download(request, slum, "houses", timezone.now(), found["total"])
-        return Response(dict(found, slum_id=slum.pk, slum_name=slum.name, shape=shape))
+        return Response(dict(found, site=shapes.site(slum), slum_id=slum.pk, slum_name=slum.name, shape=shape))
 
 
 class Groups(KeyView):
     def get(self, request):
-        shared = columns.shared_groups(access.profile_for(request.user))
-        return Response([{"key": group["key"], "title": group["title"], "default": group["key"] in columns.STARTING_GROUPS}
-                         for group in columns.page_groups() if group["key"] in shared])
+        titles = columns.group_titles()
+        return Response([{"key": key, "title": titles[key], "default": key in columns.STARTING_GROUPS}
+                         for key in columns.shared_groups(access.profile_for(request.user))])
 
 
 class Data(KeyView):
@@ -129,6 +136,7 @@ urlpatterns = [
     url(r"^cities/$", Cities.as_view(), name="cities"),
     url(r"^cities/(?P<city_id>\d{1,9})/slums/$", Slums.as_view(), name="slums"),
     url(r"^cities/(?P<city_id>\d{1,9})/boundaries/$", Boundaries.as_view(), name="boundaries"),
+    url(r"^cities/(?P<city_id>\d{1,9})/map/$", CityMap.as_view(), name="city_map"),
     url(r"^slums/(?P<slum_id>\d{1,9})/houses/$", Houses.as_view(), name="houses"),
     url(r"^slums/(?P<slum_id>\d{1,9})/data/$", Data.as_view(), name="data"),
     url(r"^slums/(?P<slum_id>\d{1,9})/health/$", Health.as_view(), name="health"),

@@ -8,7 +8,7 @@ from django.test import override_settings
 from django.urls import reverse
 
 from qgis_link.models import PluginRelease
-from qgis_link.tests.support import make_person, make_profile
+from qgis_link.tests.support import make_person, make_profile, signed_in
 from qgis_link.tests.test_control_access import PageCase
 
 METADATA = "[general]\nname=Shelter\nversion={}\nqgisMinimumVersion=3.34\n"
@@ -57,9 +57,40 @@ class ReleasePageTests(PageCase):
         self.upload(plugin_zip())
         self.assertEqual(PluginRelease.objects.count(), 1)
 
-    def test_minimum_above_the_file_is_refused(self):
-        self.upload(plugin_zip("1.0.0"), min_version="2.0.0")
-        self.assertFalse(PluginRelease.objects.exists())
+    def test_compulsory_asks_first_and_can_be_taken_back(self):
+        self.upload(plugin_zip("1.1.0"))
+        release = PluginRelease.objects.get()
+        signed_in(self.asha)
+        question = self.stage(release, stage="everyone", compulsory="on")
+        self.assertContains(question, "Release version 1.1.0 to everyone, compulsory?")
+        self.assertContains(question, "1 laptop is now on an older version")
+        self.assertContains(question, 'name="compulsory" value="on"')
+        self.assertContains(self.stage(release, stage="everyone", compulsory="on", confirmed="1"), "Must update to 1.1.0")
+        release.refresh_from_db()
+        self.assertEqual((release.stage, release.min_version), ("everyone", "1.1.0"))
+        self.assertContains(self.stage(release, stage="everyone"), "Make version 1.1.0 optional?")
+        self.assertContains(self.stage(release, stage="everyone", confirmed="1"), "1.1.0 is waiting")
+        release.refresh_from_db()
+        self.assertEqual(release.min_version, "")
+
+    def test_the_version_the_team_works_with(self):
+        self.assertContains(self.tab(self.root, "plugin"), "No version is released to the team yet")
+        for version in ("1.0.0", "1.1.0", "1.2.0"):
+            self.upload(plugin_zip(version))
+        signed_in(self.asha)
+        self.stage(PluginRelease.objects.get(version="1.0.0"), stage="everyone", confirmed="1")
+        self.assertContains(self.tab(self.root, "plugin"), "1 of 1 signed-in laptop has it or a newer one.")
+        page = self.stage(PluginRelease.objects.get(version="1.1.0"), stage="everyone", compulsory="on", confirmed="1")
+        self.assertContains(page, "The team works with version 1.1.0")
+        self.assertContains(page, "Compulsory for everyone. 0 of 1 signed-in laptop has it or a newer one.")
+
+    def test_compulsory_for_pilot_people_only(self):
+        self.upload(plugin_zip("1.1.0"))
+        signed_in(self.asha)
+        signed_in(make_person("ravi.gis", profile=make_profile(name="Other")), "GIS-PC-2")
+        page = self.stage(PluginRelease.objects.get(), stage="pilot", users=[self.asha.pk], compulsory="on")
+        self.assertContains(page, "Must update to 1.1.0", count=1)
+        self.assertContains(page, "Up to date", count=1)
 
     def test_stage_change_needs_post_and_manage(self):
         self.upload(plugin_zip())

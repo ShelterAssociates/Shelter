@@ -71,8 +71,9 @@ def start(user, laptop, plugin_version, now):
 
 
 def use(sign_in, plugin_version, now):
-    """A live key was used: push its end out, at most one write a minute. A key that ended meanwhile stays ended."""
-    if now - sign_in.last_used_on < WRITE_EVERY:
+    """A live key was used: push its end out, at most one write a minute, but a new plugin version at once.
+    A key that ended meanwhile stays ended."""
+    if now - sign_in.last_used_on < WRITE_EVERY and plugin_version in ("", sign_in.plugin_version):
         return
     fields = {"last_used_on": now, "expires_on": expiry(sign_in.password_on, now)}
     if plugin_version:

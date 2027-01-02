@@ -43,8 +43,8 @@ def text_of(body, name, at_most, needed=True):
     return value
 
 
-def check_version(version):
-    minimum = releases.minimum()
+def check_version(version, user=None):
+    minimum = releases.minimum(user)
     if releases.older(version, minimum):
         raise Refused(426, "update_plugin", min_plugin=minimum)
 
@@ -129,7 +129,7 @@ class KeyView(SwitchedView):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         if not self.any_version:
-            check_version(request.META.get(PLUGIN_HEADER, ""))
+            check_version(request.META.get(PLUGIN_HEADER, ""), request.user)
 
     def permission_denied(self, request, message=None):
         if not request.successful_authenticator:

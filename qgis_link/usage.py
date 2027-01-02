@@ -23,8 +23,8 @@ ACTIVE_KINDS = ("sign_in", "download", "check", "latest", "open_slum", "tool")
 SLUM_USE_KINDS = ("download", "open_slum", "tool")
 KEPT_KINDS = ("change", "access")
 PLUGIN_KINDS = ("open_slum", "tool")
-TOOLS = ("attach", "health", "guide", "find", "report", "change")
-TOOL_TITLES = {"attach": "attach data to a layer", "health": "slum health", "guide": "column guide",
+TOOLS = ("attach", "health", "guide", "find", "report", "change", "layers")
+TOOL_TITLES = {"attach": "attach data to a layer", "layers": "layers from a question", "health": "slum health", "guide": "column guide",
                "find": "find a house", "report": "report a problem", "change": "change an answer"}
 MAX_LINES = 500
 DAYS_BACK = 14
@@ -336,8 +336,8 @@ WORDS = {
         in_slum(line), CHANGE_REFUSALS.get(detail.get("why"), "the server could not read the value")),
     "access": access_words,
     "sharing": sharing_words,
-    "release": lambda line, detail, actor: "Plugin version {} {}".format(
-        detail.get("version", ""), RELEASE_STAGES.get(detail.get("stage"), "changed")),
+    "release": lambda line, detail, actor: "Plugin version {} {}{}".format(
+        detail.get("version", ""), RELEASE_STAGES.get(detail.get("stage"), "changed"), ", compulsory" if detail.get("compulsory") else ""),
     "open_slum": lambda line, detail, actor: "Had {} open in a project".format(slum_of(line)),
     "tool": lambda line, detail, actor: "Used the tool: {}{}".format(TOOL_TITLES.get(detail.get("tool"), "unknown"), in_slum(line, ", ")),
 }

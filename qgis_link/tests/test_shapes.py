@@ -1,10 +1,13 @@
 """Houses and boundaries. Real layers bring all of these: clockwise rings, heights, two-part houses, a stray line."""
 
+from unittest import mock
+
 from django.contrib.gis.geos import GEOSGeometry, LineString, MultiPolygon, Point, Polygon
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from avni.tests.support import make_city, make_slum
 from component.models import Component, Metadata, Section
+from master.models import Slum
 from qgis_link import shapes
 from qgis_link.models import Activity, Download
 from qgis_link.tests.support import make_person, signed_in
@@ -94,3 +97,52 @@ class HouseRouteTests(TestCase):
         city_id = other.electoral_ward.administrative_ward.city_id
         for response in (self.houses(other), self.client.get("/qgis/api/cities/{}/boundaries/".format(city_id), **self.headers)):
             self.assertEqual((response.status_code, response.json()), (403, {"error": "not_allowed"}))
+
+
+@override_settings(QGIS_ENABLED=True)
+class SiteTests(TestCase):
+    """The other drawn layers of a slum."""
+
+    def setUp(self):
+        self.slum = make_slum(make_city())
+        self.sign_in, self.headers = signed_in(make_person("asha.gis", mastersheet=False))
+
+    def site(self):
+        return self.client.get("/qgis/api/slums/{}/houses/".format(self.slum.pk), **self.headers).json()["site"]
+
+    def test_points_lines_and_areas_with_their_layer(self):
+        draw(self.slum, "1")
+        draw(self.slum, "Well 1", Point(73.123456789, 19), code="Wells", name="Location of  the Wells")
+        draw(self.slum, "", MultiPolygon(SQUARE, SQUARE), code="CTB", name="Toilet block")
+        draw(self.slum, "", LineString((73, 19), (73, 19), (73.001, 19)), code="Drain", name="Drain")
+        draw(self.slum, "", GEOSGeometry("GEOMETRYCOLLECTION(POINT(1 2), LINESTRING(1 2, 3 4))"), code="Mixed", name="Mixed")
+        found = self.site()
+        self.assertEqual([kind["name"] for kind in found["kinds"]], ["Location of the Wells", "Toilet block", "Drain", "Mixed"])
+        self.assertEqual([(one["geometry"]["type"], one["properties"]["kind"]) for one in found["features"]], [
+            ("Point", 0), ("Polygon", 1), ("Polygon", 1), ("LineString", 2), ("Point", 3), ("LineString", 3)])
+        self.assertEqual(found["features"][0]["geometry"]["coordinates"], [73.1234568, 19.0])
+        self.assertEqual(found["features"][3]["geometry"]["coordinates"], [[73.0, 19.0], [73.001, 19.0]])
+
+    def test_only_what_the_public_map_shows(self):
+        for code, change in (("Hidden", {"visible": False}), ("Login", {"authenticate": True}), ("Sponsor", {"type": "S"})):
+            made = draw(self.slum, "", code=code, name=code).metadata
+            Metadata.objects.filter(pk=made.pk).update(**change)
+        draw(self.slum, "", code="SlumBoundary", name="Slum boundary")
+        draw(make_slum(self.slum.electoral_ward.administrative_ward.city, name="Other"), "", code="Trees", name="Trees")
+        self.assertEqual(self.site(), {"kinds": [], "features": []})
+
+    def test_what_the_slum_map_hides_for_this_slum(self):
+        draw(self.slum, "1", code="Shops", name="Shops")
+        draw(self.slum, "", code="Trees", name="Trees")
+        self.assertEqual([kind["name"] for kind in self.site()["kinds"]], ["Shops", "Trees"])
+        with mock.patch("qgis_link.shapes.survey_shops", return_value=True):
+            self.assertEqual([kind["name"] for kind in self.site()["kinds"]], ["Trees"])
+        for status in shapes.NO_MAP_STATUSES:
+            Slum.objects.filter(pk=self.slum.pk).update(current_status=status)
+            self.assertEqual(self.site(), {"kinds": [], "features": []})
+
+    def test_a_layer_without_colours(self):
+        made = draw(self.slum, "", code="Trees", name="Trees").metadata
+        for blob in (None, [], "text", {"polycolor": 5}):
+            Metadata.objects.filter(pk=made.pk).update(blob=blob if blob is not None else {})
+            self.assertEqual(self.site()["kinds"][0]["code"], "Trees")

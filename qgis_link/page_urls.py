@@ -12,6 +12,7 @@ urlpatterns = [
     url(r"^sharing/start/$", views_sharing.profile_start, name="profile_start"),
     url(r"^sharing/save/$", views_sharing.profile_save, name="profile_new"),
     url(r"^sharing/(?P<pk>\d{1,9})/save/$", views_sharing.profile_save, name="profile_save"),
+    url(r"^sharing/(?P<pk>\d{1,9})/maps/$", views_sharing.profile_maps, name="profile_maps"),
     url(r"^sharing/(?P<pk>\d{1,9})/delete/$", views_sharing.profile_delete, name="profile_delete"),
     url(r"^checks/save/$", views_sharing.checks_save, name="checks_save"),
     url(r"^people/profile/$", views_people.person_profile, name="person_profile"),

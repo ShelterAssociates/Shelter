@@ -15,7 +15,7 @@ from qgis_link import access, latest, releases, switch
 from qgis_link.forms import ReleaseForm, StageForm
 from qgis_link.models import PluginRelease, Profile, SignIn
 from qgis_link.views_base import (LOGIN, back, button_of, confirm, confirmed, counted, first_error, guarded, not_found, plugin_people, private,
-                                  switched_off, version_key)
+                                  switched_off)
 
 LATEST_SHOWN = 50
 
@@ -28,6 +28,36 @@ def laptops_by_version():
     """{version: laptops signed in with it}."""
     live = SignIn.objects.filter(ended_on__isnull=True, expires_on__gt=timezone.now()).order_by()
     return {row["plugin_version"]: row["laptops"] for row in live.values("plugin_version").annotate(laptops=Count("laptop", distinct=True))}
+
+
+def laptop_rows():
+    """Each signed-in laptop with its version, those that are behind first."""
+    now = timezone.now()
+    live = SignIn.objects.filter(ended_on__isnull=True, expires_on__gt=now).select_related("user", "laptop").order_by("user__username", "-last_used_on")
+    offers, rows, seen = {}, [], set()
+    for sign_in in live:
+        if sign_in.laptop_id in seen:
+            continue
+        seen.add(sign_in.laptop_id)
+        if sign_in.user_id not in offers:
+            offers[sign_in.user_id] = releases.offer_for(sign_in.user)
+        offer = offers[sign_in.user_id]
+        minimum = releases.minimum(sign_in.user)
+        state = "current"
+        if releases.older(sign_in.plugin_version, minimum):
+            state = "must"
+        elif offer and releases.older(sign_in.plugin_version, offer.version):
+            state = "behind"
+        rows.append({"sign_in": sign_in, "state": state, "wanted": offer.version if offer else ""})
+    return sorted(rows, key=lambda row: ("must", "behind", "current").index(row["state"]))
+
+
+def team_version(rows):
+    """What the whole team is offered now, and how many of the signed-in laptops have got there."""
+    everyone = list(PluginRelease.objects.filter(stage="everyone"))
+    version = releases.highest([release.version for release in everyone])
+    return {"version": version, "laptops": len(rows), "ready": sum(not releases.older(row["sign_in"].plugin_version, version) for row in rows) if version else 0,
+            "compulsory": any(release.version == version and release.min_version for release in everyone)}
 
 
 def administrators_only(request):
@@ -43,11 +73,10 @@ def plugin_tab(request):
         pilots = list(release.pilot_users.all())
         rows.append({"release": release, "laptops": running.get(release.version, 0), "pilots": [person.pk for person in pilots],
                      "names": ", ".join(person.username for person in pilots)})
-    known = {row["release"].version for row in rows}
+    on_laptops = laptop_rows()
     return {
-        "rows": rows, "may_release": request.user.is_superuser, "people": plugin_people().filter(is_active=True, qgis_profiles__isnull=False),
-        "others": sorted(((version or "unknown", number) for version, number in running.items() if version not in known),
-                         key=lambda pair: version_key(pair[0])),
+        "team": team_version(on_laptops), "rows": rows, "may_release": request.user.is_superuser, "people": plugin_people().filter(is_active=True, qgis_profiles__isnull=False),
+        "laptop_rows": on_laptops,
     }
 
 
@@ -61,8 +90,7 @@ def release_save(request):
         messages.error(request, first_error(form))
         return back("plugin")
     try:
-        release = releases.save(form.cleaned_data["file"], form.cleaned_data["min_version"], form.cleaned_data["message"], request.user,
-                                timezone.now())
+        release = releases.save(form.cleaned_data["file"], form.cleaned_data["message"], request.user, timezone.now())
     except ValueError as problem:
         messages.error(request, str(problem))
         return back("plugin")
@@ -79,17 +107,25 @@ def release_stage(request, pk):
     if not form.is_valid():
         messages.error(request, first_error(form))
         return back("plugin")
-    stage, users = form.cleaned_data["stage"], form.cleaned_data["users"]
+    stage, users, compulsory = form.cleaned_data["stage"], form.cleaned_data["users"], form.cleaned_data["compulsory"]
     if stage != "withdrawn":
         administrators_only(request)
     if stage == "everyone" and not confirmed(request):
         text = "Every signed-in laptop is offered this version ({} now).".format(counted(sum(laptops_by_version().values()), "laptop"))
-        if release.min_version:
-            text += " Laptops below version {} can't get data until they update.".format(release.min_version)
-        return confirm(request, "plugin", "Release version {} to everyone?".format(release.version), text, "Release to everyone")
-    releases.set_stage(release, stage, list(users) if stage == "pilot" else [], request.user, timezone.now())
+        if compulsory:
+            behind = sum(number for version, number in laptops_by_version().items() if releases.older(version, release.version))
+            text += " It is compulsory: an older version gets no data and its tools stay closed until the person installs this one, " \
+                    "which takes one press and a restart of QGIS. {} now on an older version.".format(counted(behind, "laptop is", "laptops are"))
+        elif release.min_version:
+            text = "Older versions may be used again. The new version is still offered."
+        return confirm(request, "plugin", "{} version {} {}?".format(
+            "Make" if release.stage == "everyone" else "Release", release.version,
+            ("compulsory for everyone" if compulsory else "optional") if release.stage == "everyone"
+            else "to everyone" + (", compulsory" if compulsory else "")), text, "Yes, go on")
+    releases.set_stage(release, stage, list(users) if stage == "pilot" else [], request.user, timezone.now(), compulsory)
     messages.success(request, {
-        "pilot": "Version {} is offered to the pilot people.", "everyone": "Version {} is offered to everyone.",
+        "pilot": "Version {} is offered to the pilot people.",
+        "everyone": "Version {} is compulsory for everyone." if compulsory else "Version {} is offered to everyone.",
         "withdrawn": "Version {} is withdrawn. No laptop is offered it any more."}[stage].format(release.version))
     return back("plugin")
 

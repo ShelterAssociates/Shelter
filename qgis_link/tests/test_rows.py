@@ -78,6 +78,24 @@ class ValueTests(SimpleTestCase):
 
 
 @override_settings(QGIS_ENABLED=True)
+class HealthInSumsTests(SimpleTestCase):
+    def left(self, **row):
+        rows.leave_out_health(row)
+        return row
+
+    def test_what_is_not_shared_is_not_counted(self):
+        found = self.left(mob_attended="Cup Distribution, Maze, Street play", activities=3, mob_last="2026-09-09", Maze="2026-03-01 00:00:00+05:30",
+                          **{"Street play": "2026-02-01 ", "Cup Distribution": "2026-09-09", "visit:MHM follow-up": "2 · 2026-09-09",
+                             "visit:Water": "1 · 2026-01-01", "visits_total": 3})
+        self.assertEqual((found["activities"], found["mob_last"], found["visits_total"]), (2, "2026-03-01", 1))
+        found = self.left(mob_attended="MHM Board Game", activities=1, mob_last="2026-09-09", visits_total=2, **{"visit:MHM": "2 · 2026-09-09"})
+        self.assertEqual((found["activities"], found["mob_last"], found["visits_total"]), (None, None, None))
+
+    def test_other_houses_stay_as_they_are(self):
+        row = dict(mob_attended="Maze", activities=1, mob_last="2026-03-01", visits_total=4, **{"visit:Water": "4 · 2026-01-01"})
+        self.assertEqual(self.left(**row), row)
+
+
 class SlumCase(TestCase):
     """One slum, one GIS member with the starting profile. `data()` answers the route as rows of {column key: value}."""
 
@@ -115,6 +133,12 @@ class DataRouteTests(SlumCase):
         self.assertEqual(fixed[4], {"key": "Date_of_survey", "title": "Date of Survey", "group": "rhs", "kind": "date"})
         self.assertEqual(answer["rows"][0][:5], ["35", "Surveyed", None, False, "2026-01-05"])
         self.assertEqual((answer["households"], answer["unregistered"], answer["personal"]), (1, 0, False))
+
+    def test_an_unoccupied_house_names_its_parent(self):
+        register(self.slum, "35")
+        register(self.slum, "36", Type_of_structure_occupancy="Unoccupied house", Parent_household_number="0035")
+        register(self.slum, "37", Type_of_structure_occupancy="Locked house", Parent_household_number=0)
+        self.assertEqual({number: row["Parent_household_number"] for number, row in self.data().items()}, {"35": None, "36": "35", "37": None})
 
     def test_only_the_wanted_groups(self):
         found = {column["group"] for column in self.answer("?groups=rhs,mhm,nonsense")["columns"]}

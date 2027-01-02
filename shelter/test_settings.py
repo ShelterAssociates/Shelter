@@ -28,6 +28,8 @@ SITE_ENVIRONMENT = "prod"
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
 # The developer's local_settings.py may point at prod's BIRT; tests do not use it.
 BIRT_REPORT_URL = ""
+# The same for a QGIS plugin trial on the developer's computer.
+QGIS_TRIAL = False
 BIRT_REPORT_CMD = ""
 GOOGLE_API_KEY = "test-google-maps-key"
 # Failed-login counters off by default; shelter/test_login_throttle.py switches them on.

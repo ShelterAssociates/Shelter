@@ -53,13 +53,24 @@ class CodeTests(SlumCase):
 
     def test_code_changes_when_a_component_is_added(self):
         """The data code moves too: a number drawn twice is one of the data checks."""
-        before = self.codes()
+        first = self.codes()
         draw(self.slum, "T1", code="Toilets", name="Toilets")
-        self.assertEqual(self.codes(), before)
+        before = self.codes()
+        self.assertEqual((before["data"], before["outline"]), (first["data"], first["outline"]))
+        self.assertNotEqual(before["shape"], first["shape"])
         draw(self.slum, "1")
         after = self.codes()
         self.assertNotEqual((after["shape"], after["data"]), (before["shape"], before["data"]))
         self.assertEqual(after["outline"], before["outline"])
+
+    def test_a_new_colour_or_name_of_a_layer_brings_the_shapes_again(self):
+        made = draw(self.slum, "T1", code="Toilets", name="Toilets").metadata
+        before = self.codes()
+        made.name = "Toilet blocks"
+        made.save()
+        after = self.codes()
+        self.assertEqual(after["data"], before["data"])
+        self.assertNotEqual(after["shape"], before["shape"])
 
     def test_every_source_of_the_mastersheet_moves_the_code(self):
         now, city, slum, user = timezone.now(), self.city, self.slum, self.person
@@ -187,6 +198,11 @@ class MarkTests(SlumCase):
         self.person.user_permissions.clear()
         answer = self.answer()
         self.assertEqual((answer["slums"][0]["marks"], answer["may_change_until"]), ("", None))
+
+    def test_may_make_maps(self):
+        self.assertIs(self.answer()["may_make_maps"], False)
+        self.person.qgis_profiles.update(may_make_maps=True)
+        self.assertIs(self.answer()["may_make_maps"], True)
 
     def test_may_change_until(self):
         before = self.answer()

@@ -28,7 +28,7 @@ from survey.models import Record, SyncDuplicate
 from verification.models import Event, Gap
 
 # Raise it when the answers themselves change, so every laptop fetches again.
-ANSWER_VERSION = "1"
+ANSWER_VERSION = "3"
 OUTLINE = Func(F("shape"), template="md5(%(expressions)s::text)", output_field=CharField())
 
 
@@ -76,10 +76,21 @@ def drawn(slum_ids, **layer):
                   times=Count("id"))
 
 
-def shape_codes(slum_ids):
+def house_codes(slum_ids):
+    """Of the houses alone. The household data is checked against them, not against a pipe or a tree."""
     houses = drawn(slum_ids, metadata__code=HOUSE_LAYER_CODE)
     changes = newest(ComponentChange.objects.exclude(kind=ComponentChange.METRIC), slum_ids, last=Max("id"))
-    return {slum_id: short("shape", houses.get(slum_id), changes.get(slum_id)) for slum_id in slum_ids}
+    return {slum_id: short("houses", houses.get(slum_id), changes.get(slum_id)) for slum_id in slum_ids}
+
+
+def shape_codes(slum_ids, houses=None):
+    """Of everything drawn in the slum, and of how its layers are named and shown."""
+    houses = house_codes(slum_ids) if houses is None else houses
+    slum_type = ContentType.objects.get_for_model(Slum)
+    everything = newest(Component.objects.filter(content_type=slum_type), slum_ids, "object_id", last=Max("id"), times=Count("id"),
+                        layers=Max("metadata__updated_on"))
+    statuses = dict(Slum.objects.filter(pk__in=slum_ids).order_by().values_list("pk", "current_status"))
+    return {slum_id: short("shape", houses.get(slum_id), everything.get(slum_id), statuses.get(slum_id)) for slum_id in slum_ids}
 
 
 def gap_code(slum_ids, synced_on, shape_of):
@@ -95,13 +106,14 @@ def codes_for(slum_ids, profile, synced_on=None):
     """{slum_id: {"data", "shape", "outline"}}; the data code also moves with the profile and the check settings."""
     slum_ids = list(slum_ids)
     synced_on = synced(slum_ids) if synced_on is None else synced_on
-    sources, rebuilt, shapes = data_sources(slum_ids), generations(slum_ids), shape_codes(slum_ids)
+    sources, rebuilt, houses = data_sources(slum_ids), generations(slum_ids), house_codes(slum_ids)
+    shapes = shape_codes(slum_ids, houses)
     shown = short(*CheckSetting.objects.order_by("key").values_list("key", "show_to_gis", "needs_care"))
     sharing = [sorted(chosen or []) for chosen in (profile.groups, profile.columns, profile.personal)] if profile else ()
     outlines = Slum.objects.filter(pk__in=slum_ids).order_by().annotate(outline=OUTLINE)
     return {
         slum_id: {
-            "data": short("data", sharing, shown, synced_on.get(slum_id), rebuilt.get(slum_id), shapes[slum_id],
+            "data": short("data", sharing, shown, synced_on.get(slum_id), rebuilt.get(slum_id), houses[slum_id],
                           *[source.get(slum_id) for source in sources]),
             "shape": shapes[slum_id],
             "outline": short("outline", name, code, outline),

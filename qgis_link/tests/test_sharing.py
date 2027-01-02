@@ -26,10 +26,42 @@ class SharingTests(PageCase):
         self.assertEqual((profile.name, profile.groups, profile.columns, profile.personal),
                          ("GIS standard", [self.group["key"]], [self.key], []))
         self.assertEqual((profile.may_get_latest, profile.latest_gap_minutes, profile.latest_daily_limit), (True, 30, 5))
+        self.assertFalse(profile.may_make_maps)
         self.save(self.manager, profile, name="GIS field", columns=[])
         profile.refresh_from_db()
         self.assertEqual((profile.name, profile.columns), ("GIS field", []))
         self.assertEqual(Activity.objects.filter(kind="sharing").count(), 2)
+
+    def test_making_maps_is_switched_on_and_off(self):
+        self.save(self.manager, may_make_maps="1")
+        profile = Profile.objects.get()
+        self.assertTrue(profile.may_make_maps)
+        self.assertContains(self.tab(self.manager, "sharing", profile=profile.pk), 'name="may_make_maps" value="1" checked')
+        self.save(self.manager, profile)
+        profile.refresh_from_db()
+        self.assertFalse(profile.may_make_maps)
+
+    def test_one_press_in_the_list_switches_map_making(self):
+        profile = make_profile()
+        address = reverse("qgis:profile_maps", args=[profile.pk])
+        self.assertContains(self.tab(self.manager, "sharing"), 'role="switch" aria-checked="false" name="on" value="1"')
+        for on, shown in (("1", 'aria-checked="true" name="on" value="0"'), ("0", 'aria-checked="false" name="on" value="1"')):
+            self.assertEqual(self.as_(self.manager).post(address, {"on": on}).status_code, 302)
+            profile.refresh_from_db()
+            self.assertIs(profile.may_make_maps, on == "1")
+            self.assertContains(self.tab(self.manager, "sharing"), shown)
+        self.assertEqual([line.detail["act"] for line in Activity.objects.filter(kind="sharing").order_by("pk")], ["maps on", "maps off"])
+        self.assertEqual(self.as_(self.viewer).post(address, {"on": "1"}).status_code, 403)
+        Profile.objects.update(personal=[self.personal])
+        self.assertEqual(self.as_(self.manager).post(address, {"on": "1"}).status_code, 403)
+        self.assertFalse(Profile.objects.get().may_make_maps)
+
+    def test_the_admin_list_switches_map_making(self):
+        profile, address = make_profile(), reverse("admin:qgis_link_profile_changelist")
+        for action, on in (("maps_on", True), ("maps_off", False)):
+            self.as_(self.root).post(address, {"action": action, "_selected_action": [profile.pk]})
+            profile.refresh_from_db()
+            self.assertIs(profile.may_make_maps, on)
 
     def test_non_superuser_cannot_tick_personal(self):
         response = self.save(self.manager, personal=[self.personal])
@@ -38,6 +70,14 @@ class SharingTests(PageCase):
         self.assertNotContains(self.tab(self.manager, "sharing", profile="new"), 'name="personal"')
         self.save(self.root, personal=[self.personal, "made_up"])
         self.assertEqual(Profile.objects.get().personal, [self.personal])
+
+    def test_only_a_superuser_shares_cups(self):
+        self.assertContains(self.save(self.manager, personal=["mhm_cup_given"]), "Only an administrator", status_code=400)
+        self.assertNotContains(self.tab(self.manager, "sharing", profile="new"), "mhm_cup_given")
+        self.assertContains(self.tab(self.root, "sharing", profile="new"), 'value="mhm_cup_given"')
+        self.save(self.root, personal=["mhm_cup_given", "mhm_last_answers"], columns=["mhm_first_cup"])
+        profile = Profile.objects.get()
+        self.assertEqual((profile.personal, profile.columns), (["mhm_cup_given"], []))
 
     def test_non_superuser_cannot_change_a_profile_with_personal(self):
         profile = make_profile(name="Special", personal=[self.personal])
