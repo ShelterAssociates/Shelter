@@ -3,13 +3,21 @@
 {% block body %}
 <p>Hello, {{ waiting }} {{ waiting|pluralize:"paper is,papers are" }} waiting for you{% if late %}, {{ late }} of them overdue{% endif %}.
 <a href="{{ mine }}"><strong>Open your list</strong></a> to check them: each opens the photos with the Verify and Reject buttons.</p>
+{% if teams %}
+<table class="data">
+  <tr><th>City</th><th>You check</th><th>New</th><th>Team corrects</th><th>Papers missing</th><th>New for the team</th><th>Oldest</th><th>Challans at Accounts</th></tr>
+  {% for team in teams %}<tr><td><strong>{{ team.city }}</strong></td><td><a href="{{ team.check_url }}">{{ team.check }}</a></td><td>{{ team.check_new }}</td><td><a href="{{ team.correct_url }}">{{ team.correct }}</a></td><td><a href="{{ team.missing_url }}">{{ team.missing }}</a></td><td>{{ team.new }}</td><td>{{ team.oldest }} day{{ team.oldest|pluralize }}</td><td>{{ team.accounts }}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">Each team gets its own list, with an Excel, on a day something new comes for it. Oldest: how long a paper waits with the team.</p>
+{% endif %}
 {% for city in cities %}{% with accounts=city.accounts %}
-<h3>{{ city.city }}: {{ city.waiting }} waiting{% if city.new %}, {{ city.new }} new{% endif %}</h3>
+{% if not city.team %}<h3>{{ city.city }}: {{ city.waiting }} waiting{% if city.new %}, {{ city.new }} new{% endif %}</h3>
 <table class="data">
   {% for row in city.summary %}<tr><td><a href="{{ row.url }}">{{ row.name }}</a></td><td>{{ row.count }}</td></tr>{% endfor %}
-</table>
+</table>{% endif %}
 {% if accounts %}
-<h3>From Accounts: {{ accounts.open }} change request{{ accounts.open|pluralize }} open{% if accounts.oldest %}, oldest {{ accounts.oldest }} day{{ accounts.oldest|pluralize }}{% endif %}</h3>
+<h3>{% if city.team %}{{ city.city }}, from{% else %}From{% endif %} Accounts: {{ accounts.open }} change request{{ accounts.open|pluralize }} open{% if accounts.oldest %}, oldest {{ accounts.oldest }} day{{ accounts.oldest|pluralize }}{% endif %}</h3>
 <p>Accounts cannot pay these bills until you correct AVNI or say why it is right. <a href="{{ accounts.link }}"><strong>Open Tasks, From Accounts</strong></a></p>
 {% if accounts.new %}<table class="data">
   <tr><th>House</th><th>What</th><th>AVNI says</th><th>Accounts ask</th><th>Bill</th></tr>
@@ -17,7 +25,7 @@
 </table>{% endif %}
 {% if accounts.checks %}<p><strong>Accounts asked you to check these first:</strong> {% for check in accounts.checks %}{{ check.what }} ({{ check.slum }}, {{ check.days }} day{{ check.days|pluralize }}){% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
 {% endif %}
-{% for section in city.sections %}
+{% if not city.team %}{% for section in city.sections %}
 <h3>New since the last email, {{ section.title }}: {{ section.count }}</h3>
 <table class="data">
   <tr><th>What</th><th>Slum</th><th>Details</th><th>Uploaded by</th></tr>
@@ -31,7 +39,7 @@
   {% endfor %}
 </table>
 {% if section.more %}<p class="muted">and {{ section.more }} more in <a href="{{ city.mine }}">your list</a>.</p>{% endif %}
-{% endfor %}
+{% endfor %}{% endif %}
 {% endwith %}{% endfor %}
 {% if others %}<p>Nothing new, still waiting: {% for row in others %}<a href="{{ row.mine }}">{{ row.city }}</a> {{ row.waiting }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 {% endblock %}

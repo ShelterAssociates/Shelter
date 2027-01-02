@@ -1,3 +1,5 @@
+from unittest.mock import Mock, patch
+
 from django.contrib.admin.sites import site
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -50,7 +52,7 @@ class SaveModeTests(DashboardCase):
         self.assertIn("entered in the old screen", refused.exception.message)
         self.assertFalse(Invoice.objects.exists())
 
-    def test_trial_mode_saves_trial_bills_that_hold_no_houses(self):
+    def test_trial_mode_saves_trial_bills_with_no_active_houses(self):
         set_switch(TRIAL)
         invoice = self.enter()
         self.assertTrue(invoice.is_practice)
@@ -158,7 +160,7 @@ class DeleteTrialTests(DashboardCase):
     def test_all_trial_bills_of_a_city_by_an_administrator_only(self):
         set_switch(TRIAL)
         self.enter()
-        self.enter(bill_number="SK/413")
+        self.enter(vendor=self.navkar, groups=[{"challan": "ch-2"}], bill_number="SK/413")
         set_switch(BOTH)
         real = self.enter(bill_number="SK/414")
         with self.assertRaises(bills.Refused):
@@ -204,6 +206,27 @@ class OldScreenTests(TestCase):
             set_switch(mode)
             self.assertTrue(self.model_admin.has_change_permission(self.request, self.bill), mode)
             self.assertTrue(self.model_admin.has_add_permission(self.request), mode)
+
+    def save_in_admin(self):
+        form = Mock(instance=self.bill)
+        formset = Mock()
+        formset.save.return_value = []
+        with patch("django.contrib.admin.ModelAdmin.save_related"), patch("invoices.copying.transaction.on_commit", lambda run: run()):
+            self.model_admin.save_related(self.request, form, [formset], True)
+
+    def test_a_saved_old_bill_is_copied_at_once_and_alone(self):
+        set_switch(TRIAL)
+        self.save_in_admin()
+        self.assertEqual(list(Invoice.objects.values_list("old_id", "source")), [(self.bill.pk, "copied")])
+        self.assertTrue(InvoiceHouse.objects.filter(line__invoice__old_id=self.bill.pk, is_active=True).exists())
+
+    def test_a_copy_that_fails_does_not_stop_the_old_screen(self):
+        set_switch(TRIAL)
+        with patch("invoices.copying.copy_all", side_effect=RuntimeError("x")), self.assertLogs("invoices.copying", "ERROR"):
+            self.save_in_admin()
+        set_switch(OFF)
+        self.save_in_admin()
+        self.assertFalse(Invoice.objects.exists())
 
     def test_new_only_city_is_read_only(self):
         set_switch(BOTH)
