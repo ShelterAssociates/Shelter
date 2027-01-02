@@ -17,8 +17,8 @@ from mastersheet.writeoff import WRITTEN_OFF
 from sponsor.models import SponsorProject
 from survey.models import Answer, ConceptAlias, Record
 from survey.versions import current_version
-from verification.models import CHALLAN_HOUSE, VERIFIED, WITHDRAWN, Item
-from verification.services import facts
+from verification.models import CHALLAN, CHALLAN_HOUSE, REJECTED, VERIFIED, WITHDRAWN, Item
+from verification.services import facts, steps
 
 TRACKING_VENDORS = {"p1": "Phase 1 vendors", "p2": "Phase 2 vendors", "p3": "Phase 3 vendors"}
 KIT_QUESTION = "Type of material support provided"
@@ -327,14 +327,34 @@ def challans(slum_ids):
     return found
 
 
-def paper_states(slum_id):
-    """{(kind, record uuid, household uuid): verified | exception | status} of the slum's papers in verification."""
-    states = {}
+def papers(slum_id, chains=None):
+    """({key: state}, {key: what an unverified paper waits for}) of the slum's papers in verification.
+    key: (kind, record uuid, household uuid); state: verified | exception | the item's status."""
+    chains = chains if chains is not None else steps.chains()
+    states, waits = {}, {}
     for item in Item.objects.filter(slum_id=slum_id).exclude(status=WITHDRAWN).only(
-            "kind", "record_uuid", "household_uuid", "status", "exception"):
-        state = ("exception" if item.exception else "verified") if item.status == VERIFIED else item.status
-        states[(item.kind, item.record_uuid, item.household_uuid)] = state
-    return states
+            "kind", "record_uuid", "household_uuid", "status", "exception", "step_order", "city_id"):
+        key = (item.kind, item.record_uuid, item.household_uuid)
+        states[key] = ("exception" if item.exception else "verified") if item.status == VERIFIED else item.status
+        if item.status != VERIFIED:
+            waits[key] = waits_for(item, chains)
+    for kind, record_uuid, household_uuid in waits:
+        if kind == CHALLAN_HOUSE and states.get((CHALLAN, record_uuid, "")) == REJECTED:
+            waits[(kind, record_uuid, household_uuid)] = WITH_CHALLAN
+    return states, waits
+
+
+NOT_THERE, SENT_BACK = "not in data verification yet", "sent back to the field team"
+WITH_CHALLAN = "checked again when the challan comes again"
+NO_PHASE = "its phase is not known"
+
+
+def waits_for(item, chains=None):
+    """Who an unverified paper waits for, in words: "waiting for the data team"."""
+    if item.status == REJECTED:
+        return SENT_BACK
+    level = steps.waiting_for(item, chains)
+    return "waiting for {}".format(level) if level else "no level is set to check it"
 
 
 def once_on(slum_id):

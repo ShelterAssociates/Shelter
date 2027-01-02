@@ -14,9 +14,11 @@ from django.utils.dateparse import parse_datetime
 
 from notification.models import DAY_KEYS, JobDefinition, JobRun
 from notification.services import email as job_email
+from notification.services import routine
 
 SLOT_EARLY_TOLERANCE = timedelta(minutes=5)
 SCHEDULED_TRIGGERS = ("cron", "chained")
+HELD_BACK = "Scheduled emails switched off"
 
 
 class Command(BaseCommand):
@@ -53,6 +55,9 @@ class Command(BaseCommand):
             runs = JobRun.objects.filter(
                 included_in_digest_at__isnull=True, started_on__lte=until
             )
+            held_back = JobRun.objects.filter(job_key="job_digest", window_label=HELD_BACK).first()
+            if held_back:
+                runs = runs.filter(started_on__gt=held_back.started_on)
         runs = runs.filter(Q(job__isnull=True) | Q(job__include_in_digest=True)).exclude(
             job_key__in=job_email.SILENT_JOB_KEYS)
         runs = runs.filter(trigger__in=SCHEDULED_TRIGGERS)
@@ -66,6 +71,13 @@ class Command(BaseCommand):
                 self.stdout.write("  MISSED {} at {}".format(item["name"], item["expected_at"]))
             for run in runs:
                 self.stdout.write("  {} {}".format(run.job_key, run.status))
+            return
+
+        if not routine.may_send("nightly digest of the scheduled jobs"):
+            if not explicit_since:
+                definitions.update(last_digest_checked_at=until)
+                self.record_own_run(until, timezone.now(), HELD_BACK)
+            self.stdout.write("Scheduled emails are switched off in admin; digest not sent.")
             return
 
         since = explicit_since or (until - timedelta(hours=24))
@@ -88,13 +100,14 @@ class Command(BaseCommand):
             self.record_own_run(until, stamp)
         self.stdout.write(self.style.SUCCESS("Digest sent."))
 
-    def record_own_run(self, started, finished):
-        """So the next digest can tell this one ran. Pre-marked as digested."""
+    def record_own_run(self, started, finished, label=""):
+        """So the next digest can tell this one ran. Pre-marked as digested. HELD_BACK as label: no mail went, and the
+        runs before it stay out of the next one."""
         definition = JobDefinition.objects.filter(key="job_digest").first()
         JobRun.objects.create(
             job=definition, job_key="job_digest", status="success",
             started_on=started, finished_on=finished,
-            included_in_digest_at=finished,
+            included_in_digest_at=finished, window_label=label,
         )
 
     def sweep_stuck(self, until):

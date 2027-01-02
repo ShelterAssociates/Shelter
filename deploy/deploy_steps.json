@@ -119,7 +119,17 @@
         "seed_verification",
         "--no-monitoring-gate"
       ],
-      "when": "Once, on the deploy that brings the invoice monitoring check (A31). Switches Needs monitoring off on every challan level; it can be switched on again per level in admin.",
+      "when": "Once, on the deploy that brings the invoice monitoring check (A31). Switches Needs monitoring off on every challan level. Not needed any more once the levels were changed on the Levels page: then it changes nothing, and monitoring first is chosen there.",
+      "pick_when_new": true
+    },
+    {
+      "id": "verification-accounts-levels",
+      "label": "Verification: two Accounts levels",
+      "args": [
+        "seed_verification",
+        "--accounts-levels"
+      ],
+      "when": "Once, after migrate, when Accounts should check challans twice. \"Accounts\" becomes \"Accounts 1\" and asks for monitoring first; \"Accounts 2\" comes after it. Challans already verified stay verified; challans waiting at Accounts wait at Accounts 1. Then open Data verification, Levels, and choose who decides at each. Safe to run again: it does nothing when the levels were changed by hand.",
       "pick_when_new": true
     },
     {

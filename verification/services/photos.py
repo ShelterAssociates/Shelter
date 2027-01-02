@@ -1,6 +1,8 @@
 """One photo of one item, signed by AVNI for showing. Counted, so the screens stay under AVNI's ceiling."""
 
+import logging
 import re
+import subprocess
 import time
 
 from django.conf import settings
@@ -8,7 +10,12 @@ from django.core.cache import caches
 
 from avni import client, media
 
+logger = logging.getLogger(__name__)
 HOST = re.compile(r"^https://s3[.-][\w-]+\.amazonaws\.com/", re.IGNORECASE)
+
+
+# what the AVNI login lets through when AVNI, its login or the network is down (requests' errors are OSErrors)
+LOGIN_ERRORS = (client.AvniError, OSError, subprocess.SubprocessError, ValueError, KeyError)
 
 
 class Busy(Exception):
@@ -47,5 +54,9 @@ def sign(url):
     spend()
     if client.shared_limit().take() > 0:
         raise Busy("AVNI is busy with other work just now. This photo will load in a moment.")
-    signed = media.sign_urls([url]).get(url)
+    try:
+        signed = media.sign_urls([url]).get(url)
+    except LOGIN_ERRORS as error:
+        logger.error("No photo link, the AVNI login failed: %s", error.__class__.__name__)
+        return None
     return signed if signed and signed != url else None

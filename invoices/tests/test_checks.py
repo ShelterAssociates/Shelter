@@ -60,14 +60,14 @@ class CheckTests(CheckCase):
         Item.objects.filter(kind="challan_house", household_uuid="hh-2").update(status="rejected")
         self.assertIn("House 416: its line on challan 123 is not verified", self.codes()["A4"].text)
 
-    def test_a5_agreement_not_verified_is_a_remark_the_house_is_billed(self):
+    def test_a38_agreement_not_verified_stops(self):
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(status="waiting")
-        found = self.codes()["A5"]
-        self.assertIn("House 416: agreement not verified yet", found.text)
-        self.assertEqual(found.kind, "remark")
+        found = self.codes()
+        self.assertNotIn("A5", found)
+        self.assertIn("House 416: its agreement is not verified yet", found["A38"].text)
+        self.assertEqual(found["A38"].kind, "stop")
         group = compose.ready(self.city, self.vendor, DAY(2026, 12, 10))[0]
-        self.assertEqual(group["state"], "ready")
-        self.assertIn("416", [house["number"] for line in group["lines"] for house in line["houses"]])
+        self.assertEqual(group["state"], "waiting")
 
     def test_a5_cancelled_agreement_stops(self):
         from survey.models import Record
@@ -191,7 +191,7 @@ class CheckTests(CheckCase):
 
     def test_messages_are_plain_and_name_the_house(self):
         Item.objects.filter(kind="agreement", household_uuid="hh-1").update(status="waiting")
-        text = self.codes()["A5"].text
+        text = self.codes()["A38"].text
         self.assertTrue(text.startswith("House 415"))
         self.assertNotIn("uuid", text)
         self.assertNotIn("hh-1", text)

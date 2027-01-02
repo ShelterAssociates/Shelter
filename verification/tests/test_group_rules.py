@@ -1,7 +1,6 @@
 """Permission matrix for data verification after the superuser change: superusers see everything, decide nothing
 unless they are in the level's group."""
 
-import json
 from io import StringIO
 from unittest import mock
 
@@ -10,10 +9,9 @@ from django.urls import reverse
 
 from verification.management.commands.seed_verification import seed
 from verification.models import (
-    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_CATEGORIES, MONITORING, VERIFIED, WAITING, Event, Gap, MonitoringLink,
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, EXCEPTION_CATEGORIES, MONITORING, VERIFIED, Event, Gap, MonitoringLink,
     Step,
 )
-from verification.services import steps
 from verification.tests import qa_support
 from verification.tests.support import DAY, make_city, make_slum, monitoring_visit
 
@@ -221,7 +219,7 @@ class FlagTests(Perm):
                 self.assertNotIn(needle, html, (name, needle))
             self.assertNotIn("Accept ticked as exceptions", html, name)
         direct = self.json_of(self.client.get(reverse("verification:direct_check_json", args=[self.item(CHALLAN, "ch-1").pk])))
-        self.assertIn("verify a challan directly", direct["blockers"][0]["text"])
+        self.assertEqual(direct["blockers"][0]["text"], "Waiting for the data team.")
 
     def test_account_users_are_not_offered_gap_buttons(self):
         """Accepting a missing paper is the data team's first level: no button for Account users, and the server refuses."""
@@ -400,15 +398,23 @@ class SuperuserAccountTests(Perm):
         self.assertEqual(self.decide(item, "exception", category=CATEGORY, comment=REASON).status_code, 403)
 
     def test_verify_direct(self):
+        """Check now is a decision at the Accounts level: refused until the data team has checked the challan."""
         self.as_user(self.sacc)
         item = self.item(CHALLAN, "ch-1")
         response = self.post("verify_direct_json", {"fingerprint": item.fingerprint, "seen": self.seen(item)}, item.pk)
+        self.assertEqual((response.status_code, self.json_of(response)["error"]), (403, "Waiting for the data team."))
+        self.pass_level_one()
+        self.as_user(self.sacc)
+        response = self.post("verify_direct_json", {"fingerprint": item.fingerprint, "seen": self.seen(item)}, item.pk)
         self.assertEqual(response.status_code, 200, self.json_of(response))
+        self.assertEqual((self.json_of(response)["done"], self.json_of(response)["waiting_for"]), (True, ""))
         self.assertEqual(self.item(CHALLAN, "ch-1").status, VERIFIED)
 
     def test_verify_direct_in_any_city(self):
-        self.as_user(self.sacc)
         item = self.item(CHALLAN, "ch-9")
+        self.as_user(self.sdata)
+        self.assertEqual(self.decide(item, seen=self.seen(item)).status_code, 200)
+        self.as_user(self.sacc)
         response = self.post("verify_direct_json", {"fingerprint": item.fingerprint, "seen": self.seen(item)}, item.pk)
         self.assertEqual(response.status_code, 200)
 

@@ -1,18 +1,17 @@
 """Monitoring: every phase given needs a visit, before Accounts and before a donor."""
 
-import datetime
 import json
 
 from django.urls import reverse
 from django.test import override_settings
 
 from verification.models import (
-    AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, REJECTED, VERIFIED, Gap, MonitoringLink,
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, VERIFIED, CitySetting, Gap, MonitoringLink,
 )
 from verification.models import Step
 from verification import views
 from verification.services import decide, monitoring, readiness
-from verification.tests.support import DAY, NOW, Case, monitoring_visit
+from verification.tests.support import DAY, Case, monitoring_visit
 
 
 class MonitoringCase(Case):
@@ -141,6 +140,19 @@ class GateTests(MonitoringCase):
         self.assertIn("monitoring visit for Phase 1 of house 42", str(caught.exception))
         monitoring_visit(self, phases=("1st phase",))
         self.refresh()
+        with self.assertRaises(decide.Refused) as caught:
+            self.verify(self.item(CHALLAN, "ch-1"), self.accounts)
+        self.assertIn("checked monitoring visit", str(caught.exception))
+        self.verify(self.item(MONITORING))
+        self.verify(self.item(CHALLAN, "ch-1"), self.accounts)
+        self.assertEqual(self.item(CHALLAN, "ch-1").status, VERIFIED)
+
+    def test_a_city_can_count_a_visit_before_it_is_checked(self):
+        Step.objects.filter(kind=CHALLAN, order=2).update(needs_monitoring=True)
+        CitySetting.objects.filter(city=self.city).update(monitoring_rule="visit")
+        monitoring_visit(self, phases=("1st phase",))
+        self.refresh()
+        self.verify(self.item(CHALLAN, "ch-1"))
         self.verify(self.item(CHALLAN, "ch-1"), self.accounts)
         self.assertEqual(self.item(CHALLAN, "ch-1").status, VERIFIED)
 
@@ -216,7 +228,7 @@ class ScreenTests(MonitoringCase):
         from notification.services import reporting
         from verification.services import jobs
         call_command("seed_notification_config", stdout=open("/dev/null", "w"))
-        EmailPurpose.objects.filter(key="verification-team-thane").update(is_active=True)
+        EmailPurpose.objects.filter(key__in=("verification-team-thane", "routine_emails")).update(is_active=True)
         self.refresh()
         jobs.team_corrections(reporting.start("verification_daily"))
         html = mail.outbox[0].alternatives[0][0] if mail.outbox else ""

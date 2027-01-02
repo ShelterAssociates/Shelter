@@ -9,8 +9,8 @@ from django.test import override_settings
 from django.urls import reverse
 
 from sanitation_desk.models import HouseholdNote
-from verification.models import AGREEMENT, CHALLAN, CHANGED, VERIFIED, WAITING
-from verification.services import decide, facts, photos
+from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, CHANGED, MONITORING, VERIFIED, WAITING
+from verification.services import decide, facts, photos, present
 from verification.tests.support import DAY, NOW, Case, monitoring_visit
 
 
@@ -86,3 +86,31 @@ class DeskLinkTests(DeskCase):
         self.client.force_login(reader)
         data = json.loads(self.client.get(reverse("verification:item_json", args=[self.item(CHALLAN).pk])).content.decode("utf-8"))
         self.assertEqual(data["item"]["desk_url"], "")
+
+
+@override_settings(AVNI_URL="https://avni.example/")
+class OpenInAvniTests(DeskCase):
+    def link(self, kind):
+        return present.avni_url(self.item(kind))
+
+    def test_every_paper_opens_its_own_entry(self):
+        challan = "https://avni.example/#/app/subject?uuid=" + self.paper.external_id
+        self.assertEqual(self.link(CHALLAN), challan)
+        self.assertEqual(self.link(CHALLAN_HOUSE), challan)
+        self.assertEqual(self.link(AGREEMENT), "https://avni.example/#/app/subject/viewProgramEncounter?uuid=" + self.entry.external_id)
+        visit = self.item(MONITORING)
+        self.assertEqual(self.link(MONITORING), "https://avni.example/#/app/subject/viewEncounter?uuid=" + visit.record_uuid)
+
+    def test_an_agreement_without_an_entry_opens_the_household(self):
+        agreement = self.item(AGREEMENT)
+        agreement.info = dict(agreement.info, source="")
+        self.assertEqual(present.avni_url(agreement), "https://avni.example/#/app/subject?uuid=" + agreement.household_uuid)
+
+    def test_the_link_is_on_the_lists_and_in_the_check_screen(self):
+        self.client.force_login(self.data)
+        challan = self.item(CHALLAN)
+        link = "https://avni.example/#/app/subject?uuid=" + self.paper.external_id
+        for url in (reverse("verification:challans"), reverse("verification:tasks") + "?tab=mine",
+                    reverse("verification:household", args=[challan.slum_id, self.item(AGREEMENT).household_number])):
+            self.assertContains(self.client.get(url), link, msg_prefix=url)
+        self.assertEqual(self.client.get(reverse("verification:item_json", args=[challan.pk])).json()["item"]["avni_url"], link)

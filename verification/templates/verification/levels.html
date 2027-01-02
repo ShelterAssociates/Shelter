@@ -1,0 +1,133 @@
+{% extends "admin/base_site.html" %}
+{% load verification_tags %}
+{% block bodyclass %}ph-body vf-body{% endblock %}
+{% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
+{% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
+{% block page_tools %}{% include "verification/partials/header.html" %}{% endblock %}
+
+{% block content %}
+<div class="ph-page vf-page" data-page="levels">
+  <div class="vf-levels-top">
+    <nav class="vf-nav" aria-label="Kind of paper">
+      {% for key, name in kinds %}<a href="?kind={{ key }}{% if city %}&amp;city={{ city.id }}{% endif %}"{% if key == kind %} class="is-active" aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+    </nav>
+    <form method="get"><input type="hidden" name="kind" value="{{ kind }}">
+      <select class="ph-select" name="city" aria-label="City" data-vf-autosubmit><option value="">Every city</option>{% for row in every_setting %}<option value="{{ row.city_id }}"{% if row.city_id == city.id %} selected{% endif %}>{{ row.city }}</option>{% endfor %}</select>
+      <noscript><button class="ph-btn">Show</button></noscript>
+    </form>
+  </div>
+
+  <div class="vf-levels-grid">
+    <section aria-label="Levels">
+      <div class="vf-levels-head">
+        <h2>{{ sentence|default:"No levels yet" }}</h2>
+        <p class="vf-muted">{% if city and not own %}{{ city }} uses the levels of every city.{% elif city %}{{ city }} has levels of its own.{% else %}Used by every city{% if others %} except {% for other in others %}<a class="vf-link" href="?kind={{ kind }}&amp;city={{ other.id }}">{{ other.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}, which {{ others|length|pluralize:"has its,have their" }} own{% endif %}.{% endif %}
+          A paper passes the levels from top to bottom. Nobody passes two levels of the same paper.</p>
+        {% if city and not own %}
+        <form method="post" action="{% url 'verification:level_do' %}">{% include "verification/partials/level_hidden.html" %}
+          <button class="ph-btn" name="what" value="own">Give {{ city }} its own levels</button>
+          <span class="vf-muted">It starts as a copy; nothing changes for its papers until you change a level.</span></form>
+        {% elif city %}
+        <details class="vf-sure"><summary class="ph-btn ph-btn--sm">Go back to the levels of every city</summary>
+          <form method="post" action="{% url 'verification:level_do' %}">{% include "verification/partials/level_hidden.html" %}
+            <p>{{ waiting }} paper{{ waiting|pluralize }} of {{ city }} {{ waiting|pluralize:"waits,wait" }} now. Each keeps the checks it has and waits at the first level it has not passed.</p>
+            <button class="ph-btn ph-btn--primary" name="what" value="common">Go back</button></form></details>
+        {% endif %}
+        {% if short %}<p class="vf-warn">Not enough different people for these levels in {{ short|join:", " }}: one person cannot pass two levels, so some papers would stop.</p>{% endif %}
+      </div>
+
+      {% for card in cards %}
+      {% with before="before-"|add:card.key %}
+      {% if own %}
+        {% if form and at == before %}{% include "verification/partials/level_form.html" with title="New level" button="Add the level" %}
+        {% elif not full %}<a class="vf-add-level" href="?kind={{ kind }}{% if city %}&amp;city={{ city.id }}{% endif %}&amp;add={{ before }}#form">+ Add a level here</a>{% endif %}
+      {% endif %}
+      {% endwith %}
+      {% if form and at == card.key %}{% include "verification/partials/level_form.html" with title="Change this level" button="Save" %}{% else %}
+      <article class="ph-card vf-level"><div class="ph-card-body">
+        <header><span class="vf-level-no">Level {{ card.position }}</span><h3>{{ card.step.name }}</h3>
+          <span class="vf-level-waiting">{% if card.waiting %}<strong>{{ card.waiting }}</strong> wait{{ card.waiting|pluralize:"s," }} here{% if card.held %}, {{ card.held }} of them until the challan comes again{% endif %}{% else %}Nothing waits here{% endif %}</span></header>
+        {% for warning in card.warnings %}<p class="vf-warn">{{ warning }}</p>{% endfor %}
+        <dl class="vf-facts">
+          <dt>Who decides</dt><dd>{% if card.chosen %}{{ card.chosen|join:", " }}{% else %}Everyone in the team {{ card.step.group.name }}{% if card.team %}: {{ card.team|join:", " }}{% endif %}{% endif %}</dd>
+          {% if card.chosen %}<dt>Team</dt><dd>{{ card.step.group.name }}</dd>{% endif %}
+          <dt>Days allowed</dt><dd>{{ card.step.due_days }}</dd>
+          <dt>Exception</dt><dd>{% if card.step.allow_exception %}May verify with exception{% else %}Not allowed here{% endif %}</dd>
+          {% if is_challan %}<dt>Asks first</dt><dd>{{ card.asks|join:", "|default:"Nothing" }}</dd>{% endif %}
+          <dt>Emails</dt><dd>{% mail_words "" "Scheduled mails are off. When they are on: " %}{% if card.mailed %}{{ card.mailed|join:", " }}{% else %}Nobody named: {{ card.mail_falls_to }}{% endif %}{% if card.mailed_city %}; {{ card.mailed_city|join:", " }}{% endif %}</dd>
+        </dl>
+        {% if own %}
+        <div class="vf-level-do">
+          <a class="ph-btn ph-btn--sm" href="?kind={{ kind }}{% if city %}&amp;city={{ city.id }}{% endif %}&amp;edit={{ card.key }}#form">Edit</a>
+          {% if not card.only %}
+          <form method="post" action="{% url 'verification:level_do' %}">{% include "verification/partials/level_hidden.html" %}<input type="hidden" name="level" value="{{ card.key }}">
+            {% if not forloop.first %}<button class="ph-btn ph-btn--sm" name="what" value="up"{% if not card.up %} disabled{% endif %}>Move up</button>{% endif %}
+            {% if not forloop.last %}<button class="ph-btn ph-btn--sm" name="what" value="down"{% if not card.down %} disabled{% endif %}>Move down</button>{% endif %}</form>
+          <details class="vf-sure"><summary class="ph-btn ph-btn--sm">Switch off</summary>
+            <form method="post" action="{% url 'verification:level_do' %}">{% include "verification/partials/level_hidden.html" %}<input type="hidden" name="level" value="{{ card.key }}">
+              <p>{% if card.waiting %}{{ card.waiting }} paper{{ card.waiting|pluralize }} wait{{ card.waiting|pluralize:"s," }} here. {% if card.moves_to %}{{ card.waiting|pluralize:"It moves,They move" }} on to {{ card.moves_to }}.{% else %}This is the last level, so {{ card.waiting|pluralize:"it becomes,they become" }} verified.{% endif %}{% else %}Nothing waits here.{% endif %} What was decided here stays in the history. You can switch the level on again; papers that moved on meanwhile do not come back to it.</p>
+              <button class="ph-btn ph-btn--primary" name="what" value="off">Switch off {{ card.step.name }}</button></form></details>
+          {% endif %}
+        </div>
+        {% for why in card.blocked %}<p class="vf-muted">{{ why }}.</p>{% endfor %}
+        {% endif %}
+      </div></article>{% endif %}
+      {% endfor %}
+      {% if own %}
+        {% if form and at == "end" %}{% include "verification/partials/level_form.html" with title="New level" button="Add the level" %}
+        {% elif not full %}<a class="vf-add-level" href="?kind={{ kind }}{% if city %}&amp;city={{ city.id }}{% endif %}&amp;add=end#form">+ Add a level here</a>{% endif %}
+      {% endif %}
+      {% if cards %}<p class="vf-levels-end">Verified</p>{% endif %}
+
+      {% if off %}
+      <div class="ph-card"><div class="ph-card-body"><h3>Switched off</h3>
+        {% for step in off %}<form method="post" action="{% url 'verification:level_do' %}" class="vf-level-off">{% include "verification/partials/level_hidden.html" %}<input type="hidden" name="level" value="{{ step.pk }}">
+          <span>{{ step.name }} <span class="vf-muted">{{ step.group.name }}, {{ step.place }}</span></span><button class="ph-btn ph-btn--sm" name="what" value="on">Switch on again</button></form>{% endfor %}
+      </div></div>
+      {% endif %}
+    </section>
+
+    <aside>
+      {% if is_challan %}
+      <form method="post" action="{% url 'verification:level_rules' %}" class="ph-card">{% include "verification/partials/level_hidden.html" %}
+        <div class="ph-card-body"><h3>Rules of {% if city %}{{ city }}{% else %}each city{% endif %}</h3>
+        <table class="vf-table vf-rules"><thead><tr><th>City</th><th>Monitored when</th><th>Agreement verified before a bill</th></tr></thead><tbody>
+          {% for row in settings %}<tr><td>{{ row.city }}</td>
+            <td><select class="ph-select" name="rule-{{ row.city_id }}" aria-label="Monitored when, {{ row.city }}">{% for key, words in rules %}<option value="{{ key }}"{% if row.monitoring_rule == key %} selected{% endif %}>{{ words }}</option>{% endfor %}</select></td>
+            <td><label class="vf-tick"><input type="checkbox" name="agreement-{{ row.city_id }}" value="1"{% if row.bill_needs_agreement %} checked{% endif %}> Needed</label></td></tr>{% endfor %}
+        </tbody></table>
+        <p class="vf-muted">Used by a level that asks for monitoring first, and by the vendor's bill. "Visited and checked": the data team has verified the visit too.</p>
+        <button class="ph-btn">Save the rules</button></div>
+      </form>
+      {% endif %}
+      <div class="ph-card"><div class="ph-card-body"><h3>Changes</h3>
+        {% for row in changes %}<div class="vf-level-change"><strong>{{ row.what }}</strong>{% if row.where %} <span class="vf-muted">({{ row.where }})</span>{% endif %}
+          <br><span class="vf-muted">{{ row.who }}, {{ row.when|date:"d-m-Y H:i" }}</span>
+          {% for line in row.lines %}<br><span class="vf-change">{{ line.name }}: <s>{{ line.before }}</s> &rarr; {{ line.after }}</span>{% endfor %}</div>
+        {% empty %}<p class="vf-muted">No change yet.</p>{% endfor %}
+      </div></div>
+    </aside>
+  </div>
+</div>
+<script nonce="{{ csp_nonce }}">
+(function () {
+  "use strict";
+  Array.prototype.forEach.call(document.querySelectorAll("[data-vf-autosubmit]"), function (select) {
+    select.addEventListener("change", function () { select.form.submit(); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-vf-people]"), function (box) {
+    var search = box.querySelector("[data-vf-people-search]"), list = box.querySelector(".vf-people-list");
+    Array.prototype.slice.call(list.querySelectorAll("input:checked")).reverse().forEach(function (tick) {
+      list.insertBefore(tick.closest("label"), list.firstChild);
+    });
+    search.addEventListener("input", function () {
+      var wanted = search.value.trim().toLowerCase();
+      Array.prototype.forEach.call(box.querySelectorAll(".vf-people-list label"), function (label) {
+        label.hidden = wanted !== "" && label.textContent.toLowerCase().indexOf(wanted) < 0;
+      });
+    });
+    search.addEventListener("keydown", function (event) { if (event.key === "Enter") { event.preventDefault(); } });
+  });
+}());
+</script>
+{% endblock %}

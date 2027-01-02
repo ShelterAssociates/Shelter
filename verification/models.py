@@ -33,6 +33,7 @@ STATUS_NAMES = dict(STATUSES)
 OPEN_STATUSES = (WAITING, SENT_AGAIN, CHANGED)
 
 DONOR_RULES = (("off", "Off"), ("warn", "Warn"), ("block", "Block"))
+MONITORING_RULES = (("checked", "Visited, and the visit checked by the data team"), ("visit", "Visited"))
 
 EVENT_KINDS = (
     ("arrived", "Arrived"),
@@ -48,6 +49,7 @@ EVENT_KINDS = (
     ("note", "Note"),
     ("linked", "Linked to a household"),
     ("unlinked", "Link removed"),
+    ("told_avni", "Written in AVNI"),
 )
 EVENT_NAMES = dict(EVENT_KINDS)
 PASSES = ("verified", "verified_exception", "verified_direct")
@@ -99,6 +101,12 @@ class CitySetting(models.Model):
         max_length=8, choices=DONOR_RULES, default="off",
         help_text="What happens when a household that is not fully verified is allocated to a donor",
     )
+    monitoring_rule = models.CharField(
+        max_length=8, choices=MONITORING_RULES, default="checked",
+        help_text="When a phase counts as monitored, for the levels that need it and for bills",
+    )
+    bill_needs_agreement = models.BooleanField(
+        default=True, help_text="A house goes on a bill only after its agreement is verified")
     updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     updated_on = models.DateTimeField(auto_now=True)
 
@@ -121,6 +129,10 @@ class Step(Dated):
     allow_exception = models.BooleanField(default=True, help_text="Verify with exception is offered at this level")
     needs_monitoring = models.BooleanField(
         default=False, help_text="Challans only: every house on the challan needs a monitoring visit for its phase first")
+    needs_agreement = models.BooleanField(
+        default=False, help_text="Challans only: the agreement of every house on the challan must be verified first")
+    people = models.ManyToManyField(User, blank=True, related_name="+",
+                                    help_text="Only these people decide at this level. Nobody chosen: everyone in the team")
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -132,6 +144,24 @@ class Step(Dated):
 
     def __str__(self):
         return "{} {}: {}".format(self.get_kind_display(), self.order, self.name)
+
+
+class LevelChange(AppendOnly):
+    """Who changed the levels, when and how."""
+
+    kind = models.CharField(max_length=20, choices=KINDS)
+    city = models.ForeignKey(City, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    step = models.ForeignKey(Step, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    created_on = models.DateTimeField(default=timezone.now)
+    what = models.CharField(max_length=200)
+    detail = JSONField(default=dict)
+
+    class Meta:
+        ordering = ("-id",)
+
+    def __str__(self):
+        return self.what
 
 
 class Responsible(Dated):
@@ -233,6 +263,25 @@ class Event(AppendOnly):
 
     def __str__(self):
         return "{} {}".format(self.get_kind_display(), self.item_id)
+
+
+class AgreementCheck(models.Model):
+    """What AVNI must say about an agreement after its check, and whether it says it. One row per agreement."""
+
+    item = models.OneToOneField(Item, on_delete=models.PROTECT, related_name="agreement_check")
+    record_uuid = models.CharField(max_length=64)
+    state = models.CharField(max_length=40)
+    reason = models.TextField(blank=True)
+    days = models.PositiveSmallIntegerField(default=0, help_text="Days the team may enter older delivery dates")
+    lifted_until = models.DateField(null=True, blank=True)
+    asked_on = models.DateTimeField(default=timezone.now)
+    tried_on = models.DateTimeField(null=True, blank=True)
+    sent_on = models.DateTimeField(null=True, blank=True, db_index=True)
+    avni_modified = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True)
+
+    def __str__(self):
+        return "{}: {}".format(self.item, self.state)
 
 
 class Gap(models.Model):

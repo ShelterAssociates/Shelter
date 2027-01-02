@@ -1,14 +1,15 @@
 """The chain of levels an item passes through, and who may decide at each."""
 
 from verification.models import CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, PASSES, REJECTED, Event, Item, Responsible, Step
+from verification.permissions import city_ids
 
 HELD = "The challan was sent back to the field team; its houses are checked when it comes again"
 
 
 def chains():
-    """{(kind, city id or None): [Step]} of the active levels, in order."""
+    """{(kind, city id or None): [Step]} of the active levels, in order, each with the people chosen for it."""
     found = {}
-    for step in Step.objects.filter(is_active=True).select_related("group").order_by("order", "id"):
+    for step in Step.objects.filter(is_active=True).select_related("group").prefetch_related("people").order_by("order", "id"):
         found.setdefault((step.kind, step.city_id), []).append(step)
     return found
 
@@ -39,6 +40,18 @@ def due_step(item, cache=None):
     return None
 
 
+def called(step):
+    """The level's name inside a sentence: "the data team", "Accounts 2"."""
+    name = step.name
+    return "the " + name[:1].lower() + name[1:] if name.lower().endswith(" team") else name
+
+
+def waiting_for(item, cache=None):
+    """Who an open paper waits for, as called() says it; "" when nothing is waited for."""
+    step = due_step(item, cache) if item.is_open else None
+    return called(step) if step else ""
+
+
 def next_step(item, step, cache=None):
     later = [other for other in chain(item.kind, item.city_id, cache) if other.order > step.order]
     return later[0] if later else None
@@ -59,8 +72,14 @@ def covers(user, slum):
     return user.vf_slums[slum.pk]
 
 
+def chosen(step):
+    """Ids of the only people who decide at this level; empty when everyone in the team may."""
+    return {person.pk for person in step.people.all()}
+
+
 def holds(user, step):
-    return step.group_id in group_ids(user)
+    people = chosen(step)
+    return user.pk in people if people else step.group_id in group_ids(user)
 
 
 def passed_other_level(user, item, step):
@@ -95,6 +114,18 @@ def passed_by(user, items):
     return found
 
 
+def passed_now(items):
+    """{item id: {level order}} passed by anybody on the present version of each paper since it was last reopened."""
+    prints, found = {item.pk: item.fingerprint for item in items}, {}
+    rows = Event.objects.filter(item__in=list(prints), kind__in=PASSES + ("reopened",)).order_by("id")
+    for item_id, kind, print_of, order in rows.values_list("item_id", "kind", "fingerprint", "step_order"):
+        if kind == "reopened":
+            found.pop(item_id, None)
+        elif print_of == prints[item_id]:
+            found.setdefault(item_id, set()).add(order)
+    return found
+
+
 def may_decide(user, item, cache=None, sent_back=None):
     """(allowed, reason). The user must hold the level, cover the city and not have passed another level."""
     step = due_step(item, cache)
@@ -112,14 +143,20 @@ def may_decide(user, item, cache=None, sent_back=None):
 
 
 def my_steps(user, cache=None):
-    """Ids of the levels whose lists the user works through: the levels of their groups, nobody else's."""
+    """Ids of the levels whose lists the user works through: those they hold, nobody else's."""
     cache = cache if cache is not None else chains()
     every = [step for steps in cache.values() for step in steps]
-    return {step.id for step in every if step.group_id in group_ids(user)}
+    return {step.id for step in every if holds(user, step)}
 
 
 def responsible(step, city_id):
-    """Users mailed for a level in a city: those named for the city, else those named for every city."""
+    """Users mailed for a level in a city: those named for the city, else those named for every city, else the people
+    chosen to decide at the level who cover the city."""
     rows = Responsible.objects.filter(step=step, is_active=True, user__is_active=True).select_related("user")
     named = [row.user for row in rows if row.city_id == city_id]
-    return named or [row.user for row in rows if row.city_id is None]
+    named = named or [row.user for row in rows if row.city_id is None]
+    if named:
+        return named
+    people = [person for person in step.people.all() if person.is_active]
+    allowed = [city_ids(person) for person in people]
+    return [person for person, cities in zip(people, allowed) if cities is None or city_id in cities]

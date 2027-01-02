@@ -3,6 +3,12 @@
 {% block page %}
 {% include "invoices/partials/head.html" %}
 <p class="inv-muted">Values filled in from AVNI cannot be changed on a bill. When one is wrong, the bill page sends a request to the data team; they correct AVNI or say why it is right. A bill with an open request can be entered but not marked paid.</p>
+<form method="get" class="inv-filters">
+  {% include "partials/day_range.html" with label="Asked on" select_class="inv-select" input_class="inv-input" %}
+  {% if day_range.cycle == "custom" %}<button class="inv-btn">Show</button>{% endif %}
+  <button class="inv-btn" name="format" value="xlsx" title="All three lists as an Excel file">Download Excel</button>
+  {% if day_range.cycle %}<a class="inv-clear" href="?">Clear filters</a>{% endif %}
+</form>
 <section class="inv-card inv-table-wrap">
   <h2>Open ({{ open|length }})</h2>
   <table class="inv-table"><thead><tr><th>House</th><th>What</th><th>AVNI says</th><th>Asked for</th><th>Bill</th><th>State</th><th>Waiting</th><th></th></tr></thead><tbody>
@@ -12,18 +18,29 @@
     <td>{% if change.status == "corrected" %}<span class="inv-state inv-state--ready">Corrected in AVNI, waiting for the sync</span>{% else %}<span class="inv-state inv-state--waiting">With the data team</span>{% endif %}</td>
     <td>{{ change.asked_on|timesince }}</td>
     <td><form method="post" action="{% url 'invoices:request_action' change.pk 'withdraw' %}" class="inv-inline">{% csrf_token %}<input class="inv-input" name="reason" placeholder="Why (optional)" maxlength="1000" aria-label="Why withdraw"><button class="inv-btn" data-confirm="Withdraw this request? The data team will no longer see it.">Withdraw</button></form></td></tr>
-  {% empty %}<tr><td colspan="8" class="inv-muted">Nothing is open.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="8" class="inv-muted">Nothing is open{% if day_range.dates %} for these dates{% endif %}.</td></tr>{% endfor %}
   </tbody></table>
 </section>
 <section class="inv-card inv-table-wrap">
-  <h2>Answered in the last 60 days</h2>
+  <h2>Papers the data team is asked to verify ({{ checks|length }})</h2>
+  <p class="inv-muted">A paper leaves this list by itself when the data team has verified it.</p>
+  <table class="inv-table"><thead><tr><th>Paper</th><th>Slum</th><th>Note</th><th>Asked by</th><th>Asked on</th><th>Bill</th></tr></thead><tbody>
+  {% for check in checks %}<tr><td>{{ check.what }}{% if check.sent_back %}<br><span class="inv-muted">sent back to the field team on {{ check.sent_back|date:"d-M-Y" }}</span>{% endif %}</td><td>{{ check.item.slum.name }}</td>
+    <td>{{ check.note }}</td><td>{{ check.asked_by.get_full_name|default:check.asked_by.username }}</td><td>{{ check.asked_on|date:"d-M-Y" }}</td>
+    <td>{% if check.invoice %}<a href="{% url 'invoices:invoice' check.invoice.pk %}">{{ check.invoice.bill_number }}</a>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="6" class="inv-muted">No paper is asked for{% if day_range.dates %} on these dates{% endif %}.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+<section class="inv-card inv-table-wrap">
+  <h2>{% if day_range.dates %}Answered ({{ answered|length }})</h2>
+  <p class="inv-muted">Asked on: {{ day_range.dates }}.</p>{% else %}Answered, asked in the last 60 days ({{ answered|length }})</h2>{% endif %}
   <table class="inv-table"><thead><tr><th>House</th><th>What</th><th>Answer</th><th>By</th><th>Bill</th><th></th></tr></thead><tbody>
   {% for change in answered %}<tr><td>{{ change.slum.name }} · {{ change.household_number }}</td><td>{{ change.get_what_display }}{% if change.material %} · {{ change.material.name }}{% endif %}</td>
     <td>{{ change.get_status_display }}{% if change.answer_note %}: {{ change.answer_note }}{% endif %}</td>
     <td>{% if change.answered_by %}{{ change.answered_by.get_full_name|default:change.answered_by.username }}{% else %}—{% endif %}</td>
     <td>{% if change.invoice %}<a href="{% url 'invoices:invoice' change.invoice.pk %}">{{ change.invoice.bill_number }}</a>{% endif %}</td>
     <td>{% if change.status == "rejected" %}<form method="post" action="{% url 'invoices:request_action' change.pk 'accept' %}" class="inv-inline">{% csrf_token %}<button class="inv-btn inv-btn--primary" data-confirm="Accept what AVNI says? The bill is then billed as AVNI has it.">Accept AVNI as it is</button></form>{% endif %}</td></tr>
-  {% empty %}<tr><td colspan="6" class="inv-muted">Nothing answered lately.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="6" class="inv-muted">{% if day_range.dates %}Nothing answered for these dates.{% else %}Nothing answered lately.{% endif %}</td></tr>{% endfor %}
   </tbody></table>
 </section>
 {% endblock %}

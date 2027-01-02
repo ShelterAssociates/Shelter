@@ -1,5 +1,7 @@
 """The desk's pages and JSON endpoints: who gets in, and one change from preview to the log."""
 
+import datetime
+import io
 import json
 from unittest import mock
 
@@ -7,10 +9,12 @@ from django.contrib.auth.models import Group, User
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from avni import paths
 from avni.client import reset_client, use_client
 from avni.tests.support import located, make_city, make_slum
+from sanitation_desk import views
 from sanitation_desk.models import ChangeSet, HouseholdNote, SlumSync
 from sanitation_desk.services import live, register
 from sanitation_desk.tests import support
@@ -295,6 +299,37 @@ class ReviewFindingViewTests(ViewCase):
         text = self.client.get(self.url("changes") + "?format=csv").content.decode()
         self.assertIn("'=HYPERLINK", text)
 
+    def log_file(self, **query):
+        response = self.client.get(self.url("changes"), dict(query, format="xlsx"))
+        self.assertIn("spreadsheetml", response["Content-Type"])
+        book = load_workbook(io.BytesIO(response.content))
+        return ([list(row) for row in book.worksheets[0].iter_rows(min_row=2, values_only=True)],
+                dict(row for row in book["Filters used"].iter_rows(min_row=2, values_only=True)))
+
+    def test_the_excel_of_the_log_holds_every_page_and_follows_the_filters(self):
+        self.login(self.writer)
+        for number in range(views.PAGE_SIZE + 2):
+            ChangeSet.objects.create(token="done-{}".format(number), user=self.writer, slum=self.slum, status="done", reason="=1+1", reason_category="other")
+        ChangeSet.objects.create(token="failed", user=self.writer, slum=self.slum, status="failed", reason="Broken", reason_category="other")
+        ChangeSet.objects.create(token="draft", user=self.writer, slum=self.slum, status="draft", reason="Never saved", reason_category="other")
+        rows, used = self.log_file()
+        self.assertEqual((len(rows), used["Rows"], used["Slum"]), (views.PAGE_SIZE + 3, views.PAGE_SIZE + 3, "All slums"))
+        self.assertEqual(rows[1][7], "'=1+1")
+        rows, used = self.log_file(status="failed", slum=self.slum.id, page=2)
+        self.assertEqual([row[7] for row in rows], ["Broken"])
+        self.assertEqual((used["Slum"], used["Result"]), (self.slum.name, dict(ChangeSet._meta.get_field("status").choices)["failed"]))
+        self.assertEqual(self.log_file(cycle="custom", to="2020-01-01")[0], [])
+        self.assertContains(self.client.get(self.url("changes") + "?status=failed"), "?status=failed&amp;format=xlsx")
+
+    def test_the_excel_of_the_log_keeps_to_the_users_cities(self):
+        other = self.other_slum
+        ChangeSet.objects.create(user=self.writer, slum=other, status="done", reason="Not yours", reason_category="other")
+        self.login(self.reader)
+        rows, used = self.log_file(slum=other.id)
+        self.assertEqual((rows, used["Slum"]), ([], str(other.id)), "the name of a slum outside the user's cities is not told")
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url("changes") + "?format=xlsx").status_code, 302)
+
     def test_every_desk_page_can_search_slums(self):
         self.login(self.writer)
         self.assertIn("Lokmanya Nagar", self.client.get(self.url("rules")).content.decode())
@@ -480,6 +515,22 @@ class DataEdgeViewTests(ViewCase):
         page = self.client.get(self.url("changes") + "?from=2026-02-30")
         self.assertEqual(page.status_code, 200)
         self.assertIn("is not a date", page.content.decode())
+
+    def test_the_change_log_by_cycle_and_by_old_links(self):
+        for token, day in (("early", 2), ("late", 9)):
+            row = ChangeSet.objects.create(user=self.writer, slum=self.slum, city=self.city, source="challan", status="done",
+                                           reason="A long enough reason.", reason_category="other", token=token)
+            ChangeSet.objects.filter(pk=row.pk).update(confirmed_on=timezone.make_aware(datetime.datetime(2026, 12, day, 12)))
+        self.login(self.writer)
+
+        def listed(query):
+            page = self.client.get(self.url("changes") + query)
+            return [ChangeSet.objects.get(pk=row["id"]).token for row in page.context["rows"]]
+        self.assertEqual(sorted(listed("")), ["early", "late"])
+        self.assertEqual(listed("?cycle=2026-12-06"), ["late"])
+        self.assertEqual(listed("?cycle=custom&to=2026-12-05"), ["early"])
+        self.assertEqual(listed("?from=2026-12-03"), ["late"], "links saved before the cycles")
+        self.assertContains(self.client.get(self.url("changes") + "?cycle=2026-12-06"), "?cycle=2026-12-06&amp;format=csv")
 
     def test_the_slum_is_marked_synced_only_after_every_step_in_order(self):               # finding 12
         from sanitation_desk.models import SlumSync

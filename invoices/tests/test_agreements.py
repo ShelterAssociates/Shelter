@@ -146,8 +146,7 @@ class SavedBillTests(PageCase):
         self.paper("challan_house", "ch-43", "hh-43", number="43")
         bills.mark_paid(first, self.accounts_user())
         self.assertIn("(it is paid: an administrator has to take it out of paid first)", self.waits(self.vendor, "203"))
-        self.assertIn("an administrator has to take it out of paid", self.shown(self.opened(first))["remarks"][0]["text"] + " ".join(
-            one["text"] for one in self.shown(self.opened(first))["remarks"]))
+        self.assertEqual(self.shown(self.opened(first))["remarks"], [])        # a paid bill shows only what was saved
         self.assertEqual(self.post("unpaid_json", {"reason": "The house was changed in AVNI"}, pk=first.pk).status_code, 403)
         self.client.force_login(self.admin)
         self.assertEqual(self.post("unpaid_json", {"reason": "The house was changed in AVNI"}, pk=first.pk).status_code, 200)

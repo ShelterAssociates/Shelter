@@ -60,7 +60,7 @@
       rows.appendChild(row);
     });
     if (!found.houses) {
-      message(filtered ? "No house matches." : "No completed house without material in this or the last financial year. Choose All years for older ones.");
+      message(filtered ? "No house matches." : "No completed house without material in this or the last financial year. Choose Every date for older ones.");
     } else {
       body.textContent = "";
       body.appendChild(rows);
@@ -70,8 +70,8 @@
   }
 
   function load() {
-    var query = ["city", "fy", "phase", "bill", "house"].map(function (name) { return [name, form.elements[name].value.trim()]; })
-      .filter(function (pair) { return pair[1]; });
+    var query = ["city", "cycle", "from", "to", "phase", "bill", "house"].map(function (name) { return [name, form.elements[name].value.trim()]; })
+      .filter(function (pair) { return pair[1] && !(form.elements[pair[0]].parentNode.hidden); });
     var text = query.map(function (pair) { return pair[0] + "=" + encodeURIComponent(pair[1]); }).join("&");
     var filtered = query.length > 1, run = asked += 1;
     clearTimeout(typing);
@@ -97,8 +97,15 @@
       .then(function () { if (run === asked) { card.setAttribute("aria-busy", "false"); } });
   }
 
+  function showDates() {
+    var custom = form.elements.cycle.value === "custom";
+    form.elements.from.parentNode.hidden = form.elements.to.parentNode.hidden = !custom;
+  }
+
+  form.elements.cycle.addEventListener("change", showDates);
   form.addEventListener("submit", function (event) { event.preventDefault(); load(); });
   Array.prototype.forEach.call(form.querySelectorAll("select"), function (select) { select.addEventListener("change", load); });
+  ["from", "to"].forEach(function (name) { form.elements[name].addEventListener("change", load); });
   form.elements.house.addEventListener("input", function () { clearTimeout(typing); typing = setTimeout(load, 350); });
   load();
 }());

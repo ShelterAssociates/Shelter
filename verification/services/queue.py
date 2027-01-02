@@ -2,14 +2,16 @@
 
 from collections import defaultdict
 
+from django.db.models import Q
 from django.utils import timezone
 
 from mastersheet.sheet.challans import PHASE_NAMES
 from verification.models import (
-    AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, REJECTED, SENT_AGAIN, VERIFIED, WITHDRAWN, Item,
+    AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, OPEN_STATUSES, REJECTED, SENT_AGAIN, VERIFIED, WITHDRAWN, Item,
 )
 from verification.permissions import in_cities
 from verification.services import steps
+from verification.services.missing import inside, item_day
 from verification.services.present import shown_day
 
 TABS = (CHALLAN, AGREEMENT, MONITORING, FACTSHEET)
@@ -50,6 +52,12 @@ def visible(user, filters):
     return rows
 
 
+def needed(rows, tab):
+    """The papers a tab lists, and of the other tabs only what their counts need: what is open, and every challan."""
+    own = (CHALLAN, CHALLAN_HOUSE) if tab == CHALLAN else (CHALLAN, tab)
+    return rows.filter(Q(kind__in=own) | Q(status__in=OPEN_STATUSES))
+
+
 def parts_of_challans(items):
     """{challan uuid: [the challan and the houses written on it]}. Agreements are checked in their own list."""
     parts = defaultdict(list)
@@ -73,8 +81,31 @@ def on_phase(item, phase):
     return phase == item.phase if item.kind == CHALLAN else phase in (item.facts.get("phases") or [])
 
 
+def part_waiting(parts, cache, sent_back=None):
+    """The part of a challan somebody has to check next: the challan itself first, then its houses."""
+    return next((part for part in parts if part.is_open and not steps.held(part, sent_back)), None)
+
+
+def level_choices(cache):
+    """[(value, name)] of the levels after the first, for the list's filter; one line per name."""
+    names = {}
+    for levels in cache.values():
+        for step in levels[1:]:
+            names.setdefault(step.name, "at-{}".format(step.id))
+    return [(value, name) for name, value in names.items()]
+
+
+def at_level(item, status, cache):
+    """Whether an open paper waits at the level of `at-<id>` or at one of the same name in another city."""
+    wanted = {step.name for levels in cache.values() for step in levels if "at-{}".format(step.id) == status}
+    step = steps.due_step(item, cache) if item.is_open else None
+    return step is not None and step.name in wanted
+
+
 def matches(status, parts, todo, cache=None, sent_back=None):
     head = parts[0]
+    if status.startswith("at-"):
+        return at_level(head, status, cache)
     if status == "todo":
         return todo > 0
     if status == "unchecked":
@@ -98,6 +129,7 @@ def matches(status, parts, todo, cache=None, sent_back=None):
 
 def row_of(item, parts, todo, cache, sent_back=None):
     late = any(overdue(part, cache, sent_back) for part in parts)
+    next_part = part_waiting(parts, cache, sent_back)
     return {
         "id": item.pk,
         "label": item.label,
@@ -109,6 +141,7 @@ def row_of(item, parts, todo, cache, sent_back=None):
         "status": item.status,
         "todo": todo,
         "overdue": late,
+        "waiting_for": steps.waiting_for(next_part, cache) if next_part else "",
         "look": any(part.findings for part in parts),
         "rejected": any(part.status == REJECTED for part in parts),
         "recheck": any(part.status == SENT_AGAIN for part in parts),
@@ -118,11 +151,12 @@ def row_of(item, parts, todo, cache, sent_back=None):
     }
 
 
-def build(user, tab, filters):
-    """{rows, total, pages, page, tabs} for one tab; `tabs` counts what waits for this user in each."""
+def build(user, tab, filters, every=False):
+    """{rows, total, pages, page, tabs} for one tab; `tabs` counts what waits for this user in each. `every`: the rows of all pages."""
     cache = steps.chains()
     mine = steps.my_steps(user, cache)
-    items = list(visible(user, filters))
+    items = list(needed(visible(user, filters), tab))
+    days = filters.get("days") or {"start": "", "end": ""}
     passed = steps.passed_by(user, [item for item in items if item.is_open])
     sent_back = steps.sent_back_challans()
     challan_parts = parts_of_challans(items)
@@ -138,7 +172,7 @@ def build(user, tab, filters):
     for name, group in groups.items():
         counts[name] = 0
         for head, parts in group:
-            if not on_phase(head, filters.get("phase")):
+            if not on_phase(head, filters.get("phase")) or not inside(item_day(head), days["start"], days["end"]):
                 continue
             todo = sum(1 for part in parts if for_me(part, mine, cache, passed, sent_back))
             counts[name] += 1 if todo else 0
@@ -157,7 +191,7 @@ def build(user, tab, filters):
         row.pop("since")
     page = max(int(filters.get("page") or 1), 1)
     return {
-        "rows": rows[(page - 1) * PAGE: page * PAGE],
+        "rows": rows if every else rows[(page - 1) * PAGE: page * PAGE],
         "total": len(rows),
         "page": page,
         "pages": max((len(rows) + PAGE - 1) // PAGE, 1),

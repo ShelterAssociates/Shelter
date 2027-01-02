@@ -8,7 +8,8 @@ Three sections, each read by the people on its own email purpose:
 Each person gets one email holding only their sections; people who read the
 same sections share one email. Nothing is sent to anyone whose sections are
 all empty. The period starts where the last successful scheduled run started,
-so a missed or failed morning rolls into the next one.
+so a missed or failed morning rolls into the next one. A morning with scheduled emails
+switched off (services/routine.py) counts as done: its changes are never mailed later.
 
     manage.py run_job morning_digest --trigger manual --params '{"test_to": "someone@shelter-associates.org"}'
 """
@@ -20,7 +21,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from helpers.services.send_email import send_email
-from notification.services import contacts, reporting
+from notification.services import contacts, reporting, routine
 from notification.services import email as job_email
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ def run(recorder, params=None):
     since = period_start(recorder.model, until)
     recorder.set_window("{} -> {}".format(job_email._when(since), job_email._when(until)))
     with recorder.step(JOB_KEY, loggers=[__name__]) as step:
-        if step.disabled:
+        if step.disabled or not routine.may_send("9 AM summary", params.get("test_to")):
             return
         sections = build_sections(since, until)
         groups = reader_groups(sections)

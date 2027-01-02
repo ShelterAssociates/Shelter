@@ -1,0 +1,27 @@
+{% comment %}A level being added or changed, drawn at its place in the chain.{% endcomment %}
+<form method="post" action="{% url 'verification:level_save' %}" class="ph-card vf-level-form" id="form">
+  {% include "verification/partials/level_hidden.html" %}<input type="hidden" name="at" value="{{ at }}">
+  <div class="ph-card-body">
+    <h3>{{ title }}</h3>
+    {% if form.non_field_errors %}<div class="vf-msg" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="vf-level-fields">
+      <label>Name{{ form.name }}{{ form.name.errors }}</label>
+      <label>Team{{ form.group }}{{ form.group.errors }}</label>
+      <label>Days allowed{{ form.due_days }}{{ form.due_days.errors }}</label>
+    </div>
+    <p class="vf-muted">After these days a waiting paper is shown as overdue.</p>
+    <div class="vf-level-ticks">
+      <label class="vf-tick">{{ form.allow_exception }} May verify with exception</label>
+      {% if form.needs_monitoring %}<label class="vf-tick">{{ form.needs_monitoring }} Monitoring of every house on the challan first</label>
+      <label class="vf-tick">{{ form.needs_agreement }} Agreement of every house on the challan verified first</label>{% endif %}
+    </div>
+    <div class="vf-level-who">
+      {% include "verification/partials/level_people.html" with field=form.people title="Who decides here" hint="Tick nobody: everyone in the team. Tick people: only they decide, from any team. They also need the city." %}
+      {% include "verification/partials/level_people.html" with field=form.mailed title="Who gets the emails" hint="Tick nobody: the people ticked on the left, else the To contacts of the daily email." %}
+    </div>
+    <div class="vf-actions">
+      <a class="ph-btn" href="?kind={{ kind }}{% if city %}&amp;city={{ city.id }}{% endif %}">Cancel</a>
+      <button class="ph-btn ph-btn--primary">{{ button }}</button>
+    </div>
+  </div>
+</form>

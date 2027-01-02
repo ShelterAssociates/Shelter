@@ -383,7 +383,7 @@ const flows = {
     await shot(page, "verified");
   },
 
-  /* 3b. Waiting challan without a photo: dialog says so; Ask data team → Asked */
+  /* 3b. Waiting challan: without a photo Check now says so; Ask data team with a note; Add a note */
   async waiting(page) {
     await worksheet(page, cfg.navkar);
     out.chipsBefore = await chips(page);
@@ -403,14 +403,27 @@ const flows = {
     out.askButton = !!ask;
     if (ask) {
       await ask.click();
+      out.askButtonText = squash(await ask.textContent());
+      out.askDialog = await modalOpen(page) && await modalText(page);
+      out.askRows = await page.$$eval("#inv-modal-body .inv-tick", (n) => n.map((row) => [row.textContent, row.querySelector("input").checked]));
+      await page.fill("#inv-modal-body textarea", "The vendor comes on Monday");
+      await shot(page, "ask", false);
+      await page.click("#inv-modal-ok");
       out.message = await waitMessage(page, /\S/);
-      await page.waitForTimeout(300);
-      out.askText = squash(await ask.textContent());
-      out.askDisabled = await ask.evaluate((b) => b.disabled);
       await shot(page, "asked");
       await page.reload();
       await waitChips(page);
       out.afterReload = await page.$$eval("#inv-chips .ws-challan--wait", (n) => n.map((row) => row.textContent.replace(/\s+/g, " ").trim()));
+    }
+    const note = await page.$("#inv-chips .ws-challan--wait button:has-text('Add a note')");
+    out.noteButton = !!note;
+    if (note) {
+      await clearMessage(page);
+      await note.click();
+      await modalOpen(page);
+      await page.fill("#inv-modal-body textarea", "Please check before Friday");
+      await page.click("#inv-modal-ok");
+      out.noteMessage = await waitMessage(page, /\S/);
     }
   },
 
@@ -671,7 +684,7 @@ const flows = {
     await page.addInitScript(() => { window.__xss = 0; });
     const count = () => page.evaluate(() => ({
       b: document.querySelectorAll(".inv-page b").length, img: [...document.querySelectorAll(".inv-page img")].filter((i) => !/data:image/.test(i.src)).length,
-      script: [...document.querySelectorAll(".inv-page script")].filter((s) => !s.src && s.id !== "inv-data").length, xss: window.__xss }));
+      script: [...document.querySelectorAll(".inv-page script")].filter((s) => !s.src && !["inv-data", "mk-data"].includes(s.id)).length, xss: window.__xss }));
     out.pages = {};
     await page.goto(cfg.base + "/invoices/new/?city=" + cfg.city);
     out.pages.desk = Object.assign(await count(), { text: (await page.textContent(".inv-cards")).includes(cfg.markup) });
@@ -732,7 +745,7 @@ const flows = {
     const statuses = {};
     page.on("response", (r) => { if (/\/downloads\/.+\.xlsx/.test(r.url())) { statuses[r.url().replace(cfg.base, "")] = r.status(); } });
     out.downloads = [];
-    const links = await page.$$eval(".inv-download", (n) => n.map((a) => a.getAttribute("href")));
+    const links = await page.$$eval("a.inv-download[href*='.xlsx']", (n) => n.map((a) => a.getAttribute("href")));
     for (const href of links) {
       const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click(".inv-download[href='" + href + "']")]);
       const file = cfg.shots + "/" + download.suggestedFilename();
@@ -741,7 +754,7 @@ const flows = {
     }
     await page.waitForTimeout(300);
     out.downloadStatuses = statuses;
-    const toBillLink = await page.goto(cfg.base + "/invoices/to-bill/?city=" + cfg.city).then(() => page.getAttribute("a:has-text('Download this list')", "href"));
+    const toBillLink = await page.goto(cfg.base + "/invoices/to-bill/?city=" + cfg.city).then(() => page.textContent("button[name=format]"));
     out.toBillDownload = toBillLink;
     await page.click(".inv-tabs a:has-text('Requests')");
     await page.waitForSelector(".inv-card");
@@ -921,7 +934,7 @@ const flows = {
     out.popup = squash(await page.textContent(".inv-popup h2"));
     await click(page, "[data-close-popup]");
     out.popupHidden = await page.$eval(".inv-popup", (n) => n.hidden);
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click(".rt-tools a:has-text('Download Excel')")]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(".rt-tools a:has-text('Download the format')")]);
     out.formatName = download.suggestedFilename();
     await shot(page, "tools", false);
     await Promise.all([page.waitForNavigation(), page.setInputFiles("#rt-file", cfg.upload)]);
@@ -1005,7 +1018,7 @@ const flows = {
     out.billed = await loaded();
     out.billLink = await page.getAttribute("#inv-ng-rows a", "href");
     await page.selectOption("select[name=bill]", "");
-    await page.selectOption("select[name=fy]", "all");
+    await page.selectOption("select[name=cycle]", "all");
     out.every = await loaded();
     await page.selectOption("select[name=phase]", "p2");
     out.none = await loaded();

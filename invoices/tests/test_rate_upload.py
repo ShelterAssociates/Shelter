@@ -33,7 +33,7 @@ def upload(rows, name="rates.xlsx", header=HEADER):
 class FormatTests(DashboardCase):
     def test_the_format_has_the_rates_in_use_and_reads_back_as_no_change(self):
         name, data = rate_upload.template(self.vendor, TODAY)
-        self.assertTrue(name.startswith("rates-shree-sai-krupa-enterprises-"))
+        self.assertTrue(name.startswith("rates-format-shree-sai-krupa-enterprises-"))
         book = openpyxl.load_workbook(io.BytesIO(data))
         self.assertEqual(book.sheetnames, ["Rates", "Read me", "Materials"])
         rows = rate_upload.read(io.BytesIO(data))
@@ -122,7 +122,7 @@ class PageTests(DashboardCase):
 
     def test_upload_check_and_save(self):
         page = self.client.get(self.url)
-        self.assertContains(page, "Many materials? Download the Excel")
+        self.assertContains(page, "Many materials? Download the format")
         self.assertContains(page, "What goes in the file?")
         fmt = self.client.get(reverse("invoices:rates_format", args=[self.vendor.pk]))
         self.assertEqual(fmt["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

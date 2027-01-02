@@ -5,6 +5,7 @@
 
   var URLS = JSON.parse(document.getElementById("vf-urls").textContent);
   var CATEGORIES = JSON.parse(document.getElementById("vf-categories").textContent);
+  var TOLD = JSON.parse(document.getElementById("vf-told").textContent);
   var STATE_NAMES = {
     waiting: "Waiting", verified: "Verified", rejected: "Sent back", sent_again: "Re-check",
     changed: "Changed in AVNI", withdrawn: "Withdrawn", ok: "Verified", exception: "Exception", missing: "Missing",
@@ -58,9 +59,9 @@
 
   // One request. Answers with the JSON body, or fails with {status, message, data}; never hangs and never takes a
   // login page (session ended) or an error page for a success.
-  function api(method, url, body) {
+  function api(method, url, body, keep) {
     var options = {
-      method: method, credentials: "same-origin",
+      method: method, keepalive: !!keep, credentials: "same-origin",
       headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRFToken": token(), "Accept": "application/json" }
     };
     if (body !== undefined) {
@@ -287,6 +288,18 @@
     }).join("") + "</ul>";
   }
 
+  // The notes people left on the papers of a step: they are read by everyone, whoever's turn it is.
+  function notesHtml(items) {
+    var rows = [];
+    items.forEach(function (item) {
+      (item.notes || []).forEach(function (note) {
+        rows.push("<li>" + (items.length > 1 && item.kind !== "challan" ? "<b>House " + esc(item.house || "?") + (item.kind === "agreement" ? ", agreement" : "") + "</b> " : "") +
+          esc(note.comment) + "<small>" + esc([note.who, note.level, note.when].filter(Boolean).join(" · ")) + "</small></li>");
+      });
+    });
+    return rows.length ? '<div class="vf-notes"><b>' + (rows.length === 1 ? "1 note" : rows.length + " notes") + "</b><ul>" + rows.join("") + "</ul></div>" : "";
+  }
+
   // ---------- steps: what is decided together ----------
   // A challan and the houses written on it are one step; each house's agreement is a step after it. The agreements
   // are checked here too, but they are not counted as the challan's work (the Agreements list counts them).
@@ -317,15 +330,16 @@
   function mine(step) { return step.items.filter(function (item) { return item.can.decide; }); }
   function stopped(item) { return !item.passed_as_exception && item.findings.some(function (finding) { return finding.stop; }); }
   // A challan that cannot be verified as it is holds back its houses too: they are checked on that paper.
+  // `can.blocked`: its level asks for something first (monitoring, agreements); it can be sent back meanwhile.
   function ready(step) {
     var head = step.items[0];
-    if (head.kind === "challan" && head.can.decide && stopped(head)) { return []; }
-    return mine(step).filter(function (item) { return !stopped(item); });
+    if (head.kind === "challan" && head.can.decide && (stopped(head) || head.can.blocked)) { return []; }
+    return mine(step).filter(function (item) { return !stopped(item) && !item.can.blocked; });
   }
   function remarks(step) { return ready(step).filter(function (item) { return item.findings.length; }); }
   function allSeen(step) { return photosOf(step).every(function (photo, index) { return step.viewed[index]; }); }
   function stepState(step) {
-    if (step.items.every(function (item) { return item.status === "verified" || (item.status === "waiting" && item.level && item.level.position > 1 && !item.can.decide); })) { return "verified"; }
+    if (step.items.every(function (item) { return item.status === "verified" || (item.status === "waiting" && item.past_my_level && !item.can.decide); })) { return "verified"; }
     var states = step.items.map(function (item) { return item.status; });
     return ["rejected", "sent_again", "changed", "waiting"].filter(function (name) { return states.indexOf(name) >= 0; })[0] || states[0];
   }
@@ -415,7 +429,7 @@
     var slide = viewer.slides[viewer.index], step = current(), photos = photosOf(step);
     var houses = viewer.steps.map(function (other) { return other.house; }).filter(function (house, index, all) { return house && all.indexOf(house) === index; });
     var place = step.house && houses.length > 1 ? "Household " + (houses.indexOf(step.house) + 1) + " of " + houses.length : "";
-    byId("vf-banner").innerHTML = "<b>" + esc(step.title) + "</b><span>" + esc(step.sub) + "</span><small>" +
+    byId("vf-banner").innerHTML = "<b>" + esc(step.title) + "</b>" + houseCount(step.items[0]) + "<span>" + esc(step.sub) + "</span><small>" +
       esc([step.items[0].kind_name, place, pagesOf(step) > 1 ? "Page " + (slide.page + 1) + " of " + pagesOf(step) : ""].filter(Boolean).join(" \u00b7 ")) + "</small>";
     byId("vf-prev").disabled = viewer.index === 0;
     byId("vf-next").disabled = viewer.index === viewer.slides.length - 1;
@@ -500,17 +514,24 @@
     html += factsHtml(item);
     item.findings.forEach(function (finding) { html += '<p class="vf-remark">' + esc(finding.text) + "</p>"; });
     if (lines.length) {
-      html += '<ul class="vf-onlist">' + lines.map(function (line) {
+      html += '<p class="vf-count">' + houseCount(item) + houseWhere(item) + "</p>" + '<ul class="vf-onlist">' + lines.map(function (line) {
         return "<li><b>" + esc(line.house || "?") + '</b><span class="vf-name">' + esc(line.facts.head || "Head not recorded") +
           line.findings.map(function (finding) { return '<br><span class="vf-remark">' + esc(finding.text) + "</span>"; }).join("") + "</span>" +
           (line.can.decide ? '<button type="button" class="vf-link" data-wrong="' + line.id + '">Not on it</button>' : itemState(line)) + "</li>";
       }).join("") + "</ul>";
     }
-    html += "<p>" + itemState(item) + "</p>";
+    html += '<p class="vf-where">' + itemState(item) + '<a class="vf-link" href="' + esc(item.avni_url) + '" target="_blank" rel="noopener">Open in AVNI</a></p>' + (item.in_avni ? '<p class="vf-filler">' + esc(avniWords(item)) + "</p>" : "") + notesHtml(step.items);
     if (item.history) { html += "<details><summary>History (" + item.history.length + ")</summary>" + historyHtml(item.history) + "</details>"; }
     byId("vf-panel-body").innerHTML = html;
     drawFoot();
   }
+
+  function houseCount(item) {
+    return item.kind === "challan" && item.house_count ? "<b>" + item.house_count + (item.house_count === 1 ? " house" : " houses") + "</b>" : "";
+  }
+
+  // One paper can serve several slums; the count is of this slum's entry.
+  function houseWhere(item) { return (item.info.shared_with || []).length ? " of this slum on this challan" : " on this challan"; }
 
   // A paper uploaded again after it was sent back: why it went back, and what the field team changed.
   function recheckHtml(item) {
@@ -534,7 +555,7 @@
 
   function target() {
     var step = current(), chosen = step.items.filter(function (item) { return String(item.id) === String(viewer.target); })[0];
-    if (!chosen && viewer.mode === "reject" && step.items[0].can.decide) { return step.items[0]; }
+    if (!chosen && (viewer.mode === "note" || (viewer.mode === "reject" && step.items[0].can.decide))) { return step.items[0]; }
     return chosen || mine(step)[0] || step.items[0];
   }
 
@@ -560,7 +581,7 @@
     };
     if (mode === "reject") {
       html = '<p class="vf-filler">Filled by <b>' + esc(item.uploaded_by || "not recorded") + "</b>" + (item.uploaded_on ? " on " + esc(item.uploaded_on) : "") +
-        ". The city team is told in the next 9 AM email (Monday to Friday) and every working day until it is corrected.</p>" + targetHtml(step) +
+        ". " + esc(TOLD) + "</p>" + targetHtml(step) +
         '<span class="vf-label">What is wrong? Switch on each problem</span><div class="vf-reasons">' + item.points.map(function (point) {
         return '<label class="vf-switch"><input type="checkbox" data-point="' + esc(point.code) + '"><i></i>' + esc(point.text) + "</label>";
       }).join("") + '</div><label class="vf-label" for="vf-comment">Anything else? Type it here</label>' +
@@ -581,7 +602,7 @@
         '<button type="button" class="ph-btn ph-btn--primary" data-do="confirm" id="vf-pick-go">Verify ' + pending.length +
         ' switched on<span class="vf-key">Enter</span></button></div>';
     } else if (mode === "note") {
-      html = box("Note for the team") + buttons("note", "Save the note");
+      html = '<p class="vf-filler">Everyone who can open this paper reads the note. It changes nothing else.</p>' + box("Note for the team") + buttons("note", "Save the note");
     } else if (mode === "reopen") {
       html = box("Why is this reopened? (needed)") + buttons("reopen", "Reopen");
     } else {
@@ -589,7 +610,8 @@
       if (!own.length) {
         html += '<p class="vf-note">' + esc(step.items[0].can.why || (step.items[0].status === "rejected" ? "Sent back to the field team." : "Nothing is waiting for you here.")) + "</p>";
       } else if (!can.length) {
-        html += '<p class="vf-note">This cannot be verified as it is. Reject it, or use the three dots for an exception.</p>';
+        html += '<p class="vf-note">' + esc(step.items[0].can.blocked ? step.items[0].can.blocked + " You can send it back or add a note." :
+          "This cannot be verified as it is. Reject it, or use the three dots for an exception.") + "</p>";
       } else if (remarks(step).length) {
         html += '<label class="vf-switch vf-switch--plain"><input type="checkbox" id="vf-seen"' + (step.seen ? " checked" : "") + "><i></i>I have read the remarks above</label>";
       }
@@ -598,11 +620,12 @@
         html += '<button type="button" class="ph-btn ph-btn--primary" data-do="verify"' + (can.length ? "" : " disabled") + '>Verify<span class="vf-key">V</span></button>' +
           '<button type="button" class="ph-btn" data-do="reject-mode">Reject<span class="vf-key">R</span></button>';
       } else {
-        html += '<button type="button" class="ph-btn" data-do="next">Next<span class="vf-key">&rarr;</span></button>';
+        html += '<button type="button" class="ph-btn" data-do="next">Next<span class="vf-key">&rarr;</span></button>' +
+          '<button type="button" class="ph-btn" data-do="note-mode">Add a note<span class="vf-key">N</span></button>';
       }
       html += '<button type="button" class="ph-btn vf-more" data-do="menu" aria-haspopup="true" aria-label="More actions">&#8943;</button><div class="vf-menu" id="vf-menu">' +
         (own.some(function (one) { return one.can.exception; }) ? '<button type="button" data-do="exception-mode">Verify with exception</button>' : "") +
-        '<button type="button" data-do="note-mode">Add a note<span class="vf-key">N</span></button>' +
+        (own.length ? '<button type="button" data-do="note-mode">Add a note<span class="vf-key">N</span></button>' : "") +
         (item.can.reopen ? '<button type="button" data-do="reopen-mode">Reopen</button>' : "") +
         (item.house ? '<a href="' + esc(path("household", item.slum_id, item.house)) + '">Open the household file</a>' : "") +
         (item.desk_url ? '<a href="' + esc(item.desk_url) + '" target="_blank" rel="noopener">Correct in the Sanitation desk</a>' : "") + "</div></div>";
@@ -610,7 +633,7 @@
         html += '<button type="button" class="ph-btn vf-big" data-do="all">' + (left ? "Verify all: " + left + (left === 1 ? " photo" : " photos") + " still to look at" :
           "Verify all: challan, houses and agreements (" + all + ")") + '<span class="vf-key">A</span></button>';
       }
-      html += '<p class="vf-keys">&larr; &rarr; photos &middot; V verify &middot; R reject' + (viewer.steps.length > 1 ? " &middot; A all" : "") + " &middot; Esc close</p>";
+      html += '<p class="vf-keys">&larr; &rarr; photos' + (own.length ? " &middot; V verify &middot; R reject" + (viewer.steps.length > 1 ? " &middot; A all" : "") : " &middot; N note") + " &middot; Esc close</p>";
     }
     byId("vf-panel-foot").innerHTML = html;
   }
@@ -638,6 +661,17 @@
       step.items.forEach(function (item, index) { if (item.id === fresh.id) { step.items[index] = fresh; } });
     });
     if (viewer.hooks.changed) { viewer.hooks.changed(fresh); }
+  }
+
+  // A challan that waits for its agreements can go on when they are verified in the same pop-up.
+  function askAgain() {
+    var step = viewer.steps[0], head = step && step.items[0];
+    if (!head || head.kind !== "challan" || !head.can.blocked) { return; }
+    api("GET", path("item", head.id)).then(function (bundle) {
+      if (viewer.steps[0] !== step) { return; }
+      replaceItem(bundle.item);
+      if (viewer.open && viewer.mode === "view" && !viewer.busy) { drawPanel(); drawStrip(); }
+    }, function () { return null; });
   }
 
   function advance() {
@@ -675,18 +709,69 @@
     if (on) { say(""); var line = byId("vf-msg"); if (line) { line.className = "vf-msg vf-msg--busy"; line.innerHTML = '<i class="vf-spin vf-spin--dark"></i>Saving'; } }
   }
 
-  function verifyItems(items) {
+  // Before an agreement is verified: a last question, and how long the team may enter an older delivery date in AVNI.
+  // Calls go(days) when the checker agrees; papers without an agreement go straight on.
+  function sure(items, go) {
+    var papers = items.filter(function (item) { return item.kind === "agreement"; });
+    if (!papers.length) { go(0); return; }
+    var most = Math.max.apply(null, papers.map(function (item) { return item.can.days || 0; }));
+    var houses = papers.map(function (item) { return item.house || "?"; }).join(", "), choices = "", day;
+    for (day = 1; day <= most; day += 1) { choices += '<option value="' + day + '">Yes, allow it for ' + day + (day === 1 ? " day" : " days") + "</option>"; }
+    Swal.fire({
+      icon: "question", title: "Verify the agreement of house " + esc(houses) + "?",
+      html: "<p>Have you checked the signed agreement and its photos? After this the team can enter material, construction and completion for " + (papers.length > 1 ? "these houses" : "this house") + ".</p>" +
+        (most ? '<label class="vf-label" for="vf-days">Did material reach the house before ' + esc(papers[0].can.oldest_day) + '?</label><select class="vf-select" id="vf-days">' +
+          '<option value="">Choose</option><option value="0">No, the usual delivery date rule is enough</option>' + choices + "</select>" +
+          '<p class="vf-filler">The form takes only today or the previous working day. With "Yes" the team can enter the real, older date until those days are over.</p>' : ""),
+      showCancelButton: true, reverseButtons: true, cancelButtonText: "Cancel", confirmButtonText: "Yes, I checked it. Verify",
+      confirmButtonColor: "#3d6a96", cancelButtonColor: "#8a939c", customClass: { container: "vf-swal" },
+      willOpen: function (popup) { popup.style.fontSize = "15px"; },
+      preConfirm: function () {
+        var box = byId("vf-days");
+        if (box && box.value === "") { Swal.showValidationMessage("Choose about the delivery date first."); return false; }
+        return { days: box ? Number(box.value) : 0 };
+      }
+    }).then(function (answer) { if (answer.isConfirmed) { go(answer.value.days); } else if (viewer.open) { viewer.node.focus(); } });
+  }
+
+  // The decision is saved; AVNI is told after it, one agreement at a time, so nobody waits for AVNI.
+  function tellAvni(items) {
+    var due = items.filter(function (item) { return item && item.in_avni && !item.in_avni.sent; }), item = due[0];
+    if (!item) { return; }
+    notice("Writing the agreement of house " + (item.house || "?") + " to AVNI");
+    api("POST", path("avni", item.id), {}, true).then(function (data) {
+      replaceItem(data.item);
+      if (viewer.open && viewer.mode === "view" && !viewer.busy) { keepDraft(); drawPanel(); }
+      notice(avniWords(data.item, "House " + (item.house || "?") + ". "));
+      tellAvni(due.slice(1));
+    }, function () { notice("AVNI was not told about house " + (item.house || "?") + " yet. It is tried again every night."); });
+  }
+
+  function avniWords(item, start) {
+    var told = item.in_avni;
+    if (!told) { return ""; }
+    return (start || "") + (told.sent ? "In AVNI: " + told.state + (told.until ? ". Older delivery dates allowed until " + told.until : "") :
+      "Not yet in AVNI: " + told.state + ". " + (told.error ? told.error + ". " : "") + "It is tried again every night.");
+  }
+
+  function verifyItems(items) { sure(items, function (days) { sendVerify(items, days); }); }
+
+  function sendVerify(items, days) {
     working(true);
-    api("POST", URLS.verify, { comment: "", items: items.map(function (item) {
+    api("POST", URLS.verify, { comment: "", days: days, items: items.map(function (item) {
       return { id: item.id, fingerprint: item.fingerprint, step_order: item.step_order, seen: item.findings.map(function (finding) { return finding.code; }) };
     }) }).then(function (data) {
       working(false);
       var refused = data.results.filter(function (result) { return result.error; });
       data.results.forEach(function (result) { if (result.item) { replaceItem(result.item); } });
+      tellAvni(data.results.filter(function (result) { return !result.error; }).map(function (result) { return result.item; }));
       if (refused.length) {
         drawPanel(); drawStrip();
         say((refused.length > 1 ? refused.length + " were not saved. First: " : "") + (refused[0].item ? refused[0].item.label + ": " : "") + refused[0].error);
-      } else { advance(); }
+      } else {
+        advance();
+        if (viewer.open && items.some(function (one) { return one.kind === "agreement"; })) { askAgain(); }
+      }
     }, function (error) { working(false); drawFoot(); say(failure(error)); });
   }
 
@@ -774,12 +859,18 @@
     } else if (what === "exception") {
       decision.category = byId("vf-category").value;
       if (!decision.category) { say("Choose why this is an exception."); return; }
-      request = api("POST", path("decide", item.id), decision);
+      sure([item], function (days) { decision.days = days; finish(what, api("POST", path("decide", item.id), decision)); });
+      return;
     } else { return; }
+    finish(what, request);
+  }
+
+  function finish(what, request) {
     working(true);
     request.then(function (data) {
       working(false);
       replaceItem(data.item);
+      tellAvni([data.item]);
       if (what === "reject" && data.item.kind === "challan") { holdHouses(data.item); }
       if (what === "note" || what === "reopen") { cancelMode(); drawPanel(); drawStrip(); } else { advance(); }
     }, function (error) {
@@ -829,7 +920,7 @@
   window.addEventListener("resize", function () { if (viewer.open) { fit(); } });
 
   document.addEventListener("keydown", function (event) {
-    if (!viewer.open) { return; }
+    if (!viewer.open || (window.Swal && Swal.isVisible())) { return; }
     var key = event.key.length === 1 ? event.key.toLowerCase() : event.key, menu = byId("vf-menu");
     if (key === "Escape") {
       event.preventDefault();
@@ -1096,10 +1187,22 @@
     status: params.get("status") || bench.getAttribute("data-default-status") || "todo", q: params.get("q") || "", page: Number(params.get("page")) || 1,
     item: params.get("item") || "", rows: [], bundle: null, steps: []
   };
+  // The date filter (partials/day_range.html) is drawn by the server from the address; its values are read from it.
+  var dates = { cycle: bench.querySelector("[name=cycle]"), from: bench.querySelector("[name=from]"), to: bench.querySelector("[name=to]") };
+
+  function readDates() {
+    var custom = dates.cycle.value === "custom";
+    view.cycle = dates.cycle.value;
+    ["from", "to"].forEach(function (name) {
+      dates[name].parentNode.hidden = !custom;
+      view[name] = custom ? dates[name].value : "";
+    });
+  }
+  readDates();
 
   function address() {
     var query = new URLSearchParams();
-    ["tab", "city", "slum", "phase", "status", "q", "item"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
+    ["tab", "city", "slum", "phase", "status", "q", "cycle", "from", "to", "item"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
     if (view.page > 1) { query.set("page", view.page); }
     window.history.replaceState(null, "", "?" + query.toString());
   }
@@ -1111,7 +1214,11 @@
     if (!view.rows.length) { byId("vf-list").innerHTML = skeleton("row", 5); }
     byId("vf-list").setAttribute("aria-busy", "true");
     var query = new URLSearchParams();
-    ["tab", "city", "slum", "phase", "status", "q", "page"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
+    ["tab", "city", "slum", "phase", "status", "q", "cycle", "from", "to", "page"].forEach(function (key) { if (view[key]) { query.set(key, view[key]); } });
+    var file = new URLSearchParams(query);
+    file.delete("page");
+    file.set("format", "xlsx");
+    byId("vf-file").href = URLS.queue + "?" + file.toString();
     return api("GET", URLS.queue + "?" + query.toString()).then(function (data) {
       if (ticket !== asked.queue) { return; }
       byId("vf-list").removeAttribute("aria-busy");
@@ -1139,7 +1246,7 @@
     } else {
       list.innerHTML = data.rows.map(function (row) {
         var what = row.todo && row.recheck ? state("sent_again", "Re-check") : row.todo ? state("waiting", "To check") : row.done ? state("verified") :
-          row.rejected ? state("rejected") : state(row.status, "With another level");
+          row.rejected ? state("rejected") : state(row.status, row.waiting_for ? "With " + row.waiting_for : "");
         var sub = [row.phase_name, row.day, row.houses ? row.houses + (row.houses === 1 ? " house" : " houses") : ""].filter(Boolean).join(" · ");
         return '<button type="button" class="vf-row' + (String(row.id) === String(view.item) ? " is-active" : "") + '" role="option" data-id="' + row.id + '">' +
           '<div class="vf-row-top"><span>' + esc(row.label) + "</span>" + what + "</div>" +
@@ -1211,6 +1318,7 @@
 
   function shortState(item) {
     if (item && item.held) { return state("waiting", "Waits for the challan"); }
+    if (item && item.status === "waiting" && item.level && item.level.position > 1) { return state("waiting", "Waiting for " + item.level.name); }
     return item ? state(item.exception && item.status === "verified" ? "exception" : item.status) : state("none");
   }
 
@@ -1219,11 +1327,13 @@
     var todo = view.steps.some(function (step) { return mine(step).length; });
     var title = isChallan ? item.label : "House " + (item.house || "?") + (item.facts.head ? ", " + item.facts.head : "");
     var sub = [isChallan ? item.phase_name : item.kind_name, day(item.facts.day), item.slum, item.uploaded_by ? "by " + item.uploaded_by : ""].filter(Boolean).join(" · ");
-    var html = '<div class="vf-sheet-head"><div><h2>' + esc(title) + "</h2><p>" + esc(sub) + " &nbsp; " + itemState(item) + "</p></div>" +
+    var html = '<div class="vf-sheet-head"><div><h2>' + esc(title) + "</h2><p>" + esc(sub) + " &nbsp; " + itemState(item) + "</p>" + (houseCount(item) ? '<p class="vf-count">' + houseCount(item) + houseWhere(item) + "</p>" : "") + "</div>" +
       '<button type="button" class="ph-btn vf-go' + (todo ? " ph-btn--primary" : "") + '" id="vf-open">' + (todo ? "Check" + (isChallan ? " this challan" : "") : "Open the photos") +
       '<span class="vf-key">Enter</span></button></div>';
     html += recheckHtml(item);
+    if (item.can.blocked) { html += '<p class="vf-remark">' + esc(item.can.blocked) + "</p>"; }
     item.findings.forEach(function (finding) { html += '<p class="vf-remark">' + esc(finding.text) + "</p>"; });
+    html += notesHtml(view.steps.reduce(function (all, step) { return all.concat(step.items); }, []));
     if (isChallan) {
       html += '<div class="vf-sheet-body"><div>' + (item.photos.length ? item.photos.map(function (photo, position) { return thumb(item, photo, 0, position ? "vf-photo--thumb" : "vf-photo--main"); }).join("") :
         '<div class="vf-nophoto">No photo</div>') + '</div><div class="vf-cards">' + bundle.houses.map(card).join("") + "</div></div>";
@@ -1293,6 +1403,14 @@
   byId("vf-q").value = view.q;
   byId("vf-city").addEventListener("change", function () { view.city = this.value; view.slum = ""; filtered(); });
   byId("vf-status").addEventListener("change", function () { view.status = this.value; filtered(); });
+  Object.keys(dates).forEach(function (name) {
+    dates[name].addEventListener("change", function () {
+      var before = view.cycle + view.from + view.to;
+      readDates();
+      if (view.cycle === "custom" && name === "cycle" && !view.from && !view.to) { dates.from.focus(); }
+      if (view.cycle + view.from + view.to !== before) { filtered(); }
+    });
+  });
   var searchTimer = null;
   byId("vf-q").addEventListener("input", function () {
     var box = this;
@@ -1342,7 +1460,7 @@
 (function () {
   "use strict";
   Array.prototype.forEach.call(document.querySelectorAll("select[data-vf-autosubmit]"), function (select) {
-    select.addEventListener("change", function () { select.form.submit(); });
+    if (select.form) { select.addEventListener("change", function () { select.form.submit(); }); }
   });
 }());
 

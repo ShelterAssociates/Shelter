@@ -1,0 +1,8 @@
+{# The one date filter of the staff lists (utils/day_range.py). Inside a GET form; give label, select_class and input_class. in_page=1 when the page's own script filters: From and To are then always there, hidden until chosen. first_words when the page opens on fewer dates than all: "Every date" is then the value "all" (every=True when chosen). #}
+<label>{{ label|default:"Dates" }} <select name="cycle" class="{{ select_class }}" data-autosubmit data-vf-autosubmit>
+  <option value="">{{ first_words|default:"Every date" }}</option>{% if first_words %}<option value="all"{% if every %} selected{% endif %}>Every date</option>{% endif %}
+  {% for heading, choices in day_range_options %}<optgroup label="{{ heading }}">{% for value, words in choices %}<option value="{{ value }}"{% if day_range.cycle == value %} selected{% endif %}>{{ words }}</option>{% endfor %}</optgroup>{% endfor %}
+  <option value="custom"{% if day_range.cycle == "custom" %} selected{% endif %}>From and to dates</option>
+</select></label>
+{% if day_range.cycle == "custom" or in_page %}<label{% if day_range.cycle != "custom" %} hidden{% endif %}>From <input type="date" name="from" value="{{ day_range.from }}" class="{{ input_class }}"></label>
+<label{% if day_range.cycle != "custom" %} hidden{% endif %}>To <input type="date" name="to" value="{{ day_range.to }}" class="{{ input_class }}"></label>{% endif %}

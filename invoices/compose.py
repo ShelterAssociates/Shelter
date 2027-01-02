@@ -11,7 +11,7 @@ from mastersheet.extra_material import SHIFTED
 from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.visits import DELIVERY_REGISTER, TRACKING
 from survey.models import Record
-from verification.services import facts, monitoring, readiness
+from verification.services import facts, monitoring, readiness, steps
 from verification.services.scope import setting_for
 
 
@@ -73,6 +73,9 @@ class Picture:
         self.one_sponsor = one_sponsor(city)
         verification = setting_for(city.id)
         self.verify_from = verification.verify_from if verification else None
+        self.monitored_states = monitoring.covered_states(verification)
+        self.needs_agreement = bool(verification and verification.bill_needs_agreement)
+        self.chains = steps.chains()
         self.slums = {slum.id: slum for slum in Slum.objects.filter(electoral_ward__administrative_ward__city=city)
                       .select_related("electoral_ward__administrative_ward__city")}
         self.cache, self.cards, self.held, self.shifts, self.eligible_cache, self.projects = {}, {}, {}, {}, {}, {}
@@ -86,8 +89,11 @@ class Picture:
 
     def challan_slums(self):
         """Slums of the city whose register has a live challan: the only ones a vendor's challans can be in."""
-        return sorted(set(Record.objects.filter(slum_id__in=list(self.slums), kind="subject", is_voided=False,
-                                                subject_type=DELIVERY_REGISTER).values_list("slum_id", flat=True)))
+        if "challan slums" not in self.cache:
+            self.cache["challan slums"] = sorted(set(Record.objects.filter(
+                slum_id__in=list(self.slums), kind="subject", is_voided=False,
+                subject_type=DELIVERY_REGISTER).values_list("slum_id", flat=True)))
+        return self.cache["challan slums"]
 
     def card(self, vendor, keep=frozenset()):
         key = (vendor.id, frozenset(keep))
@@ -225,8 +231,9 @@ class Picture:
             served = {uuid for challan in challans for uuid in challan["house_uuids"]}
             for house in list(houses.values()):
                 houses.update({one["uuid"]: one for one in house.get("periods", ())})
+            states, waits = sources.papers(slum_id, self.chains)
             self.cache[slum_id] = {
-                "challans": challans, "houses": houses, "states": sources.paper_states(slum_id),
+                "challans": challans, "houses": houses, "states": states, "waits": waits,
                 "missing": facts.missing_households(served - set(houses), slum_id),
                 "given_by": holding.given_by_index(houses), "split": {},
             }
@@ -271,7 +278,7 @@ class Picture:
         if challan["phase"] not in facts.MONITORED_PHASES or not checks.in_scope(challan["day"], self.verify_from):
             return None
         entry = self.monitored(slum_id).get(uuid, {}).get(challan["phase"])
-        return entry if entry is not None and entry["state"] not in monitoring.COVERED else None
+        return entry if entry is not None and entry["state"] not in self.monitored_states else None
 
     def delivery_for(self, challan, slum_id, house, vendor):
         """(the delivery of the house this challan is for, None for its normal one; the question left, or ""): see extra."""
@@ -310,8 +317,8 @@ class Picture:
             entries[uuid] = {
                 "uuid": uuid, "number": house["number"] if house else "", "facts": house,
                 "key": extra.entry_key(uuid, delivery, periods.mark(own, challan["phase"]) if own else None),
-                "problems": checks.house_problems(uuid, house, data["missing"].get(uuid), challan["phase"], challan,
-                                                  data["states"], self.verify_from, self.challan_from),
+                "problems": checks.house_problems(uuid, house, data["missing"].get(uuid), challan["phase"], challan, data["states"],
+                                                  self.verify_from, self.challan_from, data["waits"], self.needs_agreement),
             }
             if delivery or unclear:
                 entries[uuid]["problems"] += checks.delivery_problems(
@@ -320,8 +327,8 @@ class Picture:
             before = entry["facts"] is not None and periods.MARK in entry["facts"]["uuid"]       # visits are for the present agreement
             missing = self.unmonitored(challan, slum_id, uuid) if entry["facts"] is not None and not before else None
             if missing:
-                entry["problems"].append(checks.monitoring_problem(uuid, entry["number"], challan["phase"], missing))
-        problems = checks.challan_problems(challan, data["states"], self.verify_from)
+                entry["problems"].append(checks.monitoring_problem(uuid, entry["number"], challan["phase"], missing, self.chains))
+        problems = checks.challan_problems(challan, data["states"], self.verify_from, data["waits"])
         names = sorted({sponsor_name(entry) for entry in entries.values()} - {""})
         if self.one_sponsor and house_uuids is None and len(names) > 1:
             problems.append(checks.remark("A29", "Challan {} has houses of {} sponsors: {}".format(
@@ -347,8 +354,8 @@ class Picture:
             house = self.facts_of(slum_id, house, phase, delivery, None)
             entries[one] = {
                 "uuid": uuid, "number": house["number"] if house else "", "facts": house, "key": extra.entry_key(uuid, delivery, marked),
-                "problems": checks.house_problems(uuid, house, "The household is not in this slum's synced copy", phase,
-                                                  None, data["states"], self.verify_from, self.challan_from),
+                "problems": checks.house_problems(uuid, house, "The household is not in this slum's synced copy", phase, None, data["states"],
+                                                  self.verify_from, self.challan_from, data["waits"], self.needs_agreement),
             }
         return {"key": "toilet:{}:{}".format(slum_id, phase), "source": "toilet", "challan": None, "slum_id": slum_id,
                 "slum": self.slums.get(slum_id), "phase": phase, "houses": entries, "problems": []}
@@ -684,7 +691,7 @@ def ready(city, vendor, day, picture=None, invoice=None):
                         else "an extra delivery has no kit" if house["extra"]
                         else "no kit for {}".format(CASES.get(house["kit_type"], "case not set")))))
         waiting = [problem.text for problem in stops]
-        group.update(lines=group_lines, waiting=waiting, waiting_codes=[problem.code for problem in stops],
+        group.update(lines=group_lines, stops=stops, waiting=waiting, waiting_codes=[problem.code for problem in stops],
                      left_out=left_out_by_item(group),
                      to_bill=billed, questions=[text for number, text in asks.values()],
                      state="waiting" if waiting else "ready", houses_to_bill=len(billed),
@@ -692,6 +699,13 @@ def ready(city, vendor, day, picture=None, invoice=None):
                          number for number, text in asks.values()), key=house_order))
         found.append(group)
     return sorted(found, key=lambda group: (group["state"] != "ready", -(group["challan"]["day"] or datetime.date.min).toordinal()))
+
+
+def reasons(group):
+    """The remarks that hold a waiting group: only of the houses this vendor is billed for, once that is worked out."""
+    if "stops" in group:
+        return group["stops"]
+    return list(group["problems"]) + [problem for entry in group["houses"].values() for problem in entry["problems"]]
 
 
 def vendors_with_work(city, day):

@@ -3,7 +3,7 @@ from io import BytesIO
 from unittest import mock
 
 from django.contrib.auth.models import Group, User
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
 from openpyxl import load_workbook
 
@@ -128,6 +128,13 @@ class PageTests(ListCase):
         self.assertNotIn("total", row)
         row = self.client.get(reverse("monitoring:summary_json") + "?cycle=" + CYCLE + "&show=todo").json()["cities"][0]
         self.assertEqual((row["remaining"], row["monitored"]), (3, 1))
+
+    def test_the_help_promises_a_mail_only_while_mails_go_out(self):
+        for on in (True, False):
+            with override_settings(ROUTINE_EMAILS_DEFAULT=on):
+                html = self.client.get(reverse("monitoring:index")).content.decode()
+            self.assertEqual("get the list by mail on" in html, on)
+            self.assertEqual("Scheduled mails are off" in html, not on)
 
     def test_the_page_offers_three_show_options_and_no_cycle_done_column(self):
         html = self.client.get(reverse("monitoring:index")).content.decode()

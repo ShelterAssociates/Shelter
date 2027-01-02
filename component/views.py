@@ -66,6 +66,7 @@ from component.services.helper import (
 
 from graphs.models import HouseholdData
 from helpers.services.send_email import send_email
+from notification.services import routine
 from utils.dated import without_dates
 
 logger = logging.getLogger(__name__)
@@ -507,6 +508,7 @@ def kml_upload(request):
                             "needs_metric": needs_metric,
                             "object_id": slum.id if slum else None,
                             "boundary_note": boundary["note"] if boundary else "",
+                            "told": routine.words("The GIS team will see it in tomorrow's 9 AM email.", ""),
                         }
                     )
             except boundaries.BoundaryNeedsConfirmation as far:

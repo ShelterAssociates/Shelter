@@ -121,7 +121,7 @@ def hold(group_id, kind, external_id, work="", day=""):
     held = details.setdefault("held", [])
     if [kind, external_id] not in held:
         held.append([kind, external_id])
-    told = {item["id"] for item in details.get("alerts", []) + details.get("alerted", [])}
+    told = {item["id"] for key in ("alerts", "alerted", "not_mailed") for item in details.get(key, [])}
     if work and external_id not in told:
         details.setdefault("alerts", []).append({"kind": kind, "id": external_id, "what": work, "day": day})
     group.details = details

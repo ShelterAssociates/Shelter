@@ -13,12 +13,14 @@
     {% for select in selects %}
     <label>{{ select.label }}<select class="ph-select" name="{{ select.name }}" data-vf-autosubmit><option value="">{{ select.every }}</option>{% for key, text in select.options %}<option value="{{ key }}"{% if select.value == key %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
     {% endfor %}
+    {% include "partials/day_range.html" with label="Delivery date" select_class="ph-select" input_class="ph-input" %}
     <button class="ph-btn ph-btn--primary">Search</button>
+    <button class="ph-btn" name="format" value="xlsx" title="Everything these filters show, all pages, as an Excel file">Download Excel</button>
     {% if filtered %}<a class="ph-btn" href="{% url 'verification:challans' %}">Clear</a>{% endif %}
   </form>
 
   <div class="ph-card"><div class="ph-card-body">
-    <p class="vf-muted">{% if filtered %}<strong>{{ pager.paginator.count }}</strong> of {{ total }} challans match.{% else %}<strong>{{ total }}</strong> challan{{ total|pluralize }}, newest delivery first.{% endif %} Sponsor and vendor come from the toilet tracking of the houses on the challan.{% if fresh %} AVNI copy of {{ fresh }}.{% endif %}</p>
+    <p class="vf-muted">{% if filtered %}<strong>{{ pager.paginator.count }}</strong> of {{ total }} challans match{% if day_range.dates %}, delivery date {{ day_range.dates }}{% endif %}.{% else %}<strong>{{ total }}</strong> challan{{ total|pluralize }}, newest delivery first.{% endif %} Sponsor and vendor come from the toilet tracking of the houses on the challan.{% if fresh %} AVNI copy of {{ fresh }}.{% endif %}</p>
     <div class="ac-table-wrap"><table class="vf-table">
       <thead><tr><th>Challan</th><th>Delivered</th><th>Slum</th><th>Phase</th><th>Houses</th><th>Sponsor</th><th>Vendor</th><th>Check</th><th>Bill</th><th></th></tr></thead>
       <tbody>
@@ -27,12 +29,13 @@
         <td class="vf-nowrap">{{ row.day|date:"d-m-Y" }}</td>
         <td><a class="vf-link" href="{% url 'verification:slum' row.slum_id %}">{{ row.slum }}</a></td>
         <td class="vf-nowrap">{{ row.phase_name|default:"Not given" }}</td>
-        <td>{% for house in row.houses %}{% if house == "?" %}?{% else %}<a class="vf-link" href="{% url 'verification:household' row.slum_id house %}">{{ house }}</a>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}{% if row.unknown_houses %}<small>{{ row.unknown_houses }} not found</small>{% elif not row.houses %}<span class="vf-muted">None</span>{% endif %}</td>
+        <td>{% if row.house_count %}<strong class="vf-nowrap">{{ row.house_count }} house{{ row.house_count|pluralize }}</strong><br>{% endif %}{% for house in row.houses %}{% if house == "?" %}?{% else %}<a class="vf-link" href="{% url 'verification:household' row.slum_id house %}">{{ house }}</a>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}{% if row.unknown_houses %}<small>{{ row.unknown_houses }} not found</small>{% elif not row.houses %}<span class="vf-muted">None</span>{% endif %}</td>
         <td>{% if row.sponsors %}{{ row.sponsors|join:", " }}{% if row.sponsor_gap %}<br><span class="vf-muted">Not given for some houses</span>{% endif %}{% else %}<span class="vf-muted">Not given</span>{% endif %}</td>
         <td>{% if row.vendors %}{{ row.vendors|join:", " }}{% else %}<span class="vf-muted">Not given</span>{% endif %}</td>
         <td><span class="vf-state vf-state--{{ row.check.state }}"><i></i>{{ row.check.name }}</span>{% if row.check.level %}<br><span class="vf-muted">At: {{ row.check.level }}</span>{% endif %}{% if row.houses_checked %}<br><span class="vf-muted">{{ row.houses_verified }} of {{ row.houses_checked }} house{{ row.houses_checked|pluralize }} verified</span>{% endif %}</td>
         <td>{% for bill in row.bills %}{% if opens_bills %}<a class="vf-link" href="{% url 'invoices:invoice' bill.id %}">{{ bill.number }}</a>{% else %}{{ bill.number }}{% endif %} <span class="vf-muted">{{ bill.status_name }}</span>{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="vf-muted">Not on a bill</span>{% endfor %}</td>
-        <td>{% if row.item %}<button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ row.item }}">Open</button>{% elif opens_desk %}<a class="ph-btn ph-btn--sm" href="{% url 'sanitation_desk:slum' row.slum_id %}?open={{ row.uuid|urlencode }}">Open in desk</a>{% endif %}</td>
+        <td>{% if row.item %}<button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ row.item }}">Open</button>{% elif opens_desk %}<a class="ph-btn ph-btn--sm" href="{% url 'sanitation_desk:slum' row.slum_id %}?open={{ row.uuid|urlencode }}">Open in desk</a>{% endif %}
+            <a class="ph-btn ph-btn--sm" href="{{ row.avni_url }}" target="_blank" rel="noopener">Open in AVNI</a></td>
       </tr>
       {% empty %}<tr><td colspan="10" class="vf-muted">{% if filtered %}No challan matches. Clear a filter and search again.{% else %}No challans yet.{% endif %}</td></tr>{% endfor %}
       </tbody>

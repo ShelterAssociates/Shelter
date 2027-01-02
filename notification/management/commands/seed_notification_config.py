@@ -13,6 +13,7 @@ from notification.models import (
     JobDefinition,
     JobStepConfig,
 )
+from notification.services.routine import PURPOSE as ROUTINE_PURPOSE
 
 DOMAIN = "shelter-associates.org"
 
@@ -36,6 +37,16 @@ DUPLICATE_TEAMS = {"Pune": ["pmc"], "Navi Mumbai": ["nmmc"], "Thane": ["arvind"]
 DUPLICATE_CC = ["dhana", "nilima", "developer", "data"]
 
 PURPOSES = [
+    {
+        "key": ROUTINE_PURPOSE,
+        "display_name": "All scheduled emails: daily, weekly, cycle and digest",
+        "description": "The one switch over every email that goes out by itself (9 AM summaries, data verification, invoices, "
+                       "monitoring, duplicates, job digest, GIS reminder). Off = none of them goes; the jobs still run. "
+                       "Failure alerts, passwords and mails sent with a button always go. Needs no recipients.",
+        "to": [],
+        "cc": [],
+        "is_active": False,
+    },
     {
         "key": "job_digest",
         "display_name": "Scheduled job daily digest",

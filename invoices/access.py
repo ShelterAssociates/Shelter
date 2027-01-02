@@ -9,6 +9,7 @@ from django.db import ProgrammingError
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 
 from master.models import City
+from utils.asked import as_id
 from verification.permissions import city_ids
 
 ACCOUNTS = "Account"
@@ -85,12 +86,6 @@ def remember(request, response):
                                 samesite="Lax")
         else:
             response.delete_cookie(name)
-
-
-def as_id(value):
-    """A positive whole number typed in plain digits 0-9, or None."""
-    text = str(value if value is not None else "").strip()
-    return int(text) if text and len(text) <= 18 and all("0" <= char <= "9" for char in text) else None
 
 
 def body(request):

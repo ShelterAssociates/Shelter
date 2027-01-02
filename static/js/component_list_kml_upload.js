@@ -773,7 +773,7 @@ $(document).ready(function () {
                     if (res.unparsed && res.unparsed.length) {
                         detailParts.push("Unparsed: " + res.unparsed.join(", "));
                     }
-                    detailParts.push("The GIS team will see it in tomorrow's 9 AM email.");
+                    if (res.told) detailParts.push(res.told);
                     showUploadResult(true, "KML uploaded successfully", detailParts.join(" — "));
 
                     updateComponentListTitle();

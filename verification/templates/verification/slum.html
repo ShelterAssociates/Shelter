@@ -13,18 +13,26 @@
       <p>Every household being checked, and what each phase of material has behind it.</p>
     </div>
     <div class="vf-toolbar">
-      <a class="ph-btn ph-btn--sm" href="?show={{ show }}&amp;format=csv">Download (CSV)</a>
+      <a class="ph-btn ph-btn--sm" href="?show={{ show }}&amp;format=csv{% if dates_query %}&amp;{{ dates_query }}{% endif %}">Download (CSV)</a>
       <a class="ph-btn ph-btn--sm" href="{% url 'verification:workbench' %}?slum={{ slum.id }}&amp;status=all">Open in the check screen</a>
     </div>
   </div>
   <nav class="vf-nav" aria-label="Show">
-    <a href="?"{% if not show %} class="is-active"{% endif %}>All households</a>
-    <a href="?show=not_ready"{% if show == "not_ready" %} class="is-active"{% endif %}>Not ready for a donor</a>
-    <a href="?show=gaps"{% if show == "gaps" %} class="is-active"{% endif %}>Something missing</a>
-    <a href="?show=rejected"{% if show == "rejected" %} class="is-active"{% endif %}>Sent back</a>
-    <a href="?show=monitoring"{% if show == "monitoring" %} class="is-active"{% endif %}>Monitoring not done</a>
+    <a href="?show={% if dates_query %}&amp;{{ dates_query }}{% endif %}"{% if not show %} class="is-active"{% endif %}>All households</a>
+    <a href="?show=not_ready{% if dates_query %}&amp;{{ dates_query }}{% endif %}"{% if show == "not_ready" %} class="is-active"{% endif %}>Not ready for a donor</a>
+    <a href="?show=gaps{% if dates_query %}&amp;{{ dates_query }}{% endif %}"{% if show == "gaps" %} class="is-active"{% endif %}>Something missing</a>
+    <a href="?show=rejected{% if dates_query %}&amp;{{ dates_query }}{% endif %}"{% if show == "rejected" %} class="is-active"{% endif %}>Sent back</a>
+    <a href="?show=monitoring{% if dates_query %}&amp;{{ dates_query }}{% endif %}"{% if show == "monitoring" %} class="is-active"{% endif %}>Monitoring not done</a>
     <a href="{% url 'monitoring:index' %}?slum={{ slum.id }}">Monitoring by billing cycle</a>
   </nav>
+  <form class="vf-toolbar" method="get">
+    <input type="hidden" name="show" value="{{ show }}">
+    {% include "partials/day_range.html" with label="Paper date" select_class="ph-select" input_class="ph-input" %}
+    {% if day_range.cycle == "custom" %}<button type="submit" class="ph-btn ph-btn--sm ph-btn--primary">Show</button>{% endif %}
+    <button type="submit" class="ph-btn ph-btn--sm" name="format" value="xlsx" title="Everything this list shows, all pages, as an Excel file">Download Excel</button>
+    {% if day_range.cycle %}<a class="ph-btn ph-btn--sm" href="?show={{ show }}">Clear</a>{% endif %}
+    {% if day_range.dates %}<span class="vf-muted">{{ rows|length }} household{{ rows|length|pluralize }} with a paper, or a missing one, of {{ day_range.dates }}</span>{% endif %}
+  </form>
   <div class="ph-card"><div class="ac-table-wrap">
     <table class="vf-table">
       <thead><tr><th>House</th>{% for phase in phases %}<th>{{ phase }}</th>{% endfor %}<th>Ready for a donor</th></tr></thead>

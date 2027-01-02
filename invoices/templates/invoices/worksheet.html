@@ -8,7 +8,8 @@
     {% if invoice %}<a class="ws-back" href="{% url 'invoices:bills' %}?city={{ city.id }}">‹ All bills</a>
     {% else %}<a class="ws-back" href="{% url 'invoices:new' %}?city={{ city.id }}">‹ {{ city }} vendors</a>{% endif %}
     <h2>{{ vendor.name }} <span class="ws-kind {% if invoice %}ws-kind--existing{% else %}ws-kind--new{% endif %}" id="inv-kind">{% if invoice %}{% if invoice.bill_number %}Bill {{ invoice.bill_number }}{% else %}Draft bill{% endif %}, {% if invoice.is_practice %}trial{% else %}{{ invoice.get_status_display|lower }}{% endif %}{% else %}New bill{% if mode == 1 %}, trial{% endif %}{% endif %}</span><span class="ws-kind ws-kind--sponsor" id="inv-sponsor" hidden></span></h2>
-    <p>{% if vendor.gstin %}GSTIN {{ vendor.gstin }}, {% endif %}{{ vendor.get_gst_mode_display }}{% if invoice %}{% if invoice.bill_date %}, dated {{ invoice.bill_date|date:"d-M-Y" }}{% endif %}{% if invoice.source == "copied" %}, copied from the old screen{% endif %}{% else %}, adding a new bill{% endif %}</p>
+    <p>{% if vendor.gstin %}GSTIN {{ vendor.gstin }}, {% endif %}{% if invoice.status != "paid" and invoice.status != "cancelled" %}{{ vendor.get_gst_mode_display }}{% if invoice.bill_date %}, {% endif %}{% endif %}{% if invoice %}{% if invoice.bill_date %}dated {{ invoice.bill_date|date:"d-M-Y" }}{% endif %}{% if invoice.source == "copied" %}, copied from the old screen{% endif %}{% else %}, adding a new bill{% endif %}</p>
+    {% include "invoices/partials/bill_badges.html" with bill=invoice %}
   </div>
   <div class="ws-head-actions">
     <span class="ws-saved" id="inv-saved">Not saved yet</span>
@@ -41,12 +42,12 @@
       <div class="ws-card-head"><h3 id="ws-items">Items</h3><span>Filled in from AVNI and the rate card</span>
         <button type="button" class="ws-btn ws-btn--small ws-card-action" id="inv-edit-cancel" hidden>Cancel</button>
         <button type="button" class="ws-btn ws-btn--small" id="inv-edit-qty" hidden>Edit quantities</button></div>
-      <div id="inv-lines"><p class="ws-empty">Add a challan from the right and its items appear here.</p></div>
+      <div id="inv-lines"><p class="ws-empty">Add a challan and its items appear here.</p></div>
     </section>
 
     <div class="ws-bottom">
       <section class="ws-card ws-checks" aria-labelledby="ws-checks-title">
-        <div class="ws-card-head ws-card-head--stack"><h3 id="ws-checks-title">Ready to enter?</h3><span>When every line has a tick, click Enter the bill.</span></div>
+        <div class="ws-card-head ws-card-head--stack"><h3 id="ws-checks-title">Ready to enter?</h3><span id="ws-checks-note">When every line has a tick, click Enter the bill.</span></div>
         <ul class="ws-checklist" id="inv-todo" aria-live="polite"></ul>
         <div class="ws-problems" id="inv-remarks"></div>
       </section>
@@ -60,13 +61,17 @@
         </dl>
         <div class="ws-field ws-field--paper"><label for="inv-total">Vendor bill total</label><input class="ws-input ws-input--money ws-input--big" id="inv-total" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
         <div class="ws-diff" id="ws-diff"><span>Difference</span><strong id="inv-round">—</strong><small id="inv-should" hidden></small></div>
+        <p class="ws-drift" id="inv-drift" role="status" hidden></p>
         <div class="ws-hints" id="inv-hints"></div>
       </section>
     </div>
+    {% include "invoices/partials/marks.html" with marks_class="ws-card" %}
   </div>
 
   <aside class="ws-source" aria-labelledby="ws-challans">
     <div class="ws-source-head"><h3 id="ws-challans">Challans</h3><span>Add the ones written on this bill</span></div>
+    <div class="ws-days" id="inv-days">{% include "partials/day_range.html" with label="Delivery date" select_class="ws-input" input_class="ws-input" in_page=1 %}
+      <p class="ws-muted" id="inv-days-note" hidden></p></div>
     <div id="inv-chips"><div class="inv-skeleton inv-skeleton--line" aria-hidden="true"></div><span class="inv-sr">Loading the challans</span></div>
     <details class="ws-fold" id="inv-before">
       <summary>Material given before challans were compulsory</summary>
@@ -116,12 +121,12 @@
   "invoice": {{ invoice_json|safe }},
   "city": {{ city.id }},
   "mode": {{ mode }},
+  "ranges": {{ ranges_json|safe }},
   "one_sponsor": {% if one_sponsor %}true{% else %}false{% endif %},
   "quantity_reasons": {{ quantity_reasons_json|safe }},
   "vendor": {{ vendor.id }},
   "vendor_name": {{ vendor_name_json|safe }},
-  "superuser": {% if request.user.is_superuser %}true{% else %}false{% endif %},
-  "can_check": {% if can_check %}true{% else %}false{% endif %}
+  "superuser": {% if request.user.is_superuser %}true{% else %}false{% endif %}
 }</script>
 <script src="{% fresh_static "invoices/worksheet.js" %}" defer></script>
 {% endblock %}

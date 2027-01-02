@@ -43,6 +43,9 @@ A number with a comma is flagged: the app refuses to save it, one challan number
 whose phase came by shifting from another household is not eligible for a new challan of that phase (W11, the form's
 check of 18-12-2026): that phase is on the giving household's challan. Since the form of 31-12-2026 that original
 challan does accept it, and so does one challan per extra delivery ("Phase N extra deliveries" of its entry).
+Extra material can come to **any** household, with or without a shift, and is always on a challan of its own: the household's
+own delivery takes one challan and each extra delivery of a material takes one more. The date nearest to the challan's says
+which delivery it is for. A challan beyond those gets the warning that the household is already served (W7).
 `python -m sanitation_desk.tests.register_rule.compare <form export.json>` compares the desk's copy of this rule with
 the rule itself on made-up cases; run it again, with `--keep 150`, whenever the rule changes.
 
@@ -77,7 +80,7 @@ The deploy script (`deploy/deploy.sh`) runs with migrations set to `NONE`, so af
 
 1. `cd /srv/Shelter && source ENV3/bin/activate`
 2. `python manage.py makemigrations sanitation_desk && python manage.py migrate sanitation_desk`
-   (the desk's tables, `SlumSync`, and the new statuses). Do it right away: the 9 AM email reads them.
+   (the desk's tables, `SlumSync`, and the new statuses). Do it right away: the 9 AM email job reads them.
 3. `python manage.py seed_notification_config` (the `form_rule_history` step of the form cache refresh).
 4. `python manage.py run_job avni_form_cache_refresh --trigger manual` (the register form and the first rule
    snapshot; the slum pages say to do this if it was missed).
@@ -188,7 +191,11 @@ apply on the desk. No checks of the factsheet form are copied.
   in the change log; if one fails, the ones before it stay saved and the page says how many. A challan that alone
   needs more than a minute gets a batch of its own.
 - **9 AM summary email:** changes saved from the desk are listed with the other AVNI updates, with the
-  reason and a link to the change. Dry runs are left out.
+  reason and a link to the change. Dry runs are left out. This is a scheduled email, and all scheduled emails are switched
+  off at present (**Admin → Email purposes → All scheduled emails**); the change log has the same.
+- **The change log** (`/sanitation-desk/changes/`) is filtered by **Date of the change** (billing cycle, financial year, or from
+  and to dates) with its other filters. **Download CSV** and **Download Excel** give one line per changed answer, for everything the
+  filters show. In a slum's list of challans, **Delivery date** fills *From* and *To* with a cycle or a year.
 - **From the new mastersheet:** a household's drawer has "Correct in the Sanitation desk", for those who can
   open the desk.
 - Previews that were never confirmed are dropped after a day.
@@ -226,6 +233,15 @@ the desk never writes or clears it, and every desk write carries it through unch
   2026-12-28 for all three forms: the same conditions before and after). The copied-rule fingerprints
   (`rule_history.PORTED`) cover only the Material Delivery Register, so nothing there changed.
 
+Verifying an agreement in Data verification can set the same switch for 1 to 5 days (see *Agreement check in AVNI* in
+`data-verification.md`).
+
+## On a phone
+
+Up to 700 px wide each challan and household is a card: tap it to open it, tick its box to correct several together. The
+editor fills the screen, its questions stand one under the other, and **Discard changes** and **Review changes** stay at the
+bottom. The grid for many households scrolls sideways.
+
 ## Shifted houses
 
 When house 43's material is shifted to 161 on the Tracking form, the original challan still names 43. The page
@@ -253,10 +269,12 @@ When house 43's material is shifted to 161 on the Tracking form, the original ch
 - **Automatic run** (`SHIFTED_CHALLANS_AUTOMATIC`): at most 25 changes a night (`CHANGES_A_NIGHT`), the rest the next night. It
   does nothing while the desk shows "The form's rules changed in AVNI", and it stops when AVNI does not answer or after 3
   errors in a row. In each of these cases, and when `SHIFTED_CHALLANS_USER` may not save, the step `shifted_challans` is not a
-  success in the nightly mail and gives the cause. A single change that failed or was not confirmed is told there too.
+  success in the nightly job status (Admin → Job runs, and its mail when the scheduled emails are on) and gives the cause. A
+  single change that failed or was not confirmed is told there too.
 - **A save AVNI did not confirm** keeps its line with that reason: open the change and use "Check against AVNI".
 - **The list** is made after the nightly sync, after "Sync now" of a slum, after a change, and by "Check again" (from the
-  web app's copy; AVNI is not asked). `python manage.py shifted_challans --list` prints it without writing;
+  web app's copy; AVNI is not asked). Filter it by **Delivery date**; **Download Excel** gives the lines the filters show.
+  `python manage.py shifted_challans --list` prints it without writing;
   `--apply --user <name>` changes the lines without any doubt. Both take `--slum <id>`.
 - **Data verification:** a verified challan stays verified. The giving house's line on it is withdrawn and the
   receiving house's line arrives at the first level. The giving house is not reported as "Material given, no challan".

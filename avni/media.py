@@ -319,6 +319,16 @@ def encounter_avni_url(encounter_uuid):
     )
 
 
+def visit_avni_url(encounter_uuid):
+    """Deep link into the Avni web app for one encounter outside a program (a monitoring visit)."""
+    return "{}#/app/subject/viewEncounter?uuid={}".format(settings.AVNI_URL, quote(encounter_uuid, safe=""))
+
+
+def subject_avni_url(subject_uuid):
+    """Deep link into the Avni web app for one subject (a household, a challan of the delivery register)."""
+    return "{}#/app/subject?uuid={}".format(settings.AVNI_URL, quote(subject_uuid, safe=""))
+
+
 def encounter_entry(encounter):
     """Flatten one raw API encounter into what the templates render."""
     return {
