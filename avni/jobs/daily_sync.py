@@ -11,7 +11,7 @@ from avni import window
 from avni.jobs import duplicates as duplicate_records
 from avni.jobs import resume as resuming
 from avni.jobs.steps import run_step
-from avni.sync import households, mobilization, program_encounters, structures
+from avni.sync import households, missing_dates, mobilization, program_encounters, structures
 from graphs.jobs import member_summary
 from invoices import shifted_bills
 from sanitation_desk.services import shifted_challans
@@ -98,6 +98,7 @@ STEPS = (
     ("shifted_challans", shifted_challans.after_sync, {}, None),
     ("shifted_bills", shifted_bills.after_sync, {}, None),
     ("verification", refresh_verification, {}, None),
+    (missing_dates.STEP, missing_dates.after_sync, {}, None),
 )
 
 

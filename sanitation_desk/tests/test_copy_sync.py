@@ -11,7 +11,7 @@ from notification.models import JobRun
 from sanitation_desk.services import challan_io, copy_sync, register, slum_view
 from sanitation_desk.tests import support
 from sanitation_desk.tests.test_slum_view import WHEN, SlumCase
-from survey.models import Record
+from survey.models import Record, SyncSwitch
 
 
 class CopySyncTests(SlumCase):
@@ -117,3 +117,49 @@ class NightlyWindowTests(SlumCase):
         later = JobRun.objects.create(job_key="avni_daily_sync", status="success", started_on=dj_timezone.now() - timedelta(days=1))
         JobStep.objects.create(run=later, name="material_challans", status="failed")
         self.assertEqual(daily_sync.challan_window(), window.day_before(run.started_on))
+
+
+class HousesOfAChallanTests(SlumCase):
+    """A house a challan names and the copy does not hold is read with the challan, one call each."""
+
+    def store(self, challan, **routes):
+        api = support.FakeApi({paths.subject(uuid): body for uuid, body in routes.items()})
+        return copy_sync.store("subject", [challan], api), api.calls
+
+    def test_a_missing_house_is_read_and_a_held_one_is_not(self):
+        result, calls = self.store(support.challan("ch-1", households=("hh-1", "hh9")), hh9=support.household("hh9", "1829"))
+        self.assertEqual((result["read"], result["failed"]), (1, 0))
+        self.assertEqual(Record.objects.get(external_id="hh9").household_number, "1829")
+        self.assertIn(paths.subject("hh9"), calls)
+        self.assertNotIn(paths.subject("hh-1"), calls)
+
+    def test_a_challan_naming_one_house_as_text_reads_that_house(self):
+        challan = support.challan("ch-1")
+        challan["observations"]["Households served"] = "hh9"
+        self.store(challan, hh9=support.household("hh9", "1829"))
+        self.assertTrue(Record.objects.filter(external_id="hh9").exists())
+
+    def test_a_house_that_cannot_be_read_does_not_stop_the_challan_and_is_tried_again(self):
+        challan = support.challan("ch-1", households=("hh9",))
+        result, _ = self.store(challan)
+        self.assertEqual((result["read"], result["failed"]), (1, 0))
+        self.assertTrue(Record.objects.filter(external_id="ch-1").exists())
+        self.store(challan, hh9=support.household("hh9", "1829"))       # the challan itself is unchanged
+        self.assertTrue(Record.objects.filter(external_id="hh9").exists())
+
+    def test_a_voided_house_is_remembered_as_voided_and_not_read_again(self):
+        challan = support.challan("ch-1", households=("hh9",))
+        gone = support.household("hh9", "1829", voided=True)
+        self.store(challan, hh9=gone)
+        self.assertTrue(Record.objects.get(external_id="hh9").is_voided)
+        self.assertEqual(self.store(challan, hh9=gone)[1], [])
+
+    def test_a_house_whose_number_is_taken_leaves_the_challan_counted_as_read(self):
+        taken = support.household("hh9", "0578")
+        result, _ = self.store(support.challan("ch-1", households=("hh9",)), hh9=taken, **{"hh-1": support.household("hh-1", "0578")})
+        self.assertEqual((result["read"], result["failed_records"]), (1, []))
+
+    def test_nothing_is_read_for_a_voided_challan_or_with_households_switched_off(self):
+        self.assertEqual(self.store(support.challan("ch-1", households=("hh9",), voided=True))[1], [])
+        SyncSwitch.objects.create(provider="avni", subject_type="Household", kind="subject", is_enabled=False)
+        self.assertEqual(self.store(support.challan("ch-2", households=("hh9",)))[1], [])
