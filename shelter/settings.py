@@ -183,6 +183,9 @@ SANITATION_DESK_MAX_RECORDS = 100
 # of a user who may save from the desk; the changes are logged under that name.
 SHIFTED_CHALLANS_AUTOMATIC = False
 SHIFTED_CHALLANS_USER = ""
+# Bills follow a shift: material shifted on or after this day changes the house number on a bill that has it (invoices.shifted_bills).
+# None: off.
+SHIFTED_BILLS_FROM = "2026-12-01"
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
 SANITATION_DESK_CALLS_PER_MINUTE = 90
 # AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a

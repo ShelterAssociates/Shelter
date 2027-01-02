@@ -16,7 +16,7 @@
       <h2>For you today</h2>
       <ul class="inv-list">
         {% for card in ready_cards|slice:":4" %}<li><span class="inv-dot"></span>{{ card.vendor.name }} · {{ card.challans_ready }} challan{{ card.challans_ready|pluralize }} · {{ card.houses_ready }} house{{ card.houses_ready|pluralize }} ready<a href="{% url 'invoices:worksheet' card.vendor.id %}">Start bill</a></li>{% endfor %}
-        {% for item in figures.for_you %}<li><span class="inv-dot {% if item.kind == 'answer' %}inv-dot--green{% else %}inv-dot--yellow{% endif %}"></span>{{ item.text }}{% if item.invoice %}<a href="{% url 'invoices:invoice' item.invoice %}">Open</a>{% elif item.kind == 'held' %}<a href="{% url 'invoices:requests' %}">See</a>{% endif %}</li>{% endfor %}
+        {% for item in figures.for_you %}<li><span class="inv-dot {% if item.kind == 'answer' %}inv-dot--green{% else %}inv-dot--yellow{% endif %}"></span>{{ item.text }}{% if item.invoice %}<a href="{% url 'invoices:invoice' item.invoice %}">Open</a>{% elif item.kind == 'held' %}<a href="{% url 'invoices:requests' %}">See</a>{% elif item.kind == 'shifted' %}<a href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;shifted=waits">See</a>{% endif %}</li>{% endfor %}
         {% if not ready_cards and not figures.for_you %}<li class="inv-muted">Nothing waiting for you.</li>{% endif %}
       </ul>
     </section>

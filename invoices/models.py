@@ -414,6 +414,7 @@ BILL_EVENTS = (
     ("cancelled", "Cancelled"), ("copied", "Copied from old screen"), ("recopied", "Copied again"),
     ("practice", "Saved as trial"), ("made_real", "Made a real bill"),
     ("note", "Note"), ("collected", "Paper bill collected"), ("uncollect", "Paper bill not collected"), ("payment", "Payment date"),
+    ("shifted", "House changed, material shifted"),
 )
 WHAT = (
     ("quantity", "Quantity wrong"), ("not_on_challan", "House not on this challan"), ("vendor", "Vendor wrong"),
@@ -662,6 +663,41 @@ class CheckRequest(models.Model):
             return "Monitoring visit needed, or to check, for {} of house {}".format(
                 PHASE_NAMES.get(self.item.phase, "the phase"), self.item.household_number or "?")
         return self.item.label
+
+
+class ShiftedBill(models.Model):
+    """A phase on a bill whose house gave its material to another house (shifted_bills.py): what was done with the bill."""
+
+    CHANGED, CONFIRM, CHALLAN, CHECK, TAKEN_BACK, PUT_BACK, CLOSED = (
+        "changed", "confirm", "challan", "check", "taken_back", "put_back", "closed")
+    STATES = ((CHANGED, "House number changed"), (CONFIRM, "Paid bill: Accounts must confirm"), (CHALLAN, "Waits for the challan"),
+              (CHECK, "A person must look"), (TAKEN_BACK, "AVNI no longer says the shift"), (PUT_BACK, "First house put back"),
+              (CLOSED, "Nothing to do any more"))
+    WAITING = (CONFIRM, CHALLAN, CHECK, TAKEN_BACK)
+    SHOWN = (CHANGED,) + WAITING
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="shifted")
+    slum = models.ForeignKey(Slum, on_delete=models.PROTECT, related_name="+")
+    phase = models.CharField(max_length=2, choices=PHASES)
+    giver_uuid = models.CharField(max_length=64, blank=True)
+    giver_number = models.CharField(max_length=20)
+    receiver_uuid = models.CharField(max_length=64, blank=True)
+    receiver_number = models.CharField(max_length=100, help_text="Several numbers when the phase was split over houses")
+    shifted_on = models.DateField()
+    challan_number = models.CharField(max_length=100, blank=True)
+    state = models.CharField(max_length=10, choices=STATES, db_index=True)
+    reason = models.TextField(blank=True)
+    found_on = models.DateTimeField(default=timezone.now)
+    changed_on = models.DateTimeField(null=True, blank=True)
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    told = models.CharField(max_length=10, blank=True, help_text="The state the last email said")
+
+    class Meta:
+        ordering = ("-found_on", "-id")
+        constraints = [models.UniqueConstraint(fields=["invoice", "slum", "phase", "giver_number", "receiver_number"], name="inv_shift_once")]
+
+    def __str__(self):
+        return "{}: {} of house {} to {}".format(self.invoice, self.get_phase_display(), self.giver_number, self.receiver_number)
 
 
 class DeletedTrialBill(AppendOnly):

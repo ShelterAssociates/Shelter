@@ -432,17 +432,34 @@ class BillTests(ShiftCase):
         return InvoiceHouse.objects.create(line=line, slum=self.slum, household_number=number, material=self.bricks, phase=phase,
                                            quantity=1, qty_source="kit")
 
-    def test_a_bill_on_the_challan_stops_it_in_every_state_but_cancelled(self):
-        self.bill(challan_uuid="ch-1", challan_number="366")
-        for status in ("draft", "entered", "paid"):
+    def test_a_bill_on_the_challan_does_not_stop_it_because_the_bill_follows(self):
+        self.billed_house(self.bill(challan_uuid="ch-1", challan_number="366"), "43")
+        for status in ("draft", "entered", "paid", "cancelled"):
             Invoice.objects.update(status=status)
-            self.refused("Bill B-7 (Krupa) holds this challan.")
-        Invoice.objects.update(status="cancelled")
-        self.assertEqual(self.one()["reason"], "")
+            self.assertEqual(self.one()["reason"], "", status)
+
+    def test_the_bill_names_the_new_house_as_soon_as_the_challan_does(self):
+        row = self.billed_house(self.bill(challan_uuid="ch-1", challan_number="366", challan_date=date(2026, 11, 26)), "43")
+        self.assertEqual(self.press()["state"], "verified")
+        row.refresh_from_db()
+        self.assertEqual((row.household_number, row.shifted_from), ("161", "43"))
+
+    def test_a_bill_stops_a_shift_it_does_not_follow(self):
+        self.billed_house(self.bill(challan_uuid="ch-1", challan_number="366"), "43")
+        for first_day in (None, "2027-01-01"):
+            with override_settings(SHIFTED_BILLS_FROM=first_day):
+                self.refused("Bill B-7 (Krupa) holds this challan.")
 
     def test_a_bill_for_the_house_and_phase_without_a_challan(self):
         self.billed_house(self.bill(), "0043")
-        self.refused("Bill B-7 (Krupa) holds Phase 1 of house 43.")
+        self.assertEqual(self.one()["reason"], "")
+        with override_settings(SHIFTED_BILLS_FROM=None):
+            self.refused("Bill B-7 (Krupa) holds Phase 1 of house 43.")
+
+    def test_a_bill_that_was_changed_for_this_shift(self):
+        row = self.billed_house(self.bill(), "161")
+        InvoiceHouse.objects.filter(pk=row.pk).update(shifted_from="43")
+        self.assertEqual(self.one()["reason"], "")
 
     def test_a_bill_for_the_receiver(self):
         self.billed_house(self.bill(), "161")
@@ -468,6 +485,10 @@ class BillTests(ShiftCase):
     def test_the_old_screen(self):
         item = self.old_bill(challan_number="12")
         self.refused("Bill 55 (Krupa) of the old screen lists house 43 for this phase.")
+        copied = Invoice.objects.create(vendor=make_vendor(self.city, "Krupa"), bill_number="55", bill_date=date(2026, 12, 1), status="entered",
+                                        source="copied", old_invoice=item.invoice, old_id=item.invoice_id, created_by=self.user, modified_by=self.user)
+        self.assertEqual(self.one()["reason"], "", "its copy on the new page follows the shift, and the old bill with it")
+        copied.delete()
         for houses, phase in ((["143", "43A"], "1"), (["43"], "2")):
             item.household_numbers, item.phase = houses, phase
             item.save()

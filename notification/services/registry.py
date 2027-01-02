@@ -36,6 +36,7 @@ JOBS = {
     "invoices_daily": "invoices.jobs:daily",
     "invoices_weekly": "invoices.jobs:weekly",
     "invoices_copy": "invoices.jobs:copy",
+    "invoices_shifted": "invoices.jobs:shifted",
     "donor_cards": "reports.jobs:fill",
     "qgis_house_gaps": "qgis_link.jobs:house_gaps_monthly",
     "qgis_latest": "qgis_link.jobs:latest",

@@ -14,6 +14,7 @@ urlpatterns = [
     url(r"^bills/marks/$", views.bill_marks, name="bill_marks"),
     url(r"^(?P<pk>\d+)/paid/$", views.bill_paid, name="bill_paid"),
     url(r"^(?P<pk>\d+)/cancel/$", views.bill_cancel, name="bill_cancel"),
+    url(r"^(?P<pk>\d+)/shift/(?P<record>\d+)/(?P<action>confirm|put-back)/$", views.bill_shift, name="bill_shift"),
     url(r"^to-bill/$", views.to_bill_page, name="to_bill"),
     url(r"^completed-not-given/$", views.not_given_page, name="not_given"),
     url(r"^downloads/$", views.downloads_page, name="downloads"),

@@ -20,6 +20,7 @@
   <button class="inv-btn" data-confirm="Cancel bill {{ invoice.bill_number }}? It stays in the history and counts nowhere.">Cancel bill</button>
 </form>{% endif %}
 
+{% include "invoices/partials/shifted.html" %}
 <div class="bv-figures">
   <div><span>Total on the bill</span><strong>{{ invoice.bill_total|rupees }}</strong></div>
   <div><span>Material</span><strong>{{ invoice.subtotal|rupees }}</strong></div>
@@ -47,7 +48,7 @@
       <td class="num">{{ line.gst_percent|floatformat:"-2" }}%<br><span class="inv-muted">{{ line.gst|rupees }}</span></td><td class="num"><strong>{{ line.line_total|rupees }}</strong></td></tr>
     <tr id="bv-houses-{{ line.pk }}" hidden><td colspan="7">
       <table class="inv-table bv-houses"><thead><tr><th>House</th><th class="num">Qty</th><th class="num">Share of the item</th><th class="num">Transport and round-off</th><th>Sponsor project</th><th></th></tr></thead><tbody>
-      {% for house in item.houses %}<tr><td>{{ house.household_number }}</td><td class="num">{{ house.quantity|floatformat:"-3" }}</td><td class="num">{{ house.share|rupees }}</td><td class="num">{{ house.charges_share|rupees }}</td>
+      {% for house in item.houses %}<tr><td>{{ house.household_number }}{% if house.shifted_from %} <span class="inv-muted">(from {{ house.shifted_from }})</span>{% endif %}</td><td class="num">{{ house.quantity|floatformat:"-3" }}</td><td class="num">{{ house.share|rupees }}</td><td class="num">{{ house.charges_share|rupees }}</td>
         <td>{{ house.sponsor_project.name|default:"—" }}</td><td class="inv-muted">{{ house.repeat_reason }}</td></tr>{% endfor %}
       </tbody></table></td></tr>
   </tbody>

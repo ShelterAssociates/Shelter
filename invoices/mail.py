@@ -13,15 +13,15 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from helpers.services.send_email import send_email
-from invoices import compose, desk
-from invoices.models import ChangeRequest, CheckRequest
+from invoices import compose, desk, extra, shifted_bills
+from invoices.models import ChangeRequest, CheckRequest, ShiftedBill
 from mastersheet.sheet.challans import PHASE_NAMES
 from notification.models import EmailPurpose
 from notification.services import contacts
 from verification.models import Gap
 
 logger = logging.getLogger(__name__)
-WEEKLY, ACCOUNTS = "invoices_weekly_data", "invoices_accounts_daily"
+WEEKLY, ACCOUNTS, SHIFTED = "invoices_weekly_data", "invoices_accounts_daily", "invoices_shifted_bills"
 OPEN = ("open", "corrected")
 PAPER_KINDS = {"A3": ("challan", "Challan to check"), "A4": ("challan_house", "House on a challan to check"),
                "A38": ("agreement", "Agreement to check"), "A5": ("cancelled", "Agreement cancelled"),
@@ -33,8 +33,8 @@ def is_on(key):
     return EmailPurpose.objects.filter(key=key, is_active=True).exists()
 
 
-def absolute(name, **query):
-    url = settings.BASE_APP_URL.rstrip("/") + reverse(name)
+def absolute(name, *args, **query):
+    url = settings.BASE_APP_URL.rstrip("/") + reverse(name, args=args)
     return url + ("?" + "&".join("{}={}".format(key, value) for key, value in query.items()) if query else "")
 
 
@@ -227,3 +227,33 @@ def send_accounts(to, cc, context, test_to=None):
     count = len(context["answered"])
     deliver(to, cc, "Invoices: the data team answered {} request{}".format(count, "" if count == 1 else "s"),
             "invoices/email/accounts_daily.html", context, test_to)
+
+
+def shifted_mails(test_to=None):
+    """[(to, cc, context)]: one email about every bill whose material was shifted and that nobody was told of yet."""
+    if not is_on(SHIFTED) and not test_to:
+        return []
+    records = list(shifted_bills.untold())
+    if not records:
+        return []
+    rows = [{"city": str(record.slum.electoral_ward.administrative_ward.city), "slum": record.slum.name, "challan": record.challan_number,
+             "bill": record.invoice.bill_number, "vendor": str(record.invoice.vendor), "status": record.invoice.get_status_display(),
+             "phase": record.get_phase_display(), "giver": record.giver_number, "receiver": record.receiver_number,
+             "day": extra.day_text(record.shifted_on), "reason": record.reason, "changed": record.state == ShiftedBill.CHANGED,
+             "link": absolute("invoices:invoice", record.invoice_id)} for record in records]
+    to, cc, _ = contacts.recipients_for(SHIFTED)
+    return [(to, cc, {"changed": [row for row in rows if row["changed"]], "waiting": [row for row in rows if not row["changed"]],
+                      "records": records})]
+
+
+def send_shifted(to, cc, context, test_to=None):
+    """A record counts as told only once its email went."""
+    count = len({row["link"] for row in context["changed"]})
+    waiting = len({row["link"] for row in context["waiting"]})
+    said = ["{} invoice{} changed to the new house".format(count, "" if count == 1 else "s")] if count else []
+    said += ["{} invoice{} to look at".format(waiting, "" if waiting == 1 else "s")] if waiting else []
+    deliver(to, cc, "Material shifted: " + ", ".join(said),
+            "invoices/email/shifted_bills.html", context, test_to)
+    if not test_to:
+        for record in context["records"]:
+            ShiftedBill.objects.filter(pk=record.pk).update(told=record.state)

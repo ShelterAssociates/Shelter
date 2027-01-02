@@ -27,7 +27,8 @@ from django.utils import timezone
 
 from avni.client import AvniError
 from invoices.billed import OLD_PHASE_CODES
-from invoices.models import InvoiceHouse, InvoiceLine, house_key
+from invoices import shifted_bills
+from invoices.models import Invoice, InvoiceHouse, InvoiceLine, house_key
 from master.models import Slum
 from mastersheet.extra_material import PHASE_CODES, shift_sources
 from mastersheet.models import InvoiceItems, ToiletConstruction, household_key, household_list
@@ -174,7 +175,7 @@ class Picture(object):
             return [self.line(None, giver, phase, receivers, shifted_on, problems + [self.nothing_found(giver, phase, later)])]
         found = []
         for challan in listing:
-            reasons = problems + self.challan_problems(challan, giver, phase, receivers, day, listing)
+            reasons = problems + self.challan_problems(challan, giver, phase, receivers, day, listing, shifted_on)
             change = self.changed_back(challan, giver, phase, receivers)
             if change and change.status == "verified":
                 reasons.append("This challan was changed for this shift before and has been changed back since. Check it by hand.")
@@ -279,7 +280,7 @@ class Picture(object):
             problems.append("House {} shifted {} on to another house.".format(name, phase))
         return problems
 
-    def challan_problems(self, challan, giver, phase, receivers, day, listing):
+    def challan_problems(self, challan, giver, phase, receivers, day, listing, shifted_on=None):
         """Why this challan may not be the one the shifted material came on, or may not be changed."""
         observations, own_day, problems = challan["observations"], self.day_of(challan), []
         concept, materials = register.items_concept(phase), self.materials_of(challan, phase)
@@ -309,7 +310,8 @@ class Picture(object):
             if doubt:
                 problems.append("House {} also has extra deliveries of {}, and the dates do not say which challan is which.".format(
                     self.number(uuid), phase))
-        billed = self.bills.holding(challan, phase, self.number(giver), [self.number(uuid) for uuid in receivers if uuid in self.houses])
+        billed = self.bills.holding(challan, phase, self.number(giver), [self.number(uuid) for uuid in receivers if uuid in self.houses],
+                                    follows=len(receivers) == 1 and shifted_bills.is_followed(shifted_on))
         if billed:
             problems.append(billed)
         return problems or self.form_problems(phase, materials, own_day, receivers, others)
@@ -406,36 +408,50 @@ def one_of(values):
 
 
 class Bills(object):
-    """The bills of one slum, old screen and new. A bill counts until it is cancelled: drafts and trial bills too."""
+    """The bills of one slum, old screen and new. A bill counts until it is cancelled: drafts and trial bills too.
+    A bill of the giving house does not stop a shift that bills follow (invoices.shifted_bills)."""
 
     def __init__(self, slum):
         lines = InvoiceLine.objects.filter(slum=slum).exclude(invoice__status="cancelled").exclude(challan_uuid="")
         self.by_challan = {line.challan_uuid: line.invoice for line in lines.select_related("invoice__vendor")}
         # a house on a trial bill is not is_active, and counts here
         houses = InvoiceHouse.objects.filter(slum=slum).exclude(line__invoice__status="cancelled")
-        self.houses = [(house.household_key, house.phase, house.line.challan_uuid, house.line.invoice)
+        self.houses = [(house.household_key, house.phase, house.line.challan_uuid, house.line.invoice, house_key(house.shifted_from or ""))
                        for house in houses.select_related("line__invoice__vendor")]
+        # old-screen bills that have a copy, which changes them too: {old bill: {(house, phase, the house it came from)}}
+        self.copies = {old: set() for old in Invoice.objects.filter(source="copied", is_practice=False, old_invoice__isnull=False).exclude(
+            status="cancelled").filter(old_invoice__invoiceitems__slum=slum).values_list("old_invoice_id", flat=True)}
+        for key, its_phase, _, invoice, came_from in self.houses:
+            if invoice.old_invoice_id in self.copies:
+                self.copies[invoice.old_invoice_id].add((key, its_phase, came_from))
         self.old = [(item.phase, {household_key(number) for number in household_list(item.household_numbers)},
                      {system_checks.same_paper_key(part) for part in re.split(r"[,;/&]|\s+", item.invoice.challan_number or "")} - {None},
                      item.invoice) for item in InvoiceItems.objects.filter(slum=slum).select_related("invoice__vendor")]
 
-    def holding(self, challan, phase, giver, receivers):
+    def holding(self, challan, phase, giver, receivers, follows=False):
         """What to say about the bill that holds this challan or this material of one of the houses, or ""."""
-        code = PHASE_CODES[phase]
+        code, came_from = PHASE_CODES[phase], house_key(giver)
         invoice = self.by_challan.get(challan["ID"])
-        if invoice:
+        if invoice and not follows:
             return "Bill {} ({}) holds this challan.".format(invoice.bill_number, invoice.vendor)
         for number in [giver] + receivers:
-            for key, its_phase, challan_uuid, invoice in self.houses:
+            for key, its_phase, challan_uuid, invoice, source in self.houses:
+                if follows and (number == giver or source == came_from):
+                    continue
                 # the giving house's bill for another challan is for other material: it may have started again
                 if key == house_key(number) and its_phase == code and challan_uuid in ("", challan["ID"]):
                     return "Bill {} ({}) holds {} of house {}.".format(invoice.bill_number, invoice.vendor, phase, number)
             for its_phase, keys, challans, invoice in self.old:
+                if follows and its_phase and invoice.pk in self.copies and (
+                        number == giver or (house_key(number), code, came_from) in self.copies[invoice.pk]):
+                    continue
                 if its_phase in (OLD_PHASE_CODES[code], None, "") and household_key(number) in keys:
                     return "Bill {} ({}) of the old screen lists house {} {}.".format(
                         invoice.invoice_number, invoice.vendor.name, number, "for this phase" if its_phase else "without a phase")
         paper = system_checks.same_paper_key(live.number(challan))
         for its_phase, keys, challans, invoice in self.old:
+            if follows and its_phase and invoice.pk in self.copies:
+                continue
             if paper is not None and paper in challans and its_phase in (OLD_PHASE_CODES[code], None, ""):
                 return "Bill {} ({}) of the old screen names this challan.".format(invoice.invoice_number, invoice.vendor.name)
         return ""
@@ -520,7 +536,17 @@ def apply(user, slum, stamp, api=None):
     saved = change_set.records.get()
     if saved.status != "dry_run":
         refresh_slum(slum)
+    if saved.status == "verified":
+        bills_follow(slum)
     return outcome(saved.status, saved.get_status_display(), saved.error, reverse("sanitation_desk:change_detail", args=[change_set.pk]))
+
+
+def bills_follow(slum):
+    """The bills name the new house at once. The challan is saved already: a failure here waits for the nightly run."""
+    try:
+        shifted_bills.follow(slum)
+    except Exception:  # noqa: BLE001
+        logger.exception("Bills of slum %s not changed after a challan; the nightly run does it", slum.pk)
 
 
 def outcome(state, label, message, url=""):

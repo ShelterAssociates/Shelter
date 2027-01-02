@@ -467,9 +467,10 @@ TABS = (("dashboard", "Overview"), ("bills", "All bills"), ("to_bill", "Houses t
 
 DEFAULT_CITY = "pune"
 BILL_DATES = ("cycle", "from", "to", "month", "fy")      # month and fy: links from before the shared date filter
-BILL_FILTERS = ("status", "source", "vendor", "q", "paper", "payment") + BILL_DATES
+BILL_FILTERS = ("status", "source", "vendor", "q", "paper", "payment", "shifted") + BILL_DATES
 BILL_FROM = (("new", "New form, with trial"), ("page", "New form, without trial"), ("trial", "Trial only"), ("copied", "Old screen"))
 BILL_PAPER = (("yes", "Collected"), ("no", "Not collected"))
+BILL_SHIFTED = (("yes", "House changed"), ("waits", "Waits for someone"))
 BILL_PAYMENT = (("given", "Date given"), ("none", "Date not given"), ("undated", "Paid without a date"))
 CITY_COOKIE, BILLS_COOKIE = "invoices_city", "invoices_bills"
 
@@ -577,7 +578,7 @@ def worksheet_page(request, vendor_id=None, pk=None):
         return render(request, "invoices/refused.html", {"message": "You do not bill for this city."}, status=403)
     if invoice is not None and invoice.source == "copied":
         return bill_view(request, invoice)
-    from invoices import marks, switch
+    from invoices import marks, shifted_bills, switch
     from invoices.models import QuantityReason
     from utils import day_range
 
@@ -593,7 +594,7 @@ def worksheet_page(request, vendor_id=None, pk=None):
     return render(request, "invoices/worksheet.html", {
         "title": title, "crumbs": crumbs, "ranges_json": page_json(day_range.ranges(days["day_range_options"])),
         "day_range": days["day_range"], "day_range_options": days["day_range_options"],
-        "vendor": vendor, "city": vendor.city, "invoice": invoice,
+        "vendor": vendor, "city": vendor.city, "invoice": invoice, "shifts": shifted_bills.shown(invoice) if invoice else [],
         "slums_json": page_json(slums_of([vendor.city])),
         "marks_json": page_json({"id": invoice.pk, "status": invoice.status, "marks": marks.panel(invoice)} if invoice else None),
         "invoice_json": page_json(invoice_json(invoice) if invoice else None), "cities": cities,
@@ -606,7 +607,7 @@ def bill_view(request, invoice):
     """A bill copied from the old screen, read only: every item with its houses, the totals and the history."""
     from collections import OrderedDict
 
-    from invoices import marks, money, switch
+    from invoices import marks, money, shifted_bills, switch
     from invoices.models import PHASE_NAMES
 
     groups = OrderedDict()
@@ -626,7 +627,7 @@ def bill_view(request, invoice):
     for event in events:
         event.text = marks.event_text(event)
     return render(request, "invoices/bill_view.html", {
-        "title": "Bill {}".format(invoice.bill_number), "invoice": invoice, "vendor": vendor, "city": vendor.city,
+        "title": "Bill {}".format(invoice.bill_number), "invoice": invoice, "shifts": shifted_bills.shown(invoice), "vendor": vendor, "city": vendor.city,
         "crumbs": trail(("All bills", reverse("invoices:bills") + "?city={}".format(vendor.city_id)),
                         ("{}, bill {}".format(vendor.name, invoice.bill_number), "")),
         "groups": [{"slum": slum, "phase": phase, "lines": rows} for (slum, phase), rows in groups.items()],
@@ -670,6 +671,23 @@ def bill_cancel(request, pk):
     return redirect(reverse("invoices:invoice", args=[invoice.pk]))
 
 
+@accounts_required
+@require_POST
+def bill_shift(request, pk, record, action):
+    """Accounts' click on a bill whose material was shifted: change the house of a paid bill, or put the first house back."""
+    from invoices import shifted_bills
+    from invoices.models import ShiftedBill
+
+    found = get_object_or_404(ShiftedBill.objects.select_related("invoice__vendor"), pk=record, invoice_id=pk)
+    try:
+        done = (shifted_bills.confirm if action == "confirm" else shifted_bills.put_back)(found, request.user)
+        messages.success(request, "Bill {} names house {} now. The amounts are the same.".format(
+            found.invoice.bill_number, done.receiver_number if action == "confirm" else done.giver_number))
+    except bills.Refused as problem:
+        messages.error(request, problem.message + ".")
+    return redirect(reverse("invoices:invoice", args=[pk]))
+
+
 def bill_filters(params):
     """The filters of All bills that are set, as an address; the dates as the shared date filter writes them."""
     from utils import day_range
@@ -692,7 +710,7 @@ def unknown_filters(params, kept, vendors):
 
     known = (("status", "Status", dict(BILL_STATUSES)), ("source", "From", dict(BILL_FROM)),
              ("vendor", "Vendor", {str(vendor.pk) for vendor in vendors}), ("paper", "Paper bill", dict(BILL_PAPER)),
-             ("payment", "Payment", dict(BILL_PAYMENT)))
+             ("payment", "Payment", dict(BILL_PAYMENT)), ("shifted", "Shifted material", dict(BILL_SHIFTED)))
     found = [name for key, name, choices in known if kept.get(key) and kept[key] not in choices]
     cycle = (params.get("cycle") or "").strip()
     if cycle == day_range.CUSTOM:
@@ -705,7 +723,7 @@ def unknown_filters(params, kept, vendors):
 def bill_rows(city, asked):
     """The bills of a city the filters leave, the latest added first."""
     from invoices.dashboard import of_city
-    from invoices.models import STATUSES, InvoiceHouse, InvoiceLine
+    from invoices.models import STATUSES, InvoiceHouse, InvoiceLine, ShiftedBill
     from utils import day_range
 
     rows = of_city(city).select_related("vendor", "collected_by").order_by("-created_on", "-id")
@@ -735,6 +753,9 @@ def bill_rows(city, asked):
         rows = rows.filter(payment_date=None, status__in=("entered", "paid"))
     elif payment == "undated":
         rows = rows.filter(payment_date=None, status="paid")
+    if asked.get("shifted") in dict(BILL_SHIFTED):
+        states = [ShiftedBill.CHANGED] if asked["shifted"] == "yes" else ShiftedBill.WAITING
+        rows = rows.filter(pk__in=ShiftedBill.objects.filter(state__in=states).order_by().values("invoice"))
     if asked.get("vendor"):
         rows = rows.filter(vendor_id=as_id(asked["vendor"]) or 0)
     if number:
@@ -754,9 +775,9 @@ def filter_words(city, kept, vendors, unknown=()):
     from utils import day_range
 
     chosen = {"vendor": {str(vendor.pk): vendor.name for vendor in vendors}, "status": dict(BILL_STATUSES), "source": dict(BILL_FROM),
-              "paper": dict(BILL_PAPER), "payment": dict(BILL_PAYMENT), "q": {kept.get("q"): kept.get("q")}}
+              "paper": dict(BILL_PAPER), "payment": dict(BILL_PAYMENT), "shifted": dict(BILL_SHIFTED), "q": {kept.get("q"): kept.get("q")}}
     words = [(name, chosen[key].get(kept.get(key), "")) for key, name in (
-        ("status", "Status"), ("source", "From"), ("vendor", "Vendor"), ("paper", "Paper bill"), ("payment", "Payment"), ("q", "Search"))]
+        ("status", "Status"), ("source", "From"), ("vendor", "Vendor"), ("paper", "Paper bill"), ("payment", "Payment"), ("shifted", "Shifted material"), ("q", "Search"))]
     words.insert(3, ("Bill date", day_range.read(kept)["dates"]))
     return [("City", str(city))] + [(name, "Not known, so no bill is shown" if name in unknown else value or "All") for name, value in words]
 
@@ -776,7 +797,7 @@ def bill_vendors(city):
 def bills_page(request):
     from django.core.paginator import Paginator
 
-    from invoices import list_files, marks
+    from invoices import list_files, marks, shifted_bills
     from utils import day_range
 
     saved = QueryDict(request.COOKIES.get(BILLS_COOKIE, ""))
@@ -801,6 +822,7 @@ def bills_page(request):
         request.invoices_remember = dict(getattr(request, "invoices_remember", {}), **{BILLS_COOKIE: kept.urlencode()})
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     notes = marks.notes_of([bill.pk for bill in page])
+    shifted_bills.flags(list(page.object_list))
     for bill in page:
         bill.notes, bill.gap = notes.get(bill.pk, []), bills.difference(bill)
     from_all = QueryDict(kept.urlencode(), mutable=True)
@@ -809,7 +831,7 @@ def bills_page(request):
         context.update(from_all=from_all.urlencode(), from_all_count=bill_rows(city, from_all).count())
     context.update(
         page=page, statuses=BILL_STATUSES, sources=BILL_FROM,
-        papers=BILL_PAPER, payments=BILL_PAYMENT, vendors=vendors, query=kept, filtered=bool(kept or unknown), unknown=unknown,
+        papers=BILL_PAPER, payments=BILL_PAYMENT, shifts=BILL_SHIFTED, vendors=vendors, query=kept, filtered=bool(kept or unknown), unknown=unknown,
         trials=rows.filter(is_practice=True).count(), address=kept.urlencode(),
         trial_count=bill_rows(city, {"source": "trial"}).count() if kept.get("source") == "trial" and city is not None else 0,
         today=datetime.date.today(), **day_range.context(kept))

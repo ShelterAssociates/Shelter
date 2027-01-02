@@ -1,5 +1,5 @@
 """Registry jobs: invoices_daily (Monday to Friday: Accounts' answered requests; drafts untouched for 7 days released),
-invoices_weekly (Mondays: the data team's list of checks holding bills), invoices_copy (stages 1-2: old bills copied in).
+invoices_weekly (Mondays: the data team's list of checks holding bills), invoices_shifted (10 AM: material shifted after it was billed), invoices_copy (stages 1-2: old bills copied in).
 params {"test_to": address} sends to that address only."""
 
 import datetime
@@ -74,6 +74,14 @@ def weekly(recorder, params=None):
             for to, cc, context, attachments in mails:
                 with reporting.record(key=", ".join(to) or "test"):
                     mail.send_weekly(to, cc, context, attachments, test_to)
+
+
+def shifted(recorder, params=None):
+    """10 AM: bills whose house number changed, or waits, because material was shifted."""
+    test_to = (params or {}).get("test_to")
+    with recorder.step("shifted_mail", loggers=LOGGERS) as step:
+        if not step.disabled and routine.may_send("shifted houses on bills", test_to):
+            send_each(step, mail.shifted_mails(test_to), mail.send_shifted, test_to)
 
 
 def copy(recorder, params=None):

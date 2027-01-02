@@ -477,11 +477,11 @@ class SeedTests(TestCase):
         self.assertEqual(steps, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
             "daily_reporting", "family_factsheets", "material_challans", "mobilization", "household_encounters",
-            "members", "shifted_challans", "verification",
+            "members", "shifted_challans", "shifted_bills", "verification",
         ])
         self.assertEqual(nightly.max_runtime_minutes, 480)
         for key, minutes in (("household_encounter_sync", 600), ("member_sync", 180), ("subject_sync", 240)):
             job = JobDefinition.objects.get(key=key)
             self.assertEqual((job.expected_times, job.max_runtime_minutes), ("", minutes))
         call_command("seed_notification_config", stdout=StringIO())
-        self.assertEqual(JobStepConfig.objects.filter(job=nightly).count(), 11, "idempotent")
+        self.assertEqual(JobStepConfig.objects.filter(job=nightly).count(), 12, "idempotent")

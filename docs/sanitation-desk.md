@@ -251,8 +251,8 @@ When house 43's material is shifted to 161 on the Tracking form, the original ch
 - **When there is a button:** both houses' own entries record the shift (same phase, original date and shift date);
   the challan is live, of that phase, lists the giving house, is within `VERIFICATION_DATE_TOLERANCE_DAYS` (2) of the
   original delivery date and not after the shift; its materials are all in the receiving house's entry; the receiving
-  house is on no other challan for that material and did not shift the phase on; no bill holds the challan or the
-  material (drafts and trial bills count, cancelled ones do not); neither house is written off, in its entry or in the
+  house is on no other challan for that material and did not shift the phase on; the receiving house is on no bill
+  for that phase (drafts and trial bills count, cancelled ones do not); neither house is written off, in its entry or in the
   mastersheet (old write-offs too). A phase split over two houses puts both on. A receiving house that also has extra
   deliveries may be on their challans as well; when the dates do not say which challan is which, or when the giving
   house has extra deliveries, a person decides.
@@ -261,6 +261,10 @@ When house 43's material is shifted to 161 on the Tracking form, the original ch
   shift, and whether the giving house is on a second challan, is read again from AVNI at the review and right before the write. With any
   warning of the form's checks nothing is sent. Undo in the change log
   restores the houses and takes out only its own comment line.
+- **Bills:** a bill of the giving house does not stop the button, because the bill follows the shift (*A bill follows a shift*
+  in `docs/invoices.md`): right after the save it names the receiving house for the same money, and a paid bill waits for
+  Accounts. A bill still stops it when the phase went to two houses, when the shift is from before `SHIFTED_BILLS_FROM`, or
+  when an old-screen bill has no phase or no copy on the new page.
 - **Left alone:** a challan dated after the shift is the giving house's own new material. While the giving
   house is on any other challan of that phase with the same material (that new one, or one of an earlier agreement), the
   form refuses the receiving house on the original challan (W11), so the line is for a person. A shift corrected or

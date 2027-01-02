@@ -24,6 +24,7 @@ TRACKING_VENDORS = {"p1": "Phase 1 vendors", "p2": "Phase 2 vendors", "p3": "Pha
 KIT_QUESTION = "Type of material support provided"
 SPONSOR_QUESTION = "Select Sponsor Details"
 DAILY_VENDOR = re.compile(r"^Vendor name for (\w+) for (.+?)\s*\??$", re.I)
+DAILY_DOOR_VENDOR = re.compile(r"^Third Phase Vendor \w+$", re.I)
 DAILY_WORD_PHASES = {"bricks": "p1", "sand": "p1", "cement": "p1", "pre mix plaster": "p1", "sanala": "p1",
                      "pan": "p2", "tiles": "p2", "hardware": "p2", "door": "p3"}
 KIT = re.compile(r"^Type ([A-D])\b")
@@ -124,7 +125,7 @@ def vendor_names_of(record_type, names):
         return found
     for question, values in names.items():
         match = DAILY_VENDOR.match(question)
-        phase = DAILY_WORD_PHASES.get(match.group(2).strip().lower()) if match else None
+        phase = DAILY_WORD_PHASES.get(match.group(2).strip().lower()) if match else "p3" if DAILY_DOOR_VENDOR.match(question) else None
         if phase:
             found[phase].update(name for name in values if name)
     return found

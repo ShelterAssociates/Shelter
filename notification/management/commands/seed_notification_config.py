@@ -28,6 +28,8 @@ CONTACTS = [
     ("nmmc", "Navi Mumbai team"),
     ("arvind", "Arvind (Thane)"),
     ("imc", "Ichalkaranji team"),
+    ("sunita", "Sunita"),
+    ("accounts1", "Accounts 1"),
 ]
 
 # One weekly duplicates mail per city (avni.jobs.duplicates.purpose_key): the city team as To, the same CC for all.
@@ -138,6 +140,7 @@ JOBS = [
             "household_encounters",
             "members",
             "shifted_challans",
+            "shifted_bills",
             "verification",
         ],
     },
@@ -205,6 +208,8 @@ JOBS = [
      "steps": ["accounts_answers", "release_drafts"]},
     {"key": "invoices_weekly", "display_name": "Invoices: bills waiting for checks (data team, Mondays)", "expected_times": "",
      "max_runtime_minutes": 30, "steps": ["data_pending"]},
+    {"key": "invoices_shifted", "display_name": "Invoices: bills whose material was shifted (10 AM mail)", "expected_times": "10:00",
+     "max_runtime_minutes": 30, "steps": ["shifted_mail"]},
     {"key": "invoices_copy", "display_name": "Invoices: copy of old-screen bills, AVNI counts linked", "expected_times": "", "max_runtime_minutes": 30,
      "steps": ["copy_old_invoices", "link_counts"]},
     # Donor cards: the numbers counted from the synced records. Does nothing while DONOR_CARD_AUTOFILL is False.
@@ -247,7 +252,7 @@ def enforce_flags(job, spec):
 
 def invoices_purposes():
     """Invoices emails. Accounts' email has no To until someone of Accounts is added as a contact in admin."""
-    from invoices.mail import ACCOUNTS, WEEKLY
+    from invoices.mail import ACCOUNTS, SHIFTED, WEEKLY
 
     return [{
         "key": WEEKLY,
@@ -265,6 +270,14 @@ def invoices_purposes():
                        "Add the Accounts people as To.",
         "to": [],
         "cc": ["developer"],
+        "is_active": True,
+    }, {
+        "key": SHIFTED,
+        "display_name": "Invoices: house numbers changed on bills (material shifted)",
+        "description": "Every day at 10 AM (deploy/SHIFTED_BILLS_MAIL.sh), only when the nightly sync found material that was "
+                       "shifted after it was billed. For information: the bills already changed to the new house; and those that need someone.",
+        "to": ["developer", "data", "sunita", "accounts1"],
+        "cc": [],
         "is_active": True,
     }]
 

@@ -13,6 +13,7 @@ from avni.jobs import resume as resuming
 from avni.jobs.steps import run_step
 from avni.sync import households, mobilization, program_encounters, structures
 from graphs.jobs import member_summary
+from invoices import shifted_bills
 from sanitation_desk.services import shifted_challans
 from survey import connector, switches
 
@@ -95,6 +96,7 @@ STEPS = (
     ("member_summary", member_summary.refresh, {}, None),
     ("dashboard_figures", refresh_dashboard_figures, {}, None),
     ("shifted_challans", shifted_challans.after_sync, {}, None),
+    ("shifted_bills", shifted_bills.after_sync, {}, None),
     ("verification", refresh_verification, {}, None),
 )
 

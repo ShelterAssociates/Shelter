@@ -307,6 +307,7 @@ money rule (A25) still goes. When the switch is on:
 | Data verification daily list gets a section **From Accounts** (open change requests, new ones, papers Accounts asked to check first) | Mon–Fri 9 AM, inside `verification_daily` | the Data-level responsible people of the city |
 | **Bills waiting for checks** (purpose `invoices_weekly_data`): per city the challans, houses on challans and agreements still to check that hold bills, open and answered requests, priority checks, material given with no challan; Excel of every pending paper | Mondays 9 AM, job `invoices_weekly` | data@ (CC dhana, developer) |
 | **Answers from the data team** (purpose `invoices_accounts_daily`): requests answered since the last email, every city of the same readers in one | Mon–Fri 9 AM, job `invoices_daily`, only when something was answered | the Accounts people added as To in Admin → Email purposes |
+| **House numbers changed on bills** (purpose `invoices_shifted_bills`): for information, the bills already changed to the new house; and bills that need someone | Every day 10 AM, job `invoices_shifted` (`deploy/SHIFTED_BILLS_MAIL.sh`), only when there is something new | developer@, data@, sunita@, accounts1@ |
 
 Every job takes `--params '{"test_to": "address"}'` to send to one address only.
 
@@ -482,7 +483,8 @@ vendor of both can have both challans on one bill, as two lines. Nobody is bille
   the Slum") or its toilet row does (old form), unless it was given after "Date material shifted": that is new material of
   the house's own. The mastersheet, data verification and bills all ask `mastersheet.extra_material.shifted_away`.
   When the giving house was already billed for the delivery, the receiving house is left out (A1), whichever
-  house the challan names now. When a shift is undone, the first house is billable again only if nobody was billed.
+  house the challan names now. A bill of the old screen holds the whole phase, also when it calls an item differently
+  ("Crush Sand 2"); when the giving house got new material before that bill, a person decides (A35). When a shift is undone, the first house is billable again only if nobody was billed.
 - **Several giving houses**: each one's own count goes to its own vendor, read from the giving house's own entry, on the
   challan of its own day. Two vendors give two rows for the receiving house; the bill keeps such a row as "Material shifted
   from house 44". The counts must add up to the receiving house's own (not asked when one vendor brought everything and nobody
@@ -557,6 +559,29 @@ The code is `extra.py` (which delivery a challan is for), `periods.py` (second a
 `holding.py` (what other bills already hold, and the parts of several giving houses). `invoices/tests/test_money_stories.py` plays random stories against a model of the truth; run more
 of them with `MONEY_STORIES=0-600`.
 
+### A bill follows a shift
+
+When Phase 1 of house 145 went to 150 after it was billed, the bill that has it names 150, for the same money. It is done
+after every nightly sync, and at once when the challan is changed on the page Shifted houses of the Sanitation desk. Code:
+`shifted_bills.py`, table `ShiftedBill` (one row for each bill and shift).
+
+| The bill | What happens |
+|---|---|
+| Draft or entered, no doubt | House 145 becomes 150, with "from 145" beside it. Quantity, rate, tax and total stay. |
+| Paid | It waits for one click of Accounts on the bill: **Change 145 to 150**. It stays paid. |
+| Copied from the old screen | The old bill and its copy are changed together. |
+| On a challan that still names 145 in AVNI | It waits until the challan names 150. |
+| The phase went to two houses, 150 is on a bill already, or the dates do not fit | Nothing is changed. The bill says what a person must look at. |
+| AVNI takes the shift back later | Nothing is reversed. The bill gets a button **Put house 145 back**. |
+
+- The bill has a banner, its history has a line, and All bills shows **House changed** or **Material shifted: look** under the
+  bill number, with a filter **Shifted material**. The overview counts the bills that wait.
+- Extra material of 145, and new material it got after the shift, stay on 145. Trial and cancelled bills are left alone; a
+  trial bill takes the houses of its challan when it is opened.
+- Only shifts recorded on the Tracking form, dated `SHIFTED_BILLS_FROM` (settings, 1 December 2026) or later, are followed.
+  `None` switches it off.
+- One email at 10 AM lists what is new since the last one (see Emails).
+
 ### One sponsor per bill
 
 A bill holds the houses of one sponsor (the AVNI *Select Sponsor Details* answer). The first challan added sets it:
@@ -619,7 +644,8 @@ rate only to the vendor who supplies it, or stop it for the other.
    them. One person cannot pass both. Set the two rules of each city there. Add the Accounts address as To on
    `invoices_accounts_daily` for the time the scheduled emails are on.
 5. `deploy/MORNING_DIGEST.sh` runs `invoices_copy`, `invoices_daily` and on Mondays `invoices_weekly`;
-   `deploy/AVNI_DAILY_SYNC.sh` runs `close_change_requests` after the nightly sync.
+   `deploy/AVNI_DAILY_SYNC.sh` runs `close_change_requests` after the nightly sync. Add the cron line in
+   `deploy/SHIFTED_BILLS_MAIL.sh` for the 10 AM email.
 6. Move a city to Both live when its trial bills match the old screen, then New only. Set `INVOICES_READ_NEW=1` when
    the first city goes Both live, so the mastersheet reads bills entered on the new page.
 
