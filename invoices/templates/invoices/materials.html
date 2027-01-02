@@ -6,6 +6,7 @@
   <h2>Materials</h2>
   <div class="rt-tools">
     <input type="search" class="inv-input inv-input--wide" data-filter="#inv-material-rows" data-filter-empty="#inv-material-none" maxlength="100" placeholder="Find a material" aria-label="Find a material">
+    <a class="inv-btn" href="{% url 'invoices:materials' %}?format=xlsx" title="Every material, and the kits of your cities">Download Excel</a>
     <a class="inv-btn" href="{% url 'invoices:kits' %}">Kits per city</a>
     <button type="button" class="inv-btn inv-btn--primary" data-toggle="#mt-add" aria-controls="mt-add" aria-expanded="{% if material %}true{% else %}false{% endif %}">+ Add a material</button>
   </div>

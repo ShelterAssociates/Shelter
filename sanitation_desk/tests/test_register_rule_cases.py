@@ -18,4 +18,4 @@ class RuleCasesTests(SimpleTestCase):
 
     def test_the_fingerprint_is_of_the_rule_the_cases_were_made_with(self):
         self.assertEqual(rule_history.PORTED[register.FORM_UUID]["question:7f153327-8ded-47f7-9820-60d9832c28a8"],
-                         "8d697406464e45a2631efe730ec1b4277c7d04a48c38e163603a5acbb88d10a4")
+                         "d9ca5b8332e237426c984c2bdb621e0a655691d295e57d311a1870bd2b6a9dd8")

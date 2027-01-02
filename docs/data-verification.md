@@ -77,7 +77,7 @@ Reporting entries last. A voided entry's photo does not count, so voiding first 
 ### Things that are missing
 
 A **gap** is something that should exist and does not. Gaps open by themselves, close by themselves
-when the data is corrected, go to the city team every week and hold the household back from donors.
+when the data is corrected, are listed in the city team's email and hold the household back from donors.
 
 | Gap | Meaning |
 |---|---|
@@ -93,26 +93,76 @@ with a reason, from the household file, the slum page or Tasks → Missing.
 
 ## Levels
 
-Each kind of paper passes through its own levels, in order (**Admin → Data verification → Levels**):
+Each kind of paper passes through its own levels, in order:
 
-| Paper | Seeded levels |
+| Paper | Levels |
 |---|---|
-| Challan | 1 Data team (group `Data`), 2 Accounts (group `Account`) |
+| Challan | 1 Data team (group `Data`), 2 Accounts 1 (group `Account`, monitoring of every house first), 3 Accounts 2 (group `Account`) |
 | Household on a challan, agreement, factsheet, monitoring visit | 1 Data team |
 
-A level names the group that may decide at it, the days before it is overdue, and whether *Verify with
-exception* is offered. A city can have levels of its own; it then uses only those. One person never
-passes two levels of the same paper. Removing a level in admin lets papers already past it finish;
-adding one applies to what is still waiting.
+A new server starts with two challan levels, Data team and Accounts; the deploy step **verification-accounts-levels**
+makes them the three above. A challan is verified only when it has passed every level, and only then can it go on a bill.
 
-**Responsible people** (on each level in admin) get that level's emails; a level with nobody named goes
-to the email purpose's To contacts. `seed_verification` names the first ones on a level that has nobody
-yet, and puts them in the level's group: Pratik and Anita (data@) on every Data team level, Sunita
-(sunita@) on Accounts. A level is checked only by people in its group (Data or Account); being a superuser is not enough. A superuser
-outside both groups sees every page and list (the check screen opens on *Open* instead of *Waiting for me*) but is
-offered no Verify, Reject, Exception, Reopen, Accept-as-exception or Link button, and the server refuses them. They can write a note to the city team on a missing paper. Only
-the first level of household checks (Data) accepts a missing paper. Nobody checks two levels of the same paper, also
-through Accounts' **Check now**.
+### The Levels page
+
+**Levels** (`/verification/levels/`, in the header of every Data verification page, superusers only) has a tab for each
+kind of paper and a choice of city: *Every city*, or one city. Each level is a card with the buttons to change it:
+
+| Button | What it does |
+|---|---|
+| + Add a level here | A new level at that place. Papers already at this place or later stay where they are; papers on the way and new ones pass the new level |
+| Edit | Everything in the table below |
+| Move up / Move down | Changes places with the neighbour; refused while papers wait at the second of the two |
+| Switch off / Switch on again | Papers waiting at a level that is switched off move to the next one. At the last level they become verified, unless nobody has passed them yet: those go to the first level. Papers that moved on do not come back when it is switched on again. The only level of a kind cannot be switched off |
+| Give (city) its own levels | The city starts with a copy of the levels of every city, so nothing changes until one of them is changed |
+| Go back to the levels of every city | The city's own levels are switched off. Each waiting paper keeps its checks and waits at the first common level it has not passed |
+
+Papers already past a level stay as they are. A kind has at most 10 levels, and two levels of one chain cannot have the
+same name. A level has:
+
+| Setting | Meaning |
+|---|---|
+| Name | Shown on every list and in the history |
+| Team | The group that checks here |
+| Who decides here | Nobody ticked: everybody in the team. Somebody ticked: only they decide, from any team. They also need the paper's city |
+| Who gets the emails | The people mailed for this level in every city |
+| Days allowed | 1 to 90 days before a paper is overdue (3 to start with) |
+| May verify with exception | Whether *Verify with exception* is offered |
+| Monitoring of every house on the challan first | Challans only. The challan cannot be verified here, also not with an exception, until the monitoring of each house for its phase is done. Sending back and notes stay possible |
+| Agreement of every house on the challan verified first | Challans only, in the same way for the agreements |
+
+The page warns when nobody decides at a level or nobody does so for a city, when a person who gets the emails cannot
+decide there, and when a chain has too few people: one person never passes two levels of the same paper, so a chain of
+two levels of one team needs two people of that team.
+
+**Rules of each city** (Challan tab) hold for levels that ask monitoring first and for the vendor's bill:
+
+| Rule | Choices |
+|---|---|
+| Monitored when | *Visited and checked* (to start with): the visit is also verified by the data team. *Visited*: the visit alone is enough |
+| Agreement verified before a bill | *Needed* (ticked to start with) or not; see check A38 in `docs/invoices.md` |
+
+**Changes** at the bottom of the page lists the last 30 changes with who made them and when. The whole list is in
+**Admin → Data verification → Level changes** and is never edited. In admin the levels and the two city rules are read
+only; only the people mailed for **one** city are still added there, on the level.
+
+**Who gets a level's emails**: the people named for the city, else those named for every city, else the people chosen to
+decide there who have the city, else the To contacts of the email purpose. `seed_verification` names the first ones on a
+level that has nobody yet, and puts them in the level's group: Pratik and Anita (data@) on every Data team level, Sunita
+(sunita@) on the first Accounts level.
+
+### Who may do what
+
+A level is checked only by the people of its team, or by the people chosen for it; being a superuser is not enough. A
+superuser outside them sees every page and list (the check screen opens on *Open* instead of *Waiting for me*) but is
+offered no Verify, Reject, Exception, Reopen, Accept-as-exception or Link button, and the server refuses them. Only
+the first level of household checks (Data) accepts a missing paper. A person chosen for a level may open Data
+verification without being in a group.
+
+A paper is decided by the level it waits at. A later level cannot decide, send back or reopen it before its turn. A level
+can take back (**Reopen**) what it or an earlier level passed; once a paper is verified, any of its levels can. Nobody
+checks two levels of the same paper, also through **Check now** of Invoices: that button checks one level, the user's
+own, together with the houses on the challan that wait for the same person.
 
 ## Monitoring
 
@@ -135,12 +185,15 @@ The checker sees remark S46, which says what changed; reject it when the photos 
 The notes show on the Missing page, in its Excel and in the team's Excel. A form from before the start day is read when it
 was updated for a phase given on or after it.
 
-- **Not a condition of verifying a challan:** Data and Accounts verify a challan whether or not its houses are
-  monitored (the level setting *needs monitoring* still exists in admin, off by default, and would hold a challan
-  back if switched on). Monitoring is checked when the challan is added to a vendor's bill (check A31 in
-  `docs/invoices.md`): a house with no visit, nor an exception, keeps the whole challan under *Check before adding*
-  until the data team links a visit or accepts it without one. On a server that had the old rule, pick the deploy
-  step **verification-no-monitoring-gate** once: it switches *needs monitoring* off on every challan level.
+- **Before a level of the challan:** a level with *Monitoring of every house on the challan first* (Accounts 1) cannot
+  verify the challan until every house on it is monitored for the challan's phase. By the city's rule *Visited and
+  checked* the visit must also be verified by the data team; by the rule *Visited* the visit is enough. The data team
+  checks the challan itself without waiting for the monitoring. Left out are houses that are written off or have a
+  cancelled agreement, material that was shifted away or went outside the slum, a phase given before the start day, and a
+  house with no toilet record.
+- **Before a bill:** the bill asks the same (check A31 in `docs/invoices.md`): a house with no visit, with a visit sent
+  back or, by *Visited and checked*, with a visit not checked yet keeps the whole challan under *Check before adding*
+  until the data team links or checks the visit, or accepts the house without one.
 - **Before a donor:** each monitored phase must have a covering visit that is itself verified.
 - **Linking a visit** (household file → *Monitoring by phase* → *Link a monitoring visit*, first level of
   monitoring checks): when one visit saw two phases but ticked one, a phase was not ticked, or the visit was
@@ -154,10 +207,11 @@ was updated for a phase given on or after it.
 
 **Check** (`/verification/`): the list of what waits for you on the left (Challans, Agreements,
 Monitoring, Factsheets; filter by city, state and, for challans and monitoring visits, phase), the selected paper on the right: the challan photo and a card per
-household with its agreement's photos and where its line and agreement stand. The list counts a challan while it or one of its houses waits
+household with its agreement's photos and where its line and agreement stand. Papers are also filtered by **Paper date** (see *Dates and Excel*) and by the
+level they wait at (*Waiting for Accounts 1*). The list counts a challan while it or one of its houses waits
 for you; a house of a challan that is sent back waits for the challan to come again and is not counted, overdue or
 waiting anywhere (lists, Overview, emails). *Waiting
-for me* holds the levels of your groups (an administrator in none of them sees nothing), and never a paper
+for me* holds the levels where you decide (an administrator with none of them sees nothing), and never a paper
 you passed at another level. **Check this challan** (Enter) opens the review.
 
 **The review** shows the photos large, two side by side, with the phase and slum above them. Steps:
@@ -178,6 +232,10 @@ is listed; tick *I have read the remarks above* to verify anyway. **Reject**
 exception*, *Add a note*, *Reopen* and the household file. Keys: ← → photos, V verify,
 R reject, L remarks seen, N note, + − 0 T zoom and turn, Esc close.
 
+**Notes.** Everybody who can open a paper may add a note to it at any time, also when it is not their turn or the paper is
+already verified. The note shows on the paper to everyone, with the name, the level and the time, and changes nothing
+else. So a later level can tell an earlier one what it saw. A paper that waits for somebody else says for whom.
+
 Photos are signed by AVNI a few at a time (`VERIFICATION_PHOTO_CALLS_PER_MINUTE`, 60 across all
 users); each tile shows a loader, and a tile that fails offers *Try again*. Nothing waits for a photo.
 
@@ -185,7 +243,8 @@ users); each tile shows a loader, and a tile that fails offers *Try again*. Noth
 those from before verification started (*Not in verification*). Search by challan number; filter by slum, city,
 phase, sponsor, vendor, check and bill. Each row shows its houses, where the check stands (with the level it waits
 at and how many of its houses are verified) and the bill it is on. **Open** shows the photos and history; a challan
-outside verification opens in the Sanitation desk for those who may use it. Sponsor and vendor are not written on a
+outside verification opens in the Sanitation desk for those who may use it. **Delivery date** narrows the list, and
+**Download Excel** gives every row the filters show. Sponsor and vendor are not written on a
 challan: they come from the toilet tracking form of its houses (Daily Reporting when there is none; the vendor
 from the bill when neither names one), so a challan can have several. *Not given* finds the challans where a house
 has no sponsor, or no vendor is named. Trial and cancelled bills, and bills of the old invoice screen, are not shown.
@@ -195,24 +254,48 @@ donor, every paper with its photos, what is missing, donor allocations and the f
 **Missing and to check** (the yellow button beside the breadcrumb on every Data verification page, with the number
 of households missing papers and of papers to check; `/verification/missing/`): opens on everything missing,
 household by household (each household's missing papers with what the city team must do). Search by city, slum
-name, house and kind of paper, and by date: pick a **billing cycle** (6th to 20th, 21st to 5th) or **Custom dates** with
-From, To or both. The date is the day the material was given, or the date on the paper (a house on a challan has the
+name, house and kind of paper, and by **Paper date** (see *Dates and Excel*). The date is the day the material was given, or the date on the paper (a house on a challan has the
 challan's date, a missing factsheet the day the toilet was completed). The counts, the pages and the Excel all follow the
-same filters. **Export to Excel** downloads everything the filters show, all pages, one line per paper
-(also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), write a note and press **Tell the team**: the note goes in the city team's next email with each ticked paper (people who may accept a missing paper, and superusers; the paper stays open). The page, its Excel, the household file and Tasks show who wrote what and whether it was sent. Or pick why and write a reason to accept
+same filters. **Download Excel** downloads everything the filters show, all pages, one line per paper
+(also on *To check*); its second sheet names the filters used. Tick papers (or *Tick all on this page*), write a note and press **Tell the team**: the note goes in the city team's next email with each ticked paper, when the scheduled emails are on (people who may accept a missing paper, and superusers; the paper stays open). The page, its Excel, the household file and Tasks show who wrote what and whether it was sent. Or pick why and write a reason to accept
 them as exceptions in one go: each is its own decision with the same rules as one at a time (the first level of
 household checks; a reason of 10 characters or more). *To check* lists every paper waiting for a check, each
 with *Open*.
 **Slum page** (`/verification/slum/<id>/`): one row per household: agreement, each phase's challan, factsheet,
 monitoring of Phase 1, Phase 2 and the door (one column each), ready or not; filters for not ready,
-something missing, sent back and *Monitoring not done*; CSV. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
-everything (CSV). A challan and its houses share one row (when only a house matched, the row shows the house's
+something missing, sent back and *Monitoring not done*, and by paper date; CSV and Excel. **Tasks and history**: waiting for me, sent back, done by me, with exception, missing,
+everything (CSV and Excel), and **From Accounts**. A challan and its houses share one row (when only a house matched, the row shows the house's
 state); the history joins verifications one person made on a challan and its houses at the same level within two
 minutes, while rejections and notes stay one line each with their own reasons; *One line each* lists every paper on
-its own, a house as "House 42 on challan 351". **Overview**: per city, what waits at each level, overdue, sent back, missing,
+its own, a house as "House 42 on challan 351".
+
+**Tasks → From Accounts** has what Accounts asked from a bill (`docs/invoices.md`): the change requests, and the papers
+to check first, each with the challan, house, agreement or monitoring visit asked for, the slum, the note Accounts wrote,
+who asked, the bill and how long it waits. A paper that is sent back stays in the list with "sent back to the field team
+on" and the day. A paper leaves the list by itself once it has passed every level before Accounts, and a monitoring
+visit once it counts by the city's rule. What Accounts asked is also a note in the history of the paper.
+
+**Overview**: per city, what waits at each level, overdue, sent back, missing,
 households ready or not, exceptions, **sent back most** (by who filled it and by slum, with the reasons given
 most; a challan counts once), and the full **report** (Excel: households, papers, history,
 missing, donor allocations).
+
+### Dates and Excel
+
+The lists of Data verification, Invoices and the Sanitation desk have the same date choice: *Every date*, a **Billing
+cycle** (6th to 20th, 21st to 5th), a **Financial year**, or **From and to dates** with From, To or both. **Download Excel** gives
+every row of all pages that the filters show; its second sheet, *Filters used*, names them.
+
+| List | The date is |
+|---|---|
+| Check, Missing and to check, slum page | Paper date: the day on the paper |
+| All challans | Delivery date |
+| Tasks: waiting for me, sent back, with exception, missing | Paper date |
+| Tasks: done by me | Done on |
+| Tasks: everything | Date of the change |
+| Tasks: From Accounts | Asked on |
+
+Check has the date choice but no Excel; the Overview, the household file and the city report have no date choice.
 
 ## When something changes in AVNI
 
@@ -225,6 +308,7 @@ each paper with what was checked:
 | Sent back | changed (a new photo) | **Re-check**, first level: the review says when and why it was sent back, when it first came again and everything that changed since (the *Uploaded again, to re-check* filter lists them). Its houses, held while it was sent back, are due from that day and go back to the first level |
 | Sent back | saved again, nothing we check changed | Stays sent back. *Saved again in AVNI on …, but nothing that is checked changed* shows on the paper, in Tasks → Sent back, and in the team's email and Excel |
 | Verified or part-way | changed | **Changed**, first level, with before → after |
+| Waiting, sent back or changed | moved to a city with other levels | Checked from the first level of the new city; the history says why. A verified paper stays verified |
 | Any | voided, taken off the challan, out of scope | **Withdrawn** |
 | Withdrawn | back, unchanged | Its earlier decisions stand |
 | Withdrawn | back, changed | Checked again from the first level |
@@ -247,9 +331,36 @@ The desk corrects wrong data in AVNI; verification checks papers before a donor.
   AVNI for every photo at once.
 - The three dots of a paper offer **Correct in the Sanitation desk** (for people who may open the desk); the
   household file shows the desk's **notes** on that household.
+- **Open in AVNI** opens the paper's own entry in the AVNI website in a new tab: the challan in the delivery register,
+  the toilet form that holds the agreement, the monitoring visit or the family factsheet. It is on every paper in the
+  check screen, in Tasks, in Challans and on the household file. AVNI asks for its own login.
 - Photos are signed within the same server-wide AVNI limit the desk and the syncs use (`AVNI_CALLS_PER_MINUTE_ALL`),
   and within verification's own `VERIFICATION_PHOTO_CALLS_PER_MINUTE`.
 - Challans come into the synced copy through the desk's nightly step `material_challans`.
+
+## Agreement check in AVNI
+
+The Tracking form and the old Daily Reporting form in AVNI take material, construction and completion only after the data
+team verified the agreement.
+
+- Each form has two read-only questions next to the agreement: **Agreement check by the data team** (*Verified*, *Sent back*
+  or *Waiting for the data team*) and **What to correct in the agreement** (the reason, in English and Marathi, with the
+  checker's comment). The web app fills them when the agreement is verified, sent back, reopened or changed.
+- While the agreement is not verified the form refuses a new phase, a new extra delivery, the start of construction and
+  completion, and says why. What was saved before stays, and the agreement can still be cancelled. Material that came by
+  shifting from another household stays too. Members of `MasterUpdate(sanitation)` are not held.
+- It holds for agreements dated on or after `AGREEMENT_CHECK_FROM`. For an older house the web app writes *Waiting* or
+  *Sent back* into its entry, so a house that already has Phase 1 is held from its next phase until it is verified. Older
+  verified agreements are left as they are.
+- In Daily Reporting a saved material date can still be corrected; a new one, a new *Yes* for a phase, construction and
+  completion are refused. In the AVNI Data Entry app an older Daily Reporting entry is not held, because that form does not
+  record on which day a date was entered.
+- **Verify** on an agreement asks for confirmation. At the last level it also asks whether material reached the house before
+  the previous working day (Tracking form only; Daily Reporting takes dates up to 45 days back by itself). With *Yes, allow it for 1 to 5 days* the team can enter the real, older dates until that day;
+  this is the desk's *Old-date corrections* switch on that entry, so its other old dates open for those days too.
+- The decision is saved first and AVNI is told right after. What AVNI did not take is shown on the paper and sent again
+  every night after the sync. A result that a phone overwrote with an older copy is written again the same way.
+- The team sees the result after the phone has synced.
 
 ## Donors
 
@@ -266,7 +377,22 @@ these records what it rested on (**Clearance**); a household whose papers change
 
 ## Emails
 
-All go at 9 AM from `deploy/MORNING_DIGEST.sh` (the summary email's cron line; no cron line of their own),
+**The scheduled emails are switched off at present.** One switch holds back every mail that goes by itself on a schedule: the
+emails below, those of Invoices, Monitoring and duplicates, the 9 AM summary, the job status mail and the GIS reminder.
+To start them: **Admin → Email purposes → All scheduled emails: daily, weekly, cycle and digest** (`routine_emails`), tick
+*active* and save. Untick it to stop them again. While they are off:
+
+- The jobs still run, and each run says what was not sent. Papers are not marked as sent, so the first verification
+  emails after switching on have everything still to do. The 9 AM summary, the job status mail and the alerts about
+  duplicate households do not come later for the days they were off.
+- The same information is on the pages: *Waiting for me*, *Missing and to check* and *Tasks*. A page that speaks of an
+  email says that the emails are off.
+- These still go: the alert when a job fails, password mails, a mail a person sends with a button, and a test
+  run with `test_to`.
+
+Code that sends a new scheduled mail asks `notification.services.routine.may_send` first.
+
+When switched on, all go at 9 AM from `deploy/MORNING_DIGEST.sh` (the summary email's cron line; no cron line of their own),
 **Monday to Friday only**: nothing for verification on Saturday and Sunday, and Monday's emails list everything
 since Friday's. The weekly overview goes on Mondays. Each can be switched off in **Admin → Email purposes**.
 developer is copied on every verification email (`VERIFICATION_ALWAYS_CC`). The emails carry their colours and
@@ -274,8 +400,8 @@ table lines as inline styles, so mail apps show them as designed.
 
 | Email | Job | Goes to |
 |---|---|---|
-| **Waiting to check**, daily, on: per city one email for each level's people (Accounts get only the challans the data team passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for Accounts / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the responsible people of the level (Anita and Pratik at data@ for the Data team, Sunita for Accounts), CC developer. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
-| **Weekly overview**, on: every city's challans and agreements of the week (came in, checked by the data team, verified, with exception, sent back, waiting, with the field team, verified so far), what waits at each level, **sent back most** by who filled it and by slum with the reasons given most, exceptions, households held back, changed after going to a donor | `verification_weekly`, Mondays | Purpose `verification_status`: developer, dhana, data |
+| **Waiting to check**, daily, on: per city one email for each level's people (a later level gets only the challans the levels before it passed), whenever something waits for them. It opens with a link to *your list*, then the city's challans not checked yet / checked and waiting for each later level / sent back / verified (each a link to that list), then what came in since the last email | `verification_daily` | Only the people who get that level's emails (see *Levels*), CC developer. A level with nobody named goes to the purpose `verification_daily` (data, CC dhana and developer) |
+| **Weekly overview**, on: every city's challans and agreements of the week (came in, checked at the first level, verified, with exception, sent back, waiting, with the field team, verified so far), what waits at each level, **sent back most** by who filled it and by slum with the reasons given most, exceptions, households held back, changed after going to a donor | `verification_weekly`, Mondays | Purpose `verification_status`: developer, dhana, data |
 | **Upload again**, daily, one per city, **only when something came in since the last one** (a paper sent back or something found missing; nothing new, no email, the older items were in the earlier one): what to do today (sent back since the last email, and still to correct from before with the days waited and how many emails listed it), a thank-you count of papers already uploaded again and back with the data team, a gentle line on who filled most of the papers to correct and where most of them are (only with 3 or more, and 2 or more by the same person or in the same slum), then missing challans and other gaps (Marathi and English). Every email carries the Excel **to-do-<city>-<date>.xlsx**, and opens by pointing to it: one sheet *To do* with every paper still to do, new and from before, sent back and missing, one row each, by slum and house number, with the columns Slum, City, Household number, What to update, काय करायचे, Paper, Phase, Why it is listed, Checker's comment, Date, Days waiting, New or from before, In emails so far (a challan names its households). A challan whose photo is in Daily Reporting for that phase (*Chalan Photo(s) Phase 1, 2, 3*) is not listed as missing: the team already uploaded it. It is marked by itself as **Came in the old form** (green) on the slum page, the household file and the report, and is left out of the Missing list, its Excel, Tasks and every count of missing papers; the Missing page says how many there are and lists them under *Challan came in the old Daily Reporting form*. Nobody has checked that photo, so the household is not ready for a donor and its bill waits until a register challan lists the house; Daily Reporting with no photo for the phase is listed. A note the data team wrote on a missing paper (Missing page) is in the email and in the Excel's *Checker's comment*, makes the paper count as new once, and also lists a paper that is otherwise left out. The email body shows the first 15 of each list. A paper uploaded again leaves the list once the nightly sync sees the new photo; it goes back to the data team as *Re-check* | `verification_daily`, step `team_corrections` | Purpose `verification-team-<city>`: the same city team as the duplicates email (pmc, nmmc, arvind, imc); dhana, developer, data and the city's checkers in CC |
 
 An email with nobody to go to is not sent and fails that city on the run (shown in the 9 AM job status).
@@ -293,17 +419,26 @@ with that household.
 
 ## Deploying
 
-1. Deploy, then on the server: `makemigrations survey verification && migrate`.
+1. Deploy, with the apps to migrate picked in the deploy menu (or on the server: `makemigrations survey verification &&
+   migrate`). Pick **verification** and **invoices** together when both changed. Until they are migrated the pages of Data
+   verification do not open and Invoices says that it is not set up.
 2. `python manage.py seed_verification` (levels, check points, every city from 1 Dec 2026) and
-   `python manage.py seed_notification_config` (jobs, steps, email purposes; created switched on).
+   `python manage.py seed_notification_config` (jobs, steps, email purposes; deploy step **notification-config**). It adds the
+   switch of all scheduled emails as off and never changes a later choice of an administrator.
+   Then the deploy step **verification-accounts-levels** (`seed_verification --accounts-levels`), after the migration: it
+   makes the challan levels Data team, Accounts 1 and Accounts 2. Challans that wait at Accounts wait at Accounts 1, and
+   verified ones stay verified. It does nothing when the levels are no longer the two a new server starts with.
+   The older step **verification-no-monitoring-gate** is not needed; it changes nothing once the levels were changed on the
+   Levels page or by a deploy step.
 3. Turn on the Material Delivery Register sync switch if it is off; run *Material delivery challans* from
    the console with from date 2026-12-01.
 4. `python manage.py verification_backfill --since 2026-12-01 --apply` (who uploaded records synced
    before this was kept; reads AVNI one request at a time).
 5. `python manage.py verification_refresh`.
-6. Admin: people into the `Data` and `Account` groups (with their city groups); responsible people on
-   each level. Check, then set the donor rule to *warn* per city, later *block*.
-7. The emails go at 9 AM, Monday to Friday, with the summary email. Team emails created before they became daily are
+6. Admin: people into the `Data` and `Account` groups (with their city groups). On the Levels page: who decides at
+   Accounts 1 and who at Accounts 2 (they cannot be the same one person), who gets the emails (nobody is named for
+   Accounts 2), and the two rules of each city. Check, then set the donor rule to *warn* per city, later *block*.
+7. The emails wait for the switch described under *Emails*. Once it is on they go at 9 AM, Monday to Friday. Team emails created before they became daily are
    switched on with `python manage.py verification_team_emails` (deploy menu: *verification-team-emails*); a city
    with no team contact stays off and is named.
 
@@ -314,8 +449,10 @@ with that household.
 | `VERIFICATION_PHOTO_CALLS_PER_MINUTE` | 60 |
 | `VERIFICATION_DATE_TOLERANCE_DAYS` | 2 |
 | `VERIFICATION_FACTSHEET_DAYS` | 15 |
-| `VERIFICATION_ESCALATE_AFTER` | 3 |
+| `VERIFICATION_ESCALATE_AFTER` | 5 |
 | `VERIFICATION_MONITORING_DAYS` | 7 |
+| `AGREEMENT_CHECK_FROM` (first agreement date held in AVNI; the same day as in the form's rules; `None` = off; needs `SANITATION_DESK_WRITES_ENABLED`) | 2027-01-11 |
+| `ROUTINE_EMAILS_DEFAULT` (scheduled emails while the switch is not in the database yet) | False |
 
 ## Limits
 

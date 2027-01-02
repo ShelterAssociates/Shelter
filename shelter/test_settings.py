@@ -38,6 +38,7 @@ CACHES = dict(CACHES, auth_throttle={"BACKEND": "django.core.cache.backends.dumm
               mastersheet={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "mastersheet-tests"},
               rim_pdf={"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "rim-pdf-tests"})
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+ROUTINE_EMAILS_DEFAULT = True
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 # No test reaches the real AVNI: a call that no fake answers is refused at once.
 AVNI_URL = "http://127.0.0.1:9/"

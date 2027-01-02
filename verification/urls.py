@@ -1,6 +1,6 @@
 from django.conf.urls import url
 
-from verification import views
+from verification import views, views_levels
 
 app_name = "verification"
 
@@ -12,6 +12,7 @@ urlpatterns = [
     url(r"^verify\.json$", views.verify_json, name="verify_json"),
     url(r"^item/(?P<pk>\d+)/verify-direct\.json$", views.verify_direct_json, name="verify_direct_json"),
     url(r"^item/(?P<pk>\d+)/direct-check\.json$", views.direct_check_json, name="direct_check_json"),
+    url(r"^item/(?P<pk>\d+)/avni\.json$", views.tell_avni_json, name="tell_avni_json"),
     url(r"^item/(?P<pk>\d+)/reopen\.json$", views.reopen_json, name="reopen_json"),
     url(r"^item/(?P<pk>\d+)/note\.json$", views.note_json, name="note_json"),
     url(r"^gap/(?P<pk>\d+)/accept\.json$", views.gap_accept_json, name="gap_accept_json"),
@@ -28,6 +29,10 @@ urlpatterns = [
     url(r"^missing/$", views.missing, name="missing"),
     url(r"^missing/accept/$", views.missing_accept, name="missing_accept"),
     url(r"^missing/note/$", views.missing_note, name="missing_note"),
+    url(r"^levels/$", views_levels.levels_page, name="levels"),
+    url(r"^levels/save/$", views_levels.level_save, name="level_save"),
+    url(r"^levels/do/$", views_levels.level_do, name="level_do"),
+    url(r"^levels/rules/$", views_levels.level_rules, name="level_rules"),
     url(r"^overview/$", views.overview, name="overview"),
     url(r"^report/(?P<city_id>\d+)\.xlsx$", views.city_report, name="city_report"),
 ]

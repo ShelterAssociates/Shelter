@@ -48,13 +48,16 @@
 
 {% elif tab == "bills" %}
 <section class="inv-card inv-table-wrap vd-card">
+  <p><a class="inv-btn" href="{% url 'invoices:bills' %}?city={{ vendor.city_id }}&amp;vendor={{ vendor.pk }}&amp;source=new">See bills of this vendor</a> <span class="inv-muted">In All bills: dates, notes, paper bill and payment date. It opens on the bills of the new form.</span>
+    <a class="inv-btn inv-excel" href="?tab=bills&amp;format=xlsx" title="Every bill of {{ vendor.name }}">Download Excel</a></p>
+  {% if other_cities %}<p>Bills in other cities: {% for city, count in other_cities %}<a href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;vendor={{ vendor.pk }}">{{ city }} ({{ count }} bill{{ count|pluralize }})</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
   <table class="inv-table"><thead><tr><th>Bill no.</th><th>Date</th><th class="num">Total on bill</th><th>State</th><th></th></tr></thead><tbody>
-  {% for bill in vendor_bills %}<tr><td>{{ bill.bill_number }}</td><td>{{ bill.bill_date|date:"d-M-Y" }}</td><td class="num">{% if bill.bill_total is not None %}{{ bill.bill_total|rupees }}{% else %}—{% endif %}</td>
-    <td>{% if bill.is_practice %}<span class="inv-state inv-state--trial">Trial</span>{% else %}<span class="inv-state inv-state--{{ bill.status }}">{{ bill.get_status_display }}</span>{% endif %}{% if bill.source == "copied" %} <span class="inv-muted">from old screen</span>{% endif %}</td>
+  {% for bill in vendor_bills %}<tr{% if bill.status == "paid" %} class="is-paid"{% endif %}><td>{{ bill.bill_number }}</td><td>{{ bill.bill_date|date:"d-M-Y" }}</td><td class="num">{% if bill.bill_total is not None %}{{ bill.bill_total|rupees }}{% else %}—{% endif %}</td>
+    <td>{% if bill.is_practice %}<span class="inv-state inv-state--trial">Trial</span> {% endif %}{% if bill.status == "entered" or bill.status == "paid" %}{% include "invoices/partials/bill_badges.html" %}{% else %}{{ bill.get_status_display }}{% endif %}{% if bill.source == "copied" %} <span class="inv-muted">from old screen</span>{% endif %}</td>
     <td><a href="{% url 'invoices:invoice' bill.pk %}">Open</a></td></tr>
   {% empty %}<tr><td colspan="5" class="inv-muted">No bill of {{ vendor.name }} yet.</td></tr>{% endfor %}
   </tbody></table>
-  <p class="inv-muted">The latest 100. <a href="{% url 'invoices:bills' %}?city={{ vendor.city_id }}&amp;vendor={{ vendor.pk }}">All bills of {{ vendor.name }}</a></p>
+  <p class="inv-muted">{% if vendor_bills|length == 100 %}The latest 100. {% endif %}<a href="{% url 'invoices:bills' %}?city={{ vendor.city_id }}&amp;vendor={{ vendor.pk }}">All bills of {{ vendor.name }}</a></p>
 </section>
 
 {% else %}

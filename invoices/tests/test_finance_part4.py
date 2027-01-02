@@ -106,6 +106,17 @@ class PurchaseRegisterTests(LedgerBooks):
                                           D(str(row[header.index("Transport and round-off")]))),
                              money.round2(D(str(row[header.index("Cost")]))))
 
+    def test_cost_per_house_names_the_sponsor_the_other_files_name(self):
+        from invoices import house_report
+        self.krupa()
+        InvoiceHouse.objects.update(sponsor=None, sponsor_project=None, avni_sponsor_name="BAML")
+        header, rows = sheets("cost_per_house", self.city)["Houses"]
+        self.assertEqual(set(column(header, rows, "Sponsor")), {"BAML"})
+        Invoice.objects.update(source="copied")
+        InvoiceHouse.objects.update(avni_sponsor_name="")
+        header, rows = sheets("cost_per_house", self.city)["Houses"]
+        self.assertLessEqual(set(column(header, rows, "Sponsor")), {house_report.NO_FUNDER, house_report.NO_FUNDER_SLUM})
+
     def test_cancelled_practice_and_draft_bills_are_in_no_download_or_tile(self):
         from invoices.models import CitySetting
         CitySetting.objects.filter(city=self.city).update(stage=1)

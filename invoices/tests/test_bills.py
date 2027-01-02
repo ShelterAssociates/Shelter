@@ -37,11 +37,12 @@ class SaveTests(BillServiceCase):
 
     def test_stops_block_entering_but_not_a_draft(self):
         from verification.models import Item
-        Item.objects.filter(kind="challan_house", household_uuid="hh-2").update(status="waiting")
         bill, remarks = bills.save(self.form(), self.accounts, today=TODAY)
+        Item.objects.filter(kind="challan_house", household_uuid="hh-2").update(status="waiting")       # waits again after the draft
+        bill, remarks = bills.save(self.form(version=1), self.accounts, bill, today=TODAY)
         self.assertEqual(bill.status, "draft")
         with self.assertRaises(bills.Refused) as refused:
-            bills.save(self.form(bill_total=self.total(), version=1), self.accounts, bill, finish=True, today=TODAY)
+            bills.save(self.form(bill_total=self.total(), version=bill.version), self.accounts, bill, finish=True, today=TODAY)
         self.assertIn("A4", [r.code for r in refused.exception.remarks])
 
     def test_reason_needed_for_reason_remarks(self):

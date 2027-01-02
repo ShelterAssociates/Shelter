@@ -24,7 +24,7 @@ class DashboardCase(BillCase):
 
 class FigureTests(DashboardCase):
     def test_tiles_count_entered_and_paid_bills_only(self):
-        bills.mark_paid(self.enter(), self.accounts)
+        bills.mark_paid(self.enter(), self.accounts, TODAY, TODAY)
         bills.save(self.form(vendor=self.navkar, groups=[{"challan": "ch-2"}], bill_number="DRAFT"), self.accounts, today=TODAY)
         figures = dashboard.figures(self.accounts, self.city, DAY(2026, 12, 1), TODAY)
         self.assertEqual((figures["billed"]["count"], figures["paid"]["count"], figures["unpaid"]["count"]), (1, 1, 0))
@@ -55,7 +55,7 @@ class FigureTests(DashboardCase):
         self.assertEqual(figures["by_sponsor"][0]["houses"], 2)
 
     def test_six_months_of_billed_and_paid(self):
-        bills.mark_paid(self.enter(), self.accounts)
+        bills.mark_paid(self.enter(), self.accounts, TODAY, TODAY)
         months = dashboard.figures(self.accounts, self.city, DAY(2026, 12, 1), TODAY)["months"]
         self.assertEqual(len(months), 6)
         self.assertEqual((months[-1]["label"], months[-1]["billed"], months[-1]["paid"]), ("Dec", D("6646.16"), D("6646.16")))
@@ -89,7 +89,8 @@ class ReviewCountTests(DashboardCase):
                                                   "asked_value": "200"})
         self.assertGreater(bill.lines.count(), 1)
         book = openpyxl.load_workbook(io.BytesIO(downloads.workbook("unpaid", self.city, TODAY)[1]))
-        self.assertEqual([row[-1] for row in book.active.iter_rows(min_row=2, values_only=True)], [1])
+        header, *rows = book.active.iter_rows(values_only=True)
+        self.assertEqual([row[header.index("Open requests")] for row in rows], [1])
 
     def test_ready_tile_counts_each_house_once(self):
         self.client.force_login(self.accounts)

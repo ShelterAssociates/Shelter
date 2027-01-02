@@ -294,13 +294,33 @@
     return list.length > 12 ? list.slice(0, 12).join(", ") + " and " + (list.length - 12) + " more" : list.join(", ");
   }
 
+  function dateField(name) { return document.querySelector("#inv-days [name='" + name + "']"); }
+
+  function inDates(group) {
+    var cycle = dateField("cycle").value;
+    var range = cycle === "custom" ? [dateField("from").value, dateField("to").value] : DATA.ranges[cycle] || ["", ""];
+    if (range[0] && range[1] && range[0] > range[1]) { range = [range[1], range[0]]; }
+    if (!range[0] && !range[1]) { return true; }
+    var day = group.challan ? group.challan.date : "";
+    return !!day && (!range[0] || day >= range[0]) && (!range[1] || day <= range[1]);
+  }
+
+  function drawDates() {
+    var custom = dateField("cycle").value === "custom";
+    ["from", "to"].forEach(function (name) { dateField(name).parentNode.hidden = !custom; });
+    if (state.ready !== null) { drawChips(); }
+  }
+
   function drawChips() {
     var box = byId("inv-chips");
     clear(box);
     if (state.ready === null) { box.appendChild(skeleton("inv-skeleton--line")); return; }
     var onBill = state.ready.filter(function (group) { return group.state === "ready" && ticked(group); });
-    var ready = state.ready.filter(function (group) { return group.state === "ready" && !ticked(group); });
-    var waiting = state.ready.filter(function (group) { return group.state !== "ready"; });
+    var ready = state.ready.filter(function (group) { return group.state === "ready" && !ticked(group) && inDates(group); });
+    var waiting = state.ready.filter(function (group) { return group.state !== "ready" && inDates(group); });
+    var hidden = state.ready.filter(function (group) { return !ticked(group) && !inDates(group); }).length;
+    byId("inv-days-note").hidden = !hidden;
+    byId("inv-days-note").textContent = hidden + " challan" + (hidden === 1 ? "" : "s") + " of other dates not shown.";
     function sponsorsOf(group) { return (group.sponsors || []).filter(function (item) { return item.name; }); }
     function groupOf(item) {
       return state.ready.filter(function (group) { return group.challan && group.challan.uuid === item.challan; })[0];
@@ -381,11 +401,11 @@
     }
     var mine = section("On this bill (" + (onBill.length + state.groups.filter(function (item) {
       return !item.challan || !state.ready.some(function (group) { return group.challan && group.challan.uuid === item.challan; });
-    }).length) + ")", billSponsor ? "This bill is for " + billSponsor + ": only " + billSponsor + "'s challans can be added." : null,
+    }).length) + ")", billSponsor && !locked() ? "This bill is for " + billSponsor + ": only " + billSponsor + "'s challans can be added." : null,
       "ws-group--bill");
     onBill.forEach(function (group) {
       var item = state.groups.filter(function (entry) { return entry.challan === group.challan.uuid; })[0];
-      var picked = item && item.houses ? sponsorsOf(group).filter(function (entry) {
+      var picked = item && item.houses && !locked() ? sponsorsOf(group).filter(function (entry) {
         return entry.uuids.some(function (uuid) { return item.houses.indexOf(uuid) >= 0; }); })[0] : null;
       var remove = el("button", { type: "button", className: "ws-link", text: "Remove", disabled: locked() });
       remove.addEventListener("click", function () {
@@ -395,7 +415,7 @@
       });
       mine.appendChild(el("div", { className: "ws-challan is-on" }, [el("div", {}, [el("strong", { text: "Challan " + group.challan.number }),
         el("span", { text: meta(group) }), picked ? someHouses(picked.houses) : numbers(group),
-        sponsorLine(picked ? picked.name : sponsorOfItem(item || { challan: group.challan.uuid }))]), remove]));
+        sponsorLine(picked ? picked.name : sponsorOfItem(item || { challan: group.challan.uuid }))]), locked() ? null : remove]));
     });
     state.groups.forEach(function (item) {
       var known = item.challan ? state.ready.filter(function (group) { return group.challan && group.challan.uuid === item.challan; })[0] : null;
@@ -435,23 +455,25 @@
       });
     }
     if (waiting.length) {
-      var waitBox = section("Check before adding (" + waiting.length + ")", "Not ready yet. Check it yourself, or ask the data team.", "ws-group--wait");
+      var waitBox = section("Check before adding (" + waiting.length + ")", "These cannot be added yet. Every check must be done first: the challan, the agreement and the monitoring.", "ws-group--wait");
       waiting.forEach(function (group) {
         var actions = el("div", { className: "ws-challan-actions" });
         if (group.needs_rates) {
           actions.appendChild(el("a", { className: "ws-btn ws-btn--small", href: URLS.rates, text: "Add rates" }));
         }
-        var challanPaper = group.papers.filter(function (paper) { return paper.kind === "challan"; })[0];
-        if (challanPaper && !locked() && DATA.can_check) {
+        if (group.can_check && !locked()) {
           var check = el("button", { type: "button", className: "ws-btn ws-btn--small", text: "Check now" });
-          check.addEventListener("click", function () { checkNow(challanPaper, group); });
+          check.addEventListener("click", function () { checkNow({ id: group.paper }, group); });
           actions.appendChild(check);
         }
-        var asked = group.papers.length && group.papers.every(function (paper) { return paper.asked; });
-        if (group.papers.length && !locked()) {
-          var ask = el("button", { type: "button", className: "ws-link", text: asked ? "Asked" : "Ask data team", disabled: asked });
-          ask.addEventListener("click", function () { askChecks(group.papers, ask); });
-          actions.appendChild(ask);
+        var toAsk = group.asks.filter(function (row) { return !row.asked_on; }), ask = null;
+        if (toAsk.length && !locked()) {
+          ask = el("button", { type: "button", className: "ws-link ws-ask", text: "Ask data team to " + askWords(toAsk) });
+          ask.addEventListener("click", function () { askChecks(toAsk, group); });
+        } else if (group.paper && group.papers.length && !locked()) {
+          var note = el("button", { type: "button", className: "ws-link", text: "Add a note" });
+          note.addEventListener("click", function () { addNote(group); });
+          actions.appendChild(note);
         }
         var why = el("ul", { className: "ws-why" }, (group.blocks || []).map(function (block) {
           return el("li", { className: "ws-why-" + block.team }, [el("span", { text: block.text }), el("small", { text: block.who })]);
@@ -462,9 +484,11 @@
         waitBox.appendChild(el("div", { className: "ws-challan ws-challan--wait" }, [
           el("div", {}, [el("strong", { text: "Challan " + group.challan.number }), el("span", { text: meta(group) }), numbers(group),
             sponsorLine(sponsorsOf(group).map(function (entry) { return entry.name; }).join(", ")),
-            el("p", { className: "ws-why-head", text: "Cannot be added yet:" }), why,
-            group.asked_on ? el("p", { className: "ws-asked", text: "Asked the data team on " + group.asked_on + ": waiting for them." }) : null,
-            all]), actions]));
+            el("p", { className: "ws-why-head", text: group.waits_at || "Cannot be added yet" }), why,
+            group.check_why ? el("p", { className: "ws-asked", text: group.check_why + "." }) : null,
+            ask].concat(group.asks.filter(function (row) { return row.asked_on; }).map(function (row) {
+              return el("p", { className: "ws-asked", text: "Asked on " + row.asked_on + " by " + row.asked_by + " to " + askLine(row) });
+            }), [all])), actions]));
       });
     }
     if (!state.ready.length && !state.groups.length) {
@@ -518,11 +542,12 @@
 
   function preview() {
     var seq = ++state.seq.preview;
-    if (!state.groups.length) { state.preview = null; drawBill(null); return; }
+    if (!state.groups.length && !locked()) { state.preview = null; drawBill(null); return; }
     api("POST", URLS.preview, form(false)).then(function (data) {
       if (seq !== state.seq.preview) { return; }
       state.preview = data;
       state.asked = data.asked || [];
+      if (!state.dirty) { state.drift = data.drift || ""; }     // while typing, what was found before it stays
       state.moved = (data.moved || []).map(function (change) { return change.key; });     // shown now, so the bill may be saved with it
       var redraw = false;
       (data.moved || []).forEach(function (change) {
@@ -563,7 +588,7 @@
     }
     var button = el("button", { type: "button", className: "inv-house" + (asked ? " is-asked" : ""), disabled: locked(),
       title: "House " + house.number + ": " + source + (house.shifted_from ? "; material shifted from " + house.shifted_from : "") +
-        (asked ? "; change requested from the data team" : "; click if AVNI is wrong") }, [text + (asked ? " ⚑" : "")]);
+        (asked ? "; change requested from the data team" : locked() ? "" : "; click if AVNI is wrong") }, [text + (asked ? " ⚑" : "")]);
     button.addEventListener("click", function () { askChange(line, house); });
     return button;
   }
@@ -740,7 +765,7 @@
     }
     clear(box);
     if (!data) {
-      box.appendChild(el("p", { className: "ws-empty", text: "Add a challan from the right and its items appear here." }));
+      box.appendChild(el("p", { className: "ws-empty", text: "Add a challan and its items appear here." }));
       ["inv-subtotal", "inv-gst-total", "inv-system", "inv-should", "inv-charges"].forEach(function (id) { byId(id).textContent = "₹0.00"; });
       byId("inv-round").textContent = "—";
       byId("ws-diff").className = "ws-diff";
@@ -764,7 +789,7 @@
       byMaterial[line.material.id].bodies.push(body);
       var editing = false;
       var detail = el("tr", { className: "ws-houses-row", hidden: true }, [el("td", { colspan: "6" }, [
-        el("p", { className: "ws-muted", text: line.editable ? "Quantity per house from the kit. To change one, use Edit quantities above." :
+        el("p", { className: "ws-muted", text: locked() ? "Quantity per house as it was saved with the bill." : line.editable ? "Quantity per house from the kit. To change one, use Edit quantities above." :
           "Quantity per house from AVNI. Click a house if AVNI is wrong: the data team corrects it." }),
         el("div", { className: "inv-houses" }, line.houses.map(function (house) { return houseButton(line, house); }))])]);
       var asked = line.houses.some(function (house) { return state.asked.indexOf(house.uuid) >= 0; });
@@ -789,7 +814,7 @@
         el("td", { className: "num" }, [line.gst_percent + "%", el("small", { text: rupees(line.figures.gst) })]),
         el("td", { className: "num" }, [el("strong", { text: rupees(line.figures.line_total) })])
       ]));
-      if (missingCount(line)) {
+      if (missingCount(line) && !locked()) {
         body.appendChild(el("tr", { className: "ws-noqty-row" }, [el("td", { colspan: "6" }, [
           el("span", { text: "No quantity for house" + (missingCount(line) === 1 ? " " : "s ") + houseList(line.houses.filter(function (house) {
             return house.quantity === null; })) + ". " + (line.editable ?
@@ -824,6 +849,8 @@
     byId("inv-round").textContent = off === null ? "Type the total" : (Number(off) === 0 ? "Matches" : rupees(off));
     byId("ws-diff").className = "ws-diff" + (off === null ? "" : (Math.abs(Number(off)) <= 1 ? " is-ok" : " is-off"));
     byId("inv-transport-hint").textContent = data.transport_hint || "";
+    byId("inv-drift").hidden = !state.drift;
+    byId("inv-drift").textContent = state.drift || "";
     var hints = byId("inv-hints");
     clear(hints);
     data.hints.forEach(function (text) { hints.appendChild(el("p", { text: text })); });
@@ -874,9 +901,10 @@
   var PLAIN = {
     A1: ["Already on another bill", "These houses are left out of this bill."],
     A2: ["No challan in AVNI", "The city team uploads the challan; until then these houses cannot be billed."],
-    A3: ["Challan not verified yet", "Use Check now in step 1, or ask the data team."],
-    A4: ["House on the challan not verified yet", "Use Check now in step 1, or ask the data team."],
-    A5: ["Agreement", "A cancelled agreement stops the house. One not verified yet does not: the data team checks it later."],
+    A3: ["Challan not verified yet", "It can go on a bill only after every level has checked it. Take it off, or wait."],
+    A4: ["House on the challan not verified yet", "It is checked together with its challan in Data verification."],
+    A5: ["Agreement cancelled", "A house with a cancelled agreement is not billed."],
+    A38: ["Agreement not verified yet", "Ask the data team to verify the agreement: the button is under the challan in the list."],
     A6: ["Toilet data does not match the challan", "The city team corrects the toilet form or the challan in AVNI."],
     A7: ["Material shifted to another house", "Billed to the house that got it."],
     A8: ["House not in the AVNI copy", "Left out of this bill."],
@@ -898,7 +926,7 @@
     A25: ["A money rule failed", "The developer has been told; do not enter this bill yet."],
     A32: ["AVNI count missing for a Type A-D house", "Bricks, cement and sand are always given to Type A-D: the data team fills the count in AVNI."],
     A33: ["No count in AVNI for any house", "The data team checks the counts in AVNI; if nothing was given, nothing is billed."],
-    A31: ["No monitoring visit yet", "The data team links a visit or accepts it without one on the household page. Use Ask data team."],
+    A31: ["Monitoring not done yet", "The data team checks the visit, links one, or accepts the house without one. Ask them: the button is under the challan in the list."],
     A30: ["Item not given to some houses", "Left out of that item only; their other items are billed. Check the vendor's bill if a house did get it."],
     A34: ["Completed without this material", "Only a note: the whole list is on the Invoices overview."],
     A35: ["Extra or shifted material", "Each delivery is paid once, to the vendor who brought it. Put the dates, the vendor or the older bill right."],
@@ -971,7 +999,7 @@
     var lastHeading = "";
     gathered(remarks.filter(function (remark) { return !typingLeft(remark); })).forEach(function (group) {
       var heading = HEADINGS[group.kind] || HEADINGS.remark;
-      if (heading !== lastHeading) {
+      if (heading !== lastHeading && !locked()) {
         box.appendChild(el("h4", { className: "ws-remarks-head ws-remarks-head--" + group.kind, text: heading }));
         lastHeading = heading;
       }
@@ -995,6 +1023,7 @@
       }
       box.appendChild(node);
     });
+    if (locked() && !remarks.length) { box.appendChild(el("p", { className: "ws-muted", text: "No reason and no changed quantity." })); }
   }
 
   // ---------- the to-do line: what is left before the bill can be entered ----------
@@ -1057,11 +1086,59 @@
     what.focus();
   }
 
-  function askChecks(papers, button) {
-    button.disabled = true;
-    Promise.all(papers.map(function (paper) { return api("POST", URLS.check_request, { item: paper.id, id: state.id, kind: paper.asks }); }))
-      .then(function () { button.textContent = "Asked"; say("Asked the data team: they check these first. The challan stays here until they do."); },
-            function (error) { button.disabled = false; say(error.message, true); });
+  function noteBox(placeholder) {
+    return el("textarea", { className: "inv-input", rows: "3", maxlength: "1000", placeholder: placeholder });
+  }
+
+  function askLine(row) { return row.text + (row.sent_back ? " (sent back to the field team on " + row.sent_back + ")" : ""); }
+
+  // One thing to ask is named with its houses; several are named once each, their houses stand in the dialog.
+  function askWords(rows) {
+    if (rows.length === 1) { return askLine(rows[0]); }
+    var words = [];
+    rows.forEach(function (row) { if (words.indexOf(row.short) < 0) { words.push(row.short); } });
+    words = words.map(function (text, index) { return index && text.indexOf("verify ") === 0 && words[index - 1].indexOf("verify ") === 0 ? text.slice(7) : text; });
+    return words.length === 1 ? words[0] : words.slice(0, -1).join(", ") + " and " + words[words.length - 1];
+  }
+
+  function askChecks(rows, group) {
+    var body = byId("inv-modal-body"), note = noteBox("If they should know something, such as when the vendor wants to be paid");
+    var ticks = rows.map(function (row) {
+      var tick = el("input", { type: "checkbox" });
+      tick.checked = true;
+      return tick;
+    });
+    clear(body);
+    body.appendChild(el("p", {}, [el("strong", { text: "Challan " + group.challan.number }), " · " + group.challan.day + " · " + group.slum.name]));
+    body.appendChild(el("p", { text: "Ask the data team to:" }));
+    rows.forEach(function (row, index) {
+      body.appendChild(el("label", { className: "inv-tick" }, [ticks[index], el("span", {}, [row.text,
+        row.sent_back ? el("small", { text: "sent back to the field team on " + row.sent_back }) : null])]));
+    });
+    body.appendChild(el("label", {}, ["Note (optional)", note]));
+    openModal("Ask the data team", "Send", function () {
+      var papers = [];
+      rows.forEach(function (row, index) { if (ticks[index].checked) { papers = papers.concat(row.papers); } });
+      if (!papers.length) { return Promise.reject(new Error("Tick at least one")); }
+      return api("POST", URLS.check_request, { papers: papers, id: state.id, note: note.value }).then(function () {
+        say("Asked the data team. The challan stays here until they have verified it.");
+        loadReady();
+      });
+    });
+    note.focus();
+  }
+
+  function addNote(group) {
+    var body = byId("inv-modal-body"), note = noteBox("What the people who check this challan should know");
+    clear(body);
+    body.appendChild(el("p", {}, [el("strong", { text: "Challan " + group.challan.number }), " · " + group.challan.day + " · " + group.slum.name]));
+    body.appendChild(el("label", {}, ["Note", note]));
+    body.appendChild(el("p", { className: "inv-hint", text: "It stands in the challan's history in Data verification, with your name." }));
+    openModal("Add a note to the challan", "Save note", function () {
+      return api("POST", URLS.check_request, { item: group.paper, id: state.id, kind: "note", note: note.value })
+        .then(function () { say("Note saved on challan " + group.challan.number + "."); });
+    });
+    note.focus();
   }
 
   function skeleton(className) { return el("div", { className: "inv-skeleton " + (className || ""), "aria-hidden": "true" }); }
@@ -1088,7 +1165,7 @@
     var body = byId("inv-modal-body");
     var challan = group && group.challan;
     clear(body);
-    openModal("Check the challan yourself", null, null, true);
+    openModal("Check the challan", null, null, true);
     var seq = state.seq.dialog;
     var head = el("p", { className: "inv-check-head" }, [el("strong", { text: challan ? "Challan " + challan.number : "Challan" }),
       challan ? " · " + challan.day : "", group ? " · " + group.slum.name + " · " + group.phase_name : ""]);
@@ -1165,10 +1242,12 @@
             }
             blockBox.appendChild(line);
           });
-          blockBox.appendChild(el("p", { className: "ws-muted", text: "Close this and use Ask data team instead, or come back once it is sorted." }));
+          blockBox.appendChild(el("p", { className: "ws-muted", text: answer.waiting_for && blocked.some(function (one) { return one.waiting_for; }) ?
+            "It is their turn to check it. Close this and add a note if they should know something." :
+            "Close this and come back once it is sorted. Ask data team tells them to do it first." }));
         } else {
           blockBox.className = "inv-blockers is-clear";
-          blockBox.appendChild(el("p", { text: "You can verify this challan here: open every photo, then Verify. It goes on this bill once nothing else holds it (such as a monitoring visit)." }));
+          blockBox.appendChild(el("p", { text: "You can verify this challan here: open every photo, then Verify. It can go on a bill once every level has checked it, and every house has its agreement and its monitoring visit verified." }));
         }
         refresh();
       }, function (error) {
@@ -1207,13 +1286,13 @@
         right.appendChild(el("h3", { text: "The system found" }));
         item.findings.forEach(function (finding) { tick(finding, "", right); });
       }
-      right.appendChild(el("p", { className: "inv-hint", text: "Agreements and monitoring visits stay with the data team; this check passes the challan and the houses on it. The challan goes on the bill once every house also has its monitoring visit (open a house's page by clicking its number)." }));
+      right.appendChild(el("p", { className: "inv-hint", text: "This check is for the challan and the houses on it. Agreements and monitoring visits are checked in Data verification (click a house number to open its page)." }));
       right.appendChild(verify);
       verify.addEventListener("click", function () {
         verify.disabled = true;
         api("POST", path("verify_direct", item.id), { fingerprint: item.fingerprint, seen: seen }).then(function (answer) {
           closeModal();
-          var fresh = answer.left.length ? null : challan;
+          var fresh = answer.done && !answer.left.length ? challan : null;
           loadReady(function () {
             var now = fresh ? (state.ready || []).filter(function (item) { return item.challan && item.challan.uuid === fresh.uuid; })[0] : null;
             if (now && now.state === "ready" && !ticked(now)) {
@@ -1221,8 +1300,10 @@
               drawChips();
               changed();
               say("Verified and added to this bill.");
+            } else if (!answer.done) {
+              say("Checked. The challan now waits for " + (answer.waiting_for || "the next level") + "; it can be added after that.");
             } else if (answer.left.length) {
-              say("Verified, but house " + answer.left.join(", ") + " still needs the data team, so the challan is not added yet.");
+              say("Checked, but house " + answer.left.join(", ") + " is still to be checked in Data verification, so the challan is not added yet.");
             } else {
               say("Verified. The challan still waits under Check before adding: " + (now && now.waiting.length ? now.waiting[0] : "see its reasons") + ".");
             }
@@ -1261,6 +1342,7 @@
     state.canReal = !!invoice.can_make_real;
     showKind(invoice);
     applyLock();
+    document.dispatchEvent(new CustomEvent("invoice-saved", { detail: invoice }));
   }
 
   var FIELD_OF = { A18: "inv-total", A19: "reason", A20: "inv-number", A21: "inv-date", A12: "inv-lines", A14: "inv-lines", A31: "inv-lines", A32: "inv-lines",
@@ -1382,9 +1464,8 @@
 
   function act(name, body, done) {
     return api("POST", path(name, state.id), body || {}).then(function (data) {
-      stored(data.invoice);
+      reopened(data.invoice);
       say(done);
-      preview();
     }, function (error) {
       var why = error.data && firstStop(error.data.remarks);
       say(error.message + (why && why !== error.message ? ": " + why : ""), true);
@@ -1487,6 +1568,9 @@
     ["inv-number", "inv-date", "inv-total", "inv-transport", "inv-loading", "inv-slum", "inv-phase", "inv-toilet"].forEach(function (id) {
       byId(id).disabled = locked();
     });
+    byId("ws-checks-title").textContent = locked() ? "Saved with this bill" : "Ready to enter?";
+    byId("ws-checks-note").hidden = locked();
+    byId("inv-days").hidden = locked();
     drawButtons();
     drawChips();
     drawTodo();
@@ -1494,19 +1578,31 @@
 
   // ---------- start ----------
 
+  function fill(invoice) {
+    state.groups = invoice.groups; state.reasons = invoice.reasons || {}; state.picks = invoice.sponsor_projects || {};
+    state.quantities = invoice.quantities || {};
+    byId("inv-number").value = invoice.bill_number;
+    byId("inv-date").value = fromIso(invoice.bill_date);
+    byId("inv-total").value = invoice.bill_total || "";
+    byId("inv-transport").value = invoice.transport || "0";
+    byId("inv-loading").value = invoice.loading || "0";
+  }
+
+  function reopened(invoice) {      // locked now, or not any more: the page shows the bill as the server has it
+    fill(invoice);
+    stored(invoice);
+    preview();
+    loadReady();
+  }
+
   function start() {
     byId("inv-date").value = plainDay(new Date());
     fillSlums();
+    ["cycle", "from", "to"].forEach(function (name) { dateField(name).addEventListener("change", drawDates); });
     var invoice = DATA.invoice;
     if (invoice) {
       state.id = invoice.id; state.version = invoice.version; state.status = invoice.status;
-      state.groups = invoice.groups; state.reasons = invoice.reasons || {}; state.picks = invoice.sponsor_projects || {};
-      state.quantities = invoice.quantities || {};
-      byId("inv-number").value = invoice.bill_number;
-      byId("inv-date").value = fromIso(invoice.bill_date);
-      byId("inv-total").value = invoice.bill_total || "";
-      byId("inv-transport").value = invoice.transport || "0";
-      byId("inv-loading").value = invoice.loading || "0";
+      fill(invoice);
       state.practice = !!invoice.is_practice;
       state.canReal = !!invoice.can_make_real;
       byId("inv-saved").textContent = invoice.is_practice ? "Trial" : invoice.status_name;
@@ -1530,6 +1626,10 @@
       if (state.dirty && !locked()) { say("Save the changes first (Ctrl+S), then do this.", true); return true; }
       return false;
     }
+    document.addEventListener("invoice-paying", function (event) { if (saveFirst()) { event.preventDefault(); } });
+    document.addEventListener("invoice-marked", function (event) {
+      if (event.detail.status !== state.status) { reopened(event.detail); }
+    });
     byId("inv-cancel").addEventListener("click", function () {
       if (saveFirst()) { return; }
       askReason("Cancel this bill", "Cancel the bill", function (reason) { return act("cancel", { reason: reason }, "Cancelled."); });

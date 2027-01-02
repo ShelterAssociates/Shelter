@@ -1,5 +1,6 @@
 """The page "Shifted houses": who sees and presses what, and what a change means for the data team's checking."""
 
+import io
 import json
 from unittest import mock
 
@@ -7,9 +8,10 @@ from django.contrib.auth.models import Group, User
 from django.db import ProgrammingError
 from django.test import Client, override_settings
 from django.urls import reverse
+from openpyxl import load_workbook
 
 from avni.client import reset_client, use_client
-from avni.tests.support import located, make_city, make_slum
+from avni.tests.support import make_city, make_slum
 from sanitation_desk.models import ChangeSet, ShiftedChallan
 from sanitation_desk.services import shifted_challans
 from sanitation_desk.tests.test_shifted_challans import GIVER, NEIGHBOUR, RECEIVER, ShiftCase
@@ -65,6 +67,36 @@ class ShiftedPageTests(ShiftCase):
                          (self.slum.name, "366", "26-11-2026", "Phase 1", "43", ["161"], "26-12-2026", ""))
         self.assertEqual(self.send("shifted_apply", {"stamp": self.stamp}).status_code, 403)
         self.assertEqual(self.patches(), [])
+
+    def file(self, **query):
+        response = self.client.get(self.url("shifted"), dict(query, format="xlsx"))
+        self.assertEqual(response.status_code, 200)
+        book = load_workbook(io.BytesIO(response.content))
+        return ([list(row) for row in book.worksheets[0].iter_rows(min_row=2, values_only=True)],
+                dict(row for row in book["Filters used"].iter_rows(min_row=2, values_only=True)))
+
+    def test_the_excel_holds_what_the_filters_show(self):
+        row = ShiftedChallan.objects.get()
+        row.pk, row.stamp, row.giver_number, row.challan_number, row.reason, row.challan_day = None, "other", "143", "=9", "Two houses took it", None
+        row.save()
+        self.client.force_login(self.reader)
+        rows, used = self.file()
+        self.assertEqual(rows[0], [self.slum.name, "366", "26-11-2026", "Phase 1", "43", "161", "26-12-2026", "Can be changed by button"])
+        self.assertEqual((rows[1][1], rows[1][4], rows[1][7]), ("'=9", "143", "Two houses took it"))
+        self.assertEqual((used["Lines"], used["Slum"], used["Rows"]), ("All lines", "All slums", 2))
+        for query, expected in (({"q": "0043"}, ["43"]), ({"q": "161"}, ["43", "143"]), ({"q": "366, 7"}, ["43"]), ({"q": "4"}, []),
+                                ({"show": "ready"}, ["43"]), ({"show": "person"}, ["143"]), ({"show": "x"}, ["43", "143"]),
+                                ({"slum": self.slum.id}, ["43", "143"]), ({"slum": "999999"}, ["43", "143"]),
+                                ({"cycle": "custom", "from": "2026-11-26", "to": "2026-11-26"}, ["43"]),
+                                ({"cycle": "custom", "from": "2026-11-27"}, [])):
+            self.assertEqual([line[4] for line in self.file(**query)[0]], expected, query)
+
+    def test_the_excel_keeps_to_the_users_cities_and_the_data_groups(self):
+        self.client.force_login(self.elsewhere)
+        rows, used = self.file(slum=self.slum.id)
+        self.assertEqual((rows, used["Slum"]), ([], "All slums"))
+        self.client.force_login(self.member("field", "ulb:Thane"))
+        self.assertEqual(self.client.get(self.url("shifted") + "?format=xlsx").status_code, 403)
 
     def test_another_citys_lines_are_neither_shown_nor_changed(self):
         self.client.force_login(self.elsewhere)

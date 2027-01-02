@@ -64,9 +64,11 @@ def refresh_dashboard_figures(from_date=None):
 
 def refresh_verification(from_date=None):
     """Collect what is new to check and send changed papers back to the checkers (data verification)."""
-    from verification.services import refresh
+    from verification.services import agreement_check, refresh
 
-    return refresh.nightly()
+    moved = refresh.nightly()
+    agreement_check.nightly()
+    return moved
 
 
 # (step name, function, kwargs, switch spec or None)

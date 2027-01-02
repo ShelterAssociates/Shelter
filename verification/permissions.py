@@ -14,14 +14,15 @@ logger = logging.getLogger(__name__)
 
 
 def can_view(user):
-    """Mastersheet readers, and anyone who holds a verification level (an accounts checker, say)."""
+    """Mastersheet readers, and anyone in the team of a verification level or chosen for one (an accounts checker, say)."""
     if not (getattr(user, "is_authenticated", False) and user.is_active):
         return False
     if user.has_perm(VIEW):
         return True
     from verification.models import Step
 
-    return Step.objects.filter(is_active=True, group__in=user.groups.all()).exists()
+    levels = Step.objects.filter(is_active=True)
+    return levels.filter(group__in=user.groups.all()).exists() or levels.filter(people=user).exists()
 
 
 def city_ids(user):

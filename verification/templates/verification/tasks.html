@@ -23,13 +23,23 @@
     <select class="ph-select" name="what" aria-label="What happened"><option value="">Everything that happened</option>{% for value, label in whats %}<option value="{{ value }}"{% if request.GET.what == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="ph-select" name="city" aria-label="City"><option value="">Every city</option>{% for city in cities %}<option value="{{ city.id }}"{% if request.GET.city == city.id|stringformat:"s" %} selected{% endif %}>{{ city.name }}</option>{% endfor %}</select>
     <input class="ph-input" type="search" name="who" value="{{ request.GET.who }}" placeholder="Person" aria-label="Person">
+    {% include "partials/day_range.html" with label="Date of the change" select_class="ph-select" input_class="ph-input" %}
     <button type="submit" class="ph-btn ph-btn--sm ph-btn--primary">Show</button>
+    <button type="submit" class="ph-btn ph-btn--sm" name="format" value="xlsx" title="Everything this list shows, all pages, as an Excel file">Download Excel</button>
     <button type="submit" class="ph-btn ph-btn--sm" name="format" value="csv">Download (CSV)</button>
+    {% if request.GET.kind or request.GET.what or request.GET.city or request.GET.who or day_range.cycle %}<a class="ph-btn ph-btn--sm" href="?tab=all{% if one %}&amp;one=1{% endif %}">Clear</a>{% endif %}
   </form>
-  {% elif tab == "gaps" %}
-  <div class="vf-toolbar">
-    <a class="ph-btn ph-btn--sm" href="?tab=gaps{% if not closed %}&amp;closed=1{% endif %}">{% if closed %}Show open ones{% else %}Show closed ones{% endif %}</a>
-  </div>
+  {% else %}
+  <form class="vf-toolbar" method="get">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    {% if one %}<input type="hidden" name="one" value="1">{% endif %}
+    {% if closed %}<input type="hidden" name="closed" value="1">{% endif %}
+    {% if tab == "done" %}{% include "partials/day_range.html" with label="Done on" select_class="ph-select" input_class="ph-input" %}{% else %}{% include "partials/day_range.html" with label="Paper date" select_class="ph-select" input_class="ph-input" %}{% endif %}
+    {% if day_range.cycle == "custom" %}<button type="submit" class="ph-btn ph-btn--sm ph-btn--primary">Show</button>{% endif %}
+    <button type="submit" class="ph-btn ph-btn--sm" name="format" value="xlsx" title="Everything this list shows, all pages, as an Excel file">Download Excel</button>
+    {% if day_range.cycle %}<a class="ph-btn ph-btn--sm" href="?tab={{ tab }}{% if one %}&amp;one=1{% endif %}{% if closed %}&amp;closed=1{% endif %}">Clear</a>{% endif %}
+    {% if tab == "gaps" %}<a class="ph-btn ph-btn--sm" href="?tab=gaps{% if not closed %}&amp;closed=1{% endif %}{% if dates_query %}&amp;{{ dates_query }}{% endif %}">{% if closed %}Show open ones{% else %}Show closed ones{% endif %}</a>{% endif %}
+  </form>
   {% endif %}
 
   <div class="ph-card"><div class="ac-table-wrap">
@@ -66,14 +76,15 @@
       <tbody>
       {% for item in rows %}
         <tr><td><strong>{{ item.label }}</strong>{% if item.phase_name %}<br><span class="vf-muted">{{ item.phase_name }}</span>{% endif %}
-              {% if item.houses %}<ul class="vf-houses">{% for house in item.houses %}<li>House {{ house.house }} <span class="vf-state vf-state--{{ house.status }}"><i></i>{{ house.status_name }}</span></li>{% endfor %}</ul>{% endif %}</td>
+              {% if item.house_count %}<br><strong>{{ item.house_count }} house{{ item.house_count|pluralize }}</strong> on this challan{% endif %}{% if item.houses %}<ul class="vf-houses">{% for house in item.houses %}<li>House {{ house.house }} <span class="vf-state vf-state--{{ house.status }}"><i></i>{{ house.status_name }}</span></li>{% endfor %}</ul>{% endif %}</td>
             <td>{% include "verification/partials/tiles.html" %}</td>
             <td><a class="vf-link" href="{% url 'verification:slum' item.slum_id %}">{{ item.slum }}</a></td>
             <td>{{ item.uploaded_by|default:"Not recorded" }}</td>
             <td><span class="vf-state vf-state--{{ item.status }}"><i></i>{{ item.status_name }}</span>{% if item.exception %}<br><span class="vf-state vf-state--exception"><i></i>Exception</span>{% endif %}</td>
             <td>{% if item.level %}{{ item.level.name }}{% endif %}</td>
             <td>{% if tab == "sent_back" %}{{ item.rejected_on }}{% if item.saved_again %}<br><span class="vf-word vf-word--look">Saved again in AVNI on {{ item.saved_again }}, but nothing that is checked changed</span>{% endif %}{% else %}{{ item.waiting_days }} day{{ item.waiting_days|pluralize }}{% if item.overdue %} <span class="vf-word vf-word--late">overdue</span>{% endif %}{% endif %}</td>
-            <td><button type="button" class="ph-btn ph-btn--sm{% if item.can.decide %} ph-btn--primary{% endif %}" data-vf-review="{{ item.id }}">{% if item.can.decide %}Check{% else %}Open{% endif %}</button></td></tr>
+            <td><button type="button" class="ph-btn ph-btn--sm{% if item.can.decide %} ph-btn--primary{% endif %}" data-vf-review="{{ item.id }}">{% if item.can.decide %}Check{% else %}Open{% endif %}</button>
+                <a class="ph-btn ph-btn--sm" href="{{ item.avni_url }}" target="_blank" rel="noopener">Open in AVNI</a></td></tr>
       {% empty %}<tr><td colspan="8" class="vf-muted">Nothing here.</td></tr>
       {% endfor %}
       </tbody>

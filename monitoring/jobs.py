@@ -12,7 +12,7 @@ from monitoring import cycles
 from avni.jobs import manual_sync
 from avni.jobs.steps import run_step
 from monitoring.services import build, mail, plan, pull
-from notification.services import reporting
+from notification.services import reporting, routine
 
 logger = logging.getLogger(__name__)
 LOGGERS = [__name__]
@@ -38,7 +38,7 @@ def daily(recorder, params=None):
             totals = build.refresh_all(timezone.now())
             reporting.note(**totals)
     with recorder.step("mail", loggers=LOGGERS) as step:
-        if not step.disabled:
+        if not step.disabled and routine.may_send("monitoring mails to the city teams", test_to):
             send_all(step, cities_of(params), today, test_to)
 
 

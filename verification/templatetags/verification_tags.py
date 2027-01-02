@@ -1,6 +1,8 @@
 from django import template
+from django.utils.html import format_html, json_script
 from django.utils.safestring import mark_safe
 
+from notification.services import routine
 from verification.permissions import can_view
 from verification.services.present import shown_day
 
@@ -24,6 +26,18 @@ def vf_state(value):
     from verification.services.readiness import STATE_NAMES
 
     return STATE_NAMES.get(value, value)
+
+
+@register.simple_tag
+def mail_words(mailed, seen):
+    """The words that are true now: with the scheduled mails on, or with them off."""
+    return routine.words(mailed, seen)
+
+
+@register.simple_tag(takes_context=True)
+def json_block(context, name, value):
+    """json_script with the page's nonce, which every inline script of the site carries."""
+    return format_html('<script nonce="{}"{}', context.get("csp_nonce", ""), mark_safe(json_script(value, name)[len("<script"):]))
 
 
 @register.simple_tag

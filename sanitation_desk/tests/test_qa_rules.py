@@ -125,7 +125,7 @@ class TrackingRuleTests(TrackingWriteTestCase):
         self.assertIn("T2", codes(self.preview({"set": {"Phase 1 delivery date (latest)": "2026-10-20"}})))
 
     def test_a_future_delivery_warns(self):
-        self.assertIn("T1", codes(self.preview({"set": {"Phase 1 delivery date (latest)": "2027-01-02"}})))
+        self.assertIn("T1", codes(self.preview({"set": {"Phase 1 delivery date (latest)": "2099-01-02"}})))
 
     def test_first_material_more_than_60_days_after_the_agreement_warns(self):
         self.assertIn("T3", codes(self.preview({"set": {"Date of agreement": "2026-08-01"}})))

@@ -9,7 +9,6 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.legacy import normalize_household_number
-from monitoring import cycles
 from verification.models import KIND_NAMES, Item
 from verification.services import present, report
 from verification.services.gaps import SHOWN_NAMES
@@ -50,30 +49,12 @@ def within(rows, days_of, start, end):
     """The rows dated from `start` to `end` (ISO days, either may be blank). Undated rows only show without dates."""
     if not start and not end:
         return rows
-    return rows.filter(pk__in=[pk for pk, day in days_of(rows).items()
-                               if day and day[:10] >= start and (not end or day[:10] <= end)])
+    return rows.filter(pk__in=[pk for pk, day in days_of(rows).items() if inside(day, start, end)])
 
 
-def date_filter(cycle, since, until, choices):
-    """The page's date filters, cleaned: `cycle` is a cycle's first day or "custom" (then `from` and `to` count)."""
-    found = {"cycle": "", "from": "", "to": "", "start": "", "end": "", "dates": ""}
-    if cycle == "custom":
-        start, end = iso_day(since), iso_day(until)
-        if start and end and start > end:
-            start, end = end, start
-        words = [word + present.shown_day(day) for word, day in (("from ", start), ("to ", end)) if day]
-        return dict(found, cycle=cycle, start=start, end=end, dates=" ".join(words), **{"from": start, "to": end})
-    for choice in choices:
-        if choice.start.isoformat() == cycle:
-            return dict(found, cycle=cycle, start=cycle, end=choice.end.isoformat(), dates=cycles.label(choice))
-    return found
-
-
-def iso_day(text):
-    try:
-        return cycles.parse(text).isoformat()
-    except ValueError:
-        return ""
+def inside(day, start, end):
+    """An ISO day from `start` to `end`; no day is only inside when no dates are given."""
+    return not (start or end) or bool(day) and day[:10] >= start and (not end or day[:10] <= end)
 
 
 def missing_households(gaps):

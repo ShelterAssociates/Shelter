@@ -7,6 +7,13 @@
 {% block content %}
 <div class="ph-page vf-page" data-page="tasks">
   {% include "verification/partials/tasks_nav.html" %}
+  <form class="vf-toolbar" method="get">
+    <input type="hidden" name="tab" value="accounts">
+    {% include "partials/day_range.html" with label="Asked on" select_class="ph-select" input_class="ph-input" %}
+    {% if day_range.cycle == "custom" %}<button type="submit" class="ph-btn ph-btn--sm ph-btn--primary">Show</button>{% endif %}
+    <button type="submit" class="ph-btn ph-btn--sm" name="format" value="xlsx" title="Everything this list shows, all pages, as an Excel file">Download Excel</button>
+    {% if day_range.cycle %}<a class="ph-btn ph-btn--sm" href="?tab=accounts">Clear</a>{% endif %}
+  </form>
   <div class="ph-card"><div class="ph-card-body">
     <h2 class="ph-card-title">Change requests from Accounts</h2>
     <p class="ac-note">Accounts found a value from AVNI that looks wrong on a vendor's bill. Correct it in AVNI (Sanitation desk) and press Corrected, or reject it with the reason. A corrected request closes by itself after the next sync, when AVNI shows the asked value.</p>
@@ -36,22 +43,25 @@
       {% endfor %}
       </tbody>
     </table>
-    {% else %}<p class="ph-empty">Nothing from Accounts is waiting.</p>{% endif %}
+    {% else %}<p class="ph-empty">{% if day_range.dates %}Nothing was asked on these dates.{% else %}Nothing from Accounts is waiting.{% endif %}</p>{% endif %}
   </div></div>
   <div class="ph-card"><div class="ph-card-body">
     <h2 class="ph-card-title">Papers Accounts are waiting for</h2>
     {% if checks %}
     <table class="ph-table">
-      <thead><tr><th>Paper</th><th>Slum</th><th>Asked by</th><th>Bill</th><th>Waiting</th></tr></thead>
+      <thead><tr><th>Paper</th><th>Slum</th><th>Note</th><th>Asked by</th><th>Bill</th><th>Waiting</th><th></th></tr></thead>
       <tbody>
       {% for check in checks %}
-        <tr><td>{{ check.what }}</td><td>{{ check.item.slum.name }}</td>
+        <tr><td>{{ check.what }}{% if check.sent_back %}<br><small class="vf-muted">sent back to the field team on {{ check.sent_back|date:"d-M-Y" }}</small>{% endif %}</td><td>{{ check.item.slum.name }}</td>
+            <td>{{ check.note }}</td>
             <td>{{ check.asked_by.get_full_name|default:check.asked_by.username }}</td>
-            <td>{% if check.invoice %}{{ check.invoice.bill_number }}{% endif %}</td><td>{{ check.asked_on|timesince }}</td></tr>
+            <td>{% if check.invoice %}{{ check.invoice.bill_number }}{% endif %}</td><td>{{ check.asked_on|date:"d-M-Y" }}<br><small class="vf-muted">{{ check.asked_on|timesince }}</small></td>
+            <td><button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ check.item_id }}">Open</button></td></tr>
       {% endfor %}
       </tbody>
     </table>
     {% else %}<p class="ph-empty">No paper is asked for.</p>{% endif %}
   </div></div>
 </div>
+{% include "verification/partials/viewer.html" %}
 {% endblock %}

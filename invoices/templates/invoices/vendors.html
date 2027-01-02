@@ -7,6 +7,7 @@
   <h2>Vendors of {{ city }}</h2>
   <div class="rt-tools">
     <input type="search" class="inv-input inv-input--wide" data-filter="#inv-vendor-rows" data-filter-empty="#inv-vendor-none" maxlength="100" placeholder="Find a vendor" aria-label="Find a vendor">
+    <a class="inv-btn" href="?city={{ city.id }}&amp;format=xlsx" title="Every vendor of {{ city }}">Download Excel</a>
     <button type="button" class="inv-btn inv-btn--primary" data-toggle="#vd-add" aria-controls="vd-add" aria-expanded="{% if typed %}true{% else %}false{% endif %}">+ Add vendor</button>
   </div>
 </div>

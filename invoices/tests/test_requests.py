@@ -5,6 +5,7 @@ from invoices.models import ChangeRequest, ChangeRequestEvent, CheckRequest
 from invoices.tests.bill_support import BillCase
 from invoices.tests.support import DAY, make_user
 from survey.models import Answer
+from verification.management.commands.seed_verification import seed
 from verification.models import Item
 
 TODAY = DAY(2026, 12, 12)
@@ -91,6 +92,7 @@ class ChangeRequestTests(RequestCase):
 
 class CheckRequestTests(RequestCase):
     def test_one_open_check_per_paper_and_closed_when_decided(self):
+        seed()
         item = Item.objects.filter(kind="agreement", household_uuid="hh-2").get()
         Item.objects.filter(pk=item.pk).update(status="waiting")
         first = requests.ask_check(self.accounts, item.id, self.bill)

@@ -109,4 +109,5 @@ class TypedQuantityTests(DashboardCase):
         self.assertEqual(rows[0][3:], ["415", self.pan.name, D("1.000"), D("3.000"), REASON])
         name, header, rows = downloads.cost_per_house(self.city, TODAY.replace(month=4, day=1), TODAY, TODAY)[0]
         pan = next(row for row in rows if row[4] == self.pan.name)
-        self.assertEqual(pan[-3:], ["Typed on the bill", D("1.000"), REASON])
+        self.assertEqual([pan[header.index(title)] for title in ("Qty from", "Kit qty", "Qty changed because")],
+                         ["Typed on the bill", D("1.000"), REASON])

@@ -1,0 +1,35 @@
+{% load donor_card %}{# Paper bill, payment date and notes of one bill (marks.js); marks_class: the card's class, reload: read the page again after a mark. #}
+<section class="{{ marks_class }} mk" id="inv-marks" aria-labelledby="mk-title" data-url="{% url 'invoices:marks_json' 0 %}" data-token="{{ csrf_token }}"{% if request.user.is_superuser %} data-superuser{% endif %}{% if reload %} data-reload{% endif %} hidden>
+  <h3 id="mk-title">Paper bill, payment and notes</h3>
+  <div class="mk-grid">
+    <div>
+      <h4>Paper bill</h4>
+      <p id="mk-collected"></p>
+      <button type="button" class="inv-btn" id="mk-collect"></button>
+    </div>
+    <div>
+      <h4>Payment</h4>
+      <p id="mk-paid"></p>
+      <div id="mk-pay">
+        <label for="mk-day">Payment date</label>
+        <div class="mk-row"><input type="date" id="mk-day" class="inv-input"><button type="button" class="inv-btn" id="mk-day-save">Save date</button><button type="button" class="inv-btn" id="mk-day-clear">Remove date</button></div>
+        <small id="mk-pay-note">Not compulsory. Saving the date also marks the bill paid and locks it.</small>
+      </div>
+      <div id="mk-why" hidden>
+        <label for="mk-reason">Why the change</label>
+        <input id="mk-reason" class="inv-input" maxlength="1000" autocomplete="off">
+      </div>
+      <button type="button" class="inv-btn" id="mk-unpay" hidden>Take out of paid</button>
+    </div>
+    <div>
+      <h4>Notes</h4>
+      <label class="inv-sr" for="mk-note">New note</label>
+      <textarea id="mk-note" class="inv-input" rows="2" maxlength="1000" placeholder="Write a note. It stays in the history and cannot be changed."></textarea>
+      <button type="button" class="inv-btn" id="mk-note-add">Add note</button>
+      <ul class="inv-plain-list mk-notes" id="mk-notes"></ul>
+    </div>
+  </div>
+  <p class="mk-message" id="mk-message" role="status" aria-live="polite"></p>
+</section>
+<script type="application/json" id="mk-data" nonce="{{ csp_nonce }}">{{ marks_json|safe }}</script>
+<script src="{% fresh_static "invoices/marks.js" %}" defer></script>

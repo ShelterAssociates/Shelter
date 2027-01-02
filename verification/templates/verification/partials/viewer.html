@@ -75,13 +75,15 @@
   </div>
 </div>
 
-{{ categories|json_script:"vf-categories" }}
+{% mail_words "The city team is told in the next 9 AM email (Monday to Friday) and every working day until it is corrected." "Scheduled mails are off, so tell the city team yourself. The paper stands under Tasks, Sent back to the team." as told %}{% json_block "vf-told" told %}
+{% json_block "vf-categories" categories %}
 <script type="application/json" id="vf-urls" nonce="{{ csp_nonce }}">{
   "queue": "{% url 'verification:queue_json' %}",
   "records": "{% url 'verification:records_json' %}",
   "item": "{% url 'verification:item_json' 0 %}",
   "decide": "{% url 'verification:decide_json' 0 %}",
   "verify": "{% url 'verification:verify_json' %}",
+  "avni": "{% url 'verification:tell_avni_json' 0 %}",
   "reopen": "{% url 'verification:reopen_json' 0 %}",
   "note": "{% url 'verification:note_json' 0 %}",
   "gap": "{% url 'verification:gap_accept_json' 0 %}",
@@ -92,4 +94,5 @@
   "link": "{% url 'verification:link_json' 0 %}",
   "unlink": "{% url 'verification:unlink_json' 0 %}"
 }</script>
+<script src="{% fresh_static "js/sweetalert2-11.4.8.all.min.js" %}" defer></script>
 <script src="{% fresh_static "verification/verify.js" %}" defer></script>

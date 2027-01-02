@@ -1,5 +1,6 @@
 """The Material Delivery Register's checks, copied from the AVNI form rules (production, 2026-12-17; shifted material
-2026-12-18; E6 per phase 2026-12-24; extra deliveries and the original challan of shifted material 2026-12-31).
+2026-12-18; E6 per phase 2026-12-24; extra deliveries and the original challan of shifted material 2026-12-31; extra
+deliveries of every household 2027-01-02).
 tests/register_rule/compare.py compares "Households served" with the rule itself, case by case.
 
 The wording is the form's own, so the data team reads on the desk what the field
@@ -138,12 +139,26 @@ def dated_as_original(day, shift, extras):
 
 
 def extra_fits(observations, phase, materials, delivery_day, uuid, others, saved=True):
-    """A household with extra deliveries: for each material this challan is the one original challan, or one of its extra
-    deliveries near this date that no other challan has yet."""
+    """A household with extra deliveries: for each material this challan is the one of its first delivery, or of one of its
+    extra deliveries near this date that no other challan has yet."""
     concept, extras = register.items_concept(phase), extra_deliveries(observations, phase)
     shift, day = shift_of(observations, phase), days.iso(delivery_day)
     if not concept or not extras or day is None or (shift is not None and shift["day"] is None):
         return False
+
+    own_day, ticked = (days.iso(observations.get(register.PHASE_DATE[phase])) if phase in register.as_list(observations.get(register.GIVEN))
+                       else None), register.as_list(observations.get(concept))
+
+    def fits_ordinary(material):
+        """No shift: its own delivery and each extra one take one challan; the nearest date says which (2027-01-02)."""
+        own = ([own_day] if own_day and material in ticked else []) + [extra["day"] for extra in extras if material in extra["items"]]
+        if not own:
+            return False
+        mine = min(own, key=lambda one: gap(day, one))
+        held = [other for other in others.days_with(uuid, concept, material) if other and min(own, key=lambda one: gap(other, one)) == mine]
+        return near(mine, day) and len(held) < own.count(mine)
+    if shift is None:
+        return all(fits_ordinary(material) for material in materials)
 
     def fits(material):
         mine = [extra for extra in extras if material in extra["items"]]

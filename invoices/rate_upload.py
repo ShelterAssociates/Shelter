@@ -71,7 +71,7 @@ def template(vendor, today):
     materials.column_dimensions["A"].width = 40
     data = io.BytesIO()
     book.save(data)
-    name = "rates-{}-{}.xlsx".format("".join(ch if ch.isalnum() else "-" for ch in vendor.name.lower()).strip("-")[:40],
+    name = "rates-format-{}-{}.xlsx".format("".join(ch if ch.isalnum() else "-" for ch in vendor.name.lower()).strip("-")[:40],
                                      today.isoformat())
     return name, data.getvalue()
 

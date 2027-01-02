@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from invoices import bills, mail
 from invoices.models import Invoice
-from notification.services import reporting
+from notification.services import reporting, routine
 from verification.services.jobs import last_run, send_each
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ def daily(recorder, params=None):
     test_to = (params or {}).get("test_to")
     since = last_run(recorder.model, recorder.model.started_on)
     with recorder.step("accounts_answers", loggers=LOGGERS) as step:
-        if not step.disabled:
+        if not step.disabled and routine.may_send("answers to Accounts", test_to):
             mails = mail.accounts_mails(since, datetime.date.today(), test_to)
             send_each(step, mails, mail.send_accounts, test_to)
     with recorder.step("release_drafts", loggers=LOGGERS) as step:
@@ -68,7 +68,7 @@ def daily(recorder, params=None):
 def weekly(recorder, params=None):
     test_to = (params or {}).get("test_to")
     with recorder.step("data_pending", loggers=LOGGERS) as step:
-        if not step.disabled:
+        if not step.disabled and routine.may_send("bills waiting for checks", test_to):
             mails = mail.weekly_mails(datetime.date.today(), test_to)
             step.expect(len(mails))
             for to, cc, context, attachments in mails:

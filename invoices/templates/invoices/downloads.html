@@ -1,19 +1,78 @@
 {% extends "invoices/base.html" %}
+{% load invoice_money %}
 {% block title %}Downloads{% endblock %}
 {% block page %}
 {% include "invoices/partials/head.html" %}
 {% if city %}
-<p class="inv-muted">Excel files of {{ city }}. Only entered bills are counted; drafts, trial and cancelled bills are left out.</p>
-<form method="get" class="inv-filters"><input type="hidden" name="city" value="{{ city.id }}">
-  <label>Financial year <select name="fy" class="inv-select" data-autosubmit><option value="">This year so far</option>{% for item in years %}<option value="{{ item }}"{% if item == year %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
+<form method="get" action="{% url 'invoices:downloads' %}" class="inv-filters">
+  <input type="hidden" name="city" value="{{ city.id }}">
+  {% for key, value in pivot_kept %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+  {% include "partials/day_range.html" with label="Bill date" select_class="inv-select" input_class="inv-input" %}
+  <label>Slum <select name="slum" class="inv-select" data-autosubmit><option value="">All</option>{% for id, name in slums %}<option value="{{ id }}"{% if id == asked.slum %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Vendor <select name="vendor" class="inv-select" data-autosubmit><option value="">All</option>{% for id, name in vendors %}<option value="{{ id }}"{% if id == asked.vendor %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Material <select name="material" class="inv-select" data-autosubmit><option value="">All</option>{% for id, name in materials %}<option value="{{ id }}"{% if id == asked.material %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Donor / Sponsor <select name="donor" class="inv-select" data-autosubmit><option value="">All</option>{% for name in donors %}<option value="{{ name }}"{% if name == asked.donor %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Payment <select name="paid" class="inv-select" data-autosubmit><option value="">All</option>{% for key, name in payments %}<option value="{{ key }}"{% if key == asked.paid %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>From <select name="source" class="inv-select" data-autosubmit><option value="">All, without trial</option>{% for key, name in sources %}<option value="{{ key }}"{% if key == asked.source %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Search <input type="search" name="q" class="inv-input" value="{{ asked.q }}" maxlength="100" placeholder="Bill, challan or house no."></label>
+  <button class="inv-btn">Show</button>
+  <a class="inv-clear" href="?city={{ city.id }}">Clear filters</a>
 </form>
-<div class="inv-downloads">
-{% for key, label, text in kinds %}<a class="inv-download" href="{% url 'invoices:download' key %}?city={{ city.id }}{% if year %}&amp;fy={{ year|urlencode }}{% endif %}"><strong>{{ label }}</strong><span>{{ text }}</span></a>{% endfor %}
-</div>
-<p class="inv-muted">Houses not billed are always as of today.</p>
+
 <section class="inv-card">
+  <p class="inv-vendor-big" id="inv-report-count">{{ sums.rows }} row{{ sums.rows|pluralize }} on {{ bill_count }} bill{{ bill_count|pluralize }} for {{ house_count }} house{{ house_count|pluralize }}: {{ total|rupees }}</p>
+  <p class="inv-muted">These three files hold exactly the rows these filters leave. Drafts and cancelled bills are never counted; trial bills only when chosen under From. The cost of one house can differ a little from Cost per house and sponsor: here transport is shared over the rows of a bill, there over its houses. The totals are the same.</p>
+  <div class="inv-downloads">
+    {% for key, label, text in files %}<a class="inv-download" href="{% url 'invoices:download' key %}?{{ address }}"><strong>{{ label }}</strong><span>{{ text }}</span></a>{% endfor %}
+    <a class="inv-download" href="#inv-pivot"><strong>Pivot table</strong><span>Your own summary: choose the rows, the columns and what to add up, see it below, then download it</span></a>
+  </div>
+  <details class="inv-more inv-old-downloads" id="inv-old-downloads">
+    <summary>Where the old downloads are now</summary>
+    <p class="inv-muted">Every download of the old screens and the one to use now. Show here and Download keep the filters chosen above.</p>
+    <div class="inv-table-wrap"><table class="inv-table"><thead><tr><th>Old download</th><th>Where it was</th><th>Use this now</th><th>The same</th><th>Extra or different</th><th></th></tr></thead><tbody>
+    {% for old in old_downloads %}<tr>{% for text in old.texts %}<td>{% if forloop.first %}<strong>{{ text }}</strong>{% else %}{{ text }}{% endif %}</td>{% endfor %}<td class="inv-old-links">{% if old.show %}<a class="inv-btn" href="{{ old.show }}">{% if old.file or old.show|slice:":1" != "/" %}Show here{% else %}Open{% endif %}</a>{% endif %}{% if old.file %} <a class="inv-btn" href="{{ old.file }}">Download</a>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% for note in old_notes %}<p class="inv-muted">{{ note }}</p>{% endfor %}
+  </details>
+</section>
+
+<section class="inv-card inv-report-rows" id="inv-pivot">
+  <h2>Pivot table</h2>
+  <form method="get" action="#inv-pivot" class="inv-form-row">
+    {% for key, value in hidden %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <label>Rows <select name="rows" class="inv-select">{% for key, name in fields %}<option value="{{ key }}"{% if key == pivot.rows %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+    <label>Columns <select name="cols" class="inv-select"><option value="">None</option>{% for key, name in across %}<option value="{{ key }}"{% if key == pivot.cols %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+    <label>Add up <select name="value" class="inv-select">{% for key, name in values %}<option value="{{ key }}"{% if key == pivot.value %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+    <button class="inv-btn">Show</button>
+    <button class="inv-btn" formaction="{% url 'invoices:download' pivot_kind %}">Download Excel</button>
+  </form>
+  {% if sums.rows %}<p class="inv-muted">{% if table.cut %}The first {{ table.most_down }} of {{ table.down }} rows and {{ table.most_across }} of {{ table.across }} columns. The totals are of everything, and the file has all of it.{% else %}All of it, as the file will have it.{% endif %}</p>
+  <div class="inv-table-wrap"><table class="inv-table"><thead><tr>{% for name in table.header %}<th>{{ name }}</th>{% endfor %}</tr></thead><tbody>
+  {% for row in table.rows %}<tr{% if forloop.last %} class="inv-total"{% endif %}>{% for value in row %}<td{% if not forloop.first %} class="num"{% endif %}>{{ value }}</td>{% endfor %}</tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="inv-muted">No bill matches these filters.</p>{% endif %}
+</section>
+
+<h2 class="inv-report-more">Files of whole bills and houses</h2>
+<p class="inv-muted">The register, the cost per house and the audit list whole bills: every bill with a row in the filters above. Houses not billed are always as of today, for the vendor and slum chosen. Completed houses follow the dates. A bill with houses in two cities is in the files of both cities in full, and Also in city names the other one. The cost of one house can differ a little from the house wise report; the totals are the same.</p>
+<div class="inv-downloads">
+{% for key, label, text in kinds %}<a class="inv-download" href="{% url 'invoices:download' key %}?{{ address }}"><strong>{{ label }}</strong><span>{{ text }}</span></a>{% endfor %}
+</div>
+
+<section class="inv-card inv-report-rows" id="inv-report-rows">
+  <h2>Rows of the house wise report</h2>
+  <div class="inv-table-wrap">
+  <table class="inv-table"><thead><tr>{% for name in header %}<th>{{ name }}</th>{% endfor %}</tr></thead><tbody>
+  {% for row in rows %}<tr>{% for value, number in row %}<td{% if number %} class="num"{% endif %}>{{ value }}</td>{% endfor %}</tr>
+  {% empty %}<tr><td colspan="{{ header|length }}" class="inv-muted">{% if sums.rows %}No such page.{% else %}No bill matches these filters.{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  </div>
+  {% if page.paginator.num_pages > 1 %}<nav class="inv-pages" aria-label="Pages">{% if page.has_previous %}<a href="?{{ address }}{% if pivot_kept %}&amp;{{ pivot_address }}{% endif %}&amp;page={{ page.previous_page_number }}#inv-report-rows">‹ Before</a>{% endif %}<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?{{ address }}{% if pivot_kept %}&amp;{{ pivot_address }}{% endif %}&amp;page={{ page.next_page_number }}#inv-report-rows">Next ›</a>{% endif %}</nav>{% endif %}
+</section>
+
+<section class="inv-card inv-report-rows">
   <h2>Old overview and download (archive)</h2>
-  <p class="inv-muted">The old Invoices overview and its Excel download stay as they were, reading the bills typed in the old screen. They will be switched off later.</p>
+  <p class="inv-muted">The old Invoices overview and its Excel download stay as they were, reading the bills typed in the old screen. They will be switched off later. Everything it gives is in the files above, old and new bills together: see <a href="#inv-old-downloads">Where the old downloads are now</a>.</p>
   <a class="inv-btn" href="{% url 'accounts_home' %}">Open the old overview</a>
 </section>
 {% else %}<p class="inv-note">You do not cover any city yet.</p>{% endif %}

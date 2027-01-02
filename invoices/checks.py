@@ -1,10 +1,11 @@
-"""Checks A1–A37 on a bill, as remarks: stop (cannot be entered), reason (needs one), question (a house is off the bill until it
+"""Checks A1–A38 on a bill, as remarks: stop (cannot be entered), reason (needs one), question (a house is off the bill until it
 is answered), hold (cannot be paid), remark."""
 
 from collections import namedtuple
 
 from django.conf import settings
 
+from invoices import periods
 from invoices.models import CASES
 from invoices.money import broken_rules
 from mastersheet.sheet.challans import PHASE_NAMES
@@ -14,9 +15,12 @@ Remark = namedtuple("Remark", "code kind text where")
 STOP, REASON, QUESTION, HOLD, REMARK = "stop", "reason", "question", "hold", "remark"
 KINDS = dict({"A{}".format(number): STOP for number in range(1, 26)}, A13=HOLD, A19=REASON, A23=REMARK, A28=STOP, A29=STOP,
              A24=REMARK, A26=REMARK, A27=REMARK, A30=REMARK, A31=STOP,
-             A32=STOP, A33=STOP, A34=REMARK, A35=STOP, A36=REMARK, A37=QUESTION)
+             A32=STOP, A33=STOP, A34=REMARK, A35=STOP, A36=REMARK, A37=QUESTION, A38=STOP)
 VERIFIED_STATES = ("verified", "exception")
 OUTSIDE_LINES = ("A7", "A8", "A10", "A11")
+CHECKED_FIRST = ("A3", "A4", "A31", "A38")      # the challan, the house on it, its monitoring and its agreement
+NEVER_ADDED = ("A2",) + CHECKED_FIRST           # also a house whose challan is not in AVNI
+FOR_BILLED = ("A31", "A38")     # asked only of the houses a bill takes something for
 
 
 def remark(code, text, kind=None, **where):
@@ -39,8 +43,14 @@ def in_scope(day, verify_from):
     return day is not None and verify_from is not None and day >= verify_from
 
 
-def challan_problems(challan, states, verify_from):
-    """A3: the challan itself, when verification holds it."""
+def waits_of(waits, kind, record_uuid, household_uuid=""):
+    from invoices.sources import NOT_THERE
+
+    return (waits or {}).get((kind, record_uuid, household_uuid), NOT_THERE)
+
+
+def challan_problems(challan, states, verify_from, waits=None):
+    """A3: the challan itself, when verification holds it. waits: sources.papers."""
     from invoices.sources import paper_state
 
     if not challan["phase"]:
@@ -49,12 +59,14 @@ def challan_problems(challan, states, verify_from):
     state = paper_state(states, "challan", challan["uuid"])
     if state in VERIFIED_STATES or (state == "missing" and not in_scope(challan["day"], verify_from)):
         return []
-    return [remark("A3", "Challan {} of {} is not verified yet".format(challan["number"], day_text(challan["day"])),
-                   challan=challan["uuid"])]
+    words = waits_of(waits, "challan", challan["uuid"])
+    return [remark("A3", "Challan {} of {} is not verified yet: {}".format(challan["number"], day_text(challan["day"]), words),
+                   challan=challan["uuid"], waits=words)]
 
 
-def house_problems(uuid, house, missing, phase, challan, states, verify_from, challan_from):
-    """Rules of one house that do not depend on the vendor: A2, A4–A9, A22 (no sponsor in AVNI)."""
+def house_problems(uuid, house, missing, phase, challan, states, verify_from, challan_from, waits=None, needs_agreement=False):
+    """Rules of one house that do not depend on the vendor: A2, A4–A9, A22 (no sponsor in AVNI), A38.
+    waits: sources.papers; needs_agreement: the city bills a house only after its agreement is verified."""
     from invoices.sources import paper_state
 
     if house is None:
@@ -76,8 +88,9 @@ def house_problems(uuid, house, missing, phase, challan, states, verify_from, ch
     if challan is not None:
         state = paper_state(states, "challan_house", challan["uuid"], uuid)
         if state not in VERIFIED_STATES and (state != "missing" or in_scope(challan["day"], verify_from)):
-            found.append(remark("A4", "House {}: its line on challan {} is not verified".format(number, challan["number"]),
-                                house=uuid, number=number))
+            words = waits_of(waits, "challan_house", challan["uuid"], uuid)
+            found.append(remark("A4", "House {}: its line on challan {} is not verified yet: {}".format(number, challan["number"], words),
+                                house=uuid, number=number, waits=words))
         if given is None:
             found.append(remark("A6", "House {}: the toilet data does not mark {} as given".format(number, phase_text(phase)),
                                 house=uuid, number=number))
@@ -101,10 +114,18 @@ def house_problems(uuid, house, missing, phase, challan, states, verify_from, ch
         found.append(remark("A5", "House {}: the agreement is cancelled{}".format(number, " in its Tracking entry, and Daily Reporting has a new "
                             "one. Enter the new agreement and its material in the Tracking form in AVNI, as a new entry; then the challans "
                             "of both can be billed" if again else ""), house=uuid, number=number))
-    elif agreement not in VERIFIED_STATES and (agreement != "missing" or agreement_scope):
-        found.append(remark("A5", "House {}: agreement not verified yet (the data team checks it; the house can be billed)".format(
-            number), kind=REMARK, house=uuid, number=number))
+    elif needs_agreement and not needs_no_agreement(house, went) and agreement not in VERIFIED_STATES and (
+            agreement != "missing" or agreement_scope):
+        words = waits_of(waits, "agreement", uuid, uuid)
+        found.append(remark("A38", "House {}: its agreement is not verified yet: {}".format(number, words), house=uuid, number=number,
+                            waits=words))
     return found
+
+
+def needs_no_agreement(house, went):
+    """A house whose material is paid although its agreement can no longer be verified: written off, cancelled after the
+    material went on or left the slum, or an earlier agreement of the house (the paper is of the present one)."""
+    return bool(house.get("written_off") or house["toilet"].get("is_cancelled") or went and went.outside or periods.MARK in house["uuid"])
 
 
 def delivery_problems(uuid, house, phase, delivery, unclear=""):
@@ -116,19 +137,24 @@ def delivery_problems(uuid, house, phase, delivery, unclear=""):
     return [remark("A35", text, STOP if stops else REMARK, house=uuid, number=house["number"]) for stops, text in found]
 
 
-def monitoring_problem(uuid, number, phase, entry):
-    """A31: a house on a challan has no monitoring visit (nor an accepted exception) for the challan's phase yet."""
+def monitoring_problem(uuid, number, phase, entry, chains=None):
+    """A31: the challan's phase of a house is not monitored yet: no visit, a visit sent back, or one nobody checked."""
+    from invoices.sources import waits_for
+
     visit = entry.get("visit") if entry else None
-    if entry and entry.get("state") == "rejected" and visit is not None:
-        why = "its {} visit was sent back".format(phase_text(phase))
-    else:
-        why = "no {} monitoring visit yet".format(phase_text(phase))
-    return remark("A31", "House {}: {}".format(number, why), house=uuid, number=number)
+    state = entry.get("state") if entry and visit is not None else "missing"
+    if state == "rejected":
+        return remark("A31", "House {}: its {} visit was sent back".format(number, phase_text(phase)), house=uuid, number=number,
+                      waits="sent back", visit=visit.pk)
+    if state == "waiting":
+        return remark("A31", "House {}: its {} visit is not checked yet: {}".format(number, phase_text(phase), waits_for(visit, chains)),
+                      house=uuid, number=number, waits="not checked", visit=visit.pk)
+    return remark("A31", "House {}: no {} monitoring visit yet".format(number, phase_text(phase)), house=uuid, number=number, waits="")
 
 
 def only_billed(remarks, billed):
-    """A31 holds a house only when this bill takes something for it."""
-    return [r for r in remarks if r.code != "A31" or r.where.get("house") in billed]
+    """A31 and A38 hold a house only when this bill takes something for it."""
+    return [r for r in remarks if r.code not in FOR_BILLED or r.where.get("house") in billed]
 
 
 def billable(entry, phase, vendor):
@@ -165,8 +191,8 @@ def left_out_for(group):
     return left_out_by_item(group)
 
 
-def group_remarks(group, vendor, card_phases):
-    """Remarks of one chosen group: the challan, its houses for this vendor, and houses left out."""
+def group_remarks(group, vendor, card_phases, billed):
+    """Remarks of one chosen group: the challan, its houses for this vendor, and houses left out. billed: uuids on its lines."""
     found = list(group["problems"])
     houses_for_vendor = 0
     for entry in group["houses"].values():
@@ -176,7 +202,7 @@ def group_remarks(group, vendor, card_phases):
             found.extend(left_out(problem) for problem in outside)
         else:
             houses_for_vendor += 1
-            found.extend(entry["problems"])
+            found.extend(only_billed(entry["problems"], billed))
     found.extend(not_given_remarks(dict(group, left_out=left_out_for(group))))
     for number, material, first in group.get("repeated", []):
         found.append(remark("A1", "House {}: {} is already on {} in this bill (left out)".format(
@@ -329,12 +355,34 @@ def bill_remarks(draft):
     return found
 
 
+def billed_by_group(lines):
+    """{group key: {uuid of a house the bill takes something of it for}}."""
+    found = {}
+    for line in lines:
+        found.setdefault(line["group"]["key"], set()).update(house["uuid"] for house in line["houses"])
+    return found
+
+
+def not_checked(draft, on_bill):
+    """A2, A3, A4, A31 and A38 of what this bill would take and does not have yet: never added, not even to a draft.
+    on_bill: {(challan uuid or "", phase, household uuid)} of the saved bill."""
+    found, billed = [], billed_by_group(draft["lines"])
+    for group in draft["groups"]:
+        uuid = group["challan"]["uuid"] if group["challan"] else ""
+        new = [group["houses"][key] for key in group["houses"] if group["houses"][key]["uuid"] in billed.get(group["key"], ())
+               and (uuid, group["phase"], group["houses"][key]["uuid"]) not in on_bill]
+        problems = (group["problems"] if new else []) + [problem for entry in new for problem in entry["problems"]]
+        found += [problem for problem in problems if problem.code in NEVER_ADDED]
+    return found
+
+
 def remarks(draft):
     """Every remark of a draft bill, without repeats, stops first."""
     found = []
     card_phases = {material.phase for material in draft["card"]}
+    billed = billed_by_group(draft["lines"])
     for group in draft["groups"]:
-        found.extend(group_remarks(group, draft["vendor"], card_phases))
+        found.extend(group_remarks(group, draft["vendor"], card_phases, billed.get(group["key"], ())))
     found.extend(draft["held"])
     found.extend(completed_remarks(draft["groups"], draft["completed_not_given"], draft["lines"]))
     seen_houses = set()
