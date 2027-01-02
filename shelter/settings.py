@@ -174,7 +174,7 @@ SANITATION_DESK_WRITES_ENABLED = False
 # First agreement date from which the Tracking and Daily Reporting forms in AVNI take material, construction and completion
 # only after the data team verified the agreement; the same day as in the forms' rules. Older agreements that are waiting
 # or sent back are held as soon as this is on. None: AVNI is not told the result of a check. It needs SANITATION_DESK_WRITES_ENABLED.
-AGREEMENT_CHECK_FROM = "2027-01-11"
+AGREEMENT_CHECK_FROM = "2027-01-04"
 # Up to this many records are saved in one batch; the page sends larger saves batch by batch.
 SANITATION_DESK_INLINE_RECORDS = 15
 SANITATION_DESK_MAX_RECORDS = 100

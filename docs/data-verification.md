@@ -451,7 +451,7 @@ with that household.
 | `VERIFICATION_FACTSHEET_DAYS` | 15 |
 | `VERIFICATION_ESCALATE_AFTER` | 5 |
 | `VERIFICATION_MONITORING_DAYS` | 7 |
-| `AGREEMENT_CHECK_FROM` (first agreement date held in AVNI; the same day as in the form's rules; `None` = off; needs `SANITATION_DESK_WRITES_ENABLED`) | 2027-01-11 |
+| `AGREEMENT_CHECK_FROM` (first agreement date held in AVNI; the same day as in the form's rules; `None` = off; needs `SANITATION_DESK_WRITES_ENABLED`) | 2027-01-04 |
 | `ROUTINE_EMAILS_DEFAULT` (scheduled emails while the switch is not in the database yet) | False |
 
 ## Limits
