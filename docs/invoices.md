@@ -567,8 +567,7 @@ after every nightly sync, and at once when the challan is changed on the page Sh
 
 | The bill | What happens |
 |---|---|
-| Draft or entered, no doubt | House 145 becomes 150, with "from 145" beside it. Quantity, rate, tax and total stay. |
-| Paid | It waits for one click of Accounts on the bill: **Change 145 to 150**. It stays paid. |
+| Draft, entered or paid, no doubt | House 145 becomes 150, with "from 145" beside it. Quantity, rate, tax, total and the payment stay; a paid bill stays paid. |
 | Copied from the old screen | The old bill and its copy are changed together. |
 | On a challan that still names 145 in AVNI | It waits until the challan names 150. |
 | The phase went to two houses, 150 is on a bill already, or the dates do not fit | Nothing is changed. The bill says what a person must look at. |
