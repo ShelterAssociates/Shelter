@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="{{ language }}"><body style="margin:0;padding:24px 12px;background:#eceded;">
+<table role="presentation" align="center" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #dcdedf;border-collapse:collapse;">
+<tr><td style="padding:24px;font:16px/1.6 Arial,Helvetica,sans-serif;color:#2d3033;">
+<p style="margin:0 0 16px;">{{ hello }}</p>
+{% for text in paragraphs %}<p style="margin:0 0 16px;">{{ text }}</p>
+{% endfor %}{% if password %}<p style="margin:0 0 4px;">{{ password_label }}:</p><p style="margin:0 0 20px;font:bold 24px/1.3 Consolas,Menlo,monospace;letter-spacing:2px;">{{ password }}</p>
+{% endif %}{% if address %}<p style="margin:0 0 20px;"><a href="{{ address }}" style="display:inline-block;padding:12px 20px;background:#3d6a96;color:#ffffff;text-decoration:none;font-weight:bold;">{{ button }}</a></p>
+{% endif %}{% for text in small %}<p style="margin:0 0 6px;font-size:13px;color:#696e72;">{{ text }}</p>
+{% endfor %}<p style="margin:16px 0 0;font-size:13px;color:#696e72;">Shelter Associates</p>
+</td></tr></table></body></html>

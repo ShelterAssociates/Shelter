@@ -165,9 +165,9 @@ class ExportTests(Base):
 
     def test_view_download_honours_column_filters_and_order(self):
         body = self.sheet_rows(self.export(grid="households", keys="Household_number",
-                                           filters=json.dumps({"Household_number": "2"}),
+                                           filters=json.dumps({"Household_number": "2, 20-22"}),
                                            order="Household_number", dir="desc"))
-        self.assertEqual([r[0] for r in body[1:]], ["42", "25", "24", "23", "22", "21", "20", "12", "2"])
+        self.assertEqual([r[0] for r in body[1:]], ["22", "21", "20", "2"])
 
     def workbook_names(self, user):
         self.client.force_login(user)

@@ -3,7 +3,7 @@
 import io
 import logging
 import re
-from collections import Counter, OrderedDict, defaultdict
+from collections import Counter, OrderedDict
 from datetime import timedelta
 
 from django.conf import settings
@@ -133,34 +133,34 @@ def due_items(duties, cache):
     return found
 
 
-def why(item, step):
+def why(item, step, first=1):
     if item.status == "sent_again":
         return "re-check: uploaded again after it was sent back"
     if item.status == "changed":
         return "changed in AVNI after it was checked"
-    return "passed by the level before" if item.step_order > 1 else "new"
+    return "passed by the level before" if step.order > first else "new"
 
 
-def daily_lines(items, step):
-    """One line per item; the households of one challan share a line."""
+def daily_lines(items, step, first=1):
+    """One line per item; the households of one challan share a line. `first`: the order of the chain's first level."""
     lines, houses = [], OrderedDict()
     for item in items:
         if item.kind == CHALLAN_HOUSE:
             houses.setdefault(item.record_uuid, []).append(item)
             continue
         lines.append({
-            "what": item.label, "slum": item.slum.name, "phase": PHASE_NAMES.get(item.phase, ""), "why": why(item, step),
+            "what": item.label, "slum": item.slum.name, "phase": PHASE_NAMES.get(item.phase, ""), "why": why(item, step, first),
             "detail": "{} households".format(item.info.get("households")) if item.kind == CHALLAN
             else "{} photos".format(len(item.facts.get("photos", []))),
             "by": item.uploaded_by, "url": link("workbench", tab=item.kind, item=item.pk, status="all", open=1),
         })
     for uuid, group in houses.items():
-        first = group[0]
+        head = group[0]
         challan = Item.objects.filter(kind=CHALLAN, record_uuid=uuid).first()
         lines.append({
-            "what": "Households on challan {}".format(first.info.get("challan") or "(no number)"),
-            "slum": first.slum.name, "phase": PHASE_NAMES.get(first.phase, ""), "why": why(first, step),
-            "detail": "House " + ", ".join(item.household_number or "?" for item in group), "by": first.uploaded_by,
+            "what": "Households on challan {}".format(head.info.get("challan") or "(no number)"),
+            "slum": head.slum.name, "phase": PHASE_NAMES.get(head.phase, ""), "why": why(head, step, first),
+            "detail": "House " + ", ".join(item.household_number or "?" for item in group), "by": head.uploaded_by,
             "url": link("workbench", tab=CHALLAN, item=challan.pk, status="all", open=1) if challan else link("workbench"),
         })
     return lines
@@ -168,25 +168,28 @@ def daily_lines(items, step):
 
 def challan_summary(city_id, cache):
     """The city's challans by where they stand, each with a link to that list on the check screen."""
-    counts = OrderedDict((key, 0) for key in ("unchecked", "next_level", "rejected", "verified"))
+    chain = steps.chain(CHALLAN, city_id, cache)
+    later = ["next_level"] if len(chain) == 2 else ["at-{}".format(step.id) for step in chain[1:]]
+    counts = OrderedDict((key, 0) for key in ["unchecked"] + later + ["rejected", "verified"])
     for item in Item.objects.filter(kind=CHALLAN, city_id=city_id).exclude(status=WITHDRAWN):
-        chain = steps.chain(CHALLAN, city_id, cache)
         if item.status == VERIFIED:
             counts["verified"] += 1
         elif item.status == REJECTED:
             counts["rejected"] += 1
         elif item.is_open:
-            counts["unchecked" if not chain or item.step_order <= chain[0].order else "next_level"] += 1
-    names = {"unchecked": "Not checked yet", "next_level": "Checked by the data team, waiting for Accounts",
-             "rejected": "Sent back to the field team", "verified": "Verified"}
+            step = steps.due_step(item, cache)
+            counts[later[chain.index(step) - 1] if step in chain[1:] else "unchecked"] += 1
+    names = {"unchecked": "Not checked yet", "rejected": "Sent back to the field team", "verified": "Verified"}
+    names.update({key: "Checked by {}, waiting for {}".format(steps.called(before), steps.called(step))
+                  for key, before, step in zip(later, chain, chain[1:])})
     return [{"name": names[key], "count": count, "url": link("workbench", tab=CHALLAN, status=key, city=city_id)}
             for key, count in counts.items()]
 
 
 def daily_mails(since, test_to=None):
     """[(to, cc, context)]: per city, one email for each group of responsible people with something waiting at their
-    levels, to them only. Accounts hear only about challans the data team has passed, not about the data team's own
-    list. A level with nobody named goes to the purpose's To and CC."""
+    levels, to them only: a later level hears only about papers the levels before it have passed. A level with nobody
+    named goes to the purpose's To and CC."""
     if not is_on(DAILY) and not test_to:
         return []
     cache, now, mails = steps.chains(), timezone.now(), []
@@ -199,7 +202,7 @@ def daily_mails(since, test_to=None):
             audience["late"] += sum(1 for item in items if (now - item.due_since).days > step.due_days)
             fresh = [item for item in items if item.due_since >= since]
             if fresh:
-                lines = daily_lines(fresh, step)
+                lines = daily_lines(fresh, step, steps.chain(step.kind, city_id, cache)[0].order)
                 audience["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
                                              "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
         section = accounts_section(city_id, since)
@@ -448,7 +451,7 @@ def city_status(city_id, since):
     cleared = Clearance.objects.filter(ready=True, slum__electoral_ward__administrative_ward__city_id=city_id)
     held = held_back(city_id)
     return {
-        "verified": week.filter(kind__in=("verified", "verified_exception")).count(),
+        "verified": week.filter(kind__in=steps.PASSES).count(),
         "rejected": week.filter(kind="rejected").count(), "exceptions": exceptions,
         "escalated": [{"what": item.label, "slum": item.slum.name, "times": item.reminder_count}
                       for item in Item.objects.filter(city_id=city_id, escalated=True, status=REJECTED).select_related("slum")],
@@ -473,7 +476,7 @@ def week_by_kind(city_id, since, cache):
         done = items.filter(status=VERIFIED, decided_on__gte=since)
         rows.append({
             "what": KIND_NAMES[kind] + "s", "arrived": events.filter(kind="arrived").count(),
-            "checked": events.filter(kind__in=("verified", "verified_exception"), step_order=first).count(),
+            "checked": events.filter(kind__in=steps.PASSES, step_order=first).count(),
             "verified": done.count(), "exception": done.filter(exception=True).count(),
             "rejected": events.filter(kind="rejected").count(),
             "waiting": items.filter(status__in=OPEN_STATUSES).count(), "with_team": items.filter(status=REJECTED).count(),

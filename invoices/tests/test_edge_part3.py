@@ -15,6 +15,7 @@ from invoices.tests.avni_support import DAY
 from invoices.tests.bill_support import BillCase
 from invoices.tests.support import make_city, make_slum, make_user, make_vendor
 from invoices.tests.test_suggest import draft
+from verification.management.commands.seed_verification import seed
 from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, VERIFIED, WAITING, Item
 from verification.tests.support import Case as VerificationCase
 
@@ -428,6 +429,7 @@ class RequestEdgeTests(EdgeCase):
         self.assertIn("&lt;script&gt;", page)
 
     def test_check_request_twice_returns_the_same_check(self):
+        seed()
         paper = Item.objects.filter(kind="agreement", household_uuid="hh-2").get()
         Item.objects.filter(pk=paper.pk).update(status=WAITING)
         first = self.post("check_request_json", {"item": paper.id, "id": self.bill["id"]}).json()["check"]
@@ -440,6 +442,7 @@ class DirectCheckEdgeTests(VerificationCase):
     def setUp(self):
         super().setUp()
         self.challan = self.item(CHALLAN, "ch-1")
+        Item.objects.filter(pk=self.challan.pk).update(step_order=2)  # the data team passed it
         self.house = self.item(CHALLAN_HOUSE, "ch-1", "hh-1")
         self.agreement = self.item(AGREEMENT, "hh-1", "hh-1")
         patcher = mock.patch("verification.services.monitoring.unmonitored_on_challan", return_value=[])
@@ -481,7 +484,13 @@ class DirectCheckEdgeTests(VerificationCase):
         self.client.force_login(self.user("boss", "Account", superuser=True))
         response = self.direct(self.challan)
         self.assertEqual(response.status_code, 200, response.content[:300])
-        self.assertEqual((self.status(self.challan), self.status(self.house)), (VERIFIED, VERIFIED))
+        self.assertEqual((self.status(self.challan), self.status(self.house)), (VERIFIED, WAITING), "the house is the data team's check")
+
+    def test_accounts_wait_for_the_data_team(self):
+        Item.objects.filter(pk=self.challan.pk).update(step_order=1)
+        response = self.direct(self.challan)
+        self.assertEqual((response.status_code, response.json()["error"]), (403, "Waiting for the data team."))
+        self.assertEqual(self.status(self.challan), WAITING)
 
     def test_agreement_id_is_refused(self):
         self.assertEqual(self.direct(self.agreement).status_code, 400)

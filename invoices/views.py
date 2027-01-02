@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import re
 
 from django.contrib import messages
 from django.contrib.auth.views import redirect_to_login
@@ -11,14 +12,16 @@ from django.db.models import Q
 from django.http import HttpResponseForbidden, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.views.decorators.http import require_GET, require_POST
 
 from invoices import bills, compose, requests
 from invoices.access import accounts_required, as_id, cities_for
-from invoices.api import invoice_json
+from invoices.api import invoice_json, not_given_asked
 from invoices.models import PHASE_NAMES, PHASES, ChangeRequest, Invoice
 from invoices.seeding import GST_RATES
 from master.models import Slum
+from verification.permissions import city_ids
 
 ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
 
@@ -65,23 +68,54 @@ def answer_request(request, pk):
 @accounts_required
 @require_GET
 def requests_page(request):
-    """Accounts' own requests: open ones first, then answered ones of the last 60 days."""
+    """Accounts' own requests: open ones first, then answered ones of the last 60 days (or of the chosen dates)."""
     from datetime import timedelta
 
     from django.utils import timezone
+    from utils import day_range
     from verification.permissions import city_ids
 
     rows = ChangeRequest.objects.select_related("slum", "invoice", "invoice__vendor", "material", "answered_by")
     allowed = city_ids(request.user)
     if allowed is not None:
         rows = rows.filter(slum__electoral_ward__administrative_ward__city_id__in=allowed)
-    recent = timezone.now() - timedelta(days=60)
     context = tab_context(request, "requests")
+    context.update(day_range.context(request.GET))
+    chosen = context["day_range"]
+    if not chosen["dates"]:
+        chosen = {"since": timezone.localdate() - timedelta(days=60), "until": None}
+    rows = day_range.narrow(rows, "asked_on__date", context["day_range"])
     context.update({
         "open": rows.filter(status__in=requests.OPEN).order_by("asked_on"),
-        "answered": rows.exclude(status__in=requests.OPEN).filter(asked_on__gte=recent).order_by("-answered_on", "-asked_on"),
+        "answered": day_range.narrow(rows, "asked_on__date", chosen).exclude(status__in=requests.OPEN).order_by("-answered_on", "-asked_on"),
     })
+    context["checks"] = [row for row in requests.open_checks_for(request.user) if day_range.holds(context["day_range"], row.asked_on)]
+    if request.GET.get("format") == "xlsx":
+        return requests_file(context)
     return render(request, "invoices/requests.html", context)
+
+
+def requests_file(context):
+    from verification.services import list_files
+    from verification.services.present import person, shown_moment
+
+    columns = (("Slum", 30), ("House", 10), ("What", 22), ("Material", 22), ("AVNI says", 18), ("Asked for", 18), ("Note", 40), ("Bill", 18),
+               ("Vendor", 30), ("Asked on", 18), ("State", 30))
+
+    def lines(rows, answered):
+        for row in rows:
+            state = row.get_status_display() if answered else (
+                "Corrected in AVNI, waiting for the sync" if row.status == "corrected" else "With the data team")
+            yield [row.slum.name, row.household_number, row.get_what_display(), row.material.name if row.material else "", row.current_value,
+                   row.asked_value, row.note, row.invoice.bill_number if row.invoice else "", row.invoice.vendor.name if row.invoice else "",
+                   shown_moment(row.asked_on), state] + ([row.answer_note, person(row.answered_by) if row.answered_by else "",
+                                                          shown_moment(row.answered_on)] if answered else [])
+
+    return list_files.answer("requests", [
+        ("Open", columns, lines(context["open"], False)),
+        ("Answered", columns + (("Answer", 40), ("By", 20), ("Answered on", 18)), lines(context["answered"], True)),
+        ("Papers asked for", list_files.CHECKS, list_files.checks(context["checks"])),
+    ], [["Asked on", context["day_range"]["dates"] or "Open: every date. Answered: the last 60 days"]])
 
 
 @accounts_required
@@ -247,7 +281,7 @@ def rates_format(request, vendor_id):
 
 @accounts_required
 def kits_page(request, city_id=None):
-    from invoices import rates
+    from invoices import list_files, rates
     from invoices.models import KitItem, Material
 
     cities = cities_for(request.user)
@@ -261,6 +295,9 @@ def kits_page(request, city_id=None):
             return redirect(reverse("invoices:kits_city", args=[city.pk]))
         except bills.Refused as problem:
             messages.error(request, problem.message)
+    if list_files.wanted(request) and city is not None:
+        return list_files.kits_file(city, KitItem.objects.filter(city=city).select_related("city__name", "material", "created_by").order_by(
+            "kit_type", "phase", "material__display_order", "-valid_from", "-id"))
     context = tab_context(request, "kits")
     context.update({
         "kit_cities": cities, "kit_city": city, "today": datetime.date.today(), "materials": Material.objects.filter(is_active=True),
@@ -275,7 +312,7 @@ def vendors_page(request):
     """The chosen city's vendors; + Add vendor; the AVNI vendor names not matched yet."""
     from django.db.models import Count, Max
 
-    from invoices import setup
+    from invoices import list_files, setup
     from invoices.models import GST_MODES, Vendor
 
     context = tab_context(request, "vendors")
@@ -293,6 +330,8 @@ def vendors_page(request):
             names=Count("avni_names", distinct=True), rates_count=Count("rates", distinct=True),
             last_bill=Max("bills__bill_date")).order_by("-is_active", "name")
         context["waiting_names"] = setup.avni_names_waiting(city)
+        if list_files.wanted(request):
+            return list_files.vendors_file(city, context["vendors"], context["waiting_names"])
     context["gst_modes"] = GST_MODES
     return render(request, "invoices/vendors.html", context)
 
@@ -300,11 +339,26 @@ def vendors_page(request):
 VENDOR_TABS = (("rates", "Rates"), ("details", "Details"), ("names", "AVNI names"), ("bills", "Bills"), ("history", "History"))
 
 
+def vendor_bills(user, vendor):
+    """(the vendor's bills in the user's cities, [(another of these cities, its number of bills)])."""
+    from django.db.models import Count
+
+    from invoices.models import InvoiceLine
+
+    city, lines = "slum__electoral_ward__administrative_ward__city", InvoiceLine.objects.filter(invoice__vendor=vendor).order_by()
+    allowed, rows = city_ids(user), vendor.bills.order_by("-bill_date", "-id")
+    if allowed is not None:
+        here = Q(pk__in=lines.filter(**{city + "__in": allowed}).values("invoice"))
+        rows = rows.filter(here | ~Q(pk__in=lines.values("invoice")) if vendor.city_id in allowed else here)
+    counts = dict(lines.values_list(city).annotate(Count("invoice", distinct=True)))
+    return rows, [(item, counts[item.pk]) for item in cities_for(user) if item.pk in counts and item.pk != vendor.city_id]
+
+
 @accounts_required
 def vendor_page(request, pk, default_tab="rates"):
     """Everything about one vendor, in tabs: its rates (versions, Excel, add a material), details and on/off, the AVNI
     names that stand for it, its bills, and the history of changes."""
-    from invoices import setup
+    from invoices import list_files, setup
     from invoices.models import GST_MODES, AvniVendorName, SetupChange, Vendor
 
     vendor = get_object_or_404(Vendor.objects.select_related("city"), pk=pk)
@@ -334,6 +388,10 @@ def vendor_page(request, pk, default_tab="rates"):
     tab = request.GET.get("tab") or default_tab
     if tab not in dict(VENDOR_TABS):
         tab = default_tab
+    if list_files.wanted(request) and tab == "rates":
+        return list_files.rates_file(vendor, datetime.date.today())
+    if list_files.wanted(request) and tab == "bills":
+        return list_files.bills_file(("bills", vendor.name), vendor_bills(request.user, vendor)[0], [("Vendor", vendor.name)])
     context = tab_context(request, "vendors")
     context.update(vendor_city(vendor))
     context.update({"vendor": vendor, "tab": tab, "vendor_tabs": VENDOR_TABS, "title": vendor.name,
@@ -346,7 +404,8 @@ def vendor_page(request, pk, default_tab="rates"):
         context.update(names=AvniVendorName.objects.filter(vendor=vendor).order_by("avni_name"),
                        waiting_names=setup.avni_names_waiting(vendor.city))
     elif tab == "bills":
-        context["vendor_bills"] = vendor.bills.order_by("-bill_date", "-id")[:100]
+        rows, context["other_cities"] = vendor_bills(request.user, vendor)
+        context["vendor_bills"] = rows[:100]
     else:
         context["history"] = SetupChange.objects.filter(kind__in=("vendor", "rate"), object_id=vendor.pk).select_related("user")[:200]
     return render(request, "invoices/vendor.html", context)
@@ -355,8 +414,8 @@ def vendor_page(request, pk, default_tab="rates"):
 @accounts_required
 def materials_page(request, pk=None):
     """Every material by phase with its AVNI count question; a new material; one material's edit form."""
-    from invoices import setup
-    from invoices.models import PHASES, AvniCount, Material, SetupChange, VendorRate
+    from invoices import list_files, setup
+    from invoices.models import PHASES, AvniCount, KitItem, Material, SetupChange, VendorRate
     from mastersheet.models import UNITS
 
     material = get_object_or_404(Material, pk=pk) if pk else None
@@ -386,10 +445,14 @@ def materials_page(request, pk=None):
     for material_id, question in AvniCount.objects.filter(city=None).order_by("question").values_list("material_id", "question"):
         counts.setdefault(material_id, []).append(question)
     suppliers = {}
-    for material_id, name in VendorRate.objects.values_list("material_id", "vendor__name").distinct():
+    for material_id, name in VendorRate.objects.filter(vendor__city__in=context["cities"]).values_list("material_id", "vendor__name").distinct():
         suppliers.setdefault(material_id, set()).add(name)
     rows = [{"material": item, "count": ", ".join(counts.get(item.pk, [])), "vendors": sorted(suppliers.get(item.pk, ()))}
             for item in Material.objects.order_by("-is_active", "phase", "display_order", "name")]
+    if list_files.wanted(request):
+        return list_files.materials_file(rows, KitItem.objects.filter(city__in=context["cities"]).select_related(
+            "city__name", "material", "created_by").order_by("city__name__city_name", "kit_type", "phase", "material__display_order",
+                                                             "-valid_from", "-id"))
     context.update({"rows": rows, "material": material, "units": UNITS, "phases": PHASES, "can_change": setup.every_city(request.user),
                     "questions": setup.count_questions(), "chosen_counts": counts.get(material.pk, []) if material else [],
                     "history": SetupChange.objects.filter(kind__in=("material", "count")).select_related("user")[:50]})
@@ -403,8 +466,11 @@ TABS = (("dashboard", "Overview"), ("bills", "All bills"), ("to_bill", "Houses t
 
 
 DEFAULT_CITY = "pune"
-BILL_FILTERS = ("status", "source", "vendor", "month", "q")
-BILL_FROM = (("page", "This page"), ("trial", "Trial"), ("copied", "Old screen"))
+BILL_DATES = ("cycle", "from", "to", "month", "fy")      # month and fy: links from before the shared date filter
+BILL_FILTERS = ("status", "source", "vendor", "q", "paper", "payment") + BILL_DATES
+BILL_FROM = (("new", "New form, with trial"), ("page", "New form, without trial"), ("trial", "Trial only"), ("copied", "Old screen"))
+BILL_PAPER = (("yes", "Collected"), ("no", "Not collected"))
+BILL_PAYMENT = (("given", "Date given"), ("none", "Date not given"), ("undated", "Paid without a date"))
 CITY_COOKIE, BILLS_COOKIE = "invoices_city", "invoices_bills"
 
 
@@ -430,8 +496,8 @@ def chosen_month(request, today):
 
 TITLES = {"dashboard": "Invoices overview", "bills": "All bills", "to_bill": "Houses to bill", "requests": "Requests",
           "vendors": "Vendors", "materials": "Materials and kits", "rates": "Vendor rates", "kits": "Kits",
-          "downloads": "Downloads", "": "New invoice"}
-SUB_PAGES = {"kits": "materials", "rates": "vendors", "downloads": "dashboard"}
+          "downloads": "Downloads", "not_given": "Completed, material not given", "": "New invoice"}
+SUB_PAGES = {"kits": "materials", "rates": "vendors", "downloads": "dashboard", "not_given": "dashboard"}
 
 
 def trail(*parts):
@@ -482,6 +548,8 @@ def dashboard_page(request):
         context["ready_amount"] = sum(card["expected"] for card in cards)
         context["waiting_houses"] = sum(card["waiting_houses"] for card in cards)
         context["waiting_challans"] = sum(card["challans_waiting"] for card in cards)
+        without, since, until = dashboard.completed_not_given(context["city"], today)
+        context.update(not_given_houses=len(without), not_given_billed=sum(1 for row in without if row["bills"]), not_given_since=since)
     return render(request, "invoices/dashboard.html", context)
 
 
@@ -509,8 +577,9 @@ def worksheet_page(request, vendor_id=None, pk=None):
         return render(request, "invoices/refused.html", {"message": "You do not bill for this city."}, status=403)
     if invoice is not None and invoice.source == "copied":
         return bill_view(request, invoice)
-    from invoices import switch
+    from invoices import marks, switch
     from invoices.models import QuantityReason
+    from utils import day_range
 
     cities = cities_for(request.user)
     if invoice is None:
@@ -520,30 +589,24 @@ def worksheet_page(request, vendor_id=None, pk=None):
         title = "Bill {}".format(invoice.bill_number) if invoice.bill_number else "Draft bill"
         crumbs = trail(("All bills", reverse("invoices:bills") + "?city={}".format(vendor.city_id)),
                        ("{}, {}".format(vendor.name, "bill " + invoice.bill_number if invoice.bill_number else "draft bill"), ""))
+    days = day_range.context(request.GET)
     return render(request, "invoices/worksheet.html", {
-        "title": title, "crumbs": crumbs,
+        "title": title, "crumbs": crumbs, "ranges_json": page_json(day_range.ranges(days["day_range_options"])),
+        "day_range": days["day_range"], "day_range_options": days["day_range_options"],
         "vendor": vendor, "city": vendor.city, "invoice": invoice,
         "slums_json": page_json(slums_of([vendor.city])),
+        "marks_json": page_json({"id": invoice.pk, "status": invoice.status, "marks": marks.panel(invoice)} if invoice else None),
         "invoice_json": page_json(invoice_json(invoice) if invoice else None), "cities": cities,
         "vendor_name_json": page_json(vendor.name), "phases": PHASES, "mode_banner": switch.banner(vendor.city),
         "mode": switch.mode_for(vendor.city), "one_sponsor": compose.one_sponsor(vendor.city), "quantity_reasons_json": page_json(QuantityReason.offered()),
-        "can_check": can_check_challans(request.user, vendor.city_id),
     })
-
-
-def can_check_challans(user, city_id):
-    """Check now (verify a challan directly) is offered only to the group of the challan's last level, Accounts."""
-    from verification.services import steps
-
-    levels = steps.chain("challan", city_id)
-    return bool(levels) and steps.holds(user, levels[-1])
 
 
 def bill_view(request, invoice):
     """A bill copied from the old screen, read only: every item with its houses, the totals and the history."""
     from collections import OrderedDict
 
-    from invoices import money, switch
+    from invoices import marks, money, switch
     from invoices.models import PHASE_NAMES
 
     groups = OrderedDict()
@@ -559,7 +622,9 @@ def bill_view(request, invoice):
         old_total = money.round2(money.to_decimal(old.get("total"))) if old.get("total") not in (None, "") else None
     except Exception:
         old_total = None
-    vendor = invoice.vendor
+    vendor, events = invoice.vendor, list(invoice.events.select_related("user").order_by("-id")[:50])
+    for event in events:
+        event.text = marks.event_text(event)
     return render(request, "invoices/bill_view.html", {
         "title": "Bill {}".format(invoice.bill_number), "invoice": invoice, "vendor": vendor, "city": vendor.city,
         "crumbs": trail(("All bills", reverse("invoices:bills") + "?city={}".format(vendor.city_id)),
@@ -568,9 +633,10 @@ def bill_view(request, invoice):
         "house_count": len(houses), "charges": invoice.transport + invoice.loading,
         "old_total": old_total, "lines_total": lines_total,
         "old_differs": old_total is not None and abs(old_total - lines_total) >= money.to_decimal("0.01"),
-        "closed": switch.old_screen_closed(vendor.city_id),
+        "closed": switch.old_screen_closed(vendor.city_id), "gone": bills.old_gone(invoice),
+        "can_cancel": invoice.status == "entered" or invoice.status == "paid" and request.user.is_superuser,
         "old_link": reverse("admin:mastersheet_invoice_change", args=[invoice.old_invoice_id]) if invoice.old_invoice_id else "",
-        "events": invoice.events.select_related("user").order_by("-id")[:50],
+        "events": events, "marks_json": page_json({"id": invoice.pk, "status": invoice.status, "marks": marks.panel(invoice)}),
     })
 
 
@@ -590,93 +656,302 @@ def bill_paid(request, pk):
 
 
 @accounts_required
-@require_GET
-def bills_page(request):
-    from dateutil.relativedelta import relativedelta
+@require_POST
+def bill_cancel(request, pk):
+    """Cancel from the read-only view of a copied bill whose old bill was deleted in the old screen."""
+    invoice = get_object_or_404(Invoice.objects.select_related("vendor"), pk=pk)
+    if not bills.can_bill(request.user, bills.bill_city(invoice)):
+        return HttpResponseForbidden("You do not bill for this city.")
+    try:
+        bills.cancel(invoice, request.user, request.POST.get("reason"))
+        messages.success(request, "Bill {} cancelled.".format(invoice.bill_number))
+    except bills.Refused as problem:
+        messages.error(request, problem.message + ".")
+    return redirect(reverse("invoices:invoice", args=[invoice.pk]))
 
-    from invoices.dashboard import in_city
-    from invoices.models import STATUSES
 
-    saved = QueryDict(request.COOKIES.get(BILLS_COOKIE, ""))
-    if not any(key in request.GET for key in BILL_FILTERS + ("page",)) and any(saved.get(key) for key in BILL_FILTERS):
-        restored = QueryDict(mutable=True)
-        if request.GET.get("city", "").isdecimal():
-            restored["city"] = request.GET["city"]
-        for key in BILL_FILTERS:
-            if saved.get(key):
-                restored[key] = saved[key][:100]
-        return redirect(reverse("invoices:bills") + "?" + restored.urlencode())
-    context = tab_context(request, "bills")
+def bill_filters(params):
+    """The filters of All bills that are set, as an address; the dates as the shared date filter writes them."""
+    from utils import day_range
+
     kept = QueryDict(mutable=True)
     for key in BILL_FILTERS:
-        if request.GET.get(key):
-            kept[key] = request.GET[key][:100]
-    if kept.urlencode() != saved.urlencode():
-        request.invoices_remember = dict(getattr(request, "invoices_remember", {}), **{BILLS_COOKIE: kept.urlencode()})
-    rows = Invoice.objects.none()
-    if context["city"] is not None:
-        rows = in_city(Invoice.objects.all(), context["city"]).select_related("vendor").order_by("-created_on", "-id")
-        status, vendor, number = request.GET.get("status", ""), request.GET.get("vendor", ""), request.GET.get("q", "").strip()[:100]
-        if status == "practice":
-            rows = rows.filter(is_practice=True)
-        elif status == "counted":
-            rows = rows.filter(status__in=("entered", "paid"), is_practice=False)
-        elif status in dict(STATUSES):
-            rows = rows.filter(status=status, is_practice=False)
-        source = request.GET.get("source", "")
-        if source == "trial":
-            rows = rows.filter(is_practice=True)
-        elif source == "page":
-            rows = rows.filter(source="page", is_practice=False)
-        elif source == "copied":
-            rows = rows.filter(source="copied")
-        if vendor.isdecimal():
-            rows = rows.filter(vendor_id=int(vendor))
-        if number:
-            rows = rows.filter(pk__in=Invoice.objects.filter(
-                Q(bill_number__icontains=number) | Q(vendor__name__icontains=number) | Q(lines__slum__name__icontains=number)
-                | Q(lines__challan_number__iexact=number) | Q(lines__houses__household_number__iexact=number)).values("pk"))
-        if request.GET.get("month"):
-            month = chosen_month(request, datetime.date.today())
-            rows = rows.filter(bill_date__gte=month, bill_date__lt=month + relativedelta(months=1))
-    from django.core.paginator import Paginator
+        if key not in BILL_DATES and params.get(key):
+            kept[key] = params[key].replace("\0", "")[:100]
+    if kept.get("status") == "practice":        # links from before Trial was in From
+        kept.pop("status")
+        kept["source"] = "trial"
+    for key, value in day_range.query(day_range.read(params)).items():
+        kept[key] = value
+    return kept
+
+
+def unknown_filters(params, kept, vendors):
+    """The names of the filters whose value is not one of the choices: such an address shows no bill, never every bill."""
+    from utils import day_range
+
+    known = (("status", "Status", dict(BILL_STATUSES)), ("source", "From", dict(BILL_FROM)),
+             ("vendor", "Vendor", {str(vendor.pk) for vendor in vendors}), ("paper", "Paper bill", dict(BILL_PAPER)),
+             ("payment", "Payment", dict(BILL_PAYMENT)))
+    found = [name for key, name, choices in known if kept.get(key) and kept[key] not in choices]
+    cycle = (params.get("cycle") or "").strip()
+    if cycle == day_range.CUSTOM:
+        wrong = any((params.get(key) or "").strip() and not day_range.iso_day(params[key]) for key in ("from", "to"))
+    else:
+        wrong = not kept.get("cycle") and any((params.get(key) or "").strip() for key in ("cycle", "month", "fy"))
+    return found + (["Bill date"] if wrong else [])
+
+
+def bill_rows(city, asked):
+    """The bills of a city the filters leave, the latest added first."""
+    from invoices.dashboard import of_city
+    from invoices.models import STATUSES, InvoiceHouse, InvoiceLine
+    from utils import day_range
+
+    rows = of_city(city).select_related("vendor", "collected_by").order_by("-created_on", "-id")
+    status, source, number = asked.get("status", ""), asked.get("source", ""), asked.get("q", "").strip()
+    if status == "counted":
+        rows = rows.filter(status__in=("entered", "paid"), is_practice=False)
+    elif status in ("entered", "paid"):
+        rows = rows.filter(status=status)        # as the badges Not paid and Paid, trial bills too
+    elif status in dict(STATUSES):
+        rows = rows.filter(status=status, is_practice=False)
+    if source == "new":
+        rows = rows.filter(source="page")
+    elif source == "trial":
+        rows = rows.filter(is_practice=True)
+    elif source == "page":
+        rows = rows.filter(source="page", is_practice=False)
+    elif source == "copied":
+        rows = rows.filter(source="copied")
+    paper, payment = asked.get("paper", ""), asked.get("payment", "")
+    if paper == "yes":
+        rows = rows.filter(status__in=("entered", "paid")).exclude(collected_on=None)
+    elif paper == "no":
+        rows = rows.filter(collected_on=None, status__in=("entered", "paid"))
+    if payment == "given":
+        rows = rows.exclude(payment_date=None)
+    elif payment == "none":
+        rows = rows.filter(payment_date=None, status__in=("entered", "paid"))
+    elif payment == "undated":
+        rows = rows.filter(payment_date=None, status="paid")
+    if asked.get("vendor"):
+        rows = rows.filter(vendor_id=as_id(asked["vendor"]) or 0)
+    if number:
+        lines, houses = InvoiceLine.objects.order_by(), InvoiceHouse.objects.order_by()
+        rows = rows.filter(
+            Q(bill_number__icontains=number) | Q(vendor__name__icontains=number)
+            | Q(pk__in=lines.filter(Q(slum__name__icontains=number) | Q(challan_number__iexact=number)).values("invoice"))
+            | Q(pk__in=houses.filter(household_number__iexact=number).values("line__invoice")))
+    return day_range.narrow(rows, "bill_date", day_range.read(asked))
+
+
+BILL_STATUSES = (("counted", "Entered or paid"), ("entered", "Not paid"), ("paid", "Paid"), ("draft", "Draft"), ("cancelled", "Cancelled"))
+
+
+def filter_words(city, kept, vendors, unknown=()):
+    """[(filter, what was chosen)] of a list of bills, for its Excel file."""
+    from utils import day_range
+
+    chosen = {"vendor": {str(vendor.pk): vendor.name for vendor in vendors}, "status": dict(BILL_STATUSES), "source": dict(BILL_FROM),
+              "paper": dict(BILL_PAPER), "payment": dict(BILL_PAYMENT), "q": {kept.get("q"): kept.get("q")}}
+    words = [(name, chosen[key].get(kept.get(key), "")) for key, name in (
+        ("status", "Status"), ("source", "From"), ("vendor", "Vendor"), ("paper", "Paper bill"), ("payment", "Payment"), ("q", "Search"))]
+    words.insert(3, ("Bill date", day_range.read(kept)["dates"]))
+    return [("City", str(city))] + [(name, "Not known, so no bill is shown" if name in unknown else value or "All") for name, value in words]
+
+
+def bill_vendors(city):
+    """The Vendor choice of All bills: the city's own vendors, and those of other cities with a bill here."""
+    from invoices.dashboard import billed_vendors
     from invoices.models import Vendor
 
-    trial_count = in_city(Invoice.objects.filter(is_practice=True), context["city"]).count() if context["city"] else 0
-    context.update(page=Paginator(rows, 50).get_page(request.GET.get("page")), statuses=[pair for pair in STATUSES if pair[0] not in ("entered", "paid")], sources=BILL_FROM, trial_count=trial_count,
-                   vendors=Vendor.objects.filter(city=context["city"]).order_by("name") if context["city"] else [],
-                   query=request.GET, filtered=bool(kept))
+    if city is None:
+        return []
+    return list(Vendor.objects.filter(Q(city=city) | Q(pk__in=billed_vendors(city).values("pk"))).select_related("city__name").order_by("name", "id"))
+
+
+@accounts_required
+@require_GET
+def bills_page(request):
+    from django.core.paginator import Paginator
+
+    from invoices import list_files, marks
+    from utils import day_range
+
+    saved = QueryDict(request.COOKIES.get(BILLS_COOKIE, ""))
+    context = tab_context(request, "bills")
+    city = context["city"]
+    vendors = bill_vendors(city)
+    if not any(key in request.GET for key in BILL_FILTERS + ("page", "format")):
+        restored = bill_filters(saved)
+        if restored.get("vendor") and restored["vendor"] not in {str(vendor.pk) for vendor in vendors}:
+            restored.pop("vendor")
+            messages.info(request, "Bills of every vendor: the vendor chosen before has no bill in {}.".format(city))
+        if restored:
+            if request.GET.get("city", "").isdecimal():
+                restored["city"] = request.GET["city"]
+            return redirect(reverse("invoices:bills") + "?" + restored.urlencode())
+    kept = bill_filters(request.GET)
+    unknown = unknown_filters(request.GET, kept, vendors)
+    rows = Invoice.objects.none() if unknown or city is None else bill_rows(city, kept)
+    if list_files.wanted(request) and city is not None:
+        return list_files.bills_file(("bills", city), rows, filter_words(city, kept, vendors, unknown))
+    if not unknown and kept.urlencode() != saved.urlencode():
+        request.invoices_remember = dict(getattr(request, "invoices_remember", {}), **{BILLS_COOKIE: kept.urlencode()})
+    page = Paginator(rows, 50).get_page(request.GET.get("page"))
+    notes = marks.notes_of([bill.pk for bill in page])
+    for bill in page:
+        bill.notes, bill.gap = notes.get(bill.pk, []), bills.difference(bill)
+    from_all = QueryDict(kept.urlencode(), mutable=True)
+    if from_all.get("source") and not unknown and not page.paginator.count:     # a vendor with old bills only
+        from_all.pop("source")
+        context.update(from_all=from_all.urlencode(), from_all_count=bill_rows(city, from_all).count())
+    context.update(
+        page=page, statuses=BILL_STATUSES, sources=BILL_FROM,
+        papers=BILL_PAPER, payments=BILL_PAYMENT, vendors=vendors, query=kept, filtered=bool(kept or unknown), unknown=unknown,
+        trials=rows.filter(is_practice=True).count(), address=kept.urlencode(),
+        trial_count=bill_rows(city, {"source": "trial"}).count() if kept.get("source") == "trial" and city is not None else 0,
+        today=datetime.date.today(), **day_range.context(kept))
     return render(request, "invoices/bills.html", context)
+
+
+@accounts_required
+@require_POST
+def bill_marks(request):
+    """The ticked bills of All bills: paper bill collected or not, or one payment date; back to the same list."""
+    from invoices import marks
+
+    back = bill_filters(request.POST) or QueryDict("status=", mutable=True)
+    for key in ("city", "page"):
+        if as_id(request.POST.get(key)):
+            back[key] = request.POST[key].strip()
+    action = request.POST.get("action", "")
+    try:
+        changed, same, refused = marks.mark_many(request.user, request.POST.getlist("bill"), action, request.POST.get("day"))
+    except bills.Refused as problem:
+        messages.error(request, problem.message + ".")
+    else:
+        if changed or same:
+            messages.success(request, "{}: {} bill{}.{}".format(
+                marks.MANY[action], changed, "" if changed == 1 else "s", " {} already so.".format(same) if same else ""))
+        for reason, numbers in refused.items():
+            messages.error(request, "Not done for {}: {}.".format(", ".join(numbers), reason[0].lower() + reason[1:]))
+    return redirect(reverse("invoices:bills") + "?" + back.urlencode())
 
 
 @accounts_required
 @require_GET
 def to_bill_page(request):
     from invoices import desk
+    from utils import day_range
 
     context = tab_context(request, "to_bill")
-    groups = []
+    context.update(day_range.context(request.GET))
+    chosen, groups = context["day_range"], []
     if context["city"] is not None:
         today = datetime.date.today()
         for card in desk.cards(context["city"], today):
             for group in card["groups"]:
+                if not day_range.holds(chosen, group["challan"]["day"]):
+                    continue
                 groups.append({"vendor": card["vendor"], "group": group, "phase": PHASE_NAMES.get(group["phase"], group["phase"]),
                                "waiting_days": (today - group["challan"]["day"]).days if group["challan"]["day"] else None})
+    if request.GET.get("format") == "xlsx":
+        return to_bill_file(context["city"], groups, request.GET.get("q", "")[:100], chosen)
     context["groups"] = groups
     return render(request, "invoices/to_bill.html", context)
+
+
+TO_BILL_COLUMNS = (("Vendor", 34), ("Slum", 30), ("Phase", 16), ("Challan", 12), ("Delivered", 12), ("Houses", 8), ("House numbers", 40),
+                   ("State", 10), ("What it waits for", 70), ("Days", 8))
+
+
+def to_bill_file(city, groups, search, chosen):
+    """The list as Excel. The search is the page's own: every word is somewhere in the row (pages.js, data-filter)."""
+    from verification.services import list_files
+
+    words, lines = re.split(r"[\s,]+", search.lower()), []
+    for row in groups:
+        group, day = row["group"], row["group"]["challan"]["day"]
+        ready = group["state"] == "ready"
+        why = (group.get("questions") if ready else group["waiting"]) or []
+        line = [row["vendor"].name, str(group["slum"] or ""), str(row["phase"]), group["challan"]["number"], day.strftime("%d-%m-%Y") if day else "",
+                group["houses_to_bill"], ", ".join(group.get("house_numbers") or []), "Ready" if ready else "Waiting", "; ".join(why), row["waiting_days"]]
+        text = " ".join(str(part) for part in line[:4] + [day.strftime("%d-%b") if day else ""] + line[5:8] + list(why if ready else why[:3]) + [line[9]])
+        if all(word in text.lower() for word in words):
+            lines.append(line)
+    return list_files.answer("houses-to-bill", [("Houses to bill", TO_BILL_COLUMNS, lines)], [
+        ["City", str(city or "")], ["Delivery date", chosen["dates"] or "Every date"], ["Search", search]])
+
+
+@accounts_required
+@require_GET
+def not_given_page(request):
+    """The filters and an empty table; not_given.js asks api.not_given_json for the houses."""
+    from utils import day_range
+
+    context = tab_context(request, "not_given")
+    asked = not_given_asked(request)
+    context.update(asked=asked, phase_choices=[pair for pair in PHASES if pair[0] != "st"],
+                   every="all" in (asked["cycle"], asked["fy"]), **day_range.context(asked))
+    return render(request, "invoices/not_given.html", context)
+
+
+PREVIEW_ROWS = 25
+
+
+def old_download_links(city, address):
+    """The list of old downloads with the links to the new ones, for the filters of the page."""
+    from invoices import downloads
+
+    found = []
+    for old, texts in zip(downloads.OLD_DOWNLOADS, downloads.old_to_new()):
+        show, file = "", reverse("invoices:download", args=[old.kind]) + "?" + address if old.kind in downloads.BUILDERS else ""
+        if old.kind == downloads.PREVIEW:
+            show = "#inv-report-rows"
+        elif old.kind in downloads.PAGES:
+            show = reverse("invoices:" + downloads.PAGES[old.kind]) + "?city={}".format(city.id)
+        elif old.kind == "database":
+            show = reverse("admin:app_list", args=["mastersheet"])
+        elif old.pivot is not None:
+            show = "?{}{}#inv-pivot".format(address, "&" + urlencode(old.pivot) if old.pivot else "")
+            file = "" if old.kind == downloads.PIVOT else file
+        found.append({"texts": texts, "show": show, "file": file})
+    return found
 
 
 @accounts_required
 @require_GET
 def downloads_page(request):
-    from invoices.downloads import KINDS
+    """The Accounts reports: one choice of filters for every file, and what it holds before it is downloaded."""
+    from django.core.paginator import Paginator
 
-    from invoices.dashboard import financial_year_start
+    from invoices import house_report
+    from invoices.downloads import KINDS, OLD_NOTES, PIVOT
+    from invoices.house_report import Cross
+    from utils import day_range
 
-    context = tab_context(request, "downloads")
-    first = financial_year_start(datetime.date.today()).year
-    context.update(kinds=KINDS, years=["{}-{:02d}".format(year, (year + 1) % 100) for year in range(first, max(first - 6, 2017), -1)],
-                   year=request.GET.get("fy", ""))
+    context, default = tab_context(request, "downloads"), house_report.this_year(datetime.date.today())
+    if context["city"] is not None:
+        asked = house_report.read(request.GET, context["city"], default)
+        number = min(as_id(request.GET.get("page")) or 1, 10 ** 6)
+        pivot = house_report.pivot_choice(request.GET)
+        table = Cross(pivot["rows"], pivot["cols"], pivot["value"])
+        sums, rows = house_report.preview(asked, number, PREVIEW_ROWS, table)
+        query = QueryDict(mutable=True)
+        query.update(house_report.query(asked))
+        address = query.urlencode()
+        context.update(
+            house_report.choices(context["city"]), asked=asked, address=address, hidden=query.items(), header=house_report.HEADER, rows=rows,
+            files=[kind for kind in KINDS if kind[0] in ("house_wise", "summary")],
+            kinds=[kind for kind in KINDS if kind[0] not in ("house_wise", "summary")],
+            sums=sums, bill_count=len(sums.bills), house_count=len(sums.houses), total=house_report.as_rupees(sums.money["total"]),
+            page=Paginator(range(sums.rows), PREVIEW_ROWS).get_page(number), sources=house_report.FROM, payments=house_report.PAYMENT,
+            fields=[(key, name) for key, (name, read) in house_report.FIELDS.items()], values=house_report.VALUES.items(),
+            across=[(key, name) for key, (name, read) in house_report.FIELDS.items() if key not in house_report.LONG],
+            pivot=pivot, pivot_kept=pivot.items() if pivot != house_report.PIVOT else (), pivot_address=urlencode(pivot),
+            table=table.on_page(), pivot_kind=PIVOT, old_downloads=old_download_links(context["city"], address), old_notes=OLD_NOTES, **day_range.context(request.GET, default=default))
     return render(request, "invoices/downloads.html", context)
 
 
@@ -685,19 +960,17 @@ def downloads_page(request):
 def download(request, kind):
     from django.http import Http404, HttpResponse
 
-    from invoices import downloads
+    from invoices import downloads, house_report
 
-    if kind not in downloads.BUILDERS:
+    if kind not in downloads.BUILDERS and kind != downloads.NOT_GIVEN:
         raise Http404()
     cities, city = chosen_city(request)
     if city is None:
         return HttpResponseForbidden("You do not cover any city.")
     today = datetime.date.today()
-    since, until = None, None
-    year = request.GET.get("fy", "")
-    if len(year) >= 4 and year[:4].isdigit() and 2000 <= int(year[:4]) <= 2100:
-        since, until = datetime.date(int(year[:4]), 4, 1), datetime.date(int(year[:4]) + 1, 3, 31)
-    name, data = downloads.workbook(kind, city, today, since, until)
+    name, data = downloads.workbook(
+        kind, city, today, asked=not_given_asked(request), choice=house_report.pivot_choice(request.GET),
+        filters=house_report.read(request.GET, city, house_report.this_year(today)))
     response = HttpResponse(data, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"] = 'attachment; filename="{}"'.format(name)
     response["Cache-Control"] = "private, no-store"
@@ -716,4 +989,4 @@ def delete_trials(request):
     except bills.Refused as problem:
         return HttpResponseForbidden(problem.message)
     messages.success(request, "{} trial bill{} of {} deleted.".format(count, "" if count == 1 else "s", city))
-    return redirect(reverse("invoices:bills") + "?city={}&status=practice".format(city.id))
+    return redirect(reverse("invoices:bills") + "?city={}&source=trial".format(city.id))

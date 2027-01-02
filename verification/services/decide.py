@@ -3,13 +3,14 @@
 from django.db import transaction
 from django.utils import timezone
 
+from utils.asked import plain_text
 from verification.models import (
     CHALLAN, CHALLAN_HOUSE, EXCEPTION_NAMES, FACTSHEET, MONITORING, OPEN_STATUSES, REJECTED, VERIFIED, WAITING, WITHDRAWN, CheckPoint, Event, Gap, GapNote,
     Item,
 )
-from verification.services import gaps, steps, system_checks
+from verification.services import agreement_check, gaps, steps, system_checks
 
-MIN_REASON = 10
+MIN_REASON, MOST_TEXT = 10, 4000
 PHASE_NAMES = {"p1": "Phase 1", "p2": "Phase 2", "p3": "the door", "st": "the septic tank"}
 OTHER = "OTHER"
 
@@ -33,17 +34,37 @@ def locked(item_id):
     return item
 
 
-def monitored_first(item, step):
-    """A level that needs monitoring refuses a challan while a house on it has no monitoring visit for its phase."""
-    if item.kind != CHALLAN or not step.needs_monitoring:
-        return
-    from verification.services import monitoring
+def plural(houses):
+    return "house{} {}".format("" if len(houses) == 1 else "s", ", ".join(houses))
 
-    held = monitoring.unmonitored_on_challan(item)
-    if held:
-        raise Refused("Not yet: no monitoring visit for {} of house {}. The data team links a visit or accepts it "
-                      "as an exception on the household's page.".format(PHASE_NAMES.get(item.phase, "this phase"),
-                                                                        ", ".join(held)), 400)
+
+def asked_first(item, step):
+    """[{text, houses}]: what this level asks for before it passes a challan and is not there yet. Sending back is free."""
+    from verification.services import agreements, monitoring, scope
+
+    found = []
+    if item.kind != CHALLAN:
+        return found
+    if step.needs_monitoring:
+        houses = monitoring.unmonitored_on_challan(item)
+        if houses:
+            setting = scope.setting_for(item.city_id)
+            visit = "monitoring visit" if setting and setting.monitoring_rule == "visit" else "checked monitoring visit"
+            found.append({"houses": list(houses), "text": "Not yet: no {} for {} of {}. The data team checks or links a visit, or "
+                          "accepts it without one on the household page.".format(
+                              visit, PHASE_NAMES.get(item.phase, "this phase"), plural(houses))})
+    if step.needs_agreement:
+        houses = agreements.unverified_on_challan(item)
+        if houses:
+            found.append({"houses": list(houses), "text": "Not yet: the agreement of {} is not verified. The data team checks it "
+                          "in the Agreements list.".format(plural(houses))})
+    return found
+
+
+def may_pass(item, step):
+    asked = asked_first(item, step)
+    if asked:
+        raise Refused(" ".join(row["text"] for row in asked), 400)
 
 
 def due(user, item, fingerprint, step_order):
@@ -60,12 +81,21 @@ def due(user, item, fingerprint, step_order):
     allowed, reason = steps.may_decide(user, item)
     if not allowed:
         raise Refused(reason, 403)
-    monitored_first(item, step)
     return step
 
 
 def clean(text):
-    return (text or "").strip()
+    text = plain_text(text)
+    if len(text) > MOST_TEXT:
+        raise Refused("Write at most {} characters".format(MOST_TEXT))
+    return text
+
+
+def lift_days(value):
+    days = agreement_check.days_from(value)
+    if days is None:
+        raise Refused("Older delivery dates can be allowed for 0 to {} days".format(agreement_check.MAX_DAYS))
+    return days
 
 
 def advance(item, step, now):
@@ -85,132 +115,125 @@ def record(item, step, user, kind, now, **fields):
     )
 
 
-@transaction.atomic
-def verify(user, item_id, fingerprint, step_order, seen=(), comment=""):
-    """Every point is right. Findings the system raised must have been ticked as seen."""
-    now = timezone.now()
-    item = locked(item_id)
-    step = due(user, item, fingerprint, step_order)
-    first = step.order == steps.chain(item.kind, item.city_id)[0].order
-    if system_checks.stops(item.findings) and (first or not item.exception):
-        raise Refused("This cannot be verified as it is: {}. {}".format(
-            "; ".join(finding["text"] for finding in system_checks.stops(item.findings)), system_checks.STOP_HINT))
-    unseen = [finding["text"] for finding in item.findings if finding["code"] not in set(seen)]
-    if unseen:
-        raise Refused("Tick what the system found as seen first: {}".format("; ".join(unseen)))
-    points = {point.code: True for point in points_of(item.kind)}
-    if first:
+def first_level(item, step, cache=None):
+    return step.order == steps.chain(item.kind, item.city_id, cache)[0].order
+
+
+def stopped(item, step, cache=None):
+    """The findings that stop a verification; after an exception at the first level the later levels may agree with it."""
+    return system_checks.stops(item.findings) if first_level(item, step, cache) or not item.exception else []
+
+
+def stop_text(stops, paper="This"):
+    return "{} cannot be verified as it is: {}. {}".format(
+        paper, "; ".join(finding["text"] for finding in stops), system_checks.STOP_HINT)
+
+
+def pass_level(item, step, user, now, seen, comment):
+    """Write one verification at one level."""
+    if first_level(item, step):
         item.exception = False
     advance(item, step, now)
     item.save()
-    event = record(item, step, user, "verified", now, points=points, seen=list(seen), comment=clean(comment))
+    event = record(item, step, user, "verified", now, points={point.code: True for point in points_of(item.kind)},
+                   seen=list(seen), comment=clean(comment))
     if item.kind == CHALLAN_HOUSE and seen:
         gaps.accept_for_item(item, user, "other", clean(comment) or "Seen and accepted when verifying", gaps.ON_LINE, now)
     return event
 
 
-SECOND_PERSON = "You checked this challan at the data team's level; a second person verifies it for Accounts"
+@transaction.atomic
+def verify(user, item_id, fingerprint, step_order, seen=(), comment="", days=0):
+    """Every point is right. Findings the system raised must have been ticked as seen. `days`: how long the field team may
+    enter older delivery dates in AVNI once an agreement is verified."""
+    now, days = timezone.now(), lift_days(days)
+    item = locked(item_id)
+    step = due(user, item, fingerprint, step_order)
+    may_pass(item, step)
+    stops = stopped(item, step)
+    if stops:
+        raise Refused(stop_text(stops))
+    unseen = [finding["text"] for finding in item.findings if finding["code"] not in set(seen)]
+    if unseen:
+        raise Refused("Tick what the system found as seen first: {}".format("; ".join(unseen)))
+    event = pass_level(item, step, user, now, seen, comment)
+    agreement_check.mark(item, days)
+    return event
 
 
-def passed_a_level(user, item):
-    """The user already passed this version of the challan at a level, so a direct check would be their second."""
-    return Event.objects.filter(item=item, user=user, kind__in=steps.PASSES, fingerprint=item.fingerprint).exists()
+NOT_A_CHALLAN = "Only a challan and its houses can be checked from a bill"
 
 
 def direct_blockers(user, item):
-    """[{text, houses}]: why Accounts cannot verify this challan directly right now, read-only, before they try."""
-    from verification.permissions import city_ids
-    from verification.services import monitoring
+    """[{text, houses, waiting_for}]: why the user cannot verify this challan from a bill right now, read-only, before
+    they try. `waiting_for` is set when it waits at a level that is not theirs."""
+    def say(text, houses=(), waiting_for=""):
+        return {"text": text, "houses": list(houses), "waiting_for": waiting_for}
 
     if item.kind != CHALLAN:
-        return [{"text": "Only a challan and its houses can be verified directly by Accounts", "houses": []}]
+        return [say(NOT_A_CHALLAN)]
     if item.status not in OPEN_STATUSES:
-        return [{"text": "This challan was already decided. Reload the page to see how it stands.", "houses": []}]
-    chain = steps.chain(item.kind, item.city_id)
-    if not chain:
-        return [{"text": "No level is set for challans. Ask an administrator.", "houses": []}]
-    last, found = chain[-1], []
-    allowed = city_ids(user)
-    if (not user.groups.filter(pk=last.group_id).exists()
-                                  or (allowed is not None and item.city_id not in allowed)):
-        found.append({"text": "Only the {} team of this city can verify a challan directly. Ask the data team to check it instead."
-                      .format(last.group.name), "houses": []})
-    if passed_a_level(user, item):
-        found.append({"text": SECOND_PERSON, "houses": []})
-    if last.needs_monitoring:
-        held = monitoring.unmonitored_on_challan(item)
-        if held:
-            found.append({"text": "No monitoring visit yet for {} of house{} {}. The data team links a visit or accepts it "
-                                  "without one on the household page.".format(PHASE_NAMES.get(item.phase, "this phase"),
-                                                                             "" if len(held) == 1 else "s", ", ".join(held)),
-                          "houses": list(held)})
-    stops = system_checks.stops(item.findings)
-    if stops:
-        found.append({"text": "This challan cannot be verified as it is: {}. {}".format(
-            "; ".join(finding["text"] for finding in stops), system_checks.STOP_HINT), "houses": []})
-    return found
+        return [say("This challan was already decided. Reload the page to see how it stands.")]
+    step = steps.due_step(item)
+    if step is None:
+        return [say("No level is set for challans. Ask an administrator.")]
+    if not steps.holds(user, step):
+        return [say("Waiting for {}.".format(steps.called(step)), waiting_for=steps.called(step))]
+    allowed, reason = steps.may_decide(user, item)
+    found = [] if allowed else [say(reason)]
+    found += [say(row["text"], row["houses"]) for row in asked_first(item, step)]
+    stops = stopped(item, step)
+    return found + ([say(stop_text(stops, "This challan"))] if stops else [])
 
 
 @transaction.atomic
 def verify_direct(user, item_id, fingerprint, seen=(), comment=""):
-    """Accounts pass a challan and its open house lines at every level in one decision; agreements are never touched.
+    """Check now on a bill: an ordinary verification of a challan at the level it waits at, for a user who holds that
+    level, together with its open house lines that wait for the same user. It moves one level on.
 
-    The same rules as at the Accounts level: the paper unchanged, findings seen, the needs-monitoring rule, the city.
-    A house line the system stops stays open and is returned in "left".
+    {events, passed, left, done, waiting_for}: `left` are the house lines that wait for somebody else or that the
+    system stops; `done` says the challan is verified at every level, `waiting_for` names the level it waits at next.
+    Agreements are never touched.
     """
-    from verification.permissions import city_ids
-
-    now = timezone.now()
     item = locked(item_id)
     if item.kind != CHALLAN:
-        raise Refused("Only a challan and its houses can be verified directly by Accounts")
-    if item.status not in OPEN_STATUSES:
-        raise Refused("This was already decided. The page shows how it stands now.", 409)
-    if item.fingerprint != fingerprint:
-        raise Refused("This changed in AVNI since you opened it. The page shows how it stands now.", 409)
-    chain = steps.chain(item.kind, item.city_id)
-    if not chain:
-        raise Refused("No level is set for challans. Ask an administrator.", 400)
-    last = chain[-1]
-    allowed = city_ids(user)
-    if (not user.groups.filter(pk=last.group_id).exists()
-                                  or (allowed is not None and item.city_id not in allowed)):
-        raise Refused("Only the {} team of this city can verify a challan directly".format(last.group.name), 403)
-    if passed_a_level(user, item):
-        raise Refused(SECOND_PERSON, 403)
-    monitored_first(item, last)
-    if system_checks.stops(item.findings):
-        raise Refused("This cannot be verified as it is: {}. {}".format(
-            "; ".join(finding["text"] for finding in system_checks.stops(item.findings)), system_checks.STOP_HINT))
+        raise Refused(NOT_A_CHALLAN)
+    lines = list(Item.objects.select_for_update().select_related("slum").filter(
+        kind=CHALLAN_HOUSE, record_uuid=item.record_uuid, status__in=OPEN_STATUSES).order_by("household_number", "id"))
+    now, cache = timezone.now(), steps.chains()     # the levels as they are once every paper is locked
+    step = steps.due_step(item, cache)
+    if item.is_open and step is not None and not steps.holds(user, step):
+        raise Refused("Waiting for {}.".format(steps.called(step)), 403)
+    step = due(user, item, fingerprint, step.order if step else 0)
+    may_pass(item, step)
+    stops = stopped(item, step, cache)
+    if stops:
+        raise Refused(stop_text(stops))
     unseen = [finding["text"] for finding in item.findings if finding["code"] not in set(seen)]
+    passing, left = [(item, step)], []
+    for line in lines:
+        own = steps.due_step(line, cache)
+        if not steps.may_decide(user, line, cache, ())[0] or stopped(line, own, cache):
+            left.append(line)
+            continue
+        passing.append((line, own))
+        unseen += ["house {}: {}".format(line.household_number, finding["text"])
+                   for finding in line.findings if finding["code"] not in set(seen)]
     if unseen:
         raise Refused("Tick what the system found as seen first: {}".format("; ".join(unseen)))
-    passed, left = [item], []
-    for line in Item.objects.select_for_update().filter(kind=CHALLAN_HOUSE, record_uuid=item.record_uuid,
-                                                        status__in=OPEN_STATUSES):
-        (left if system_checks.stops(line.findings) else passed).append(line)
-    unseen = ["house {}: {}".format(line.household_number, finding["text"]) for line in passed[1:]
-              for finding in line.findings if finding["code"] not in set(seen)]
-    if unseen:
-        raise Refused("Tick what the system found as seen first: {}".format("; ".join(unseen)))
-    events = []
-    for paper in passed:
-        paper.exception = False
-        paper.status, paper.step_order, paper.decided_on = VERIFIED, last.order, now
-        paper.rejected_on, paper.escalated = None, False
-        paper.save()
-        events.append(record(paper, last, user, "verified_direct", now,
-                             points={point.code: True for point in points_of(paper.kind)},
-                             seen=[finding["code"] for finding in paper.findings], comment=clean(comment)))
-    return {"events": events, "passed": passed, "left": left}
+    events = [pass_level(paper, level, user, now, [finding["code"] for finding in paper.findings], comment)
+              for paper, level in passing]
+    return {"events": events, "passed": [paper for paper, _ in passing], "left": left,
+            "done": item.status == VERIFIED, "waiting_for": steps.waiting_for(item, cache)}
 
 
 @transaction.atomic
-def verify_with_exception(user, item_id, fingerprint, step_order, category, reason):
+def verify_with_exception(user, item_id, fingerprint, step_order, category, reason, days=0):
     """Pass an item that cannot be confirmed in the usual way, with a category and a reason."""
-    now = timezone.now()
+    now, days = timezone.now(), lift_days(days)
     item = locked(item_id)
     step = due(user, item, fingerprint, step_order)
+    may_pass(item, step)
     if not step.allow_exception:
         raise Refused("Verify with exception is switched off for {}".format(step.name), 403)
     if category not in EXCEPTION_NAMES:
@@ -224,6 +247,7 @@ def verify_with_exception(user, item_id, fingerprint, step_order, category, reas
     event = record(item, step, user, "verified_exception", now, category=category, comment=reason,
                    seen=[finding["code"] for finding in item.findings])
     gaps.accept_for_item(item, user, category, reason, ("no_photo",) + gaps.ON_LINE, now)
+    agreement_check.mark(item, days)
     return event
 
 
@@ -242,13 +266,19 @@ def reject(user, item_id, fingerprint, step_order, points=(), comment=""):
     item.status, item.rejected_on = REJECTED, now
     item.reminded_on, item.reminder_count, item.escalated = None, 0, False
     item.save()
-    return record(item, step, user, "rejected", now, points={code: False for code in wrong}, comment=comment)
+    event = record(item, step, user, "rejected", now, points={code: False for code in wrong}, comment=comment)
+    agreement_check.mark(item)
+    return event
 
 
-def may_reopen(user, item):
+def may_reopen(user, item, cache=None):
+    """A level can take back what it or an earlier level passed; once a paper is verified, any of its levels can.
+    A later level cannot reach back before its turn."""
     if item.status not in (VERIFIED, REJECTED, WAITING) or not steps.covers(user, item.slum):
         return False
-    return any(steps.holds(user, step) for step in steps.chain(item.kind, item.city_id))
+    reached = None if item.status == VERIFIED else steps.due_step(item, cache)
+    return any(steps.holds(user, step) for step in steps.chain(item.kind, item.city_id, cache)
+               if reached is None or step.order <= reached.order)
 
 
 @transaction.atomic
@@ -267,18 +297,25 @@ def reopen(user, item_id, reason):
     item.status, item.step_order = WAITING, chain[0].order if chain else 1
     item.due_since, item.decided_on, item.rejected_on, item.escalated, item.exception = now, None, None, False, False
     item.save()
-    return record(item, None, user, "reopened", now, comment=reason)
+    event = record(item, None, user, "reopened", now, comment=reason)
+    agreement_check.mark(item)
+    return event
 
 
 @transaction.atomic
 def note(user, item_id, text):
+    """Anyone who can open the paper may write on it at any time; the history shows their name and level."""
     item = locked(item_id)
     if not item.slum.has_permission(user):
         raise Refused("This slum is outside your cities", 403)
     text = clean(text)
     if not text:
         raise Refused("Write the note first")
-    return record(item, None, user, "note", timezone.now(), comment=text)
+    levels = [step.name for step in steps.chain(item.kind, item.city_id) if steps.holds(user, step)]
+    event = Event(item=item, kind="note", step_order=item.step_order, step_name=", ".join(levels)[:60], user=user,
+                  fingerprint=item.fingerprint, facts=item.facts, comment=text)
+    event.save()
+    return event
 
 
 @transaction.atomic

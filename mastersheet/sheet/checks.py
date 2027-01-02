@@ -7,6 +7,7 @@ P1 = "phase_one_material_date_str"
 P2 = "phase_two_material_date_str"
 P3 = "phase_three_material_date_str"
 DONE_ON = "completion_date_str"
+NO_AGREEMENT = ("Agreement cancel", "Written-off")      # not counted as agreements, though the date is there
 
 CHECKS = (
     ("missing_date", "A phase date is missing", "A later date is filled but an earlier one is not"),
@@ -15,13 +16,16 @@ CHECKS = (
     ("late_p2", "Phase 2 late", "No phase 2 material more than 8 days after phase 1"),
     ("late_p3", "Phase 3 late", "No door more than 8 days after phase 2"),
     ("late_completion", "Completion late", "Not completed more than 8 days after the last material"),
+    ("completed_not_given", "Completed, material not given",
+     "The toilet is completed but a phase, or bricks, cement, sand, pan or tiles, was not given; the Not given column says which"),
     ("no_registration", "No registration", "Toilet, SBM, invoice or mobilisation data but no household registration"),
     ("material_shifted", "Material shifted", "Material of a phase was moved to another house"),
     ("incorrect_cpod", "Place of defecation contradicts agreement", "Own toilet or SBM instalment, yet an SA agreement exists"),
     ("written_off", "Written off", "Status is Written-off"),
     ("both_forms", "On both toilet forms", "Visits on Daily Reporting and on the new Tracking form"),
     ("no_challan", "Delivered, no challan",
-     "Tracking form households: a phase has a delivery date but no Delivery Register challan lists the house"),
+     "Tracking form households: a phase has a delivery date but no Delivery Register challan lists the house (not "
+     "asked for a phase shifted from or to another house, nor for a written-off house)"),
     ("challan_no_invoice", "Challan, no invoice", "A challan lists the house but no invoice line covers it"),
     ("invoice_no_delivery", "Invoice, no delivery", "An invoice line covers the house for a phase with no delivery date"),
     ("monitoring_due", "Monitoring due",
@@ -38,7 +42,7 @@ CHECKS = (
 SECTIONS = (
     ("rhs", "RHS", ("no_registration", "incorrect_cpod")),
     ("toilet", "Toilet", ("missing_date", "date_order", "late_p1", "late_p2", "late_p3", "late_completion",
-                          "material_shifted", "written_off", "both_forms")),
+                          "completed_not_given", "material_shifted", "written_off", "both_forms")),
     ("monitoring", "Monitoring", ("monitoring_due",)),
     ("accounts", "Challans and invoices", ("no_challan", "challan_no_invoice", "invoice_no_delivery")),
     ("mhm", "MHM", ("cup_take_back", "cup_followup_overdue")),
@@ -61,8 +65,10 @@ def in_order(later, earlier):
 
 
 def date_flags(row):
-    """Sets the old hidden flag columns (a_missing ... c_amb) exactly as the old grid's script did."""
+    """Sets the old hidden flag columns (a_missing ... c_amb) exactly as the old grid's script did; a phase that came from
+    another house keeps its original date, which may be before this house's agreement."""
     get = row.get
+    received = {phase for phase, one in (get("phases") or {}).items() if one.get("received")}
     for key in ("a_missing", "p1_missing", "p2_missing", "p3_missing", "a_amb", "p1_amb", "p2_amb", "p3_amb", "c_amb"):
         row[key] = ""
     if not get(AGREEMENT) and (get(P1) or get(P2) or get(P3) or get(DONE_ON)):
@@ -76,7 +82,7 @@ def date_flags(row):
             row["p3_missing"] = MISSING
         elif not get(P2) and get(DONE_ON):
             row["p2_missing"] = MISSING
-    if not in_order(get(P1), get(AGREEMENT)):
+    if "p1" not in received and not in_order(get(P1), get(AGREEMENT)):
         row["a_amb"] = row["p1_amb"] = WRONG
     if not in_order(get(P2), get(P1)):
         row["p1_amb"] = row["p2_amb"] = WRONG
@@ -99,6 +105,8 @@ def row_checks(row):
         found.append("date_order")
     if row.get("delay_flag") in LATE:
         found.append(LATE[row["delay_flag"]])
+    if row.get("not_given"):
+        found.append("completed_not_given")
     if row.get("no_rhs_flag"):
         found.append("no_registration")
     if row.get("material_shifts"):
@@ -110,7 +118,8 @@ def row_checks(row):
     if row.get("both_forms") == "Yes":
         found.append("both_forms")
     phases = row.get("phases", {})
-    if row.get("toilet_form") == TRACKING_FORM and any(p["delivered"] and not p["challans"] for p in phases.values()):
+    if row.get("toilet_form") == TRACKING_FORM and row.get("status") != "Written-off" and any(
+            p["delivered"] and not p["challans"] and not p.get("moved") for p in phases.values()):
         found.append("no_challan")
     if any(p["challans"] and not p["invoices"] and key != "st" for key, p in phases.items()):
         found.append("challan_no_invoice")

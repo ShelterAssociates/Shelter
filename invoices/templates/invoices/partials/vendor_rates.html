@@ -1,7 +1,7 @@
 {% load invoice_money %}
 <div class="vd-bar">
   <div class="rt-hint">
-    <span>Many materials? Download the Excel, fill one row per material, upload it. You see every row before anything is saved.</span>
+    <span>Many materials? Download the format, fill one row per material, upload it. You see every row before anything is saved.</span>
     <details><summary>What goes in the file?</summary>
       <table class="rt-columns"><tbody>
         <tr><th>Material</th><td>The name as in the sheet Materials of the file. A new name is added as a new material.</td></tr>
@@ -14,7 +14,8 @@
     </details>
   </div>
   <div class="rt-tools">
-    <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}">Download Excel</a>
+    <a class="inv-btn" href="{% url 'invoices:vendor' vendor.pk %}?tab=rates&amp;format=xlsx" title="Every rate of {{ vendor.name }}, earlier ones too">Download Excel</a>
+    <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}" title="The rates in use, in the form of the upload">Download the format</a>
     {% include "invoices/partials/rate_upload.html" with upload_id="rt-file" %}
     <button type="button" class="inv-btn inv-btn--primary" data-toggle="#rt-add" aria-controls="rt-add" aria-expanded="false">+ Add a material</button>
   </div>
@@ -134,7 +135,7 @@
     <h2 id="rt-welcome-title">{{ vendor.name }} is added. Now its materials and rates</h2>
     <p>The quickest way is one Excel file with every material {{ vendor.name }} supplies: download it, fill one row per material, and upload it. You check every row before anything is saved.</p>
     <div class="rt-buttons">
-      <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}">Download Excel</a>
+      <a class="inv-btn" href="{% url 'invoices:rates_format' vendor.pk %}">Download the format</a>
       {% include "invoices/partials/rate_upload.html" with upload_id="rt-file-popup" %}
     </div>
     <button type="button" class="inv-link-btn" data-close-popup>Add materials one by one instead</button>

@@ -1,0 +1,3 @@
+{% comment %}way from office_rounds.way_of: the steps of an evaluation and what the office does now.{% endcomment %}
+<ol class="ao-way">{% for name, state in way.steps %}<li class="is-{{ state }}"{% if state == "now" %} aria-current="step"{% endif %}>{{ name }}</li>{% endfor %}</ol>
+<p class="ao-next"><b>Now:</b> {{ way.next }}</p>

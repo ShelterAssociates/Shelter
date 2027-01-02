@@ -58,7 +58,7 @@ def overview(user):
         elif item.status == VERIFIED and item.decided_on:
             row["days"].append((item.decided_on - item.first_seen).days)
     for kind, city_id, uploaded_by in Event.objects.filter(
-            item_id__in=list(by_id), created_on__gte=week, kind__in=("arrived", "verified", "verified_exception", "rejected")
+            item_id__in=list(by_id), created_on__gte=week, kind__in=("arrived", "rejected") + steps.PASSES
     ).values_list("kind", "item__city_id", "item__uploaded_by"):
         key = {"arrived": "arrived", "rejected": "sent_back"}.get(kind, "verified")
         cities[city_id][key] += 1

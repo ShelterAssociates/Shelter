@@ -50,6 +50,11 @@ class Who:
     def qgis(self):
         return any(self.perm("qgis_link." + name) for name in ("can_manage_qgis", "can_review_qgis_data", "can_view_qgis_usage"))
 
+    def appraisal(self):
+        from appraisal.access import uses_appraisal
+
+        return uses_appraisal(self.user)
+
     def avni_console(self):
         from avni_console.permissions import can_use_console
 
@@ -105,6 +110,7 @@ ITEMS = (
          badge="trial"),
     item("monitoring", "tools", "Monitoring", "monitoring:index", "target", Who.monitoring, badge="new",
          title="Monitoring: households to monitor by billing cycle"),
+    item("appraisal", "tools", "Staff appraisal", "appraisal:home", "clipboard", Who.appraisal, badge="new"),
     item("avni_console", "tools", "AVNI sync console", "avni_console:index", "refresh",
          lambda who: staff_mastersheet(who) and who.avni_console(), badge="new"),
     item("qgis_link", "tools", "QGIS plugin", "qgis:control", "download", Who.qgis, badge="new",

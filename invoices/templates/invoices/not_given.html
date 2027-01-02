@@ -1,0 +1,26 @@
+{% extends "invoices/base.html" %}
+{% load donor_card %}
+{% block title %}Completed, material not given{% endblock %}
+{% block page %}
+{% include "invoices/partials/head.html" %}
+{% if city %}
+<p class="inv-muted">Houses of {{ city }} whose toilet is completed although a phase, or bricks, cement, sand, pan or tiles, was never given. Cancelled and written-off houses and material shifted to another house are left out. Bricks, cement, sand, pan and tiles are known only for houses on the Tracking form.</p>
+<form method="get" class="inv-filters" id="inv-ng" data-list="{% url 'invoices:not_given_json' %}" data-file="{% url 'invoices:download' 'completed_not_given' %}">
+  <input type="hidden" name="city" value="{{ city.id }}">
+  {% include "partials/day_range.html" with label="Completed on" select_class="inv-select" input_class="inv-input" in_page=1 first_words="This and last financial year" %}
+  <label>Not given <select name="phase" class="inv-select"><option value="">Any phase</option>{% for key, label in phase_choices %}<option value="{{ key }}"{% if key == asked.phase %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Bill for it <select name="bill" class="inv-select"><option value="">With or without</option><option value="yes"{% if asked.bill == "yes" %} selected{% endif %}>With a bill</option><option value="no"{% if asked.bill == "no" %} selected{% endif %}>Without a bill</option></select></label>
+  <label>House no. <input type="search" name="house" class="inv-input" value="{{ asked.house }}" maxlength="200" autocomplete="off" placeholder="42 or 42, 86"></label>
+  <noscript><button class="inv-btn">Show</button></noscript>
+  <a class="inv-clear" href="?city={{ city.id }}" id="inv-ng-clear" hidden>Clear filters</a>
+</form>
+<div class="inv-ng-line"><p class="inv-muted" id="inv-ng-count" role="status">Loading the houses…</p>
+  <a id="inv-ng-file" href="{% url 'invoices:download' 'completed_not_given' %}?city={{ city.id }}">Download Excel</a></div>
+<section class="inv-card inv-table-wrap" id="inv-ng-card" aria-busy="true" role="region" tabindex="0" aria-label="Completed houses with material not given">
+  <table class="inv-table inv-ng-table"><thead><tr><th scope="col">Slum</th><th scope="col">House</th><th scope="col">Completed on</th><th scope="col">Not given</th><th scope="col">Bill for it</th><th scope="col">Comment</th></tr></thead>
+    <tbody id="inv-ng-rows">{% for row in "123456" %}<tr aria-hidden="true">{% for cell in "123456" %}<td><div class="inv-skeleton inv-skeleton--line"></div></td>{% endfor %}</tr>{% endfor %}</tbody></table>
+  <noscript><p class="inv-muted">This list needs JavaScript. The Excel file above holds the same houses.</p></noscript>
+</section>
+<script src="{% fresh_static "invoices/not_given.js" %}" defer></script>
+{% else %}<p class="inv-note">You do not cover any city yet.</p>{% endif %}
+{% endblock %}

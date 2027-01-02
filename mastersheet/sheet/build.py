@@ -13,6 +13,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from graphs.models import MemberData, MemberProgramData
+from mastersheet.extra_material import shifted_away
 from mastersheet.models import (
     ActivityType,
     CommunityMobilization,
@@ -20,8 +21,9 @@ from mastersheet.models import (
     MaterialType,
     ToiletConstruction,
 )
-from mastersheet.sheet import challans, checks, columns, mhm, monitoring, visits
+from mastersheet.sheet import challans, checks, columns, mhm, monitoring, not_given, shifted, visits
 from mastersheet.sheet.legacy import household_rows, is_delayed, normalize_household_number
+from mastersheet.writeoff import WRITTEN_OFF
 from survey.models import Record
 from verification.models import Event, Gap
 from verification.services import readiness
@@ -37,7 +39,7 @@ TRACKING_QUESTIONS = (
     "Phase 1 vendors", "Phase 2 vendors", "Phase 3 vendors", "Is the material is shifted ?",
     "House number(s) material shifted to", "Date material shifted", "After completion - tick all that apply",
     "Phase 1 items given", "Phase 2 items given",
-)
+) + shifted.QUESTIONS
 LADDER = (
     ("agreement", "Agreement"), ("p1", "Phase 1"), ("p2", "Phase 2"), ("st", "Septic tank"),
     ("p3", "Phase 3 (door)"), ("completed", "Completed"), ("in_use", "In use"), ("monitored", "Monitored"),
@@ -136,8 +138,8 @@ def iso(value):
 
 
 def toilet_extras(slum_id):
-    fields = ("household_number", "source_form", "material_support_type", "toilet_connected_to", "use_of_toilet",
-              "factsheet_done", "agreement_cancelled") + tuple(PHASE_DATES.values())
+    fields = ("material_support_type", "toilet_connected_to", "use_of_toilet",
+              "factsheet_done", "septic_tank_date") + not_given.TOILET_FIELDS
     return {
         normalize_household_number(row["household_number"]): row
         for row in ToiletConstruction.objects.filter(slum_id=slum_id).values(*fields)
@@ -243,7 +245,7 @@ def joined(values):
 
 
 def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, household, members, activities, invoiced_phases,
-           required_from=None, mhm_row=None, activity_names=()):
+           required_from=None, mhm_row=None, activity_names=(), form_dates=None, received=(), away=None):
     house = row["Household_number"]
     row["tc_id"] = row.pop("tc_id_" + house, None)
     row["sbm_id"] = row.pop("sbm_id_" + house, None)
@@ -259,10 +261,18 @@ def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, househ
     row["in_use"] = "Yes" if "Toilet in use" in ticks or toilet.get("use_of_toilet") else ""
     row["sa_logo"] = "Yes" if "SA logo painted" in ticks else ""
     row["shifted"] = joined(answers.get("Is the material is shifted ?", []))
-    row["shifted_to"] = joined(answers.get("House number(s) material shifted to", []))
+    moved = shifted.of_house(away or {}, answers, received)
+    row["shifted_to"] = joined(answers.get("House number(s) material shifted to", [])) or moved["shifted_to"]
+    row.update({key: moved[key] for key in shifted.SHOWN})
+    row["received_phases"] = joined(sorted(moved["received"]))
+    written_off = str(toilet.get("status") or "").strip() == WRITTEN_OFF
     row["shifted_on"] = joined(iso(v) for v in answers.get("Date material shifted", []))
     row["p1_items"] = joined(answers.get("Phase 1 items given", []))
     row["p2_items"] = joined(answers.get("Phase 2 items given", []))
+    labels = not_given.of_toilet(toilet, [phase for phase in PHASE_DATES if deliveries.get((house, phase))], answers, form_dates)
+    row["not_given"] = joined(labels)
+    if labels or form_dates or written_off or not shifted.still_late(row.get("delay_flag"), moved, is_delayed):
+        row["delay_flag"] = ""      # nothing is late on a written-off house, nor on a completed one whose dates are missing here
     row["late"] = checks.TITLES.get(checks.LATE.get(row.get("delay_flag")), "")
     vendors = {"p1": "Phase 1 vendors", "p2": "Phase 2 vendors", "p3": "Phase 3 vendors"}
 
@@ -273,7 +283,8 @@ def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, househ
         delivered = toilet.get(field)
         if delivered is None and found:
             delivered = min(item["date"] for item in found if item["date"]) if any(item["date"] for item in found) else None
-        status, monitored_on = monitoring.phase_status(phase, delivered, cancelled, house_visits, required_from)
+        status, monitored_on = monitoring.phase_status(phase, delivered, cancelled, house_visits,
+                                                      datetime.date.max if written_off else required_from)
         phases[phase] = {
             "delivered": iso(delivered),
             "vendors": joined(answers.get(vendors.get(phase, ""), [])),
@@ -284,6 +295,8 @@ def enrich(row, extras, tracking, daily, deliveries, lines, house_visits, househ
             "paid": (all(line["paid"] for line in invoice_rows) if invoice_rows else None),
             "monitoring": status,
             "monitored_on": iso(monitored_on),
+            "received": phase in moved["received"],
+            "moved": phase in moved["received"] or phase in moved["gave"],
         }
         flat = phases[phase]
         row[phase + "_delivered"] = flat["delivered"]
@@ -353,7 +366,7 @@ def impact(rows):
         phases = row["phases"]
         if not row.get("no_rhs_flag"):
             count["households"] += 1
-        if row.get("agreement_date_str") and row.get("status") != "Agreement cancel":
+        if row.get("agreement_date_str") and row.get("status") not in checks.NO_AGREEMENT:
             count["agreement"] += 1
         for phase in ("p1", "p2", "st", "p3"):
             if phases[phase]["delivered"] and phases[phase]["monitoring"] != monitoring.CANCELLED:
@@ -398,6 +411,11 @@ def build(slum_id):
     rule = mhm.active_rule()
     mhm_houses = mhm.by_house(mhm.members_of(slum_id, rule=rule), rule)
     required_from = monitoring.compulsory_from()
+    named = shifted.named_houses(tracking)
+    numbers = challans.houses_of_subjects(named) if named else {}
+    away = {house: shifted_away(tracking.get(house, {}), extras.get(house), numbers) for house in set(extras) | set(tracking)}
+    moved = shifted.given_away(away)
+    forms = not_given.toilet_forms({(slum_id, house) for house, toilet in extras.items() if not_given.of_toilet(toilet)})
     empty_household = {"programmes": [], "visits": {}}
     empty_members = {"members": 0, "women": 0, "girls": 0, "mhm": 0}
     visit_types = set()
@@ -405,7 +423,8 @@ def build(slum_id):
         house = row["Household_number"]
         enrich(row, extras, tracking, daily, deliveries, lines, monitored.get(house, []),
                household.get(house, empty_household), members.get(house, empty_members),
-               activities.get(house), invoiced_phases, required_from, mhm_houses.get(house), activity_names)
+               activities.get(house), invoiced_phases, required_from, mhm_houses.get(house), activity_names,
+               forms.get((slum_id, house), not_given.NOTHING).dates, moved.get(house, ()), away.get(house))
         visit_types.update(household.get(house, empty_household)["visits"])
     if not activities:
         # A slum with no mobilisation recorded at all would flag every agreement: the check says nothing there.

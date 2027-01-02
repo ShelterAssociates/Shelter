@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 
+from mastersheet.sheet.checks import NO_AGREEMENT
 from mastersheet.sheet.legacy import normalize_household_number
 
 TICKED = ("p1", "p2", "p3")
@@ -30,7 +31,7 @@ def journey():
     waiting" is the households with a compulsory monitoring visit due (see WAITING)."""
     return (
         ("agreement", "Agreement", None,
-         lambda row: has(row, "agreement_date_str") and row.get("status") != "Agreement cancel"),
+         lambda row: has(row, "agreement_date_str") and row.get("status") not in NO_AGREEMENT),
         ("p1", "Phase 1", "agreement", lambda row: has(row, "p1_delivered")),
         ("p2", "Phase 2", "p1", lambda row: has(row, "p2_delivered")),
         ("st", "Septic tank", None, lambda row: has(row, "st_delivered")),
@@ -218,6 +219,28 @@ def text_of(value):
     return "" if value is None else str(value)
 
 
+HOUSE_KEYS = ("Household_number", "house", "houses")
+HOUSE_NUMBER = re.compile(r"^\d+\s*[a-z]?$", re.I)
+
+
+def house_column(rows, key, text):
+    """The rows whose house column has one of the whole numbers asked for ("43", "43, 60-65"): 43 is not 143 or 430."""
+    test = house_test(text)
+    return [row for row in rows if any(test(number.strip()) for number in text_of(row.get(key)).split(","))]
+
+
+def searched(rows, needle, keys):
+    """The rows the search box finds. A typed house number finds that house; only when no row has it are the digits looked
+    for in the other columns (a mobile number, a bill number)."""
+    houses = [key for key in keys if key in HOUSE_KEYS]
+    if houses and HOUSE_NUMBER.match(needle):
+        found = [row for row in rows if any(house_column([row], key, "".join(needle.split())) for key in houses)]
+        if found:
+            return found
+        keys = [key for key in keys if key not in HOUSE_KEYS]
+    return [row for row in rows if any(needle in text_of(row.get(key)).lower() for key in keys)]
+
+
 def ordered(rows, params, keys):
     """Column filters, search and sort of a grid request, without paging.
 
@@ -232,11 +255,13 @@ def ordered(rows, params, keys):
             filters = {}
     for key, needle in (filters.items() if isinstance(filters, dict) else ()):
         needle = str(needle).strip().lower()
-        if needle and key in allowed:
+        if needle and key in allowed and key in HOUSE_KEYS and re.search(r"\d", needle):
+            rows = house_column(rows, key, needle)
+        elif needle and key in allowed:
             rows = [row for row in rows if needle in text_of(row.get(key)).lower()]
     needle = str(params.get("search") or "").strip().lower()
     if needle:
-        rows = [row for row in rows if any(needle in text_of(row.get(key)).lower() for key in keys)]
+        rows = searched(rows, needle, keys)
     key = params.get("order") or ""
     if key in allowed:
         if key in ("Household_number", "house"):

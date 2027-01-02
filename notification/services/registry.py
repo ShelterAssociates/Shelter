@@ -39,6 +39,7 @@ JOBS = {
     "donor_cards": "reports.jobs:fill",
     "qgis_house_gaps": "qgis_link.jobs:house_gaps_monthly",
     "qgis_latest": "qgis_link.jobs:latest",
+    "appraisal_mails": "appraisal.services.mail:run",
 }
 
 

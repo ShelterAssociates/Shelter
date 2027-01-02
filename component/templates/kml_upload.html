@@ -2,6 +2,7 @@
 {% load i18n %}
 {% load static %}
 {% load widget_tweaks %}
+{% load donor_card %}
 {% block extrahead %}
   <link rel="stylesheet" href="{% static 'css/kml_upload.css' %}" />
   <script src="{% static 'js/common_cascading.js' %}"></script>
@@ -376,7 +377,7 @@
   <script src="{% static 'js/slum_search.js' %}"></script>
   <script src="{% static 'js/sweetalert2-11.4.8.all.min.js' %}"></script>
   <script src="{% static 'js/boundary_confirm.js' %}"></script>
-  <script src="{% static 'js/component_list_kml_upload.js' %}"></script>
+  <script src="{% fresh_static 'js/component_list_kml_upload.js' %}"></script>
   <script nonce="{{ csp_nonce }}">
     $(function () {
       $('#id_level').val('Slum').trigger('change');

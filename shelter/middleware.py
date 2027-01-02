@@ -13,10 +13,16 @@ logger = logging.getLogger("request_logger")
 SENSITIVE_KEYS = ("password", "otp", "token", "secret", "csrfmiddlewaretoken")
 
 
-def redact(querydict):
-    """Copy of the params with credential-like values masked."""
+# Pages whose values are private whatever the field is called (appraisal answers, marks, personal emails):
+# the log keeps only the field names.
+PRIVATE_PATHS = ("/appraisal/",)
+
+
+def redact(querydict, path=""):
+    """Copy of the params with credential-like values masked, and every value masked on a private path."""
+    private = path.startswith(PRIVATE_PATHS)
     return {
-        k: "***" if any(part in k.lower() for part in SENSITIVE_KEYS) else v
+        k: "***" if private or any(part in k.lower() for part in SENSITIVE_KEYS) else v
         for k, v in dict(querydict).items()
     }
 
@@ -32,8 +38,8 @@ class RequestLoggingMiddleware:
             "REQUEST: method=%s path=%s GET=%s POST=%s",
             request.method,
             request.path,
-            redact(request.GET),
-            redact(request.POST),
+            redact(request.GET, request.path),
+            redact(request.POST, request.path),
         )
 
         response = self.get_response(request)

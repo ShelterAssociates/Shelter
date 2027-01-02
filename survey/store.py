@@ -54,6 +54,9 @@ class SyncContext(object):
         self.survivors = []
         self.in_full = set()
         self.save_unchanged = False
+        self.unsaved = set()            # entries the provider's writer has just failed on (survey.failed_saves)
+        self.failed_saves = None        # {external id: tries}, read on first use
+        self.tried = set()
         self.counts = OrderedDict((name, 0) for name in COUNTERS)
 
     def subject(self, subject_external_id):

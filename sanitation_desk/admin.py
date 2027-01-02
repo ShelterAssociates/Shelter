@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from sanitation_desk.models import ChangeSet, FieldChange, FormRuleSnapshot, HouseholdNote, RecordChange
+from sanitation_desk.models import ChangeSet, FieldChange, FormRuleSnapshot, HouseholdNote, RecordChange, ShiftedChallan
 
 
 class ReadOnlyAdmin(admin.ModelAdmin):
@@ -41,6 +41,13 @@ class FieldChangeAdmin(ReadOnlyAdmin):
 @admin.register(HouseholdNote)
 class HouseholdNoteAdmin(ReadOnlyAdmin):
     list_display = ("created_on", "household_number", "slum", "author", "status")
+
+
+@admin.register(ShiftedChallan)
+class ShiftedChallanAdmin(ReadOnlyAdmin):
+    list_display = ("slum", "challan_number", "phase", "giver_number", "shifted_on", "without_doubt", "listed_on")
+    list_filter = ("phase", "without_doubt")
+    search_fields = ("challan_uuid", "giver_uuid")
 
 
 @admin.register(FormRuleSnapshot)

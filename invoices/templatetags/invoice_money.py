@@ -7,6 +7,14 @@ from invoices import money
 register = template.Library()
 
 
+@register.filter(name="badges")
+def badges(bill):
+    """The Paid / Not paid and paper bill badges of a bill (partials/bill_badges.html)."""
+    from invoices import marks
+
+    return marks.badges(bill)
+
+
 @register.filter(name="rupees")
 def rupees(value):
     return "—" if value in (None, "") else money.rupees(value)

@@ -3,31 +3,34 @@
 import csv
 import json
 import logging
+from urllib.parse import urlencode
 
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from master.models import City, Slum
 from mastersheet.sheet.challans import PHASE_NAMES
 from mastersheet.sheet.legacy import normalize_household_number
-from monitoring import cycles
-from monitoring.services import build
 from notification.models import JobRun
+from notification.services import routine
 from verification.models import (
     AGREEMENT, CHALLAN, CHALLAN_HOUSE, EVENT_NAMES, EXCEPTION_CATEGORIES, FACTSHEET, KIND_NAMES, MONITORING, OPEN_STATUSES,
-    REJECTED, WITHDRAWN, Clearance, Event, Gap, Item, MonitoringLink,
+    REJECTED, VERIFIED, WITHDRAWN, AgreementCheck, Clearance, Event, Gap, Item, MonitoringLink,
 )
 from verification.permissions import city_ids, in_cities, view_required
 from verification.services import missing as missing_list
-from verification.services import all_challans, decide, figures, monitoring, photos, present, queue, readiness, refresh, report, scope, steps
+from verification.services import (
+    agreement_check, all_challans, decide, figures, list_files, monitoring, photos, present, queue, readiness, refresh, report, scope, steps,
+)
 from verification.services.gaps import IN_DAILY, SHOWN_KINDS, in_daily, still_missing
+from utils import day_range
+from utils.asked import as_id, plain_text, texts
 
 logger = logging.getLogger(__name__)
-DECISIONS = ("verified", "verified_exception", "rejected", "reopened")
+DECISIONS = steps.PASSES + ("rejected", "reopened")
 MOST_AT_ONCE = 200
 
 
@@ -64,6 +67,7 @@ def item_for(user, pk):
 
 
 def page_context(request, active, trail=()):
+    cache = steps.chains()
     return {
         "missing_count": still_missing(in_cities(Gap.objects.filter(closed_on__isnull=True), request.user)).order_by().values(
             "slum_id", "household_number").distinct().count(),
@@ -73,8 +77,8 @@ def page_context(request, active, trail=()):
         "cities": cities_for(request.user),
         "categories": EXCEPTION_CATEGORIES,
         "fresh": freshness(),
-        "can_decide": steps.accepts_gaps(request.user),
-        "holds_a_level": bool(steps.my_steps(request.user)),
+        "can_decide": steps.accepts_gaps(request.user, cache),
+        "holds_a_level": bool(steps.my_steps(request.user, cache)),
     }
 
 
@@ -83,7 +87,9 @@ def page_context(request, active, trail=()):
 @view_required
 @require_GET
 def workbench(request):
-    return render(request, "verification/workbench.html", dict(page_context(request, "workbench"), phases=PHASE_NAMES.items()))
+    return render(request, "verification/workbench.html", dict(page_context(request, "workbench"), phases=PHASE_NAMES.items(),
+                                                                   levels=queue.level_choices(steps.chains()),
+                                                                   **day_range.context(request.GET)))
 
 
 @view_required
@@ -93,13 +99,37 @@ def queue_json(request):
     tab = tab if tab in queue.TABS else CHALLAN
     filters = {key: request.GET.get(key, "") for key in ("city", "slum", "phase", "status", "q", "page")}
     for key in ("city", "slum", "page"):
-        if filters[key] and not filters[key].isdigit():
-            filters[key] = ""
+        filters[key] = str(as_id(filters[key]) or "")
     if filters["phase"] not in PHASE_NAMES:
         filters["phase"] = ""
+    filters["days"] = day_range.read(request.GET)
+    if request.GET.get("format") == "xlsx":
+        return queue_file(request.user, tab, filters)
     data = queue.build(request.user, tab, filters)
     data.update(tab=tab, fresh=freshness())
     return JsonResponse(data)
+
+
+def slum_words(user, pk):
+    """The slum's name for the top of a file; a slum of another city is not named."""
+    slum = Slum.objects.filter(pk=pk).first()
+    return "" if slum is None else slum.name if slum.has_permission(user) else "Outside your cities"
+
+
+def queue_file(user, tab, filters):
+    """The list of the check screen as Excel: every page of what the filters show."""
+    slum_name = slum_words(user, filters["slum"]) if filters["slum"] else ""
+    status = filters["status"] or "todo"
+    levels = {value: "Waiting for " + name for value, name in queue.level_choices(steps.chains())}
+    return list_files.answer("papers-" + tab.replace("_", "-"), [("Papers", list_files.QUEUE, list_files.queue(queue.build(user, tab, filters, every=True)["rows"]))], [
+        ["List", KIND_NAMES[tab]], ["City", city_name(filters["city"]) or "Every city"], ["Slum", slum_name or "Every slum"],
+        ["Phase", PHASE_NAMES.get(filters["phase"], "Every phase")], ["Show", list_files.STATUSES.get(status) or levels.get(status, status)],
+        ["Search", filters["q"]], ["Paper date", filters["days"]["dates"] or "Every date"], ["AVNI copy of", freshness() or "Not known"]])
+
+
+def city_name(pk):
+    city = City.objects.filter(pk=int(pk)).select_related("name").first() if str(pk).isdecimal() and len(str(pk)) <= 9 else None
+    return str(city) if city else ""
 
 
 def household_block(uuid, own, user, cache, points, ready):
@@ -140,6 +170,10 @@ def bundle(item, user):
         line = next((entry for entry in own if entry.kind == CHALLAN_HOUSE), None)
         block["line"] = present.item(line, user, cache, points, sent_back=sent_back) if line else None
         data["houses"].append(block)
+    shown = [part for block in data["houses"] for part in (block.get("line"), block["agreement"]) if part and part["id"] != item.pk]
+    notes = present.notes_by_item([part["id"] for part in shown])
+    for part in shown:
+        part["notes"] = notes.get(part["id"], [])
     return data
 
 
@@ -155,17 +189,15 @@ def decide_json(request, pk):
     item = item_for(request.user, pk)
     data = body(request)
     action = data.get("action")
-    seen = [str(code) for code in data.get("seen") or [] if isinstance(code, str)]
-    wrong = [str(code) for code in data.get("points") or [] if isinstance(code, str)]
-    common = (request.user, item.pk, str(data.get("fingerprint") or ""), data.get("step_order") or 0)
+    seen = texts(data.get("seen"))
+    wrong = texts(data.get("points"))
+    common = (request.user, item.pk, str(data.get("fingerprint") or ""), as_id(data.get("step_order")) or 0)
     try:
-        if not str(common[3]).isdigit():
-            raise decide.Refused("The page is out of date. Reload it.", 409)
         if action == "verify":
-            decide.verify(*common, seen=seen, comment=str(data.get("comment") or ""))
+            decide.verify(*common, seen=seen, comment=str(data.get("comment") or ""), days=data.get("days"))
         elif action == "exception":
             decide.verify_with_exception(*common, category=str(data.get("category") or ""),
-                                         reason=str(data.get("comment") or ""))
+                                         reason=str(data.get("comment") or ""), days=data.get("days"))
         elif action == "reject":
             decide.reject(*common, points=wrong, comment=str(data.get("comment") or ""))
         else:
@@ -181,24 +213,29 @@ def decide_json(request, pk):
 @view_required
 @require_GET
 def direct_check_json(request, pk):
-    """Why Accounts cannot verify this challan directly right now (empty when they can); nothing is decided."""
-    return JsonResponse({"blockers": decide.direct_blockers(request.user, item_for(request.user, pk))})
+    """Why this user cannot verify the challan from a bill right now (empty when they can), who it waits for and whether
+    it is verified at every level; nothing is decided."""
+    item = item_for(request.user, pk)
+    return JsonResponse({"blockers": decide.direct_blockers(request.user, item), "done": item.status == VERIFIED,
+                         "waiting_for": steps.waiting_for(item)})
 
 
 @view_required
 @require_POST
 def verify_direct_json(request, pk):
-    """Accounts verify a challan and its houses directly (from the invoice page's Check now)."""
+    """Verify a challan and its houses at the user's own level (from the invoice page's Check now). `done`: verified at
+    every level; else `waiting_for` names the level it waits at now."""
     item = item_for(request.user, pk)
     data = body(request)
-    seen = [str(code) for code in data.get("seen") if isinstance(code, str)] if isinstance(data.get("seen"), list) else []
+    seen = texts(data.get("seen"))
     try:
         result = decide.verify_direct(request.user, item.pk, str(data.get("fingerprint") or ""), seen=seen,
                                       comment=str(data.get("comment") or ""))
     except decide.Refused as error:
         return JsonResponse({"error": str(error)}, status=error.status)
     return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True),
-                         "left": [line.household_number for line in result["left"]]})
+                         "left": [line.household_number for line in result["left"]],
+                         "done": result["done"], "waiting_for": result["waiting_for"]})
 
 
 @view_required
@@ -207,7 +244,7 @@ def verify_json(request):
     """Verify several papers in one click: the houses of a challan, or everything on it. Each one is decided
     and recorded on its own, so one that is refused does not hold back the others."""
     data, results = body(request), []
-    rows = [row for row in data.get("items") or [] if isinstance(row, dict) and str(row.get("id", "")).isdigit()]
+    rows = [row for row in data.get("items") or [] if isinstance(row, dict) and as_id(row.get("id"))] if isinstance(data.get("items"), list) else []
     if not rows or len(rows) > MOST_AT_ONCE:
         return JsonResponse({"error": "Nothing to verify."}, status=400)
     reachable = {item.pk: item for item in in_cities(Item.objects.select_related("slum"), request.user).filter(
@@ -217,10 +254,9 @@ def verify_json(request):
         if item is None:
             results.append({"id": int(row["id"]), "error": "This is no longer there, or it is outside your cities.", "item": None})
             continue
-        step = str(row.get("step_order") or "")
         try:
-            decide.verify(request.user, item.pk, str(row.get("fingerprint") or ""), int(step) if step.isdigit() else 0,
-                          seen=[str(code) for code in row.get("seen") or []], comment=str(data.get("comment") or ""))
+            decide.verify(request.user, item.pk, str(row.get("fingerprint") or ""), as_id(row.get("step_order")) or 0,
+                          seen=texts(row.get("seen")), comment=str(data.get("comment") or ""), days=data.get("days"))
         except decide.Refused as refusal:
             error = str(refusal)
         except Exception:  # noqa: BLE001 - this paper is reported, the others still go through
@@ -229,6 +265,17 @@ def verify_json(request):
         results.append({"id": item.pk, "error": error,
                         "item": present.item(item_for(request.user, item.pk), request.user, history=True)})
     return JsonResponse({"results": results})
+
+
+@view_required
+@require_POST
+def tell_avni_json(request, pk):
+    """Write an agreement's decision into AVNI now. What is written was decided before; this only sends it."""
+    item = item_for(request.user, pk)
+    row = AgreementCheck.objects.select_related("item").filter(item=item, sent_on__isnull=True).first()
+    if row is not None:
+        agreement_check.send(row, user=request.user)
+    return JsonResponse({"item": present.item(item_for(request.user, pk), request.user, history=True)})
 
 
 @view_required
@@ -270,7 +317,7 @@ def gap_accept_json(request, pk):
 def records_json(request):
     """{records: {AVNI id: paper}} for challans shown elsewhere (the Sanitation desk): state, photos, whether it waits
     for this user. An id with no paper (before the start day, another kind) is left out."""
-    uuids = [uuid for uuid in request.GET.get("uuids", "").split(",") if uuid][:200]
+    uuids = [uuid for uuid in plain_text(request.GET.get("uuids")).split(",") if uuid][:200]
     cache, points = steps.chains(), present.points_by_kind()
     found = {}
     for item in in_cities(Item.objects.filter(kind=CHALLAN, record_uuid__in=uuids).exclude(status=WITHDRAWN)
@@ -286,7 +333,7 @@ def records_json(request):
 def photo_json(request):
     """A fresh link to one photo of one item the user may see."""
     pk, url = request.GET.get("item", ""), request.GET.get("u", "")
-    if not pk.isdigit():
+    if not as_id(pk):
         return JsonResponse({"error": "Unknown item."}, status=400)
     item = item_for(request.user, int(pk))
     if not photos.belongs(item, url):
@@ -305,7 +352,7 @@ def photo_json(request):
 def refresh_json(request):
     """Read the synced copy again for one slum. Makes no AVNI call."""
     value = str(body(request).get("slum") or "")
-    slum = get_object_or_404(Slum, pk=int(value) if value.isdigit() else 0)
+    slum = get_object_or_404(Slum, pk=as_id(value) or 0)
     if not slum.has_permission(request.user):
         return JsonResponse({"error": "This slum is outside your cities."}, status=403)
     counts = refresh.run(slum_ids=[slum.id])
@@ -445,13 +492,25 @@ def register_rows(slum):
     return sorted(rows, key=lambda row: (len(row["number"]), row["number"]))
 
 
+def rows_of_days(slum, rows, chosen):
+    """The households with a paper, or a missing paper, of the chosen dates."""
+    if not chosen["start"] and not chosen["end"]:
+        return rows
+    papers, gaps = ({pk for pk, day in days.items() if missing_list.inside(day, chosen["start"], chosen["end"])} for days in (
+        missing_list.item_days(Item.objects.filter(slum=slum).exclude(status=WITHDRAWN)),
+        missing_list.gap_days(Gap.objects.filter(slum=slum, closed_on__isnull=True))))
+    return [row for row in rows if any(line and (line.get("item") in papers or line.get("gap") in gaps)
+                                       for line in row["cells"] + row["gaps"])]
+
+
 @view_required
 @require_GET
 def slum_register(request, slum_id):
     slum = get_object_or_404(Slum, pk=slum_id)
     if not slum.has_permission(request.user):
         raise Http404()
-    rows = register_rows(slum)
+    days = day_range.context(request.GET)
+    rows = rows_of_days(slum, register_rows(slum), days["day_range"])
     show = request.GET.get("show", "")
     if show == "not_ready":
         rows = [row for row in rows if not row["ready"]]
@@ -462,6 +521,13 @@ def slum_register(request, slum_id):
     elif show == "monitoring":
         rows = [row for row in rows if any(cell and cell["key"] in MONITOR_KEYS and cell["state"] not in ("ok", "exception")
                                            for cell in row["cells"])]
+    if request.GET.get("format") == "xlsx":
+        columns = (("House", 10), ("Agreement", 24), ("Phase 1", 24), ("Phase 2", 24), ("Door", 24), ("Septic tank", 20), ("Factsheet", 24)) + tuple(
+            (name, 24) for name in MONITOR_NAMES) + (("Ready for a donor", 10),)
+        lines = [[row["number"]] + [present_state(entry) for entry in row["cells"]] + ["Yes" if row["ready"] else "No"] for row in rows]
+        shown = {"not_ready": "Not ready for a donor", "gaps": "Something missing", "rejected": "Sent back", "monitoring": "Monitoring not done"}
+        return list_files.answer("slum-{}".format(slum.id), [("Households", columns, lines)], [
+            ["Slum", slum.name], ["Show", shown.get(show, "All households")], ["Paper date", days["day_range"]["dates"] or "Every date"]])
     if request.GET.get("format") == "csv":
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="verification-slum-{}.csv"'.format(slum.id)
@@ -471,7 +537,8 @@ def slum_register(request, slum_id):
             writer.writerow([cell(value) for value in [row["number"]] + [present_state(entry) for entry in row["cells"]] + ["Yes" if row["ready"] else "No"]])
         return response
     context = page_context(request, "register", [(slum.name, "")])
-    context.update(slum=slum, rows=rows, show=show, phases=("Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet") + MONITOR_NAMES)
+    context.update(slum=slum, rows=rows, show=show, phases=("Agreement", "Phase 1", "Phase 2", "Door", "Septic tank", "Factsheet") + MONITOR_NAMES,
+                   dates_query=urlencode(day_range.query(days["day_range"])), **days)
     return render(request, "verification/slum.html", context)
 
 
@@ -590,24 +657,45 @@ def tasks(request):
     from invoices import requests as invoice_requests
 
     changes, checks = invoice_requests.open_for(user), invoice_requests.open_checks_for(user)
-    context["accounts_count"] = len(changes) + len(checks)
+    days = day_range.context(request.GET)
+    chosen = days["day_range"]
+    context.update(days, accounts_count=len(changes) + len(checks), dates_query=urlencode(day_range.query(chosen)))
+
+    as_file = request.GET.get("format") == "xlsx"
+
+    def file(title, columns, lines, used=()):
+        return list_files.answer("tasks-" + tab.replace("_", "-"), [(title, columns, lines)], [["List", title]] + list(used) + [
+            ["Shown", "One line each" if one or tab == "gaps" else "Challan with its houses"], ["Dates", chosen["dates"] or "Every date"]])
+
+    def dated(rows, days_of=missing_list.item_days):
+        return missing_list.within(rows, days_of, chosen["start"], chosen["end"])
+
     if tab == "accounts":
+        changes, checks = ([row for row in rows if day_range.holds(chosen, row.asked_on)] for rows in (changes, checks))
+        if as_file:
+            return list_files.answer("tasks-from-accounts", [
+                ("Change requests", list_files.CHANGES, list_files.changes(changes)),
+                ("Papers asked for", list_files.CHECKS, list_files.checks(checks))], [["List", "From Accounts"], ["Asked on", chosen["dates"] or "Every date"]])
         return render(request, "verification/tasks_accounts.html", dict(context, tab=tab, changes=changes, checks=checks))
     if tab == "mine":
-        waiting = queue.waiting_for(user, list(items.filter(status__in=OPEN_STATUSES).order_by("due_since")), cache)
+        waiting = queue.waiting_for(user, list(dated(items.filter(status__in=OPEN_STATUSES)).order_by("due_since")), cache)
         rows = task_rows(waiting, user, cache, one, lambda item: {"overdue": queue.overdue(item, cache)})
     elif tab == "sent_back":
-        rows = task_rows(list(items.filter(status=REJECTED).order_by("rejected_on")), user, cache, one)
+        rows = task_rows(list(dated(items.filter(status=REJECTED)).order_by("rejected_on")), user, cache, one)
     elif tab == "exceptions":
-        rows = task_rows(list(items.filter(exception=True).order_by("-decided_on")), user, cache, one)
+        rows = task_rows(list(dated(items.filter(exception=True)).order_by("-decided_on")), user, cache, one)
     elif tab == "gaps":
         closed = request.GET.get("closed") == "1"
-        found = gaps.filter(closed_on__isnull=not closed).order_by("first_seen")
+        found = dated(gaps.filter(closed_on__isnull=not closed), missing_list.gap_days).order_by("first_seen")
         found = list(found if closed else still_missing(found))
         rows = [dict(view, slum=gap.slum.name, slum_id=gap.slum_id) for gap, view in zip(found, present.gaps(found))]
+        if as_file:
+            return file("Missing, closed" if closed else "Missing", list_files.GAPS + (("Closed", 40) if closed else ("Days", 8), ("Notes to the team", 50)),
+                        list_files.gaps(rows, closed))
         context["closed"] = closed
     else:
         events = Event.objects.filter(item__in=items).select_related("user", "item", "item__slum").order_by("-id")
+        events = day_range.narrow(events, "created_on__date", chosen)
         if tab == "done":
             events = events.filter(user=user, kind__in=DECISIONS)
         else:
@@ -616,17 +704,26 @@ def tasks(request):
                 events = events.filter(item__kind=request.GET["kind"])
             if request.GET.get("what") in EVENT_NAMES:
                 events = events.filter(kind=request.GET["what"])
-            if (request.GET.get("city") or "").isdigit():
-                events = events.filter(item__city_id=request.GET["city"])
+            if as_id(request.GET.get("city")):
+                events = events.filter(item__city_id=as_id(request.GET["city"]))
             if request.GET.get("who"):
-                events = events.filter(user__username__icontains=request.GET["who"])
+                events = events.filter(user__username__icontains=plain_text(request.GET["who"]))
         if request.GET.get("format") == "csv":
             return history_csv(events)
         texts = present.point_texts()
+        if as_file:
+            rows = [event_row(event, texts) for event in events]
+            return file("Everything" if tab == "all" else "Done by me", list_files.EVENTS, list_files.events(rows if one else grouped_events(rows)), [
+                ["Kind", KIND_NAMES.get(request.GET.get("kind"), "Every kind")], ["What happened", EVENT_NAMES.get(request.GET.get("what"), "Everything")],
+                ["City", city_name(request.GET.get("city") or "") or "Every city"], ["Person", request.GET.get("who") or "Everybody"]] if tab == "all" else ())
         context["pager"] = Paginator(events, 100).get_page(request.GET.get("page"))
         rows = [event_row(event, texts) for event in context["pager"]]
         if not one:
             rows = grouped_events(rows)
+    if as_file:
+        names = {"mine": "Waiting for me", "sent_back": "Sent back to the team", "exceptions": "With exception"}
+        last = (("Sent back on", 18), ("Saved again in AVNI on", 18)) if tab == "sent_back" else (("Days waiting", 10), ("Overdue", 10))
+        return file(names[tab], list_files.PAPERS + last, list_files.papers(rows, tab == "sent_back"))
     keep = request.GET.copy()
     keep.pop("page", None)
     keep.pop("one", None)
@@ -681,43 +778,51 @@ def challans(request):
     from sanitation_desk.permissions import can_open
 
     filters = {key: (request.GET.get(key) or "").strip()[:200] for key in CHALLAN_FILTERS}
-    every = all_challans.rows_for(request.user)
-    not_given = [(all_challans.NOT_GIVEN, "Not given")]
-    city_names = City.objects.filter(pk__in={row["city_id"] for row in every}).order_by("name__city_name").values_list(
-        "id", "name__city_name")
+    days = day_range.context(request.GET)
+    found = all_challans.find(request.user, filters, days["day_range"])
+    city_names = City.objects.filter(pk__in=found["city_ids"]).order_by("name__city_name").values_list("id", "name__city_name")
+
+    def named(key, name):
+        """The names to choose from; the one chosen stays in the list when it is no longer used."""
+        names = set(found[key]) | ({name} if name and name != all_challans.NOT_GIVEN else set())
+        return [(all_challans.NOT_GIVEN, "Not given")] + [(text, text) for text in sorted(names)]
+
     choices = (
         ("city", "City", "Every city", [(str(pk), name) for pk, name in city_names]),
         ("phase", "Phase", "Every phase", PHASE_NAMES.items()),
-        ("sponsor", "Sponsor", "Every sponsor", not_given + [(name, name) for name in sorted({n for row in every for n in row["sponsors"]})]),
-        ("vendor", "Vendor", "Every vendor", not_given + [(name, name) for name in sorted({n for row in every for n in row["vendors"]})]),
+        ("sponsor", "Sponsor", "Every sponsor", named("sponsors", filters["sponsor"])),
+        ("vendor", "Vendor", "Every vendor", named("vendors", filters["vendor"])),
         ("check", "Check", "Any status", all_challans.CHECKS),
         ("bill", "Bill", "Billed or not", all_challans.BILLS),
     )
+    if request.GET.get("format") == "xlsx":
+        all_challans.complete(found["rows"])
+        used = [["Challan number", filters["q"]], ["Slum", filters["slum"] or "Every slum"]] + [
+            [label, dict(options).get(filters[name], filters[name]) or blank] for name, label, blank, options in choices]
+        return list_files.answer("challans", [("Challans", list_files.CHALLANS, list_files.challans(found["rows"]))],
+                                 used + [["Delivery date", days["day_range"]["dates"] or "Every date"], ["AVNI copy of", freshness() or "Not known"]])
     keep = request.GET.copy()
     keep.pop("page", None)
+    pager = Paginator(found["rows"], 50).get_page(request.GET.get("page"))
+    all_challans.complete(pager.object_list)
     context = page_context(request, "challans", [("All challans", "")])
     context.update(
-        filters=filters, filtered=any(filters.values()), total=len(every), keep=keep.urlencode(),
-        slum_names=sorted({row["slum"] for row in every}),
+        filters=filters, filtered=any(filters.values()) or bool(days["day_range"]["cycle"]), total=found["total"],
+        keep=keep.urlencode(), slum_names=found["slums"], pager=pager,
         selects=[{"name": name, "label": label, "every": blank, "options": options, "value": filters[name]}
                  for name, label, blank, options in choices],
-        pager=Paginator(all_challans.narrowed(every, filters), 50).get_page(request.GET.get("page")),
-        opens_bills=is_accounts(request.user), opens_desk=can_open(request.user))
+        opens_bills=is_accounts(request.user), opens_desk=can_open(request.user), **days)
     return render(request, "verification/challans.html", context)
 
 
 def missing_filters(request):
     """The Missing page's filters from the address: city, slum (id or name search), house, kind, dates."""
     def value(key):
-        return (request.GET.get(key) or "").strip()[:100]
+        return plain_text(request.GET.get(key))[:100]
 
     found = {"city": value("city"), "slum": value("slum"), "q": value("q"), "house": value("house"), "kind": value("kind"),
              "view": "check" if value("view") == "check" else "missing"}
-    return dict(found, **missing_list.date_filter(value("cycle"), value("from"), value("to"), missing_cycles()))
-
-
-def missing_cycles():
-    return cycles.cycles_from(build.floor_day(), timezone.localdate())
+    return dict(found, **day_range.read(request.GET))
 
 
 def narrowed(rows, filters):
@@ -736,12 +841,13 @@ def narrowed(rows, filters):
 @require_GET
 def missing(request):
     """Everything missing, household by household (what the header button counts), and the papers still to check;
-    filters for city, slum (search), house, kind and dates (billing cycle or custom); missing papers can be accepted as exceptions several at a time.
+    filters for city, slum (search), house, kind and dates (utils/day_range.py); missing papers can be accepted as exceptions several at a time.
     `format=xlsx` downloads everything the filters show, not only the page on screen."""
     filters = missing_filters(request)
     items = narrowed(in_cities(Item.objects.filter(status__in=OPEN_STATUSES).select_related("slum", "city__name"), request.user), filters)
     gaps = narrowed(in_cities(Gap.objects.filter(closed_on__isnull=True).select_related("slum", "city__name"), request.user), filters)
     came_in_daily = in_daily(gaps)
+    daily = missing_list.within(gaps.filter(pk__in=came_in_daily), missing_list.gap_days, filters["start"], filters["end"])
     if filters["kind"] == IN_DAILY:
         gaps = gaps.filter(pk__in=came_in_daily)
     else:
@@ -751,7 +857,7 @@ def missing(request):
     items = missing_list.within(items, missing_list.item_days, filters["start"], filters["end"])
     gaps = missing_list.within(gaps, missing_list.gap_days, filters["start"], filters["end"])
     if request.GET.get("format") == "xlsx":
-        return missing_xlsx(filters, items, gaps)
+        return missing_xlsx(request.user, filters, items, gaps)
     every_gap = in_cities(Gap.objects.filter(closed_on__isnull=True), request.user)
     every_item = in_cities(Item.objects.filter(status__in=OPEN_STATUSES), request.user)
     city_ids_with = set(every_gap.order_by().values_list("city_id", flat=True).distinct()) | set(
@@ -763,12 +869,12 @@ def missing(request):
     filtered = keep.urlencode()
     keep["view"] = filters["view"]
     context.update(filters=filters, kinds=SHOWN_KINDS, keep=keep.urlencode(), filtered=filtered,
-                   cycle_options=[(cycle.start.isoformat(), cycles.label(cycle)) for cycle in missing_cycles()],
                    city_options=City.objects.filter(pk__in=city_ids_with).select_related("name").order_by("name__city_name"),
                    slum_names=sorted(set(every_gap.values_list("slum__name", flat=True)) |
                                      set(every_item.values_list("slum__name", flat=True))),
                    missing_total=gaps.count(), check_total=items.count(), can_accept=steps.accepts_gaps(request.user), can_note=steps.notes_gaps(request.user),
-                   came_in_daily=len(came_in_daily), showing_daily=filters["kind"] == IN_DAILY)
+                   came_in_daily=daily.count(), showing_daily=filters["kind"] == IN_DAILY,
+                   dates_query=urlencode(day_range.query(filters)), **day_range.context(request.GET))
     if filters["view"] == "check":
         rows = missing_list.check_rows(items)
         context["pager"] = Paginator(rows, 100).get_page(request.GET.get("page"))
@@ -779,13 +885,12 @@ def missing(request):
     return render(request, "verification/missing.html", context)
 
 
-def missing_xlsx(filters, items, gaps):
+def missing_xlsx(user, filters, items, gaps):
     rows = missing_list.check_rows(items) if filters["view"] == "check" else missing_list.missing_households(gaps)
     chosen = filters["city"].isdecimal() and len(filters["city"]) <= 9
     city = City.objects.filter(pk=int(filters["city"])).select_related("name").first() if chosen else None
     if filters["slum"] and not filters["q"]:
-        slum = Slum.objects.filter(pk=int(filters["slum"])).first() if filters["slum"].isdecimal() and len(filters["slum"]) <= 9 else None
-        filters = dict(filters, q=slum.name if slum else "")
+        filters = dict(filters, q=slum_words(user, as_id(filters["slum"]) or 0))
     name, content = missing_list.workbook(filters, rows, str(city) if city else "", freshness())
     response = HttpResponse(content, content_type=report.XLSX)
     response["Content-Disposition"] = 'attachment; filename="{}"'.format(name)
@@ -834,7 +939,9 @@ def missing_note(request):
     """Write the same note to the city team on every ticked missing paper."""
     text = request.POST.get("reason", "")
     return for_ticked_gaps(request, lambda pk: decide.note_gap(request.user, pk, text),
-                           lambda done: "Note saved on {} paper{}. It goes in the city team's next mail.".format(done, "" if done == 1 else "s"))
+                           lambda done: "Note saved on {} paper{}. {}".format(done, "" if done == 1 else "s", routine.words(
+                               "It goes in the city team's next mail.",
+                               "Scheduled mails are off, so tell the team yourself. The note stays with the paper on this page.")))
 
 
 @view_required

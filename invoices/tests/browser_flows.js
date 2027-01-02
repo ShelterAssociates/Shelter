@@ -383,7 +383,7 @@ const flows = {
     await shot(page, "verified");
   },
 
-  /* 3b. Waiting challan without a photo: dialog says so; Ask data team → Asked */
+  /* 3b. Waiting challan: without a photo Check now says so; Ask data team with a note; Add a note */
   async waiting(page) {
     await worksheet(page, cfg.navkar);
     out.chipsBefore = await chips(page);
@@ -403,14 +403,27 @@ const flows = {
     out.askButton = !!ask;
     if (ask) {
       await ask.click();
+      out.askButtonText = squash(await ask.textContent());
+      out.askDialog = await modalOpen(page) && await modalText(page);
+      out.askRows = await page.$$eval("#inv-modal-body .inv-tick", (n) => n.map((row) => [row.textContent, row.querySelector("input").checked]));
+      await page.fill("#inv-modal-body textarea", "The vendor comes on Monday");
+      await shot(page, "ask", false);
+      await page.click("#inv-modal-ok");
       out.message = await waitMessage(page, /\S/);
-      await page.waitForTimeout(300);
-      out.askText = squash(await ask.textContent());
-      out.askDisabled = await ask.evaluate((b) => b.disabled);
       await shot(page, "asked");
       await page.reload();
       await waitChips(page);
       out.afterReload = await page.$$eval("#inv-chips .ws-challan--wait", (n) => n.map((row) => row.textContent.replace(/\s+/g, " ").trim()));
+    }
+    const note = await page.$("#inv-chips .ws-challan--wait button:has-text('Add a note')");
+    out.noteButton = !!note;
+    if (note) {
+      await clearMessage(page);
+      await note.click();
+      await modalOpen(page);
+      await page.fill("#inv-modal-body textarea", "Please check before Friday");
+      await page.click("#inv-modal-ok");
+      out.noteMessage = await waitMessage(page, /\S/);
     }
   },
 
@@ -470,6 +483,72 @@ const flows = {
     out.historyText = await modalText(page);
     out.browserNow = await page.evaluate(() => { const d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); });
     await shot(page, "history", false);
+  },
+
+  /* A waiting challan says "Save that bill again": open that bill, see what changed, Save changes; then the challan is ready. */
+  async saveAgain(page) {
+    const list = async () => {
+      await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
+      await waitChips(page);
+      return (await chips(page)).filter((row) => row.text.includes("203"));
+    };
+    out.before = await list();
+    await page.goto(cfg.base + "/invoices/" + cfg.bill_id + "/");
+    await waitLines(page);
+    await page.waitForTimeout(800);
+    out.remarks = squash(await page.textContent("#inv-remarks"));
+    out.reopened = (await lines(page)).map((row) => [row.material, row.challan, row.houses]);
+    out.savedLabel = squash(await page.textContent("#inv-saved"));
+    await shot(page, "changed");
+    out.button = squash(await page.textContent("#inv-enter"));
+    await page.click("#inv-enter");
+    out.message = await waitMessage(page, /\S/);
+    await closeEntered(page);
+    out.after = await list();
+  },
+
+  /* 5c. Is it one delivery or two (A37): answered with the select on the bill, kept, changed later on the saved bill */
+  async answerPair(page) {
+    const list = async () => {
+      await page.goto(cfg.base + "/invoices/new/" + cfg.vendor + "/");
+      await waitChips(page);
+      return chips(page);
+    };
+    const houses = async () => (await lines(page)).map((row) => row.houses.join(" "));
+    const pick = async (answer) => {
+      await Promise.all([page.waitForResponse((r) => r.url().includes("preview")), page.selectOption("#inv-remarks select[data-reason]", { label: answer })]);
+      await page.waitForTimeout(500);
+      return houses();
+    };
+    out.before = await list();
+    await page.click("#inv-chips .ws-challan:has-text('" + cfg.slum + "'):has-text('Challan 123') .ws-btn--primary");
+    await waitLines(page);
+    await page.waitForTimeout(600);
+    out.remarks = squash(await page.textContent("#inv-remarks"));
+    out.choices = await page.$$eval("#inv-remarks select[data-reason] option", (n) => n.map((o) => o.textContent));
+    out.unanswered = await houses();
+    await shot(page, "question");
+    out.two = await pick("Two deliveries");
+    out.same = await pick("The same material");
+    await page.fill("#inv-number", "SK/900");
+    await page.fill("#inv-total", money(await system(page)).toFixed(2));
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Control+s");
+    out.message = await waitMessage(page, DONE);
+    await closeEntered(page);
+    const saved = page.url();
+    out.afterSame = await list();
+    await page.goto(saved);
+    await waitLines(page);
+    await page.waitForTimeout(800);
+    out.kept = await page.$eval("#inv-remarks select[data-reason]", (n) => n.value);
+    out.reopened = await pick("Two deliveries");
+    await clearMessage(page);
+    await page.click("#inv-enter");
+    out.again = await waitMessage(page, /\S/);
+    await closeEntered(page);
+    out.afterTwo = await list();
+    await shot(page, "after");
   },
 
   /* 6. Cancel needs ≥10 characters (error inside the dialog), then cancels */
@@ -605,7 +684,7 @@ const flows = {
     await page.addInitScript(() => { window.__xss = 0; });
     const count = () => page.evaluate(() => ({
       b: document.querySelectorAll(".inv-page b").length, img: [...document.querySelectorAll(".inv-page img")].filter((i) => !/data:image/.test(i.src)).length,
-      script: [...document.querySelectorAll(".inv-page script")].filter((s) => !s.src && s.id !== "inv-data").length, xss: window.__xss }));
+      script: [...document.querySelectorAll(".inv-page script")].filter((s) => !s.src && !["inv-data", "mk-data"].includes(s.id)).length, xss: window.__xss }));
     out.pages = {};
     await page.goto(cfg.base + "/invoices/new/?city=" + cfg.city);
     out.pages.desk = Object.assign(await count(), { text: (await page.textContent(".inv-cards")).includes(cfg.markup) });
@@ -666,7 +745,7 @@ const flows = {
     const statuses = {};
     page.on("response", (r) => { if (/\/downloads\/.+\.xlsx/.test(r.url())) { statuses[r.url().replace(cfg.base, "")] = r.status(); } });
     out.downloads = [];
-    const links = await page.$$eval(".inv-download", (n) => n.map((a) => a.getAttribute("href")));
+    const links = await page.$$eval("a.inv-download[href*='.xlsx']", (n) => n.map((a) => a.getAttribute("href")));
     for (const href of links) {
       const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click(".inv-download[href='" + href + "']")]);
       const file = cfg.shots + "/" + download.suggestedFilename();
@@ -675,7 +754,7 @@ const flows = {
     }
     await page.waitForTimeout(300);
     out.downloadStatuses = statuses;
-    const toBillLink = await page.goto(cfg.base + "/invoices/to-bill/?city=" + cfg.city).then(() => page.getAttribute("a:has-text('Download this list')", "href"));
+    const toBillLink = await page.goto(cfg.base + "/invoices/to-bill/?city=" + cfg.city).then(() => page.textContent("button[name=format]"));
     out.toBillDownload = toBillLink;
     await page.click(".inv-tabs a:has-text('Requests')");
     await page.waitForSelector(".inv-card");
@@ -855,7 +934,7 @@ const flows = {
     out.popup = squash(await page.textContent(".inv-popup h2"));
     await click(page, "[data-close-popup]");
     out.popupHidden = await page.$eval(".inv-popup", (n) => n.hidden);
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click(".rt-tools a:has-text('Download Excel')")]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(".rt-tools a:has-text('Download the format')")]);
     out.formatName = download.suggestedFilename();
     await shot(page, "tools", false);
     await Promise.all([page.waitForNavigation(), page.setInputFiles("#rt-file", cfg.upload)]);
@@ -905,6 +984,66 @@ const flows = {
     out.items = await page.$$eval("#shelter-nav .side-item", (n) => n.map((a) => [a.querySelector(".side-text").textContent.trim(),
       (a.querySelector(".new-badge") || { textContent: "" }).textContent.trim()]));
     out.labels = await page.$$eval("#shelter-nav .side-label", (n) => n.map((l) => l.textContent.trim()));
+  },
+
+  /* Overview's fourth tile, the list behind it (skeleton, rows, filters, whole-number search, download), the note on the bill */
+  async notgiven(page) {
+    const rows = () => page.$$eval("#inv-ng-rows tr", (n) => n.map((r) => [...r.cells].map((c) => c.textContent.trim())));
+    const loaded = async () => { await page.waitForSelector("#inv-ng-card[aria-busy=false]", { timeout: 10000 });
+      return { rows: await rows(), count: squash(await page.textContent("#inv-ng-count")), url: page.url().replace(cfg.base, ""),
+        file: await page.getAttribute("#inv-ng-file", "href") }; };
+    await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
+    out.tile = squash(await page.textContent(".inv-tile:nth-child(4)"));
+    out.overviewWidth = await width(page);
+    await shot(page, "overview");
+    await page.route("**/completed-not-given.json*", async (route) => { await new Promise((done) => setTimeout(done, 500)); await route.continue(); });
+    await page.focus(".inv-tile:nth-child(4)");
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("Enter")]);
+    out.skeletons = await page.$$eval("#inv-ng-rows .inv-skeleton", (n) => n.length);
+    await shot(page, "loading");
+    out.first = await loaded();
+    out.xss = await page.evaluate(() => [!!window.__xss, document.querySelectorAll("#inv-ng-rows b, #inv-ng-rows img, #inv-ng-rows script").length]);
+    out.listWidth = await width(page);
+    await shot(page, "list");
+    await page.unroute("**/completed-not-given.json*");
+    await page.fill("input[name=house]", "42");
+    await page.waitForFunction(() => /house=42/.test(window.location.search), null, { timeout: 5000 });
+    out.search = await loaded();
+    await page.reload();
+    out.reloaded = await loaded();
+    await page.fill("input[name=house]", "");
+    await page.press("input[name=house]", "Enter");
+    await loaded();
+    await page.selectOption("select[name=bill]", "yes");
+    out.billed = await loaded();
+    out.billLink = await page.getAttribute("#inv-ng-rows a", "href");
+    await page.selectOption("select[name=bill]", "");
+    await page.selectOption("select[name=cycle]", "all");
+    out.every = await loaded();
+    await page.selectOption("select[name=phase]", "p2");
+    out.none = await loaded();
+    out.clear = await page.isVisible("#inv-ng-clear");
+    await shot(page, "nothing");
+    await page.route("**/completed-not-given.json*", (route) => route.abort());
+    await page.selectOption("select[name=phase]", "");
+    out.broken = await loaded();
+    await page.unroute("**/completed-not-given.json*");
+    await page.click("#inv-ng-rows button");
+    out.again = await loaded();
+    await worksheet(page);
+    await waitLines(page);
+    out.note = (await page.$$eval("#inv-remarks .inv-remark", (n) => n.map((r) => [r.className, r.textContent.replace(/\s+/g, " ").trim()])))
+      .filter((r) => /Completed,/.test(r[1]));
+    await page.$eval("#inv-remarks", (n) => n.scrollIntoView());
+    await shot(page, "bill", false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(cfg.base + "/invoices/?city=" + cfg.city);
+    out.phoneOverview = await width(page);
+    await shot(page, "phone-overview", false);
+    await page.goto(cfg.base + "/invoices/completed-not-given/?city=" + cfg.city);
+    await loaded();
+    out.phoneList = await width(page);
+    await shot(page, "phone-list");
   },
 
   async viewport(page) {

@@ -34,6 +34,11 @@ from mastersheet.forms import (
 )
 from django.db.models import Count, F, Q
 from mastersheet.models import *
+from mastersheet.sheet.visits import visit_day
+from mastersheet.writeoff import WRITTEN_OFF, is_frozen
+from avni.sync.program_encounters import WRITE_OFF_DATE
+from survey.models import Answer
+from survey.store import parse_moment
 from sponsor.models import *
 from itertools import chain
 from master.models import *
@@ -519,10 +524,23 @@ def handle_uploaded_file(f, response, slum_code):
                     try:
                         TC_instance = (
                             ToiletConstruction.objects.select_related().filter(
-                                household_number=row_id, slum__name=this_slum
+                                household_number=row_id, slum=this_slum
                             )
                         )
-                        if TC_instance:
+                        stat = str(df_TC.loc[row_id].get("Final Status")).strip()
+                        if TC_instance and is_frozen(TC_instance[0]):
+                            response.append((
+                                "Toilet construction error",
+                                "house %s is written off: left as it is" % row_id,
+                            ))
+                        elif stat.lower() == dict(STATUS_CHOICES)[WRITTEN_OFF].lower() and not (
+                            TC_instance and TC_instance[0].status == WRITTEN_OFF
+                        ):
+                            response.append((
+                                "Toilet construction error",
+                                "house %s: a write-off is entered in AVNI, not uploaded (row skipped)" % row_id,
+                            ))
+                        elif TC_instance:
                             try:
                                 TC_instance[0].update_model(df_TC.loc[row_id, :])
                             except Exception as e:
@@ -793,6 +811,20 @@ def houses_dated(keys, field, start_date, end_date):
     ).exclude(agreement_cancelled=True)
 
 
+def write_offs_dated(keys, start_date, end_date):
+    """Written-off houses of the period: by their phase one date, else by the write-off date of their AVNI entry."""
+    houses = ToiletConstruction.objects.filter(slum__id__in=keys, status=WRITTEN_OFF).exclude(agreement_cancelled=True)
+    undated = houses.filter(phase_one_material_date=None).exclude(written_off_uuid=None).exclude(written_off_uuid="")
+    written_off_on = Answer.objects.filter(
+        record__external_id__in=list(undated.values_list("written_off_uuid", flat=True)), record__is_voided=False,
+        question__name=WRITE_OFF_DATE,
+    ).values_list("record__external_id", "value_date", "value_text")
+    in_period = {uuid for uuid, moment, text in written_off_on
+                 if start_date <= (visit_day(moment or parse_moment(text)) or datetime.date.min) <= end_date}
+    return houses.filter(Q(phase_one_material_date__range=[start_date, end_date])
+                         | Q(phase_one_material_date=None, written_off_uuid__in=in_period))
+
+
 def add_counts(table, houses, tag, column):
     """Adds the number of houses per level of the report as a column of table."""
     for row in houses.annotate(**level_data[tag]).values("level", "level_id", "city_name").annotate(
@@ -853,11 +885,11 @@ def give_report_table_numbers(request):  # view for toilet construction
                 column,
             )
 
-            """Here we are checking the write off cases ... they have no date of their own, so the phase one date counts"""
+            """Here we are checking the write off cases ... the phase one date counts, see write_offs_dated"""
             if query_field == "factsheet_done":
                 add_counts(
                     report_table_data,
-                    houses_dated(keys, "phase_one_material_date", start_date, end_date).filter(status="7"),
+                    write_offs_dated(keys, start_date, end_date),
                     tag,
                     "write_off_cases",
                 )

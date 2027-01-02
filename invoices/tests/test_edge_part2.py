@@ -5,7 +5,7 @@ from decimal import Decimal as D
 from django.contrib.auth.models import Group
 from django.test import TestCase
 
-from invoices import bills, compose, copying
+from invoices import bills, copying
 from invoices.models import Invoice, InvoiceHouse, InvoiceLine, Material
 from invoices.tests.avni_support import DAY
 from invoices.tests.bill_support import BillCase
@@ -409,12 +409,11 @@ class AvniOddityTests(EdgeCase):
 class VerificationStateTests(EdgeCase):
     def test_agreement_verified_by_exception_counts_as_verified(self):
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(exception=True)
-        self.assertNotIn("A5", [r.code for r in self.build()["remarks"]])
+        self.assertNotIn("A38", [r.code for r in self.build()["remarks"]])
 
-    def test_withdrawn_agreement_in_scope_is_a_remark(self):
+    def test_withdrawn_agreement_in_scope_stops(self):
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(status="withdrawn")
-        self.assertIn("A5", [r.code for r in self.build()["remarks"] if r.kind == "remark"])
-        self.assertNotIn("A5", [r.code for r in self.build()["remarks"] if r.kind == "stop"])
+        self.assertIn("A38", [r.code for r in self.build()["remarks"] if r.kind == "stop"])
 
     def test_challan_before_the_verification_start_needs_no_paper(self):
         self.household("hh-n", "450")

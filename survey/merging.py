@@ -10,6 +10,7 @@ import logging
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
+from mastersheet.writeoff import stop_if_written_off
 from survey.models import Record, SlumAlias
 
 logger = logging.getLogger(__name__)
@@ -180,13 +181,15 @@ def merge(source_id, target_id, version=None, dump_path=None):
     """Move the source slum's data onto the target, then delete the source slum.
 
     Refuses while anything is blocked or unreadable, so no row is silently
-    dropped. The checks run before the transaction opens, because a failed query
-    inside one would abort it.
+    dropped, and (FrozenWriteOff) while the source holds old write-offs. The
+    checks run before the transaction opens, because a failed query inside one
+    would abort it.
     """
     from master.models import Slum
 
     if source_id == target_id:
         raise ValueError("A slum cannot be merged into itself")
+    stop_if_written_off(source_id, "merged into another")
     report = plan_merge(source_id, target_id)
     if report["unreadable"]:
         raise ValueError(

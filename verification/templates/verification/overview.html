@@ -20,7 +20,7 @@
     </div>
     <p class="vf-muted">Last 7 days: {{ row.arrived }} arrived, {{ row.verified }} verified, {{ row.sent_back }} sent back.
       {% if row.days is not None %}On average {{ row.days }} day{{ row.days|pluralize }} from arrival to verified.{% endif %}</p>
-    {% if row.waiting %}<p class="vf-muted">Waiting by level: {% for name, count in row.waiting %}{{ name }} {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+    {% if row.waiting %}<p class="vf-muted">Waiting by level: {% for name, count in row.waiting %}{{ name }}: {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
     {% if row.gaps %}<p class="vf-muted">Missing: {% for name, count in row.gaps %}{{ name }} {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
   </div></div>
   {% empty %}

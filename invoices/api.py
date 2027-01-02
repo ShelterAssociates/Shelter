@@ -1,7 +1,7 @@
 """JSON for the invoice page. Every answer is built by bills, compose and suggest; nothing here decides money."""
 
 import datetime
-from collections import Counter
+from collections import Counter, OrderedDict
 
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -9,12 +9,15 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from invoices import bills, compose, money, requests, sources, suggest
+from invoices import bills, checks, compose, dashboard, money, periods, requests, saved, sources, suggest
 from invoices.money import house_order
 from invoices.access import accounts_required, as_id, body, city_of
 from invoices.models import CASES, CheckRequest, Invoice, Vendor
 from master.models import Slum
 from mastersheet.sheet.challans import PHASE_NAMES
+from verification.models import REJECTED, Item
+from verification.services import steps
+from verification.services.present import person
 
 
 def day_text(day):
@@ -33,15 +36,15 @@ def remark_json(remark):
     return {"code": remark.code, "kind": remark.kind, "text": remark.text, "where": remark.where}
 
 
-PAPER_KINDS = {"A3": "challan", "A4": "challan_house", "A5": "agreement"}
+PAPER_KINDS = {"A3": "challan", "A4": "challan_house", "A38": "agreement"}
 
 
-def waiting_papers(group, ids, asked=None):
-    """The verification papers a waiting group needs: [{id, kind, label, asked}] for Check now and Ask data team."""
+def waiting_papers(group, ids, asked=None, desk=None):
+    """The verification papers a waiting group needs: [{id, kind, label, house, visit, asked, ask}]; ask: the data team has
+    still to verify it. asked: {(item id, kind): (day, name)} of the open requests."""
     found, seen = [], set()
     challan = group["challan"] or {}
-    problems = list(group["problems"]) + [p for entry in group["houses"].values() for p in entry["problems"]]
-    for problem in problems:
+    for problem in compose.reasons(group):
         kind = PAPER_KINDS.get(problem.code)
         house = problem.where.get("house", "")
         key = {"challan": (kind, challan.get("uuid", ""), ""), "challan_house": (kind, challan.get("uuid", ""), house),
@@ -51,15 +54,123 @@ def waiting_papers(group, ids, asked=None):
             kind, asks, key = "monitoring", "monitoring", ("challan_house", challan.get("uuid", ""), house)
         if key and key in ids and (ids[key], asks) not in seen:
             seen.add((ids[key], asks))
+            visit = problem.where.get("visit")
+            waits_at = visit or (None if kind == "monitoring" else ids[key])
             found.append({"id": ids[key], "kind": kind, "asks": asks, "label": problem.text,
-                          "asked": (ids[key], asks) in (asked or {})})
+                          "house": problem.where.get("number", ""), "visit": visit,
+                          "asked": (ids[key], asks) in (asked or {}),
+                          "ask": desk is not None and (waits_at is None or desk.data_team_checks(waits_at))})
     return found
 
 
-CHECK_OR_ASK = "Check now, or ask the data team"
+ASK_ORDER = ("challan", "challan_house", "agreement", "monitoring")
+
+
+def ask_rows(group, papers, asked, desk):
+    """What can be asked of the data team, one row for papers that stand the same:
+    [{text, short, sent_back, asked_on, asked_by, papers: [{item, kind}]}]."""
+    rows, challan = OrderedDict(), next((paper["id"] for paper in papers if paper["kind"] == "challan"), None)
+    for paper in sorted(papers, key=lambda paper: ASK_ORDER.index(paper["kind"])):
+        if not paper["ask"]:
+            continue
+        kind = requests.VISIT if paper["visit"] else paper["asks"]
+        sent_back = desk.sent_back(paper["visit"] or paper["id"]) or (desk.sent_back(challan) if paper["kind"] == "challan_house" else "")
+        day, name = (asked or {}).get((paper["id"], paper["asks"]), (None, ""))
+        rows.setdefault((requests.asked_words(kind, paper["kind"], group["phase"]), sent_back, day_text(day), name), []).append(paper)
+    found = []
+    for (words, sent_back, day, name), listed in rows.items():
+        numbers = sorted({paper["house"] for paper in listed if paper["house"]}, key=house_order)
+        if listed[0]["kind"] == "challan_house" and len(listed) > 1:
+            words = words.replace("house on", "houses on")
+        found.append({"text": words + (": house{} {}".format("" if len(numbers) == 1 else "s", ", ".join(numbers)) if numbers else ""),
+                      "short": words, "sent_back": sent_back, "asked_on": day, "asked_by": name,
+                      "papers": [{"item": paper["id"], "kind": paper["asks"]} for paper in listed]})
+    return found
+
+
+class Desk:
+    """What one user may do with the papers that hold a vendor's challans."""
+
+    def __init__(self, user, groups, ids):
+        self.user, self.chains = user, steps.chains()
+        self.accounts = requests.accounts_levels(self.chains)
+        wanted = set()
+        for group in groups:
+            if group["state"] != "ready":
+                found = ids[group["slum_id"]]
+                wanted.update(problem.where["visit"] for problem in compose.reasons(group) if problem.where.get("visit"))
+                wanted.update(paper["id"] for paper in waiting_papers(group, found))
+        self.items = {item.pk: item for item in Item.objects.filter(pk__in=wanted).select_related("slum").defer(
+            "facts", "info", "findings")}
+
+    def data_team_checks(self, pk):
+        return pk in self.items and requests.waits_for_data(self.items[pk], self.chains)
+
+    def sent_back(self, pk):
+        """The day a paper that is with the field team was sent back to it, else ""."""
+        item = self.items.get(pk)
+        return day_text(timezone.localtime(item.rejected_on)) if item is not None and item.status == REJECTED and item.rejected_on else ""
+
+    def check(self, pk):
+        """(the user may check this challan now, why not when it waits at a level of theirs)."""
+        item = self.items.get(pk)
+        step = steps.due_step(item, self.chains) if item is not None and item.is_open else None
+        if step is None or not steps.holds(self.user, step):
+            return False, ""
+        return steps.may_decide(self.user, item, self.chains)
+
+
+def first_big(text):
+    return text[:1].upper() + text[1:]
+
+
+CHECKS = (
+    ("A3", "Challan: {}", "Challan: {}"), ("A4", "1 house line on the challan: {1}", "{0} house lines on the challan: {1}"),
+    ("A38", "Agreement of 1 house: {1}", "Agreements of {0} houses: {1}"),
+)
+VISITS = (
+    ("", "No monitoring visit for 1 house", "No monitoring visit for {} houses",
+     "Ask the data team: they link a visit or accept it without one on the household page"),
+    ("sent back", "Monitoring visit of 1 house was sent back", "Monitoring visits of {} houses were sent back",
+     "The field team visits again; or the data team accepts it without one on the household page"),
+    ("not checked", "Monitoring visit of 1 house is not checked yet", "Monitoring visits of {} houses are not checked yet",
+     "Ask the data team to check the visit"),
+)
+WHO_CORRECTS = {
+    sources.SENT_BACK: "The field team corrects this in AVNI; then it is checked again",
+    sources.WITH_CHALLAN: "The field team corrects the challan in AVNI first",
+    sources.NO_PHASE: "The city team corrects the phase in AVNI",
+    sources.NOT_THERE: "It comes to data verification after the next sync",
+}
+
+
+def who_checks(words, mine, accounts=()):
+    """Who acts on an unverified paper: words as sources.papers says them; mine: the user can check it on this page;
+    accounts: the names of the levels Accounts hold, which are not asked."""
+    if mine:
+        return "Check now", "you"
+    level = words.split("waiting for ", 1)[-1]
+    if level == words:
+        return WHO_CORRECTS.get(words, "An administrator sets who checks it"), "data"
+    return ("{} checks it in Data verification".format(first_big(level)) if level in accounts
+            else "Ask {} to check it first".format(level)), "data"
+
+
+def check_blocks(stops, can_check, accounts=()):
+    """The lines of blocks for the four checks before a bill: challan, houses on it, agreement, monitoring."""
+    found = []
+    mine = next((stop.where.get("waits") for stop in stops if stop.code == "A3"), None) if can_check else None
+    for code, one, many in CHECKS:
+        for words, number in sorted(Counter(stop.where.get("waits") or sources.NO_PHASE for stop in stops if stop.code == code).items()):
+            who, team = who_checks(words, code != "A38" and words == mine, accounts)
+            text = one.format(words) if code == "A3" else (one if number == 1 else many).format(number, words)
+            found.append({"text": text, "who": who, "team": team})
+    visits = Counter(stop.where.get("waits", "") for stop in stops if stop.code == "A31")
+    return found + [{"text": one if visits[words] == 1 else many.format(visits[words]), "who": who, "team": "data"}
+                    for words, one, many, who in VISITS if visits.get(words)]
+
+
 BLOCKS = (
-    ("A3", "Challan not verified", "Challan not verified", CHECK_OR_ASK, "you"),
-    ("A4", "House line on the challan not verified", "{} house lines on the challan not verified", CHECK_OR_ASK, "you"),
     ("A6", "Toilet data date differs from the challan for 1 house", "Toilet data date differs from the challan for {} houses",
      "The data team corrects the date in AVNI; it shows after the sync", "data"),
     ("A9", "Toilet data does not mark the phase given for 1 house", "Toilet data does not mark the phase given for {} houses",
@@ -71,21 +182,21 @@ BLOCKS = (
      "The data team corrects the sponsors in AVNI; or an administrator lets this city's challans mix sponsors", "data"),
     ("A22", "No sponsor in AVNI for 1 house", "No sponsor in AVNI for {} houses",
      "The data team picks the sponsor in AVNI's tracking form; it shows after the sync", "data"),
-    ("A31", "No monitoring visit for 1 house", "No monitoring visit for {} houses",
-     "Ask the data team: they link a visit or accept it without one on the household page", "data"),
     ("A32", "AVNI count missing for 1 Type A-D house item", "AVNI counts missing for {} Type A-D house items",
      "Bricks, cement and sand are always given to Type A-D: the data team fills the count in AVNI", "data"),
     ("A33", "No count in AVNI for any house of this vendor's items", "No count in AVNI for any house of this vendor's items",
      "The data team checks the counts in AVNI; if nothing was given, nothing is billed", "data"),
+    ("A35", "Extra or shifted material to check for 1 house item", "Extra or shifted material to check for {} house items",
+     "Open the reasons: the deliveries, their dates or an older bill must be put right first", "data"),
     ("A14", "No quantity for 1 house item", "No quantity for {} house items",
      "Add the kit under Materials and kits; an AVNI count is filled by the data team", "you"),
 )
 
 
-def blocks(codes):
-    """What stops a waiting challan, one line per kind with counts, and who acts: [{text, who, team}]."""
-    counted = Counter(codes)
-    found = [{"text": one if counted[code] == 1 else many.format(counted[code]), "who": who, "team": team}
+def blocks(stops, can_check=False, accounts=()):
+    """What stops a waiting challan, one line per kind with counts, and who acts: [{text, who, team}]. stops: its remarks."""
+    counted = Counter(stop.code for stop in stops if stop.code not in checks.CHECKED_FIRST)
+    found = check_blocks(stops, can_check, accounts) + [{"text": one if counted[code] == 1 else many.format(counted[code]), "who": who, "team": team}
              for code, one, many, who, team in BLOCKS if counted.get(code)]
     others = sum(number for code, number in counted.items() if code not in {row[0] for row in BLOCKS})
     if others:
@@ -95,12 +206,13 @@ def blocks(codes):
 
 
 WAITS_FOR = (("A3", "challan check", "challan check"), ("A4", "house line on the challan", "{} house lines on the challan"),
-             ("A5", "agreement", "{} agreements"), ("A6", "toilet data of 1 house", "toilet data of {} houses"),
+             ("A38", "agreement check", "{} agreement checks"), ("A5", "cancelled agreement", "{} cancelled agreements"), ("A6", "toilet data of 1 house", "toilet data of {} houses"),
              ("A2", "challan missing", "{} challans missing"), ("A9", "toilet data date", "{} toilet data dates"),
              ("A8", "house not in AVNI", "{} houses not in AVNI"), ("A11", "AVNI name not matched", "{} AVNI names not matched"),
              ("A14", "a quantity (AVNI count or kit)", "{} quantities (AVNI count or kit)"),
              ("A31", "a monitoring visit", "{} monitoring visits"), ("A32", "an AVNI count", "{} AVNI counts"),
-             ("A33", "AVNI counts", "AVNI counts"))
+             ("A33", "AVNI counts", "AVNI counts"),
+             ("A35", "extra or shifted material to check", "{} extra or shifted items to check"))
 
 
 def waits_for(codes):
@@ -129,31 +241,41 @@ def sponsors_of(group):
     return [found[name] for name in sorted(found)]
 
 
-def group_json(group, ids=None, asked=None):
+def group_json(group, ids=None, asked=None, desk=None):
     challan = group["challan"]
-    papers = waiting_papers(group, ids, asked) if ids is not None else []
-    asked_days = sorted(asked[(paper["id"], paper["asks"])] for paper in papers if paper["asked"]) if asked else []
+    papers = waiting_papers(group, ids, asked, desk) if ids is not None and group.get("state") != "ready" else []
+    paper = ids.get(("challan", challan["uuid"], "")) if ids and challan else None
+    can_check, check_why = desk.check(paper) if desk is not None and any(one["kind"] == "challan" for one in papers) else (False, "")
+    waits = next((problem.where["waits"] for problem in group["problems"] if problem.code == "A3" and problem.where.get("waits")), "")
     return {
-        "papers": papers, "asked_on": day_text(asked_days[0]) if asked_days else "",
+        "papers": papers, "asks": ask_rows(group, papers, asked, desk) if desk is not None else [],
         "blocks": ([{"text": "No rates for {}".format(PHASE_NAMES.get(group["phase"], group["phase"])),
                      "who": "Add the vendor's rates", "team": "you"}] if group.get("needs_rates")
-                   else blocks(group.get("waiting_codes", []))),
+                   else blocks(waiting_stops(group), can_check, desk.accounts if desk is not None else ())),
+        "paper": paper, "can_check": can_check, "check_why": check_why, "waits_at": first_big(waits),
         "key": group["key"], "source": group["source"], "phase": group["phase"],
         "phase_name": PHASE_NAMES.get(group["phase"], group["phase"]),
         "slum": {"id": group["slum_id"], "name": group["slum"].name if group["slum"] else ""},
-        "challan": {"uuid": challan["uuid"], "number": challan["number"], "day": day_text(challan["day"])} if challan else None,
+        "challan": {"uuid": challan["uuid"], "number": challan["number"], "day": day_text(challan["day"]),
+                    "date": challan["day"].isoformat() if challan["day"] else ""} if challan else None,
         "state": group.get("state", ""), "waiting": group.get("waiting", []),
         "waits_for": (["rates for {}".format(PHASE_NAMES.get(group["phase"], group["phase"]))] if group.get("needs_rates")
                       else waits_for(group.get("waiting_codes", []))),
         "needs_rates": bool(group.get("needs_rates")),
         "houses_to_bill": group.get("houses_to_bill", 0), "house_numbers": group.get("house_numbers", []),
-        "left_out": group.get("left_out", []),
+        "left_out": group.get("left_out", []), "questions": group.get("questions", []),
         "sponsors": sponsors_of(group),
         "houses": [{"uuid": entry["uuid"], "number": entry["number"],
                     "given": day_text(entry["facts"]["toilet"]["dates"].get(group["phase"])) if entry["facts"] else "",
+                    "extra": extra_json((entry["facts"] or {}).get("delivery")),
                     "problems": [problem.text for problem in entry["problems"]]}
                    for entry in group["houses"].values()],
     }
+
+
+def waiting_stops(group):
+    """The remarks behind waiting_codes; a group held before its houses are worked out carries only the codes."""
+    return group["stops"] if "stops" in group else [checks.remark(code, "") for code in group.get("waiting_codes", [])]
 
 
 def figures_json(figures):
@@ -173,6 +295,16 @@ def cases(houses, phase):
             for name in order if name in grouped]
 
 
+def extra_json(delivery, part=(), period=None):
+    """{key, short, text} of what a house row is for: an extra delivery, what came from some of its giving houses, or what it got
+    in one of several agreements. None for its normal material."""
+    key, when = bills.delivery_key(delivery, part, period), "a" + periods.label(period)[1:] if period else ""
+    if delivery:
+        return {"key": key, "short": "extra", "text": "extra of " + day_text(delivery["day"]) + (", " + when if when else "")}
+    text = ", ".join(one for one in ("from house " + ", ".join(part) if part else "", when) if one)
+    return {"key": key, "short": text, "text": text} if text else None
+
+
 def line_json(line):
     figures = line["figures"]
     return {
@@ -186,7 +318,7 @@ def line_json(line):
         "editable": not line.get("counted", True),
         "cases": cases(line["houses"], line["phase"]),
         "houses": [{
-            "uuid": house["uuid"], "number": house["number"],
+            "uuid": house["uuid"], "key": house["key"], "number": house["number"], "extra": extra_json(house["extra"], house["part"], house["period"]),
             "quantity": None if house["quantity"] is None else requests.plain_number(house["quantity"]),
             "qty_source": house["qty_source"], "kit_type": house["kit_type"],
             "case": CASES.get(house["kit_type"], ""), "shifted_from": house["shifted_from"],
@@ -208,11 +340,11 @@ def draft_json(draft, invoice=None):
         "rupees": {key: money.rupees(getattr(figures, key)) for key in ("subtotal", "gst_total", "transport", "loading",
                                                                        "system_total")},
         "remarks": [remark_json(remark) for remark in draft["remarks"]],
-        "hints": suggest.difference_hints(draft),
-        "transport_hint": suggest.transport_hint(draft["vendor"], draft["city"], invoice),
+        "hints": [] if draft.get("saved") else suggest.difference_hints(draft), "drift": "" if draft.get("saved") else saved.drift(draft, invoice),
+        "transport_hint": "" if draft.get("saved") else suggest.transport_hint(draft["vendor"], draft["city"], invoice),
         "practice": draft["practice"],
-        "typed": draft["typed"],
-        "gst_mode": draft["vendor"].gst_mode,
+        "typed": draft["typed"], "moved": [{name: change[name] for name in ("key", "challan", "houses")} for change in draft["moved"]],
+        "gst_mode": draft.get("gst_mode") or draft["vendor"].gst_mode,
         "asked": sorted(set(invoice.change_requests.filter(status__in=requests.OPEN).values_list("household_uuid", flat=True)))
         if invoice is not None else [],
     }
@@ -220,7 +352,7 @@ def draft_json(draft, invoice=None):
 
 def invoice_json(invoice):
     """What the page needs to open a saved bill again."""
-    from invoices import switch
+    from invoices import marks, switch
 
     groups, picks = bills.stored_groups(invoice)
     mode = switch.mode_for(bills.bill_city(invoice))
@@ -232,6 +364,7 @@ def invoice_json(invoice):
         "status_name": invoice.get_status_display(), "is_practice": invoice.is_practice, "source": invoice.source,
         "city": invoice.vendor.city_id, "mode": mode, "quantities": invoice.typed_quantities or {},
         "can_make_real": invoice.is_practice and invoice.status != "cancelled" and switch.can_make_real(mode),
+        "marks": marks.panel(invoice),
     }
 
 
@@ -272,15 +405,42 @@ def ready_json(request):
         invoice = Invoice.objects.filter(pk=as_id(request.GET.get("id")), vendor=vendor).first()
         if invoice is None or not bills.can_bill(request.user, bills.bill_city(invoice)):
             return bad("Unknown bill", 403)
+        if saved.is_locked(invoice):
+            return JsonResponse({"groups": [group_json(group) for group in saved.groups(invoice)]})
     groups = compose.ready(city, vendor, datetime.date.today(), invoice=invoice)
     ids = {}
     for group in groups:
         if group["slum_id"] not in ids:
             ids[group["slum_id"]] = sources.paper_ids(group["slum_id"])
     every = {item for found in ids.values() for item in found.values()}
-    asked = {(item, kind): timezone.localtime(when).date() for item, kind, when in CheckRequest.objects.filter(
-        closed_on=None, item_id__in=every).values_list("item_id", "kind", "asked_on")}
-    return JsonResponse({"groups": [group_json(group, ids[group["slum_id"]], asked) for group in groups]})
+    asked = {(check.item_id, check.kind): (timezone.localtime(check.asked_on).date(), person(check.asked_by))
+             for check in CheckRequest.objects.filter(closed_on=None, item_id__in=every).select_related("asked_by")}
+    desk = Desk(request.user, groups, ids)
+    return JsonResponse({"groups": [group_json(group, ids[group["slum_id"]], asked, desk) for group in groups]})
+
+
+NOT_GIVEN_FILTERS = ("cycle", "from", "to", "fy", "phase", "bill", "house")
+
+
+def not_given_asked(request):
+    """The filters of the list of houses completed without some material, as the page sends them."""
+    return {key: request.GET.get(key, "").strip()[:200] for key in NOT_GIVEN_FILTERS}
+
+
+@accounts_required
+@require_GET
+def not_given_json(request):
+    """The city's completed houses with material not given, narrowed by the page's filters."""
+    city = city_of(request, request.user)
+    if city is None:
+        return bad("Pick one of your cities")
+    rows, since, until = dashboard.completed_not_given(city, datetime.date.today(), not_given_asked(request))
+    return JsonResponse({
+        "houses": len(rows), "billed": sum(1 for row in rows if row["bills"]),
+        "rows": [{"slum": row["slum"], "house": row["house"], "completed": day_text(row["completed"]),
+                  "not_given": ", ".join(row["not_given"]), "comment": row["comment"],
+                  "bills": [{"number": number, "url": reverse("invoices:invoice", args=[row["bill_ids"][number]])
+                             if number in row["bill_ids"] else ""} for number in row["bills"]]} for row in rows]})
 
 
 @accounts_required
@@ -313,6 +473,10 @@ def preview_json(request):
         return bad("The page sent something unreadable; reload it")
     try:
         invoice = invoice_or_none(data)
+        if saved.is_locked(invoice):
+            if not bills.can_bill(request.user, bills.bill_city(invoice)):
+                return bad("You do not bill for this city", 403)
+            return JsonResponse(draft_json(saved.draft(invoice), invoice))
         draft = bills.build(data, request.user, invoice, require_number=False)
     except bills.Refused as problem:
         return refused(problem)
@@ -349,7 +513,7 @@ def acted(request, pk, action):
             invoice, remarks = bills.make_real(invoice, request.user)
         elif action == "delete":
             bills.delete_trial(invoice, request.user)
-            return JsonResponse({"deleted": True, "next": reverse("invoices:bills") + "?status=practice"})
+            return JsonResponse({"deleted": True, "next": reverse("invoices:bills") + "?source=trial"})
         else:
             invoice = bills.discard_draft(invoice, request.user)
     except bills.Refused as problem:
@@ -394,14 +558,32 @@ def delete_json(request, pk):
 
 
 @accounts_required
+@require_POST
+def marks_json(request, pk):
+    """Paper bill collected, payment date, a note, or out of paid: one mark on one bill."""
+    from invoices import marks
+
+    invoice, data = get_object_or_404(Invoice, pk=pk), body(request)
+    if data is None:
+        return bad("The page sent something unreadable; reload it")
+    try:
+        marks.act(invoice, request.user, data)
+    except bills.Refused as problem:
+        return refused(problem)
+    return JsonResponse({"invoice": invoice_json(Invoice.objects.get(pk=pk))})
+
+
+@accounts_required
 @require_GET
 def history_json(request, pk):
+    from invoices import marks
+
     invoice = get_object_or_404(Invoice, pk=pk)
     if not bills.can_bill(request.user, bills.bill_city(invoice)):
         return bad("You do not bill for this city", 403)
     return JsonResponse({"events": [{
         "kind": event.get_kind_display(), "by": (event.user.get_full_name() or event.user.username) if event.user else "System",
-        "at": timezone.localtime(event.at).strftime("%d-%b-%Y %H:%M"), "comment": event.comment, "before": event.before, "after": event.after,
+        "at": timezone.localtime(event.at).strftime("%d-%b-%Y %H:%M"), "comment": marks.event_text(event), "before": event.before, "after": event.after,
     } for event in invoice.events.select_related("user").order_by("-id")]})
 
 
@@ -432,16 +614,35 @@ def request_json(request):
 @accounts_required
 @require_POST
 def check_request_json(request):
-    """Accounts ask the data team to check a paper first."""
-    data = body(request)
-    item = as_id((data or {}).get("item"))
+    """Accounts ask the data team to check a paper first, with or without a note; kind "note" only adds the note."""
+    data = body(request) or {}
+    if "papers" in data:
+        return several_checks(request, data)
+    item = as_id(data.get("item"))
     if item is None:
         return bad("Which paper?")
     try:
-        check = requests.ask_check(request.user, item, invoice_or_none(data), str((data or {}).get("kind") or "paper"))
+        check = requests.ask_check(request.user, item, invoice_or_none(data), str(data.get("kind") or "paper"),
+                                   str(data.get("note") or ""))
     except bills.Refused as problem:
         return refused(problem)
-    return JsonResponse({"check": {"id": check.id, "asked_on": day_text(check.asked_on.date())}})
+    return JsonResponse({"check": {"id": check.id, "asked_on": day_text(check.asked_on.date())} if check else None})
+
+
+MOST_PAPERS = 500
+
+
+def several_checks(request, data):
+    """One request for each of the papers ticked in the page's dialog; papers already finished are left out."""
+    listed = data["papers"] if isinstance(data["papers"], list) and len(data["papers"]) <= MOST_PAPERS else []
+    papers = [(as_id(row.get("item")), str(row.get("kind") or CheckRequest.PAPER)) if isinstance(row, dict) else (None, "") for row in listed]
+    if not papers or any(item is None or kind not in (CheckRequest.PAPER, CheckRequest.MONITORING) for item, kind in papers):
+        return bad("Which papers?")
+    try:
+        asked = requests.ask_checks(request.user, sorted(set(papers)), invoice_or_none(data), str(data.get("note") or ""))
+    except bills.Refused as problem:
+        return refused(problem)
+    return JsonResponse({"asked": len(asked)})
 
 
 @accounts_required

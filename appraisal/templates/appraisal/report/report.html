@@ -1,0 +1,57 @@
+{% load appraisal_report %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Appraisal report {{ r.year }}</title>
+<style>{% include "appraisal/report/style.css" %}</style>
+</head>
+<body>
+<div class="top"><img class="logo" src="{{ logo|safe }}" alt="Shelter Associates"><p class="secret beside">{{ t.confidential|said }}</p></div>
+<table class="panel"><tr><td class="who"><p class="kind beside">{{ t.title|said }}</p><h1{% if r.long_name %} class="long"{% endif %}>{{ r.name }}</h1>{% if r.designation %}<p class="post">{{ r.designation }}</p>{% endif %}</td>
+  <td class="when"><p class="label">{{ t.year|said }}</p><p class="year">{{ r.year }}</p></td></tr></table>
+<table class="facts"><tr>
+  {% if r.team %}<td><p class="label beside">{{ t.team|said }}</p><p>{{ r.team }}</p></td>{% endif %}
+  <td><p class="label beside">{{ t.round|said }}</p><p>{{ r.round }}</p></td>
+  {% if r.enough %}<td><p class="label beside">{{ t.people|said }}</p><p class="stacked">{{ t.people_number|said }}</p></td>{% endif %}
+  <td><p class="label beside">{{ t.made|said }}</p><p class="stacked">{{ t.made_on|said }}</p></td></tr></table>
+
+<h2 class="beside">{{ t.result|said }}</h2>
+<table class="tiles"><tr>
+  <td class="tile self"><p class="tile-name beside">{{ t.self|said }}</p><p class="large">{% if r.index.own %}{{ r.index.own }}{% else %}<span class="nothing stacked">{{ t.no_self|said }}</span>{% endif %}</p>
+    <div class="track"><div class="bar self-bar" style="width: {{ r.index.own_share|default_if_none:0|stringformat:".1f" }}%"></div></div><p class="stacked soft">{{ t.self_long|said }}</p></td>
+  <td class="between"></td>
+  <td class="tile others"><p class="tile-name beside">{{ t.others|said }}</p><p class="large">{% if r.index.others %}{{ r.index.others }}{% else %}<span class="nothing stacked">{{ t.no_others|said }}</span>{% endif %}</p>
+    <div class="track"><div class="bar others-bar" style="width: {{ r.index.others_share|default_if_none:0|stringformat:".1f" }}%"></div></div><p class="stacked soft">{{ t.others_long|said }}</p></td>
+  <td class="between"></td>
+  <td class="tile apart"><p class="tile-name beside">{{ t.difference|said }}</p><p class="large">{{ r.index.difference|default:"&nbsp;" }}</p><div class="track empty"></div><p class="stacked soft">{{ t.difference_long|said }}</p></td></tr></table>
+{% if not r.enough %}<div class="notice stacked">{{ t.few|said }}</div>{% endif %}
+
+<table class="read whole"><tr><td class="box"><h3 class="beside">{{ t.how|said }}</h3><table class="how">
+  <tr><td class="mark"><div class="swatch self-bar"></div></td><td class="stacked">{{ t.how_self|said }}</td></tr>
+  {% if r.enough %}<tr><td class="mark"><div class="swatch others-bar"></div></td><td class="stacked">{{ t.how_others|said }}</td></tr>
+  <tr><td class="mark"><b>+ &minus;</b></td><td class="stacked">{{ t.how_difference|said }}</td></tr>
+  <tr><td class="mark"><b>3</b></td><td class="stacked">{{ t.how_counts|said }}</td></tr>{% endif %}</table></td>
+  <td class="between"></td><td class="box"><h3 class="beside">{{ t.confidential|said }}</h3><div class="stacked">{{ t.private|said }}</div><div class="stacked names">{{ t.private_names|said }}</div></td></tr></table>
+
+{% if r.overview %}<h2 class="beside">{{ t.overview|said }}</h2>
+<table class="overview"><thead><tr><th class="o-title beside">{{ t.question|said }}</th><th class="o-bars"></th>
+  <th class="o-figure stacked"><div class="swatch self-bar"></div>{{ t.self|said }}</th>{% if r.enough %}<th class="o-figure stacked"><div class="swatch others-bar"></div>{{ t.others|said }}</th><th class="o-figure stacked"><div class="swatch no-bar"></div>{{ t.difference|said }}</th>{% endif %}</tr></thead>
+  <tbody>{% for group in r.overview %}{% if group.part and r.overview|length > 1 %}<tr class="o-part"><td class="beside" colspan="{% if r.enough %}5{% else %}3{% endif %}">{{ group.part|said }}</td></tr>{% endif %}
+  {% for row in group.rows %}<tr><td class="o-title stacked">{{ row.title|said }}{% if not row.counted %}<div class="soft beside">{{ t.not_counted|said }}</div>{% endif %}</td>
+    <td class="o-bars"><div class="track"><div class="bar self-bar" style="width: {{ row.own_share|default_if_none:0|stringformat:".1f" }}%"></div></div>{% if r.enough %}<div class="track"><div class="bar others-bar" style="width: {{ row.others_share|default_if_none:0|stringformat:".1f" }}%"></div></div>{% endif %}</td>
+    <td class="o-figure">{{ row.own }}<span class="of">{% if row.own %} / {{ row.most }}{% endif %}</span></td>{% if r.enough %}<td class="o-figure">{{ row.others }}<span class="of">{% if row.others %} / {{ row.most }}{% endif %}</span></td><td class="o-figure"><b>{{ row.difference }}</b></td>{% endif %}</tr>{% endfor %}{% endfor %}</tbody></table>{% endif %}
+
+{% if r.higher or r.lower %}<div class="whole"><h2 class="beside">{{ t.apart|said }}</h2>
+<table class="apart-table"><tr>{% for name, rows in sides %}<td class="box apart-side"><h3 class="beside">{{ name|said }}</h3>{% if rows %}<table class="apart-list">{% for row in rows %}<tr><td class="stacked">{{ row.title|said }}</td><td class="apart-number">{{ row.difference }}</td></tr>{% endfor %}</table>{% else %}<p class="beside soft">{{ t.none|said }}</p>{% endif %}</td>{% if forloop.first %}<td class="between"></td>{% endif %}{% endfor %}</tr></table></div>{% endif %}
+
+{% if r.enough and r.rated %}<h2 class="beside">{{ t.detail|said }}</h2>
+{% for group in r.rated %}{% if group.part and r.rated|length > 1 %}<h3 class="part beside">{{ group.part|said }}</h3>{% endif %}
+{% for line in group.lines %}{% if line.pair %}<table class="pair whole"><tr>{% for row in line.rows %}<td class="box">{% include "appraisal/report/question.html" with narrow=True %}{% include "appraisal/report/comments.html" %}</td>{% if forloop.first %}<td class="between"></td>{% endif %}{% endfor %}</tr></table>
+{% else %}{% for row in line.rows %}{% if line.beside %}<table class="pair whole"><tr><td class="box">{% include "appraisal/report/question.html" with narrow=True %}</td><td class="box said-side">{% include "appraisal/report/comments.html" %}</td></tr></table>
+{% else %}<div class="box question">{% include "appraisal/report/question.html" %}{% include "appraisal/report/comments.html" %}</div>{% endif %}{% endfor %}{% endif %}{% endfor %}{% endfor %}{% endif %}
+
+{% if r.written %}<h2 class="beside">{{ t.written|said }}</h2>
+{% for line in r.written_lines %}{% if line.pair %}<table class="pair whole"><tr>{% for row in line.rows %}<td class="box">{% include "appraisal/report/written.html" with narrow=True %}</td>{% if forloop.first %}<td class="between"></td>{% endif %}{% endfor %}</tr></table>
+{% else %}{% for row in line.rows %}<div class="box written{% if row.short %} whole{% endif %}">{% include "appraisal/report/written.html" %}</div>{% endfor %}{% endif %}{% endfor %}{% endif %}
+</body>
+</html>

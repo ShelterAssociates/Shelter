@@ -7,7 +7,7 @@ import openpyxl
 from django.core.management import call_command
 from django.test import TestCase
 
-from invoices import bills, copying
+from invoices import bills, copying, dashboard
 from invoices.models import Invoice, InvoiceEvent, InvoiceHouse, Material, Vendor
 from invoices.tests.seed_support import OldBills
 from invoices.tests.support import DAY, make_user
@@ -166,3 +166,51 @@ class RecopyRepeatTests(CopyCase):
         report = self.copy()
         self.assertEqual(([row["number"] for row in report.updated], report.failed), (["N3"], []))
         self.assertEqual(InvoiceHouse.objects.filter(household_number="13").exclude(repeat_reason="").count(), 1)
+
+
+class FingerprintTests(CopyCase):
+    def test_the_last_digits_of_a_float_are_no_change(self):
+        """A newer PostgreSQL gives 4615.1900000000005 where the old server gave 4615.19."""
+        OldInvoice.objects.filter(invoice_number="N1").update(total=4615.19)
+        before = copying.fingerprint(OldInvoice.objects.get(invoice_number="N1"))
+        OldInvoice.objects.filter(invoice_number="N1").update(total=4615.1900000000005)
+        self.assertEqual(copying.fingerprint(OldInvoice.objects.get(invoice_number="N1")), before)
+        OldInvoice.objects.filter(invoice_number="N1").update(total=4615.20)
+        self.assertNotEqual(copying.fingerprint(OldInvoice.objects.get(invoice_number="N1")), before)
+
+
+class HouseTwiceOnALineTests(CopyCase):
+    """An old bill with a house written twice on one line: the rows of the houses add up to the line and the bill."""
+
+    def setUp(self):
+        super().setUp()
+        InvoiceItems.objects.filter(invoice__invoice_number="N3").update(household_numbers=["15", "15", "16"], quantity=100, rate=3.33)
+        old = OldInvoice.objects.get(invoice_number="N3")
+        old.recalculate_totals()
+
+    def parts(self):
+        bill = Invoice.objects.get(bill_number="N3")
+        line = bill.lines.get()
+        rows = list(line.houses.order_by("id"))
+        self.assertEqual(sum(row.share for row in rows), line.line_total)
+        self.assertEqual(sum(row.share + row.charges_share for row in rows), bill.bill_total)
+        return bill, [(row.household_number, row.share) for row in rows]
+
+    def test_the_house_gets_two_parts_of_three_and_nothing_is_counted_twice(self):
+        self.copy()
+        bill, rows = self.parts()
+        self.assertEqual([number for number, share in rows], ["15", "15", "16"])
+        self.assertEqual(max(share for number, share in rows) - min(share for number, share in rows), 0)
+        self.assertEqual(dashboard.unsplit(bill, sum(row.share + row.charges_share for row in InvoiceHouse.objects.filter(
+            line__invoice=bill))), 0)
+
+    def test_a_copy_written_before_is_set_right_by_the_next_copy_and_then_left_alone(self):
+        self.copy()
+        before = Invoice.objects.get(bill_number="N3")
+        InvoiceHouse.objects.filter(line__invoice=before, household_number="15").update(share=D("499.50"))
+        report = self.copy()
+        self.assertEqual(([row["number"] for row in report.updated], report.failed), (["N3"], []))
+        bill, rows = self.parts()
+        self.assertEqual((bill.pk, bill.bill_total, bill.system_total, bill.status),
+                         (before.pk, before.bill_total, before.system_total, before.status))
+        self.assertEqual(len(self.copy().updated), 0)

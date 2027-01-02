@@ -1,0 +1,43 @@
+{% extends "admin/base_site.html" %}
+{% load static donor_card %}
+{% block title %}{{ title }} | Sanitation desk{% endblock %}
+{% block bodyclass %}ph-body{% endblock %}
+{% block crumbs %}{% include "sanitation_desk/partials/crumbs.html" with current=title %}{% endblock %}
+{% block extrastyle %}{% include "sanitation_desk/partials/styles.html" %}{% endblock %}
+{% block extrahead %}
+<script src="{% static "js/slum_search.js" %}"></script>
+<script src="{% fresh_static "sanitation_desk/match.js" %}" defer></script>
+<script src="{% fresh_static "sanitation_desk/desk.js" %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="ph-page" id="sd-shifted-page">
+  {% include "sanitation_desk/partials/header.html" with title=title sub="Challans that still name a house whose material was shifted to another house." %}
+
+  <div class="sd-filters">
+    <input type="search" class="ph-input" id="sd-shifted-q" placeholder="House or challan numbers, e.g. 43, 366" aria-label="Exact house or challan numbers, separated by commas">
+    <select class="ph-select" id="sd-shifted-show" aria-label="Which lines">
+      <option value="">All lines</option><option value="ready">Can be changed</option><option value="person">Need a person to look</option>
+    </select>
+    <select class="ph-select" id="sd-shifted-slum" aria-label="Slum"><option value="">All slums</option></select>
+    <span class="sd-dates" id="sd-shifted-dates">{% include "partials/day_range.html" with label="Delivery date" select_class="ph-select" input_class="ph-input" in_page=1 %}</span>
+    <button type="button" class="sd-linkbtn" id="sd-shifted-clear">Clear filters</button>
+    <span class="sd-grow"></span>
+    <a class="ph-btn" id="sd-shifted-excel" href="?format=xlsx" title="The lines these filters show, as an Excel file">Download Excel</a>
+    <button type="button" class="ph-btn" id="sd-shifted-check">Check again</button>
+  </div>
+  <p class="sd-freshline sd-syncline" id="sd-shifted-counts"></p>
+  <div class="sd-error" id="sd-shifted-error" role="alert" hidden></div>
+  <div class="ph-card"><div class="ac-table-wrap">
+    <table class="ph-table sd-table sd-shifted">
+      <thead><tr><th>Slum</th><th>Challan</th><th>Delivered</th><th>Phase</th><th>House</th><th>Shifted on</th><th>What to do</th></tr></thead>
+      <tbody id="sd-shifted-rows"></tbody>
+    </table>
+  </div></div>
+  <p class="sd-freshline" id="sd-shifted-asof"></p>
+  <p class="sd-freshline">The button is there only when both houses' entries record the shift, the challan is within {{ tolerance }} days of the
+    original delivery date, was not delivered after the shift, and is on no bill. A challan that was verified stays
+    verified after the change; the new house's line on it has to be checked.</p>
+  <div id="sd-shifted-live" class="sd-sr" aria-live="polite"></div>
+</div>
+{% endblock %}

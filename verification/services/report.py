@@ -19,7 +19,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def safe(values):
     """Text that starts like a formula is kept as text."""
-    return ["'" + value if isinstance(value, str) and value[:1] in ("=", "+", "-", "@") else value for value in values]
+    return ["'" + value if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else value for value in values]
 
 
 def sheet(book, title, header, rows, widths):

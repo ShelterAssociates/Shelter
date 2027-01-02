@@ -98,7 +98,7 @@ class ChallanAndPaperTests(AvniCase):
         self.paper("challan_house", "ch-1", "hh-1", status="rejected")
         self.paper("agreement", "hh-2", "hh-2", exception=True)
         self.paper("agreement", "hh-3", "hh-3", status="withdrawn")
-        states = sources.paper_states(self.slum.id)
+        states = sources.papers(self.slum.id)[0]
         self.assertEqual(sources.paper_state(states, "challan", "ch-1"), "verified")
         self.assertEqual(sources.paper_state(states, "challan_house", "ch-1", "hh-1"), "rejected")
         self.assertEqual(sources.paper_state(states, "agreement", "hh-2", "hh-2"), "exception")

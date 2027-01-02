@@ -1,6 +1,5 @@
 """Who gets which email, what it says, and that nothing goes out until it is switched on."""
 
-import datetime
 import io
 import re
 
@@ -9,7 +8,7 @@ from django.core import mail as django_mail
 from django.core.management import call_command
 from django.test import override_settings
 
-from notification.models import EmailPurpose, EmailRecipient, EmailContact
+from notification.models import EmailPurpose, EmailRecipient
 from notification.services import reporting
 from verification.models import AGREEMENT, CHALLAN, Gap, Item, Responsible, Step
 from verification.services import decide, jobs, mail
@@ -24,6 +23,7 @@ class MailCase(Case):
         call_command("seed_notification_config", stdout=open("/dev/null", "w"))
         # The teams' emails are seeded on; the tests of one email switch on only what they test.
         EmailPurpose.objects.filter(key__startswith="verification-team-").update(is_active=False)
+        EmailPurpose.objects.filter(key="routine_emails").update(is_active=True)
         self.household()
         self.toilet(p1=DAY(2026, 12, 5), p2=DAY(2026, 12, 9))
         self.challan()

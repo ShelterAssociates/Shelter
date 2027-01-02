@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 Draft = namedtuple(
     "Draft", "kind record_uuid household_uuid household_number phase label facts info findings uploaded_by uploaded_on"
 )
-DECISIONS = ("verified", "verified_exception", "rejected")
+DECISIONS = steps.PASSES + ("rejected",)
 
 
 def city_of(slum):
@@ -83,6 +83,15 @@ def refresh_slum(slum, setting, now=None):
         counts = apply(slum, city_of(slum), drafts, now)
         counts.update(gaps.sync(slum, city_of(slum), picture, drafts, setting.verify_from, now))
     return counts
+
+
+def same_delivery(one, other, days):
+    """Whether two challans of a house and phase, of these dates, can only be for one delivery. days: the days material of the
+    phase was given, more than one when extra material came. Each challan belongs to the nearest day."""
+    if len(days) < 2 or not one or not other:
+        return True
+    nearest, others = (min(days, key=lambda day: abs((day - date).days)) for date in (one, other))
+    return nearest == others and days.count(nearest) < 2
 
 
 def build(picture, today):
@@ -162,8 +171,14 @@ def build(picture, today):
                 "shifted": bool(toilet and toilet["shifted"]),
                 "comment": challan["comment"], "same_challan": list(other_phases), "saved": reader.iso(challan["modified_on"]),
             }
+            extra = toilet["extra_days"].get(challan["phase"], []) if toilet else []
+            days = [day for day in [toilet["dates"].get(challan["phase"])] + extra if day] if extra else []
+            if extra:
+                info["extra_days"] = [reader.iso(day) for day in extra]
+            if toilet and toilet["written_off"]:
+                info["written_off"] = True
             others = [other["number"] or "(no number)" for other in on_phase[(uuid, challan["phase"])]
-                      if other["uuid"] != challan["uuid"]]
+                      if other["uuid"] != challan["uuid"] and same_delivery(challan["day"], other["day"], days)]
             label = short("House {} on challan {}".format(facts["house"] or "?", number))
             add(Draft(CHALLAN_HOUSE, challan["uuid"], uuid, facts["house"], challan["phase"], label, facts, info,
                       system_checks.challan_house(facts, info, {"same_phase": others}), challan["by"], challan["on"]))
@@ -174,6 +189,8 @@ def build(picture, today):
             "house": house["number"], "head": house["head"], "day": reader.iso(toilet["agreement"]),
             "photos": toilet["photos"], "cancelled": reader.iso(toilet["cancelled"]), "is_cancelled": toilet["is_cancelled"],
         }
+        if toilet["written_off"]:
+            facts["written_off"] = True
         info = {
             "form": toilet["form"], "source": toilet["uuid"], "completed": reader.iso(toilet["completed"]),
             "phases": {phase: reader.iso(day) for phase, day in toilet["dates"].items()},
@@ -251,11 +268,11 @@ def compare_visits(drafts, existing, today):
 
 def apply(slum, city_id, drafts, now):
     """Create, update, send back or withdraw the slum's items so they match the drafts."""
-    cache = steps.chains()
     # Locked, so a decision made while the nightly step runs waits for it instead of being overwritten.
     records = {draft.record_uuid for draft in drafts.values()}
     existing = {(item.kind, item.record_uuid, item.household_uuid): item
-                for item in Item.objects.select_for_update().filter(Q(slum=slum) | Q(record_uuid__in=records))}
+                for item in Item.objects.select_for_update().filter(Q(slum=slum) | Q(record_uuid__in=records)).order_by("pk")}
+    cache = steps.chains()      # read after the papers are locked: the Levels page moves both together
     counts, again = Counter(), set()
     compare_visits(drafts, existing, timezone.localtime(now).date())
     for key, draft in drafts.items():
@@ -277,9 +294,14 @@ def apply(slum, city_id, drafts, now):
             continue
         for field, value in shown.items():
             setattr(item, field, value)
+        other_levels = steps.chain(item.kind, item.city_id, cache) != steps.chain(item.kind, city_id, cache)
         if item.slum_id != slum.id:
-            Event.objects.create(item=item, kind="changed", created_on=now, fingerprint=item.fingerprint, facts=item.facts,
-                                 step_order=item.step_order, comment="Moved in AVNI from {} to {}".format(item.slum.name, slum.name))
+            words = "Moved in AVNI from {} to {}".format(item.slum.name, slum.name)
+            if other_levels and item.is_open:       # its level number means another level in the new city
+                item.step_order, item.due_since, item.escalated = first_order(item.kind, city_id, cache), now, False
+                words += "; that city has other levels, so it is checked again from the first"
+            Event.objects.create(item=item, kind="reopened" if other_levels and item.is_open else "changed", created_on=now,
+                                 fingerprint=item.fingerprint, facts=item.facts, step_order=item.step_order, comment=words)
             item.slum, item.city_id = slum, city_id
             counts["moved"] += 1
         if item.status == WITHDRAWN:
@@ -288,6 +310,9 @@ def apply(slum, city_id, drafts, now):
             if unchanged:
                 item.status, item.step_order = gone.category, gone.step_order or item.step_order
                 note = "Back in AVNI unchanged; its earlier decisions stand"
+                if other_levels and item.is_open:
+                    item.step_order, item.due_since = first_order(item.kind, city_id, cache), now
+                    note = "Back in AVNI in a city with other levels; checked again from the first level"
             else:
                 item.changes_on_return = reader.changes(item.facts, draft.facts)
                 item.status, item.step_order, item.due_since = WAITING, first_order(item.kind, city_id, cache), now
@@ -339,7 +364,7 @@ def apply(slum, city_id, drafts, now):
                                  comment="No longer in AVNI or no longer in scope (voided, taken off the challan, or moved)")
             counts["withdrawn"] += 1
     counts.update(lined_up(again, cache, now))
-    counts.update(settle(slum, cache, now))
+    counts.update(settle(Item.objects.filter(slum=slum, status__in=OPEN_STATUSES), cache, now))
     return counts
 
 
@@ -361,15 +386,24 @@ def lined_up(challans, cache, now):
     return counts
 
 
-def settle(slum, cache, now):
-    """An item waiting past the last level (a level was removed in admin) is verified."""
-    counts = Counter()
-    for item in Item.objects.filter(slum=slum, status__in=OPEN_STATUSES):
+def settle(items, cache, now):
+    """An open paper past the last level (that level was switched off): verified when somebody passed this version of it,
+    else it waits at the first level. Nothing is verified that nobody checked."""
+    counts, past = Counter(), []
+    for item in items:
         chain = steps.chain(item.kind, item.city_id, cache)
-        if chain and item.step_order > chain[-1].order and item.events.filter(kind__in=steps.PASSES).exists():
-            item.status, item.decided_on = VERIFIED, now
-            item.save(update_fields=["status", "decided_on"])
-            Event.objects.create(item=item, kind="verified", created_on=now, fingerprint=item.fingerprint, facts=item.facts,
-                                 step_order=item.step_order, comment="The levels after this one were removed in admin")
-            counts["settled"] += 1
+        if chain and item.step_order > chain[-1].order:
+            past.append((item, chain[0]))
+    passed = steps.passed_now([item for item, _ in past])
+    for item, first in past:
+        if not passed.get(item.pk):
+            item.step_order = first.order
+            item.save(update_fields=["step_order"])
+            continue
+        item.status, item.decided_on = VERIFIED, now
+        item.save(update_fields=["status", "decided_on"])
+        Event.objects.create(item=item, kind="verified", created_on=now, fingerprint=item.fingerprint, facts=item.facts,
+                             step_order=item.step_order, comment="The level it waited at was removed (switched off); every level before it "
+                                                                 "had verified it")
+        counts["settled"] += 1
     return counts

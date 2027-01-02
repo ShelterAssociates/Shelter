@@ -19,6 +19,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from master.models import Slum
+from mastersheet.writeoff import FrozenWriteOff, stop_if_written_off
 from survey import merging, slum_sync, versioning
 from survey.models import SlumAlias, SlumDataVersion
 
@@ -211,7 +212,7 @@ def start_version(request, slum_id):
             rim_location=request.POST.get("rim_location") or None,
             note=request.POST.get("note", ""),
         )
-    except ValueError as exc:
+    except (ValueError, FrozenWriteOff) as exc:
         messages.error(request, str(exc))
         return redirect("survey:slum_detail", slum_id=slum_id)
     kept = sum(result["archived"].values())
@@ -260,6 +261,11 @@ def merge_slum(request, slum_id):
         return redirect("survey:slum_detail", slum_id=slum_id)
     source_id = int(source_id)
     if request.POST.get("dry_run"):
+        try:
+            stop_if_written_off(source_id, "merged into another")
+        except FrozenWriteOff as exc:
+            messages.error(request, str(exc))
+            return redirect("survey:slum_detail", slum_id=slum_id)
         report = merging.plan_merge(source_id, int(slum_id))
         messages.info(request, "Dry run - would move: {}, plus {} survey record(s).".format(
             report["moving"] or "nothing", report["records"],
@@ -283,7 +289,7 @@ def merge_slum(request, slum_id):
         moved = merging.merge(
             source_id, int(slum_id), version=versioning.current_number(slum_id), dump_path=path,
         )
-    except ValueError as exc:
+    except (ValueError, FrozenWriteOff) as exc:
         messages.error(request, str(exc))
         return redirect("survey:slum_detail", slum_id=slum_id)
     messages.success(request, "Merged and deleted slum {}. Moved {}. Backup written to {}.".format(

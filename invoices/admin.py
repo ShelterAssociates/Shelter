@@ -194,8 +194,8 @@ class InvoiceLineInline(admin.TabularInline):
 
 @admin.register(Invoice)
 class InvoiceAdmin(ReadOnly):
-    list_display = ("bill_number", "vendor", "bill_date", "status", "bill_total", "is_practice", "source")
-    list_filter = ("status", "is_practice", "source", "vendor__city")
+    list_display = ("bill_number", "vendor", "bill_date", "status", "bill_total", "payment_date", "collected_on", "is_practice", "source")
+    list_filter = ("status", "is_practice", "source", "payment_date", "collected_on", "vendor__city")
     search_fields = ("bill_number", "vendor__name")
     inlines = (InvoiceLineInline,)
 

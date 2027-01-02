@@ -11,6 +11,7 @@ import re
 import time
 
 import requests
+from django.db import ProgrammingError
 
 from avni import mappings, metadata, paths
 from avni.client import AvniError, client, page_path
@@ -558,7 +559,16 @@ class AvniProvider(contracts.Provider):
                 return removed
         except Exception as exc:
             logger.error("Voided %s %s not removed: %s", kind, raw.get("ID"), exc)
+            self.try_again(kind, raw, context, exc)
         return 0
+
+    def try_again(self, kind, raw, context, exc):
+        """An entry that writes a toilet row and could not be saved is tried on the next runs (survey.failed_saves). So is
+        any record that failed because the database is not migrated yet."""
+        toilet_forms = (program_encounters.TRACKING, program_encounters.FAMILY_FACTSHEET) + program_encounters.DAILY_REPORTING_TYPES
+        writes_toilet = kind == "program_encounter" and raw.get("Encounter type") in toilet_forms
+        if context is not None and (writes_toilet or isinstance(exc, ProgrammingError)):
+            context.unsaved.add(raw.get("ID"))
 
     def legacy_save(self, kind, raw, context):
         try:
@@ -566,6 +576,7 @@ class AvniProvider(contracts.Provider):
         except Exception as exc:
             logger.error("%s %s not saved: %s", kind, raw.get("ID"), exc)
             reporting.fail(exc)
+            self.try_again(kind, raw, context, exc)
             return False
 
     def dispatch(self, kind, raw, context):

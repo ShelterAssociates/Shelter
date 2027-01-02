@@ -37,7 +37,7 @@ class OneSponsorPerChallanTests(OneSponsorCase):
         group = self.challan_123()
         self.assertEqual(group["state"], "waiting")
         self.assertIn("A29", group["waiting_codes"])
-        self.assertEqual(api.blocks(group["waiting_codes"])[0]["text"], "Houses of more than one sponsor on this challan")
+        self.assertEqual(api.blocks(group["stops"])[0]["text"], "Houses of more than one sponsor on this challan")
         found, draft = self.codes([{"challan": "ch-1"}])
         self.assertEqual(found["A29"].kind, "stop")
 

@@ -1,0 +1,7 @@
+<form method="post" action="{% url "appraisal:round_act" round.pk %}" class="ao-sending" data-sure="{{ words }}?" data-text="{{ text }} This sends real mails to personal addresses." data-yes="Yes, mail">
+  {% csrf_token %}<input type="hidden" name="act" value="mail"><input type="hidden" name="kind" value="{{ kind }}">
+  <p>{{ text }}{% if kind != "link" %} Whoever has no password yet gets one with it.{% endif %}</p>
+  {% if kind == "link" %}<fieldset><legend class="ao-label">Send a password in the mail?</legend>
+      {% for value, label in password_choices %}<label class="ao-tick"><input type="radio" name="password" value="{{ value }}"{% if forloop.first %} checked{% endif %}{% if value == "new" %} data-text="Everybody is mailed again with a new password. The passwords sent before stop working."{% endif %}><span>{{ label }}</span>
+        </label>{% endfor %}</fieldset>{% endif %}
+  <button class="ph-btn{% if primary %} ph-btn--primary{% endif %}"{% if sending %} disabled{% endif %}>{{ words }}</button></form>

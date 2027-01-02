@@ -3,13 +3,21 @@ the household's readiness for a donor and the screens."""
 
 from collections import defaultdict
 
+from mastersheet.models import ToiletConstruction
 from mastersheet.sheet.challans import PHASE_NAMES
+from mastersheet.sheet.legacy import normalize_household_number
+from mastersheet.writeoff import WRITTEN_OFF
 from verification.models import AGREEMENT, MONITORING, REJECTED, VERIFIED, WITHDRAWN, Gap, Item, MonitoringLink
 from verification.services import form_history
 from verification.services.facts import MONITORED_PHASES
 
 OK, EXCEPTION, WAITING, REJECTED_STATE, MISSING, NOT_DUE = "ok", "exception", "waiting", "rejected", "missing", "not_due"
-COVERED = (OK, EXCEPTION, WAITING)
+COVERED = {"checked": (OK, EXCEPTION), "visit": (OK, EXCEPTION, WAITING)}
+
+
+def covered_states(setting):
+    """The states that count as monitored in a city (CitySetting.monitoring_rule)."""
+    return COVERED.get(setting.monitoring_rule if setting else "checked", COVERED["checked"])
 
 
 def covers(visit, phase, given, linked):
@@ -44,15 +52,24 @@ def cover(phase, given, visits, links):
     return MISSING, None
 
 
+def written_off_numbers(slum_id):
+    """House numbers of the slum that are written off: no monitoring is due there, and their material is still paid."""
+    return {normalize_household_number(number) for number in ToiletConstruction.objects.filter(
+        slum_id=slum_id, status=WRITTEN_OFF).values_list("household_number", flat=True) if number}
+
+
 def by_household(slum_id, start, uuids=None):
-    """{household uuid: {phase: {state, given, visit, gap, linked}}} for the phases given on or after `start`."""
+    """{household uuid: {phase: {state, given, visit, gap, linked}}} for the phases given on or after `start`.
+    A written-off house has none."""
     start_text = start.isoformat() if start else ""
     items = Item.objects.filter(slum_id=slum_id, kind__in=(AGREEMENT, MONITORING)).exclude(status=WITHDRAWN)
     if uuids is not None:
         items = items.filter(household_uuid__in=list(uuids))
-    given, visits = {}, defaultdict(list)
+    given, visits, off = {}, defaultdict(list), written_off_numbers(slum_id)
     for item in items:
         if item.kind == AGREEMENT:
+            if normalize_household_number(item.household_number) in off:
+                continue
             given[item.household_uuid] = {phase: day for phase, day in (item.info.get("phases") or {}).items()
                                           if phase in MONITORED_PHASES and day and day >= start_text}
         else:
@@ -114,14 +131,14 @@ def why_not(phase, given, visits):
     return {}
 
 
-def wanted_gaps(picture, links, start, known=None):
+def wanted_gaps(picture, links, start, known=None, off=()):
     """{(household uuid, phase): (number, detail)} of phases given on or after `start` that no visit covers. `known`:
-    {visit uuid: what changed in its form and when}."""
+    {visit uuid: what changed in its form and when}. `off`: numbers of the written-off houses."""
     known = known or {}
     found = {}
     for uuid, toilet in picture["toilets"].items():
         house = picture["houses"].get(uuid)
-        if house is None:
+        if house is None or normalize_household_number(house["number"]) in off:
             continue
         visits = [{"id": visit["uuid"], "day": visit["day"].isoformat(), "phases": visit["phases"], "status": "waiting",
                    "updated": visit["updated"].isoformat() if visit["updated"] else "",
@@ -148,20 +165,20 @@ def active_links(slum_id):
 
 
 def unmonitored_on_challan(challan):
-    """House numbers on a challan whose phase has no monitoring visit yet (nor an exception)."""
+    """House numbers on a challan whose phase is not monitored yet by the city's rule (nor accepted as an exception)."""
     phase = challan.phase
     if phase not in MONITORED_PHASES:
         return []
-    from verification.services import scope
-    from verification.models import CHALLAN_HOUSE
+    from verification.services import agreements, scope
 
     setting = scope.setting_for(challan.city_id)
-    lines = Item.objects.filter(kind=CHALLAN_HOUSE, record_uuid=challan.record_uuid).exclude(status=WITHDRAWN)
-    uuids = {line.household_uuid: line.household_number for line in lines}
-    covered = by_household(challan.slum_id, setting.verify_from if setting else None, set(uuids))
+    houses, good = agreements.houses_on(challan), covered_states(setting)
+    covered = by_household(challan.slum_id, setting.verify_from if setting else None, {line.household_uuid for line, _ in houses})
     held = []
-    for uuid, number in sorted(uuids.items(), key=lambda pair: pair[1]):
-        entry = covered.get(uuid, {}).get(phase)
-        if entry is None or entry["state"] not in COVERED:
-            held.append(number or "?")
+    for line, paper in houses:
+        entry = covered.get(line.household_uuid, {}).get(phase)
+        # Given before the start day, or no toilet record: no visit is asked for, so nobody could clear it.
+        given = paper is None or (paper.info.get("phases") or {}).get(phase)
+        if (entry["state"] not in good) if entry else not given:
+            held.append(line.household_number or "?")
     return held

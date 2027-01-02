@@ -2,7 +2,9 @@ from invoices import bills, compose
 from invoices.models import CheckRequest
 from invoices.tests.support import DAY
 from invoices.tests.test_checks import CheckCase, TODAY
-from verification.models import AGREEMENT, CHALLAN_HOUSE, Item, MONITORING
+from mastersheet.models import ToiletConstruction
+from verification.management.commands.seed_verification import seed
+from verification.models import AGREEMENT, CHALLAN_HOUSE, CitySetting, Item, MONITORING
 from verification.services import monitoring
 
 
@@ -40,7 +42,16 @@ class MonitoringHoldTests(CheckCase):
         self.assertEqual((group["state"], group["waiting_codes"]), ("waiting", ["A31"]))
         self.assertIn("416", group["waiting"][0])
 
-    def test_a_visit_waiting_for_its_own_check_is_enough(self):
+    def test_a_visit_must_be_checked_first(self):
+        seed()
+        self.visit("hh-1", "v-1", status="waiting")
+        self.visit("hh-2", "v-2")
+        group = self.group()
+        self.assertEqual((group["state"], group["waiting"]), (
+            "waiting", ["House 415: its Phase 1 visit is not checked yet: waiting for the data team"]))
+
+    def test_a_visit_alone_is_enough_when_the_city_says_so(self):
+        CitySetting.objects.filter(city=self.city).update(monitoring_rule="visit")
         self.visit("hh-1", "v-1", status="waiting")
         self.visit("hh-2", "v-2", status="waiting")
         self.assertEqual(self.group()["state"], "ready")
@@ -54,6 +65,27 @@ class MonitoringHoldTests(CheckCase):
         self.visit("hh-1", "v-1", phases=("p2",))
         self.visit("hh-2", "v-2")
         self.assertEqual(self.group()["state"], "waiting")
+
+    def test_a_written_off_house_needs_no_visit(self):
+        Item.objects.filter(record_uuid="ch-1").update(phase="p1")
+        for uuid, number in (("hh-1", "415"), ("hh-2", "416")):
+            Item.objects.filter(kind=CHALLAN_HOUSE, record_uuid="ch-1", household_uuid=uuid).update(household_number=number)
+
+        def houses(**rows):
+            ToiletConstruction.objects.all().delete()
+            for number, (status, uuid) in rows.items():
+                ToiletConstruction.objects.create(slum=self.slum, household_number=number.strip("h"), status=status,
+                                                  written_off_uuid=uuid, phase_one_material_date=DAY(2026, 12, 5))
+
+        challan = Item.objects.get(kind="challan", record_uuid="ch-1")
+        houses(h415=("4", "entry-1"))       # a new agreement after the write-off: monitored again
+        self.assertEqual(self.group()["waiting_codes"].count("A31"), 2)
+        houses(h415=("7", "entry-1"), h416=("7", "entry-2"))
+        self.assertEqual((self.group()["state"], monitoring.unmonitored_on_challan(challan)), ("ready", []))
+        self.assertNotIn("A31", {remark.code for remark in bills.build(self.form(), self.accounts_user(), today=TODAY)["remarks"]})
+        houses(h0415=("7", None))           # an old write-off; it can not be deleted again
+        self.assertEqual(self.group()["waiting_codes"], ["A31"], "only house 416 needs its visit")
+        self.assertEqual(monitoring.unmonitored_on_challan(challan), ["416"])
 
     def test_the_bill_cannot_be_entered_with_an_unmonitored_house(self):
         draft = bills.build(self.form(), self.accounts_user(), today=TODAY)
@@ -72,7 +104,7 @@ class MonitoringHoldTests(CheckCase):
         line.phase = "p1"
         line.save()
         asked = requests.ask_check(self.accounts_user(), line.pk, None, CheckRequest.MONITORING)
-        self.assertEqual(asked.what, "Monitoring visit needed for Phase 1 of house 416")
+        self.assertEqual(asked.what, "Monitoring visit needed, or to check, for Phase 1 of house 416")
         self.assertEqual(requests.ask_check(self.accounts_user(), line.pk, None, CheckRequest.MONITORING).pk, asked.pk)
         requests.close_checks()
         asked.refresh_from_db()
@@ -154,15 +186,3 @@ class MonitoringFixTests(MonitoringHoldTests):
         Item.objects.filter(pk=line.pk).update(phase="st")
         with self.assertRaises(bills.Refused):
             requests.ask_check(self.accounts_user(), line.pk, None, CheckRequest.MONITORING)
-
-
-class CheckNowFlagTests(CheckCase):
-    def test_check_now_is_offered_to_the_accounts_level_group_only(self):
-        from django.contrib.auth.models import Group
-        from invoices.views import can_check_challans
-        from verification.management.commands.seed_verification import seed
-        seed()
-        accounts = self.accounts_user()
-        accounts.groups.add(Group.objects.get(name="Account"))
-        self.assertTrue(can_check_challans(accounts, self.city.id))
-        self.assertFalse(can_check_challans(self.admin, self.city.id), "a superuser outside Accounts")

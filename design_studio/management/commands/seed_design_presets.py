@@ -1,4 +1,5 @@
-"""Creates the design_studio group, the bundled fonts and logos, and the two approved templates. Safe to run again."""
+"""Creates the design_studio group, the bundled fonts and logos, and the approved templates (5 x 1.5 in and
+5.5 x 2 in, DIGIPIN and Plus Code). Safe to run again; a bundled logo whose file changed is replaced."""
 
 import json
 import os
@@ -13,11 +14,24 @@ from design_studio.models import DesignAsset, DesignFont, DesignTemplate
 from design_studio.services.resources import BUNDLED_ASSETS, BUNDLED_FONTS, STATIC_DIR
 
 PRESET_DIR = os.path.join(settings.BASE_DIR, "design_studio", "fixtures", "presets")
-PRESETS = ("digipin_plate.json", "pluscode_plate.json")
+PRESETS = ("digipin_plate.json", "pluscode_plate.json", "digipin_plate_5_5x2.json", "pluscode_plate_5_5x2.json")
 LOOK_FIELDS = (
     "name", "output_kind", "width_mm", "height_mm", "dpi", "mode", "background", "elements",
     "holes", "side_panel", "qr_link_pattern", "qr_caption", "slum_suffix",
 )
+
+
+def same_file(stored, path):
+    """True when the stored upload has exactly the bytes of the bundled file at path."""
+    try:
+        with stored.open("rb") as handle:
+            stored_bytes = handle.read()
+    except (FileNotFoundError, ValueError):
+        return False
+    finally:
+        stored.close()
+    with open(path, "rb") as handle:
+        return stored_bytes == handle.read()
 
 
 def load_preset(file_name):
@@ -32,7 +46,7 @@ def same_look(template, preset):
 
 
 class Command(BaseCommand):
-    help = "Create the design_studio group, bundled fonts and logos, and the approved DIGIPIN and Plus Code templates."
+    help = "Create the design_studio group, bundled fonts and logos, and the approved DIGIPIN and Plus Code templates; refresh changed logos."
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -59,12 +73,21 @@ class Command(BaseCommand):
         self.report("Font", name, "created")
 
     def seed_asset(self, name, kind, file_name, recolourable):
-        if DesignAsset.objects.filter(preset_key=kind).exists():
-            self.report("Logo", name, "already there")
+        path = os.path.join(STATIC_DIR, "assets", file_name)
+        current = DesignAsset.objects.filter(preset_key=kind).first()
+        if current is not None:
+            if same_file(current.image, path):
+                self.report("Logo", name, "already there")
+                return
+            # The bundled file changed (e.g. a new India Post logo): store it under a new name, so every
+            # template using this logo picks it up and no worker keeps drawing the old one from its cache.
+            with open(path, "rb") as handle:
+                current.image.save(file_name, File(handle), save=True)
+            self.report("Logo", name, "updated to the bundled file")
             return
         is_default = not DesignAsset.objects.filter(kind=kind, is_default=True).exists()
         asset = DesignAsset(name=name, kind=kind, recolourable=recolourable, is_default=is_default, preset_key=kind)
-        with open(os.path.join(STATIC_DIR, "assets", file_name), "rb") as handle:
+        with open(path, "rb") as handle:
             asset.image.save(file_name, File(handle), save=True)
         self.report("Logo", name, "created" + ("" if is_default else " (another default is in use)"))
 

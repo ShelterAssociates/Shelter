@@ -5,6 +5,7 @@
 The flows are in browser_flows.js next to this file; screenshots, downloads and each flow's JSON go to INVOICES_E2E_DIR.
 """
 
+import datetime
 import json
 import os
 import re
@@ -17,18 +18,22 @@ from django.contrib.auth.models import Group
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from invoices import bills, money, requests
-from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, KitItem, Vendor, VendorRate
+from invoices.compose import Picture
+from invoices.models import BOTH, TRIAL, BillEntrySwitch, ChangeRequest, CheckRequest, Invoice, InvoiceHouse, KitItem, Vendor, VendorRate
 from invoices.tests.avni_support import DAY
 from invoices.tests.bill_support import BillCase
+from invoices.tests.support import make_slum
 from shelter.middleware import SESSION_DEVICE_KEY, SESSION_FINGERPRINT_KEY
 from sponsor.models import Sponsor
-from survey.models import Answer, Concept
+from survey.models import Answer, Concept, Record
 from verification.management.commands.seed_verification import seed
-from verification.models import Item
+from verification.models import Event, Item
 
 ON = os.environ.get("INVOICES_E2E") == "1"
+UNMONITORED = Picture.unmonitored      # the cases patch it away
 DIR = os.environ.get("INVOICES_E2E_DIR", "/tmp/claude-1000/s/603063798080/scratchpad/e2e2")
 FLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser_flows.js")
 NODE_PATH = os.environ.get("NODE_PATH", os.path.expanduser("~/node_modules"))
@@ -248,7 +253,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["start"]))
         self.assertTrue(any(row["ready"] and "Challan 123" in row["text"] for row in result["afterRemove"]), result["afterRemove"])
         self.assertFalse(any(row["onBill"] and "Challan 123" in row["text"] for row in result["afterRemove"]))
-        self.assertIn("Add a challan from the right", result["itemsAfterRemove"])
+        self.assertIn("Add a challan and its items appear here", result["itemsAfterRemove"])
         self.assertTrue(any(row["onBill"] and "Challan 123" in row["text"] for row in result["afterAdd"]), result["afterAdd"])
         self.assertEqual(len(result["linesAfterAdd"]), result["linesAtStart"])
         self.assertFalse(result["toggled"]["hidden"])
@@ -293,22 +298,19 @@ class Browser(StaticLiveServerTestCase, BillCase):
 
     # 3 -------------------------------------------------------------------------------------------------------------
 
-    def waiting_challan(self, photos=()):
+    def waiting_challan(self, photos=(), level=2):
         Item.objects.filter(kind="challan", record_uuid="ch-2").update(
-            status="waiting", step_order=1, label="Challan 124", phase="p2", facts={"photos": [{"q": "Challan photo", "url": url} for url in photos]})
+            status="waiting", step_order=level, label="Challan 124", phase="p2", facts={"photos": [{"q": "Challan photo", "url": url} for url in photos]})
 
     def test_check_now_with_photos(self):
         """Navkar's challan 124 waits: Check now shows the challan, its houses, two photos and a green 'you can verify'
-        box; Verify stays off until both photos are opened; verifying adds the challan to the bill.
-
-        Fails while verification.services.decide.verify_direct has no @transaction.atomic (the decorator sits on
-        direct_blockers above it): select_for_update outside a transaction makes verify-direct.json answer 503."""
+        box; Verify stays off until both photos are opened; verifying adds the challan to the bill."""
         self.waiting_challan(["https://app.avniproject.org/media/one.jpg", "https://app.avniproject.org/media/two.jpg"])
         with mock.patch("verification.services.photos.sign", return_value=PIXEL):
             result = self.drive("checknow")
         self.clean(result)
         self.assertIn("Waiting for checks", result["navkarCard"])
-        self.assertTrue(any(row["waiting"] and "Challan 124" in row["text"] and "Cannot be added yet:" in row["text"] for row in result["chipsBefore"]))
+        self.assertTrue(any(row["waiting"] and "Challan 124" in row["text"] and "Waiting for Accounts" in row["text"] for row in result["chipsBefore"]))
         self.assertTrue(result["checkButton"])
         self.assertTrue(result["dialogVisible"], "the Check now dialog is not visible")
         self.assertIn("is-clear", result["blockers"]["className"])
@@ -321,6 +323,23 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertEqual(Item.objects.get(kind="challan", record_uuid="ch-2").status, "verified")
         self.assertTrue(result["dialogClosed"])
         self.assertTrue(any(row["onBill"] and "Challan 124" in row["text"] for row in result["chipsAfter"]), result["chipsAfter"])
+
+    def test_check_now_at_accounts_1_leaves_it_to_accounts_2(self):
+        """After the check the challan stays under Check before adding, waits for the next level and offers no Check now."""
+        from verification.models import Step
+        first = Step.objects.get(kind="challan", order=2)
+        Step.objects.filter(pk=first.pk).update(name="Accounts 1")
+        Step.objects.create(kind="challan", order=3, name="Accounts 2", group=first.group)
+        self.waiting_challan(["https://app.avniproject.org/media/one.jpg"])
+        with mock.patch("verification.services.photos.sign", return_value=PIXEL):
+            result = self.drive("checknow")
+        self.clean(result)
+        self.assertEqual(result["message"], "Checked. The challan now waits for Accounts 2; it can be added after that.")
+        row = [row for row in result["chipsAfter"] if "Challan 124" in row["text"]][0]
+        self.assertTrue(row["waiting"])
+        self.assertIn("Waiting for Accounts 2", row["text"])
+        self.assertIn("a second person must do this one", row["text"])
+        self.assertFalse(row["text"].endswith("Check now"))
 
     def test_check_now_shows_what_to_compare(self):
         """The dialog shows the challan number, date, phase and houses to compare with the photos."""
@@ -347,8 +366,8 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(all(result["verifyDisabledAfterEach"]), result["verifyDisabledAfterEach"])
         self.assertNotEqual(Item.objects.get(kind="challan", record_uuid="ch-2").status, "verified")
 
-    def test_check_now_without_photo_and_ask(self):
-        """No photo: the dialog says so and Verify stays off; Ask data team answers 'Asked' and records the request."""
+    def test_check_now_without_photo_and_a_note(self):
+        """No photo: the dialog says so and Verify stays off; it is not the data team's turn, so a note can be left."""
         self.waiting_challan()
         result = self.drive("waiting")
         self.clean(result)
@@ -356,11 +375,33 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertIn("AVNI has no photo of this challan", result["dialog"])
         self.assertTrue(result["verifyDisabled"])
         self.assertTrue(result["closedByEscape"])
-        self.assertTrue(result["askButton"])
-        self.assertEqual(result["askText"], "Asked")
-        self.assertEqual(result["message"], "Asked the data team: they check these first. The challan stays here until they do.")
-        self.assertEqual(CheckRequest.objects.count(), 1)
-        self.assertTrue(any("Asked the data team on" in text and text.endswith("Asked") for text in result["afterReload"]),
+        self.assertFalse(result["askButton"])
+        self.assertEqual(result["noteMessage"], "Note saved on challan 124.")
+        self.assertEqual(Event.objects.get(kind="note").comment, "Please check before Friday")
+
+    def test_ask_the_data_team_with_a_note(self):
+        """An unverified challan, a house's agreement sent back and a visit nobody checked: no Check now; one dialog lists them
+        all, ticked, with a note, and the row then says who asked and when."""
+        self.waiting_challan(level=1)
+        sent_back = timezone.make_aware(datetime.datetime(2026, 12, 30, 9, 0))
+        Item.objects.filter(kind="agreement", household_uuid="hh-1").update(
+            status="rejected", rejected_on=sent_back, info={"phases": {"p2": "2026-12-07"}})
+        Item.objects.filter(kind="challan_house", record_uuid="ch-2").update(phase="p2")
+        Item.objects.create(kind="monitoring", slum=self.slum, city=self.city, record_uuid="v-1", household_uuid="hh-1", status="waiting",
+                            fingerprint="f", facts={"day": "2026-12-08", "phases": ["p2"]})
+        with mock.patch.object(Picture, "unmonitored", UNMONITORED):
+            result = self.drive("waiting")
+        self.clean(result)
+        self.assertFalse(result["checkButton"])
+        self.assertEqual(result["askRows"], [["verify the challan", True],
+                                             ["verify the agreement: house 415sent back to the field team on 30-Dec-2026", True],
+                                             ["check the Phase 2 monitoring visit: house 415", True]])
+        self.assertEqual(result["askButtonText"], "Ask data team to verify the challan, the agreement and check the Phase 2 monitoring visit")
+        self.assertEqual(result["message"], "Asked the data team. The challan stays here until they have verified it.")
+        self.assertEqual(CheckRequest.objects.count(), 3)
+        self.assertEqual({check.note for check in requests.open_checks_for(self.admin)}, {"The vendor comes on Monday"})
+        self.assertFalse(any("Ask data team" in text for text in result["afterReload"]), result["afterReload"])
+        self.assertTrue(any("to verify the agreement: house 415 (sent back to the field team on 30-Dec-2026)" in text and "Waiting for the data team" in text for text in result["afterReload"]),
                         result["afterReload"])
 
     # 4 -------------------------------------------------------------------------------------------------------------
@@ -406,6 +447,68 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertTrue(result["historyVisible"])
         self.assertIn("Marked paid", result["history"])
         self.assertEqual(Invoice.objects.get().status, "paid")
+
+    def test_save_that_bill_again(self):
+        """House 416's material went to 417 after the bill; 416 has new material that waits until that bill is saved again."""
+        saved = self.entered(self.vendor, [{"challan": "ch-1"}], "SK/500")
+        giver, challan = Record.objects.get(external_id="tr-hh-2"), Record.objects.get(external_id="ch-1")
+        self.household("hh-7", "417")
+        self.tracking("hh-7", bricks=200, cement=3, kit="Type B - 2 walls and 1 door wall")
+        Answer.objects.filter(record=giver, question__name__in=("Phase 1 delivery date (latest)", "Number of bricks given")).delete()
+        self.answer(giver, "Phase 1 delivery date (latest)", day=DAY(2026, 12, 12))
+        self.answer(giver, "Number of bricks given", number=70)
+        self.answer(giver, "Is the material is shifted ?", coded="Yes, Within the Slum")
+        self.answer(giver, "Date material shifted", day=DAY(2026, 12, 8))
+        self.answer(giver, "Phase 1 material shifted to", text="hh-7")
+        Answer.objects.filter(record=challan, value_text="hh-2").delete()
+        self.answer(challan, "Households served", text="hh-7")
+        self.challan("ch-new", "203", ["hh-2"], day=DAY(2026, 12, 12))
+        self.paper("agreement", "hh-7", "hh-7", number="417")
+        self.paper("challan_house", "ch-1", "hh-7", number="417")
+        self.paper("challan", "ch-new")
+        self.paper("challan_house", "ch-new", "hh-2", number="416")
+        result = self.drive("saveAgain", bill_id=saved.pk)
+        self.clean(result)
+        self.assertEqual([row["waiting"] for row in result["before"]], [True], result["before"])
+        self.assertIn("It is only saved when you save it", result["remarks"])
+        self.assertIn("house 416 is no longer on it, house 417 is on it now and on this bill instead", result["remarks"])
+        self.assertTrue(result["reopened"] and all("417" in " ".join(row[2]) and "416" not in " ".join(row[2]) for row in result["reopened"]), result["reopened"])
+        self.assertEqual(result["button"], "Save changes (Ctrl+S)")
+        self.assertEqual([row["waiting"] for row in result["after"]], [False], (result["message"], result["after"]))
+        self.assertEqual(sorted(set(InvoiceHouse.objects.values_list("household_number", flat=True))), ["415", "417"])
+
+    def test_one_delivery_or_two(self):
+        """House 416's material went outside its slum; house 9 of the next slum has challan 123 of that day with the same counts."""
+        giver, other = Record.objects.get(external_id="tr-hh-2"), make_slum(self.city, name="Next Nagar", code="NN1")
+        self.answer(giver, "Is the material is shifted ?", coded="Yes, Outside the Slum")
+        self.answer(giver, "Date material shifted", day=DAY(2026, 12, 8))
+        for number, bricks in (("9", 200), ("10", 210)):
+            uuid = "hh-n" + number
+            self.household(uuid, number, slum=other)
+            entry = self.tracking(uuid, bricks=bricks, cement=3, kit="Type B - 2 walls and 1 door wall")
+            Record.objects.filter(pk=entry.pk).update(slum=other)
+            self.paper("agreement", uuid, uuid, number=number)
+            self.paper("challan_house", "ch-n", uuid, number=number)
+        self.challan("ch-n", "123", ["hh-n9", "hh-n10"], slum=other)
+        self.paper("challan", "ch-n")
+        Item.objects.filter(household_uuid__startswith="hh-n").update(slum=other)
+        Item.objects.filter(record_uuid="ch-n").update(slum=other)
+        result = self.drive("answerPair", slum=str(self.slum))
+        self.clean(result)
+        self.assertEqual([row["ready"] for row in result["before"] if "Challan 123" in row["text"]], [True, True], result["before"])
+        self.assertIn("Is it the same material? Until then house 416 is not on this bill", result["remarks"])
+        self.assertEqual(result["choices"], ["Not answered yet", "The same material", "Two deliveries"])
+        for step, there in (("unanswered", False), ("two", True), ("same", True), ("reopened", True)):
+            self.assertTrue(result[step] and all("415" in row and ("416" in row) == there for row in result[step]), (step, result[step]))
+        def next_slum(step):
+            return [row["text"] for row in result[step] if "Next Nagar" in row["text"]]
+        self.assertEqual(len(next_slum("afterSame")), 1)
+        self.assertIn("House 10", next_slum("afterSame")[0])
+        self.assertNotIn("9, 10", next_slum("afterSame")[0])
+        self.assertEqual(result["kept"], "The same material")
+        self.assertIn("Houses 9, 10", next_slum("afterTwo")[0], result["again"])
+        saved = Invoice.objects.get()
+        self.assertEqual((saved.status, [text.split(":")[0] for text in saved.reasons.values()]), ("entered", ["Two deliveries"]))
 
     def test_paid_bill_offers_no_cancel_to_an_accountant(self):
         """Only an administrator cancels a paid bill, so an accountant's paid bill shows History only."""
@@ -552,10 +655,10 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertIn("status=counted", result["bills"]["entered"]["url"])
         self.assertIn("SK/412", result["bills"]["entered"]["rows"][0])
         self.assertIn("No bill matches", result["bills"]["trial"][0])
-        self.assertNotIn("paid", result["bills"]["statusOptions"])
+        self.assertEqual(result["bills"]["statusOptions"], ["", "counted", "entered", "paid", "draft", "cancelled"])
         self.assertIn("SK/412", result["bills"]["search"][0])
         self.assertTrue(any("124" in row and "Navkar" in row for row in result["toBill"]), result["toBill"])
-        self.assertEqual(len(result["downloads"]), 4)
+        self.assertEqual(len(result["downloads"]), 7)
         self.assertEqual(sorted(set(result["downloadStatuses"].values())), [200])
         for entry in result["downloads"]:
             book = openpyxl.load_workbook(entry["file"])
@@ -587,6 +690,54 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.assertEqual(result["covered"], {"inv-number": False, "inv-total": False, "inv-toilet": False})
         self.assertTrue(result["headVisibleAtBottom"])
         self.assertTrue(all(right <= 1366 for name, right in result["head"]), result["head"])
+
+    def test_completed_material_not_given(self):
+        """The overview's fourth tile opens its houses by keyboard; the list shows a skeleton, takes 42 as 42 and not 142,
+        keeps its filters in the address and the Excel link, says when nothing matches or loading fails, shows a comment as
+        text, and fits a phone; the bill page only notes the houses."""
+        from invoices.models import InvoiceHouse, InvoiceLine
+        from invoices.tests.support import make_material
+        from mastersheet.models import ToiletConstruction
+
+        def completed(number, day, comment="", door=None, first=DAY(2026, 9, 5)):
+            ToiletConstruction.objects.create(slum=self.slum, household_number=number, agreement_date=DAY(2026, 9, 1), status="6",
+                                              phase_one_material_date=first, phase_two_material_date=DAY(2026, 9, 9),
+                                              phase_three_material_date=door, completion_date=day, comment=comment)
+        completed("42", DAY(2026, 10, 1), MARKUP)
+        completed("142", DAY(2026, 10, 2), "The family fitted its own door before the third phase came; " * 4)
+        completed("86", DAY(2026, 10, 3), door=DAY(2026, 9, 20), first=None)
+        completed("7", DAY(2019, 5, 1))
+        door = make_material("Door", "p3", order=9)
+        bill = Invoice.objects.create(vendor=self.vendor, bill_number="DR/9", bill_date=DAY(2026, 10, 3), status="entered",
+                                      created_by=self.admin, modified_by=self.admin)
+        line = InvoiceLine.objects.create(invoice=bill, material=door, slum=self.slum, phase="p3", rate="100", gst_percent="0",
+                                          source="toilet")
+        InvoiceHouse.objects.create(line=line, slum=self.slum, household_number="142", material=door, phase="p3", quantity=1,
+                                    qty_source="kit")
+        with mock.patch("invoices.dashboard.not_given_since", return_value=DAY(2025, 4, 1)):
+            result = self.drive("notgiven")
+        self.assertNotIn("error", result, result.get("error"))
+        self.assertEqual(result["pageErrors"], [])
+        self.assertEqual([row for row in result["console"] if "ERR_FAILED" not in row], [])
+        self.assertEqual(result["tile"], "Completed, material not given3 houses1 has a bill for it · since Apr 2025")
+        self.assertEqual(result["skeletons"], 36)
+        self.assertEqual([row[1] for row in result["first"]["rows"]], ["42", "86", "142"])
+        self.assertEqual(result["first"]["rows"][0][5], MARKUP)
+        self.assertEqual(result["xss"], [False, 0])
+        self.assertEqual(result["first"]["count"], "3 houses, 1 has a bill for it")
+        self.assertEqual([row[1] for row in result["search"]["rows"]], ["42"])
+        self.assertIn("house=42", result["search"]["file"])
+        self.assertEqual(result["reloaded"]["rows"], result["search"]["rows"])
+        self.assertEqual([row[1] for row in result["billed"]["rows"]], ["142"])
+        self.assertEqual(result["billLink"], reverse("invoices:invoice", args=[bill.pk]))
+        self.assertEqual([row[1] for row in result["every"]["rows"]], ["7", "42", "86", "142"])
+        self.assertEqual((result["none"]["rows"], result["none"]["count"], result["clear"]), ([["No house matches."]], "0 houses", True))
+        self.assertIn("could not be loaded", result["broken"]["rows"][0][0])
+        self.assertEqual(len(result["again"]["rows"]), 4)
+        self.assertEqual(result["note"], [["inv-remark is-remark", "Completed, Phase 1 not given: house 86. No Phase 1 to bill for it."
+                                           "Only a note: the whole list is on the Invoices overview."]])
+        for name in ("overviewWidth", "listWidth", "phoneList"):
+            self.assertLessEqual(result[name]["scroll"], result[name]["client"], name)
 
     # Bill entry switch, vendors and rates, menu -----------------------------------------------------------------
 
@@ -680,7 +831,7 @@ class Browser(StaticLiveServerTestCase, BillCase):
         self.clean(result)
         self.assertIn("is added. Now its materials and rates", result["popup"])
         self.assertTrue(result["popupHidden"])
-        self.assertTrue(result["formatName"].startswith("rates-shree-sai-krupa-enterprises-"))
+        self.assertTrue(result["formatName"].startswith("rates-format-shree-sai-krupa-enterprises-"))
         self.assertEqual(result["checkTitle"], "Check before saving: upload.xlsx")
         self.assertIn("New rate · ▲ 10.0%", result["check"][0])
         self.assertIn("New material (Phase 3 (door))", result["check"][1])

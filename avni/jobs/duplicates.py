@@ -16,7 +16,7 @@ from django.utils import timezone
 from avni.client import AvniError
 from avni.sync import household_checks, households
 from helpers.services.send_email import send_email
-from notification.services import contacts
+from notification.services import contacts, routine
 from survey import connector, duplicates
 from survey.models import SyncDuplicate
 
@@ -93,6 +93,9 @@ def send_alerts(test_to=None):
     Returns {city: records mailed}."""
     groups = [group for group in SyncDuplicate.objects.filter(provider=PROVIDER, kind=SyncDuplicate.HOUSEHOLD)
               .select_related("slum", "city__name") if (group.details or {}).get("alerts")]
+    if groups and not routine.may_send("work recorded on duplicate households", test_to):
+        keep_unmailed(groups)
+        return {}
     by_city, sent = {}, {}
     for group in groups:
         by_city.setdefault(city_of(group), []).append(group)
@@ -118,6 +121,14 @@ def send_alerts(test_to=None):
                 row.save(update_fields=["details"])
         sent[city_name] = len(items)
     return sent
+
+
+def keep_unmailed(groups):
+    """Scheduled emails are off: the alerts stay on the group as not mailed, so they do not all go out later."""
+    for group in groups:
+        group.details = dict(group.details, alerts=[],
+                             not_mailed=group.details.get("not_mailed", []) + group.details["alerts"])
+        group.save(update_fields=["details"])
 
 
 def alert_step(from_date=None):
@@ -247,6 +258,7 @@ def send_digest(today=None, test_to=None):
 def run(recorder, params=None):
     """Registry job duplicate_digest: weekly mail."""
     with recorder.step("duplicate_digest", loggers=LOGGERS) as step:
-        if step.disabled:
+        test_to = (params or {}).get("test_to")
+        if step.disabled or not routine.may_send("weekly duplicates to the city teams", test_to):
             return
-        send_digest(test_to=(params or {}).get("test_to"))
+        send_digest(test_to=test_to)

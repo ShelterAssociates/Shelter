@@ -8,6 +8,7 @@
   <a class="inv-tile" href="{% url 'invoices:bills' %}?city={{ city.id }}&amp;status=counted&amp;month={{ month|date:'Y-m' }}"><span>Billed in {{ month|date:"F" }}</span><strong>{{ figures.billed.amount|whole_rupees }}</strong><span>{{ figures.billed.count }} bill{{ figures.billed.count|pluralize }}</span></a>
   <a class="inv-tile inv-tile--blue" href="{% url 'invoices:new' %}?city={{ city.id }}"><span>Ready to bill</span><strong>{{ ready_houses }} house{{ ready_houses|pluralize }}</strong><span>{{ ready_cards|length }} vendor{{ ready_cards|length|pluralize }} · about {{ ready_amount|whole_rupees }}</span></a>
   <a class="inv-tile inv-tile--yellow" href="{% url 'invoices:to_bill' %}?city={{ city.id }}"><span>Waiting on checks</span><strong>{{ waiting_houses }} house{{ waiting_houses|pluralize }}</strong><span>{{ waiting_challans }} challan{{ waiting_challans|pluralize }} not ready yet</span></a>
+  <a class="inv-tile" href="{% url 'invoices:not_given' %}?city={{ city.id }}"><span>Completed, material not given</span><strong>{{ not_given_houses }} house{{ not_given_houses|pluralize }}</strong><span>{% if not_given_billed %}{{ not_given_billed }} {{ not_given_billed|pluralize:"has,have" }} a bill for it · {% endif %}since {{ not_given_since|date:"M Y" }}</span></a>
 </div>
 <div class="inv-grid-2">
   <div>
@@ -48,6 +49,7 @@
           <select id="inv-fy" name="fy" class="inv-select" data-autosubmit><option value="">This financial year</option>{% for item in years %}<option value="{{ item }}"{% if item == year %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></form></div>
       <ul class="inv-list">
         {% for key, label, text in kinds %}<li><span class="inv-dot"></span><span>{{ label }}<br><span class="inv-muted">{{ text }}</span></span><a href="{% url 'invoices:download' key %}?city={{ city.id }}{% if year %}&amp;fy={{ year|urlencode }}{% endif %}">Download</a></li>{% endfor %}
+        <li><span class="inv-dot"></span><span>Choose dates, slum, vendor, material or donor<br><span class="inv-muted">See the rows first, or make your own pivot table</span></span><a href="{% url 'invoices:downloads' %}?city={{ city.id }}{% if year %}&amp;fy={{ year|urlencode }}{% endif %}">Downloads</a></li>
         <li><span class="inv-dot inv-dot--yellow"></span><span>Old overview and download (archive)<br><span class="inv-muted">Bills typed in the old screen, as before</span></span><a href="{% url 'accounts_home' %}">Open</a></li>
       </ul>
     </section>

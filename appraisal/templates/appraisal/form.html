@@ -1,0 +1,34 @@
+{% extends "appraisal/plain.html" %}{% load donor_card appraisal_words %}
+{% block title %}{% if checker %}{{ form.name }}{% elif rater %}{{ w.feedback_title|with_name:form.name }}{% else %}{{ w.my_form }}{% endif %}{% endblock %}
+{% block head %}<script src="{% fresh_static "appraisal/form.js" %}" defer></script>{% endblock %}
+{% block body_class %}ap-filling{% endblock %}
+{% block top %}
+  <div class="ap-who">{% if checker or rater %}<b>{{ form.name }}</b>{% else %}<b id="ap-name">{{ w.my_form }}</b>{% endif %}<span id="ap-saved" role="status" aria-live="polite"></span>
+  </div>
+  <div class="ap-top-end"><div class="ap-languages" id="ap-languages"></div>
+    <a class="ap-top-link" href="{% url "appraisal:home" %}" id="ap-close">{{ w.close }}</a></div>
+{% endblock %}
+{% block content %}
+<div class="ap-progress" aria-hidden="true"><div id="ap-progress"></div></div>
+{% if papers %}<details class="ap-papers"><summary>{{ w.papers }}{% if papers.rows %}: {% for name, text in papers.rows %}{{ name }} {{ text }}{% if not forloop.last %},
+          {% endif %}{% endfor %}{% endif %}</summary>
+  {% if papers.none %}<p>{{ papers.none }}</p>{% else %}{% if papers.reasons %}
+      <p>{{ w.reasons }}:</p><ul>{% for text, count in papers.reasons %}<li>{{ text }} ({{ count }})</li>{% endfor %}</ul>{% endif %}
+    <p>{{ papers.since }}</p>{% endif %}<p class="ap-soft">{{ w.papers_why }}</p></details>{% endif %}
+<section class="ap-question" id="ap-question" tabindex="-1" aria-live="off"></section>
+{% if rater and rater.state == "open" %}<p class="ap-links"><a id="ap-unknown" href="{% url "appraisal:feedback" rater.key %}?page=start">{{ w.unknown_person }}</a></p>{% endif %}
+<noscript><p>{{ w.need_script }}</p></noscript>
+{% endblock %}
+{% block after %}
+<nav class="ap-bar" id="ap-bar"><button type="button" class="ap-button ap-quiet" id="ap-back"></button>
+  <button type="button" class="ap-count" id="ap-all" aria-haspopup="dialog"></button>
+  <button type="button" class="ap-button" id="ap-next"></button></nav>
+<dialog class="ap-dialog ap-dialog--all" id="ap-grid" aria-labelledby="ap-grid-title">
+  <div class="ap-dialog-head"><h2 id="ap-grid-title"></h2><button type="button" class="ap-plain" id="ap-grid-close"></button></div>
+  <div class="ap-grid" id="ap-grid-body"></div></dialog>
+<dialog class="ap-dialog" id="ap-sure" aria-labelledby="ap-sure-title">
+  <h2 id="ap-sure-title"></h2><p id="ap-sure-text"></p><div class="ap-dialog-end">
+    <button type="button" class="ap-button ap-quiet" id="ap-sure-no" autofocus></button><button type="button" class="ap-button" id="ap-sure-yes"></button>
+  </div></dialog>
+{{ data|json_script:"ap-data" }}
+{% endblock %}

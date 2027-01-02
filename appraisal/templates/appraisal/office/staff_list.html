@@ -1,0 +1,4 @@
+{% comment %}Everybody beside one person's page, to go from one to the next without going back. staff = [(depth, Person)].{% endcomment %}
+<nav class="ao-side" aria-label="People"><p class="ao-back"><a href="{% url "appraisal:people" %}">All people</a></p>
+  <input class="ph-input" type="search" aria-label="Find a person" data-find="#staff [data-words]" placeholder="Find a name">
+  <ul class="ao-side-list" id="staff">{% for depth, one in staff %}<li class="ao-depth-{{ depth }}{% if not one.is_active %} is-off{% endif %}" data-words="{{ one.name|lower }} {{ one.team.name|lower }}"><a href="{% url "appraisal:person" one.pk %}"{% if one.pk == person.pk %} aria-current="page"{% endif %}>{{ one.name }}</a></li>{% endfor %}</ul></nav>

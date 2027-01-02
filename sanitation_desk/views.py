@@ -18,6 +18,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import DatabaseError
 from django.db.models import Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -33,12 +34,16 @@ from survey.models import Record
 from mastersheet.sheet_views import place, slum_index
 from sanitation_desk import permissions
 from sanitation_desk.models import (MIN_REASON_LENGTH, REASON_CATEGORIES, RECORD_STATUSES, SET_STATUSES, SOURCES,
-                                    ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange, SlumSync)
+                                    ChangeSet, FormRuleSnapshot, HouseholdNote, RecordChange, ShiftedChallan, SlumSync)
 from avni import paths
 from avni_console.services import payload
 from avni.models import AvniForm
+from utils import day_range
+from utils.asked import as_id, plain_text
+from verification.services import list_files
 from sanitation_desk.services import (batching, budget, copy_sync, daily_rules, days, entries, live, old_date, old_date_upload,
-                                      register, rule_history, safe_write, slum_view, tracking, tracking_plan, visibility)
+                                      register, rule_history, safe_write, shifted_challans, slum_view, tracking, tracking_plan,
+                                      visibility)
 
 logger = logging.getLogger(__name__)
 
@@ -123,14 +128,18 @@ def stamp(moment):
     return timezone.localtime(moment).strftime("%d-%m-%Y %H:%M") if moment else ""
 
 
-def house_change_sets(text):
-    """Change sets that touched a house with this number: whole numbers, so 42 is 0042 and never 142 or 420."""
+def house_keys(numbers):
+    """House or challan numbers as they are compared, blanks left out. The same rule as houseKey in match.js."""
     from mastersheet.sheet.legacy import normalize_household_number
 
-    keys = {(normalize_household_number(piece) or "").upper() for piece in slum_view.split_numbers(text)} - {""}
-    found = set()
+    return {normalize_household_number("".join(str(number).split())).upper() for number in numbers if str(number or "").strip()}
+
+
+def house_change_sets(text):
+    """Change sets that touched a house with this number: whole numbers, so 42 is 0042 and never 142 or 420."""
+    keys, found = house_keys(slum_view.split_numbers(text)), set()
     for change_set_id, numbers in RecordChange.objects.exclude(household_numbers="").values_list("change_set_id", "household_numbers"):
-        if keys & {(normalize_household_number(n) or "").upper() for n in numbers.split(",") if n.strip()}:
+        if keys & house_keys(numbers.split(",")):
             found.add(change_set_id)
     return found
 
@@ -175,6 +184,7 @@ def desk_config(request, slum=None):
         "materials": {phase: register.materials(phase, form) for phase in register.ITEMS} if form else {},
         "inline_limit": safe_write.inline_limit(), "review_minutes": safe_write.PREVIEW_MINUTES,
         "max_records": int(getattr(settings, "SANITATION_DESK_MAX_RECORDS", 100)),
+        "ranges": day_range.ranges(day_range.options()),
         "urls": {"home": reverse("sanitation_desk:home"), "confirm": reverse("sanitation_desk:confirm"),
                  "changes": reverse("sanitation_desk:changes")},
         "old_date": {"flag": old_date.FLAG, "kinds": list(old_date.KINDS), "min": old_date.MIN_DAYS, "max": old_date.MAX_DAYS,
@@ -240,7 +250,7 @@ def slum(request, slum_id):
         return render(request, "sanitation_desk/not_ready.html", {"title": chosen.name, "slum_index": slum_index(request.user)})
     return render(request, "sanitation_desk/slum.html", {
         "slum": chosen, "title": chosen.name, "place": place(chosen), "slum_index": slum_index(request.user),
-        "config": config, "locations": slum_view.locations(chosen),
+        "config": config, "locations": slum_view.locations(chosen), "day_range_options": day_range.options(),
     })
 
 
@@ -250,22 +260,26 @@ def slum(request, slum_id):
 def changes(request):
     rows = visible_sets(request.user)
     asked = request.GET
-    if asked.get("slum", "").isdigit():
-        rows = rows.filter(slum_id=int(asked["slum"]))
-    if asked.get("who", "").isdigit():
-        rows = rows.filter(user_id=int(asked["who"]))
+    if as_id(asked.get("slum")):
+        rows = rows.filter(slum_id=as_id(asked["slum"]))
+    if as_id(asked.get("who")):
+        rows = rows.filter(user_id=as_id(asked["who"]))
     if asked.get("status") in dict(SET_STATUSES):
         rows = rows.filter(status=asked["status"])
     if asked.get("source") in dict(SOURCES):
         rows = rows.filter(source=asked["source"])
     if asked.get("house", "").strip():
         rows = rows.filter(pk__in=house_change_sets(asked["house"]))
-    if asked.get("record", "").strip():
-        text = asked["record"].strip()
+    if plain_text(asked.get("record")):
+        text = plain_text(asked["record"])
         rows = rows.filter(Q(records__label__icontains=text) | Q(records__record_uuid=text))
-    start, end, problems = asked_day(asked, "from"), asked_day(asked, "to"), []
+    given = asked.copy()
+    if "cycle" not in asked and (asked.get("from") or asked.get("to")):      # links saved before the cycles
+        given["cycle"] = day_range.CUSTOM
+    days_asked, problems = day_range.context(given), []
+    start, end = days_asked["day_range"]["since"], days_asked["day_range"]["until"]
     for key in ("from", "to"):
-        if asked.get(key) and (start if key == "from" else end) is None:
+        if given.get("cycle") == day_range.CUSTOM and asked.get(key) and asked_day(asked, key) is None:
             problems.append("“{}” is not a date. Use the date picker, or write it as YYYY-MM-DD.".format(asked[key]))
     if start:       # the day a change was saved (or reviewed, for one never saved)
         rows = rows.filter(Q(confirmed_on__date__gte=start) | Q(confirmed_on__isnull=True, created_on__date__gte=start))
@@ -274,17 +288,37 @@ def changes(request):
     rows = rows.distinct()
     if asked.get("format") == "csv":
         return changes_csv(rows)
+    if asked.get("format") == "xlsx":
+        return changes_file(request, rows, days_asked["day_range"]["dates"])
     page = Paginator(rows, PAGE_SIZE).get_page(asked.get("page"))
     query = asked.copy()
-    query.pop("page", None)
+    for key in ("page", "format"):
+        query.pop(key, None)
     users = get_user_model().objects.filter(pk__in=visible_sets(request.user).values("user_id")).order_by("username")
-    return render(request, "sanitation_desk/changes.html", {
+    return render(request, "sanitation_desk/changes.html", dict(days_asked, **{
         "date_problems": problems, "page": page, "rows": [set_row(change_set) for change_set in page.object_list], "asked": asked,
         "query": query.urlencode(), "users": users, "statuses": SET_STATUSES[1:], "sources": SOURCES,
         "slum_index": slum_index(request.user), "config": desk_config(request), "title": "Change log",
-    })
+    }))
 
 
+def changes_file(request, rows, dates):
+    """The change log as its filters show it, every page."""
+    asked = request.GET
+    slums = {str(row["id"]): row["name"] for row in slum_index(request.user)}
+    lines = [[row["id"], row["when"], row["who"], row["slum"], row["source"], row["records"], row["category"], row["reason"],
+              row["status_label"] + (" (dry run)" if row["dry_run"] else ""), row["summary"]] for row in map(set_row, rows)]
+    people = dict(rows.values_list("user_id", "user__username").order_by())
+    used = [["Slum", slums.get(asked.get("slum"), asked.get("slum") or "All slums")], ["House number", asked.get("house", "").strip() or "Any"],
+            ["Challan number or uuid", asked.get("record", "").strip() or "Any"],
+            ["Who", people.get(as_id(asked.get("who")), asked["who"]) if as_id(asked.get("who")) else "Anyone"],
+            ["Result", dict(SET_STATUSES).get(asked.get("status"), "Any result")],
+            ["Screen", dict(SOURCES).get(asked.get("source"), "Every screen")], ["Date of the change", dates or "Every date"]]
+    return list_files.answer("sanitation-desk-changes", [("Change log", CHANGE_COLUMNS, lines)], used)
+
+
+CHANGE_COLUMNS = (("Change", 10), ("When", 18), ("Who", 18), ("Slum", 30), ("Screen", 24), ("Records", 10), ("Reason category", 26), ("Reason", 60),
+                  ("Result", 24), ("Summary", 60))
 CSV_LIMIT = 5000
 
 
@@ -435,6 +469,10 @@ def sync(request, slum_id):
     if following is None:
         request.session.pop(progress_key, None)
         SlumSync.objects.create(slum=chosen, user=request.user)
+        try:
+            shifted_challans.refresh([chosen.id])
+        except DatabaseError:       # the sync itself is done; the list is made again tonight
+            logger.exception("Sanitation desk: shifted houses of slum %s not listed after its sync", chosen.id)
     return JsonResponse(dict(result, done=asked, next=following[0] if following else "", next_label=following[1] if following else "",
                              position=at + 1, steps=len(copy_sync.STEPS)))
 
@@ -817,6 +855,120 @@ def note_done(request, pk):
         note.status, note.closed_by, note.closed_on = "done", request.user, timezone.now()
         note.save(update_fields=["status", "closed_by", "closed_on"])
     return JsonResponse({"note": note_row(note)})
+
+
+# -- shifted houses on challans --------------------------------------------------------------
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_GET
+def shifted_page(request):
+    """Challans that still name a house whose material was shifted to another house."""
+    config = desk_config(request)
+    config["urls"].update({"shifted_rows": reverse("sanitation_desk:shifted_rows"), "shifted_check": reverse("sanitation_desk:shifted_check"),
+                           "shifted_apply": reverse("sanitation_desk:shifted_apply")})
+    dates = day_range.context(request.GET)
+    if request.GET.get("format") == "xlsx":
+        return shifted_file(request, dates["day_range"])
+    config["ranges"] = day_range.ranges(dates["day_range_options"])
+    return render(request, "sanitation_desk/shifted.html", {
+        "slum_index": slum_index(request.user), "config": config, "title": "Shifted houses",
+        "tolerance": shifted_challans.tolerance(), **dates,
+    })
+
+
+def shifted_lines(user):
+    """The stored lines of the user's slums: those that can be changed first, then by slum and house."""
+    rows = ShiftedChallan.objects.select_related("slum")
+    ids = allowed_slum_ids(user)
+    if ids is not None:
+        rows = rows.filter(slum_id__in=ids)
+    return sorted(rows, key=lambda row: (row.reason != "", row.slum.name, slum_view.natural(row.giver_number), row.phase, row.challan_number))
+
+
+def shifted_list(request):
+    rows = shifted_lines(request.user)
+    return JsonResponse({"rows": [{
+        "stamp": row.stamp, "slum_id": row.slum_id, "slum": row.slum.name, "challan_uuid": row.challan_uuid,
+        "challan": row.challan_number, "day_shown": days.show(row.challan_day), "day": row.challan_day.isoformat() if row.challan_day else "",
+        "phase": row.phase, "giver": row.giver_number,
+        "receivers": [house["number"] for house in row.receivers], "shifted_on": days.show(row.shifted_on), "reason": row.reason,
+        "slum_url": reverse("sanitation_desk:slum", args=[row.slum_id]),
+        "change_url": reverse("sanitation_desk:change_detail", args=[row.change_set_id]) if row.change_set_id else "",
+    } for row in rows], "listed_on": stamp(max((row.listed_on for row in rows), default=None)),
+        "nightly": sync_info(None)["nightly"]})
+
+
+def answering_list(view):
+    """The list's table is made by `migrate`; until then the page says so instead of failing."""
+    def guarded(request, *args, **kwargs):
+        try:
+            return view(request, *args, **kwargs)
+        except DatabaseError:
+            logger.exception("Sanitation desk: the list of shifted houses could not be read")
+            return problem("The list of shifted houses could not be read. The developer can check that the web app's tables are up to date.", 503)
+    guarded.__name__, guarded.__doc__ = view.__name__, view.__doc__
+    return guarded
+
+
+SHIFTED_COLUMNS = (("Slum", 30), ("Challan", 12), ("Delivered", 12), ("Phase", 16), ("House", 10), ("Shifted to", 20), ("Shifted on", 12),
+                   ("What to do", 70))
+SHIFTED_SHOWS = {"ready": "Can be changed", "person": "Need a person to look"}
+
+
+@answering_list
+def shifted_file(request, dates):
+    """The lines the page's filters show, by the same rules as shiftedShown in desk.js."""
+    rows, asked = shifted_lines(request.user), request.GET
+    slums = {str(row.slum_id): row.slum.name for row in rows}
+    slum_id, show, keys = asked.get("slum"), asked.get("show"), house_keys(slum_view.split_numbers(asked.get("q")))
+    if slum_id in slums:
+        rows = [row for row in rows if str(row.slum_id) == slum_id]
+    if show in SHIFTED_SHOWS:
+        rows = [row for row in rows if (show == "ready") == (not row.reason)]
+    if keys:
+        rows = [row for row in rows if keys & house_keys([row.giver_number, row.challan_number] + [house["number"] for house in row.receivers])]
+    lines = [[row.slum.name, row.challan_number or ("(no number)" if row.challan_uuid else ""), days.show(row.challan_day), row.phase, row.giver_number,
+              ", ".join(str(house["number"]) for house in row.receivers) or "outside the slum", days.show(row.shifted_on),
+              row.reason or "Can be changed by button"] for row in rows if day_range.holds(dates, row.challan_day)]
+    return list_files.answer("shifted-houses", [("Shifted houses", SHIFTED_COLUMNS, lines)], [
+        ["House or challan numbers", asked.get("q", "").strip() or "Any"], ["Lines", SHIFTED_SHOWS.get(show, "All lines")],
+        ["Slum", slums.get(slum_id, "All slums")], ["Delivery date", dates["dates"] or "Every date"]])
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_GET
+@answering_list
+def shifted_rows(request):
+    return shifted_list(request)
+
+
+@login_required(login_url=LOGIN)
+@permissions.desk_required
+@require_POST
+@answering_list
+def shifted_check(request):
+    """Make the list again from the web app's copy, for the user's slums. AVNI is not asked anything."""
+    shifted_challans.refresh(allowed_slum_ids(request.user))
+    return shifted_list(request)
+
+
+@login_required(login_url=LOGIN)
+@permissions.save_required
+@require_POST
+@answering_avni
+def shifted_apply(request):
+    """Change the challan of one line, exactly as the user saw it."""
+    asked = body_of(request).get("stamp")
+    if not isinstance(asked, str) or not asked:
+        return problem("This request is not in the form the desk sends. Reload the page and try again.", 400)
+    row = ShiftedChallan.objects.filter(stamp=asked).select_related("slum").first()
+    if row is None:
+        return problem(shifted_challans.CHANGED_SINCE, 409)
+    if not permissions.slum_allowed(request.user, row.slum):
+        raise PermissionDenied
+    return JsonResponse(shifted_challans.apply(request.user, row.slum, asked, api=api()))
 
 
 # -- old-date corrections from a file ----------------------------------------------------

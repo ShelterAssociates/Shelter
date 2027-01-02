@@ -1,0 +1,4 @@
+<select class="ph-select" name="step" aria-label="Who checks at this step">
+  <option value="">Pick who checks</option>{% for heading, pairs in path_choices %}<optgroup label="{{ heading }}">
+    {% for one, words in pairs %}<option value="{{ one }}"{% if one == value %} selected{% endif %}>{{ words }}</option>{% endfor %}
+    </optgroup>{% endfor %}</select><button type="button" class="ph-btn ao-small" data-up aria-label="Move up">Up</button><button type="button" class="ph-btn ao-small" data-remove>Remove</button>

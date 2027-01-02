@@ -70,6 +70,10 @@ def challan(facts, peers, today):
     return found
 
 
+def near(one, other):
+    return bool(one and other) and abs((one - other).days) <= settings.VERIFICATION_DATE_TOLERANCE_DAYS
+
+
 def challan_house(facts, info, peers):
     """peers: {same_phase: [other challan numbers]}."""
     found = []
@@ -77,12 +81,16 @@ def challan_house(facts, info, peers):
         return [finding("S10", info.get("problem") or "The household is not known", stop=True)]
     if not info.get("agreement_day"):
         found.append(finding("S11", "No agreement is recorded for this household"))
+    elif info.get("written_off"):
+        found.append(finding("S11", "This household is written off"))
     elif facts.get("agreement_cancelled"):
         found.append(finding("S11", "The agreement of this household is cancelled"))
     form_day, challan_day = as_day(facts.get("form_day")), as_day(info.get("challan_day"))
-    if form_day is None:
+    if any(near(as_day(day), challan_day) for day in info.get("extra_days") or ()):
+        pass        # the challan of extra material, given on top of the normal delivery
+    elif form_day is None:
         found.append(finding("S12", "The toilet form does not mark this phase as given to this household"))
-    elif challan_day and abs((form_day - challan_day).days) > settings.VERIFICATION_DATE_TOLERANCE_DAYS:
+    elif challan_day and not near(form_day, challan_day):
         found.append(finding("S13", "Dates differ: toilet form {}, challan {}".format(
             form_day.strftime("%d-%m-%Y"), challan_day.strftime("%d-%m-%Y"))))
     if peers["same_phase"]:
@@ -110,7 +118,9 @@ def agreement(facts, peers, today):
     if not facts.get("head"):
         found.append(finding("S23", "No head of household is recorded"))
     found += other_entry("S25", peers.get("other"))
-    if facts.get("cancelled") or facts.get("is_cancelled"):
+    if facts.get("written_off"):
+        found.append(finding("S24", "The house is written off; a written-off household cannot go to a donor", stop=True))
+    elif facts.get("cancelled") or facts.get("is_cancelled"):
         found.append(finding("S24", "The agreement is cancelled; a cancelled household cannot go to a donor", stop=True))
     return found
 

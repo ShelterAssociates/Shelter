@@ -11,7 +11,11 @@ from django.urls import reverse
 from django.utils import timezone
 from helpers.services.send_email import send_email
 from helpers.models import ReminderTracker
-from notification.services import contacts
+from notification.services import contacts, routine
+
+if not routine.may_send("GIS server data sync reminder"):
+    print("Scheduled emails are switched off in admin; nothing sent.")
+    exit()
 
 REMINDER_TYPE  = "GIS_SERVER_DATA_SYNC"
 TO_EMAILS, CC_EMAILS, BCC_EMAILS = contacts.recipients_for("gis_reminder")

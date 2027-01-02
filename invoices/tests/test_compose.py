@@ -4,6 +4,7 @@ from invoices import compose
 from invoices.models import Invoice, InvoiceHouse, InvoiceLine
 from invoices.tests.bill_support import BILL_DAY, BillCase
 from invoices.tests.support import DAY, make_slum
+from verification.management.commands.seed_verification import seed
 from verification.models import Item
 
 
@@ -93,12 +94,13 @@ class GroupTests(BillCase):
         self.assertEqual([g["challan"]["number"] for g in compose.ready(self.city, self.navkar, BILL_DAY)], ["124"])
 
     def test_waiting_reasons_name_the_paper_and_the_house(self):
+        seed()
         Item.objects.filter(kind="agreement", household_uuid="hh-2").update(status="waiting")
         Item.objects.filter(kind="challan", record_uuid="ch-1").update(status="waiting")
         group = {g["challan"]["number"]: g for g in compose.ready(self.city, self.vendor, BILL_DAY)}["123"]
         self.assertEqual(group["state"], "waiting")
-        self.assertIn("Challan 123 of 05-Dec-2026 is not verified yet", group["waiting"])
-        self.assertFalse(any("agreement" in text for text in group["waiting"]), group["waiting"])
+        self.assertEqual(group["waiting"], ["Challan 123 of 05-Dec-2026 is not verified yet: waiting for the data team",
+                                            "House 416: its agreement is not verified yet: waiting for the data team"])
 
     def test_challan_with_a_foreign_house_stops_only_that_house(self):
         other = make_slum(self.city, "Sanpada", "SN1")

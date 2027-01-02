@@ -6,7 +6,7 @@ import copy
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from verification.models import REJECTED
+from verification.models import AGREEMENT, REJECTED, AgreementCheck
 
 TICKED, PHOTOS, ANSWERS, UNKNOWN = "ticked", "photos", "answers", "unknown"
 UNTICKED, UNCHANGED = "unticked", "unchanged"
@@ -86,4 +86,8 @@ def saved_again(item):
     if item.status != REJECTED or not item.rejected_on or not item.info.get("saved"):
         return None
     moment = parse_datetime(item.info["saved"])
-    return moment if moment and moment > item.rejected_on else None
+    if not moment or moment <= item.rejected_on:
+        return None
+    # The reason we wrote into the agreement's entry ourselves is not the team's work.
+    ours = AgreementCheck.objects.filter(item=item, avni_modified__gte=moment).exists() if item.kind == AGREEMENT else False
+    return None if ours else moment

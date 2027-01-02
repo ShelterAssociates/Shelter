@@ -136,6 +136,9 @@ JOB_NOTIFY_FALLBACK_EMAILS = []
 # If both are empty, sending is refused so a dev run can never reach real people.
 EMAIL_DEV_REDIRECT_TO = []
 
+# Scheduled emails (daily, weekly, cycle, digest) while the email purpose "routine_emails" has no row in admin.
+ROUTINE_EMAILS_DEFAULT = False
+
 # Directory under MEDIA_ROOT holding per-run detail reports. Must stay in sync with
 # EXPORT_DIRS in deploy/CLEANUP_GENERATED_FILES.sh, which reaps it after 24h.
 JOB_REPORT_DIR_NAME = "job_reports"
@@ -159,15 +162,27 @@ AVNI_BULK_WORKERS = 1
 AVNI_DASHBOARD_QUEUE_HOUR = 1
 # Where uploaded bulk-update files are kept (under MEDIA_ROOT); never auto-cleaned.
 AVNI_BULK_UPLOAD_DIR_NAME = "avni_bulk_updates"
+# "Is the material written off ?" in a Tracking or Daily Reporting entry makes the house a write-off here. False: the
+# answer is not read and the house is a cancelled agreement; an entry saved again takes its write-off back.
+WRITE_OFF_FROM_AVNI = True
 # Sanitation desk (sanitation_desk app): corrections to challans and tracking entries in AVNI.
 # The one switch for saving to AVNI. False: every save is a dry run (checked and logged, nothing sent to AVNI).
 # True: saves reach AVNI. Set it in local_settings.py on the server and restart. Development machines talk to
 # production AVNI, so keep it False there. Who may save at all: administrators and the "Sanitation desk editors"
 # group (sanitation_desk.permissions).
 SANITATION_DESK_WRITES_ENABLED = False
+# First agreement date from which the Tracking and Daily Reporting forms in AVNI take material, construction and completion
+# only after the data team verified the agreement; the same day as in the forms' rules. Older agreements that are waiting
+# or sent back are held as soon as this is on. None: AVNI is not told the result of a check. It needs SANITATION_DESK_WRITES_ENABLED.
+AGREEMENT_CHECK_FROM = "2027-01-11"
 # Up to this many records are saved in one batch; the page sends larger saves batch by batch.
 SANITATION_DESK_INLINE_RECORDS = 15
 SANITATION_DESK_MAX_RECORDS = 100
+# Shifted houses: after the nightly sync, put the receiving house on the original challan by itself, for the lines without
+# any doubt. Off: they are only listed, each with a button. On, it needs SANITATION_DESK_WRITES_ENABLED and the username
+# of a user who may save from the desk; the changes are logged under that name.
+SHIFTED_CHALLANS_AUTOMATIC = False
+SHIFTED_CHALLANS_USER = ""
 # AVNI calls the desk may make per minute, counted across every web worker and the queue runner.
 SANITATION_DESK_CALLS_PER_MINUTE = 90
 # AVNI calls any one process may make in sixty seconds (avni.client.Throttle). AVNI must never get more than 250 a
@@ -330,7 +345,7 @@ INSTALLED_APPS = (
     "component",
     "sponsor",
     "colorfield",
-    "mastersheet",
+    "mastersheet.apps.MastersheetConfig",
     "graphs",
     "helpers",
     "notification.apps.NotificationConfig",
@@ -345,6 +360,7 @@ INSTALLED_APPS = (
     "qgis_link.apps.QgisLinkConfig",
     "photos",
     "design_studio.apps.DesignStudioConfig",
+    "appraisal.apps.AppraisalConfig",
     "reports.apps.ReportsConfig",
     "rest_framework",
     "rest_framework.authtoken",

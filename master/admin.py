@@ -36,6 +36,7 @@ from component.models import ComponentChange
 from django import forms
 from utils.dated import DatedAdminMixin
 from utils.validators import PlainTextAdminMixin
+from mastersheet.writeoff import KeepsWriteOffsAdmin
 
 # Common filters for querying model depending on model type
 data_filter = {
@@ -238,8 +239,9 @@ class BaseModelAdmin(admin.ModelAdmin):
 
 
 # City Reference
-class CityReferenceAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+class CityReferenceAdmin(KeepsWriteOffsAdmin, DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
     """Display panel of CityReference Model"""
+    slum_path = "slum__electoral_ward__administrative_ward__city__name"
     plain_text_fields = ("city_name", "district_name", "state_name")
 
     list_display = (
@@ -257,7 +259,8 @@ admin.site.register(CityReference, CityReferenceAdmin)
 
 
 # slum
-class SlumDetailAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+class SlumDetailAdmin(KeepsWriteOffsAdmin, DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+    slum_path = "slum"
     form = SlumForm
     list_display = (
         "name",
@@ -378,9 +381,10 @@ admin.site.register(Slum, SlumDetailAdmin)
 
 
 # City
-class CityAdmin(DatedAdminMixin, BaseModelAdmin, UploadKMLBase):
+class CityAdmin(KeepsWriteOffsAdmin, DatedAdminMixin, BaseModelAdmin, UploadKMLBase):
     """Display panel of CityAdmin Model"""
 
+    slum_path = "slum__electoral_ward__administrative_ward__city"
     form = CityFrom
     list_display = ("name", "kml_upload_actions")
     model = City
@@ -403,7 +407,8 @@ class WardOfficeContactInline(PlainTextAdminMixin, admin.TabularInline):
     search_fields = ("name",)
 
 
-class AdministrativeWardAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+class AdministrativeWardAdmin(KeepsWriteOffsAdmin, DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+    slum_path = "slum__electoral_ward__administrative_ward"
     form = AdministrativeWardFrom
     list_display = ("name", "ward_no", "city", "office_address")
     inlines = [WardOfficeContactInline]
@@ -421,7 +426,8 @@ class ElectedRepresentativeInline(PlainTextAdminMixin, admin.TabularInline):
     search_fields = ("name",)
 
 
-class ElectoralWardFormAdmin(DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+class ElectoralWardFormAdmin(KeepsWriteOffsAdmin, DatedAdminMixin, PlainTextAdminMixin, BaseModelAdmin):
+    slum_path = "slum__electoral_ward"
     form = ElectoralWardForm
     list_display = ("name", "ward_no", "ward_code", "administrative_ward", "city_name")
     search_fields = ("name",)

@@ -55,6 +55,16 @@
       "pick_when_new": false
     },
     {
+      "id": "write-off-lock",
+      "label": "Lock on old write-offs: put it on (or check that it is on)",
+      "args": [
+        "writeoff_lock",
+        "--install"
+      ],
+      "when": "Safe on every deploy, after mastersheet is migrated. Changes no house. The first deploy with write-offs from AVNI needs it.",
+      "pick_when_new": true
+    },
+    {
       "id": "design-presets",
       "label": "Design studio group, fonts, logos and plate templates",
       "args": [
@@ -109,7 +119,17 @@
         "seed_verification",
         "--no-monitoring-gate"
       ],
-      "when": "Once, on the deploy that brings the invoice monitoring check (A31). Switches Needs monitoring off on every challan level; it can be switched on again per level in admin.",
+      "when": "Once, on the deploy that brings the invoice monitoring check (A31). Switches Needs monitoring off on every challan level. Not needed any more once the levels were changed on the Levels page: then it changes nothing, and monitoring first is chosen there.",
+      "pick_when_new": true
+    },
+    {
+      "id": "verification-accounts-levels",
+      "label": "Verification: two Accounts levels",
+      "args": [
+        "seed_verification",
+        "--accounts-levels"
+      ],
+      "when": "Once, after migrate, when Accounts should check challans twice. \"Accounts\" becomes \"Accounts 1\" and asks for monitoring first; \"Accounts 2\" comes after it. Challans already verified stay verified; challans waiting at Accounts wait at Accounts 1. Then open Data verification, Levels, and choose who decides at each. Safe to run again: it does nothing when the levels were changed by hand.",
       "pick_when_new": true
     },
     {
@@ -260,6 +280,15 @@
       ],
       "when": "After invoices-vendors (first deploy), or after the dry run's workbook was checked. Safe to repeat: copies only new or changed old bills. While a city is on trial or both live, the job invoices_copy repeats it every morning.",
       "pick_when_new": false
+    },
+    {
+      "id": "appraisal-setup",
+      "label": "Staff appraisal: fill the levels, the teams and the questions (no people, no logins)",
+      "args": [
+        "seed_appraisal_setup"
+      ],
+      "when": "After migrate of appraisal. Safe on every deploy: fills only a list that is empty.",
+      "pick_when_new": true
     }
   ]
 }

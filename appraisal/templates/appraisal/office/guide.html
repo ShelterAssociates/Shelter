@@ -1,0 +1,71 @@
+{% extends "appraisal/office/base.html" %}
+{% block title %}How to use | Staff appraisal{% endblock %}
+{% block page %}
+<div class="ao-beside ao-guide" data-guide><nav class="ao-side" aria-label="On this page"><ul class="ao-side-list">
+    <li><a href="#start">Who does what</a></li><li><a href="#round">One evaluation, step by step</a></li><li><a href="#staff">What staff do</a></li>
+    <li><a href="#pages">What is on which page</a></li><li><a href="#trouble">When something goes wrong</a></li><li><a href="#who-sees">Who sees what</a></li><li><a href="#access">Who can open these pages</a></li></ul></nav><div>
+<div class="ao-head"><div><h1>How to use</h1><p>Everybody answers questions about themselves. Their supervisor and some colleagues answer the same questions about them. In the end each person gets one report, which never says who answered what.</p></div></div>
+
+<div id="start" data-part><section class="ao-card"><h2>Where we are now</h2>
+  {% if round %}<p><a href="{% url "appraisal:round" round.pk %}"><b>{{ round.name }} {{ round.year_label }}</b></a></p>{% include "appraisal/office/way.html" %}
+  {% else %}<p>There is no evaluation yet. Start with <a href="#round">step 1</a>.</p>{% endif %}</section>
+
+<section class="ao-card"><h2>Who does what</h2>
+  <table class="ao-table"><thead><tr><th>Who</th><th>What they do</th><th>Where</th><th>When</th></tr></thead><tbody>
+    <tr><td data-label="Who"><b>Appraisal office</b></td><td data-label="What they do">Keeps people and questions right, says who evaluates whom, starts the evaluation, mails the links, reminds, closes, and shows the results</td><td data-label="Where">These pages</td><td data-label="When">From the start to the end</td></tr>
+    <tr><td data-label="Who"><b>Person who is evaluated</b></td><td data-label="What they do">Fills in their own form and presses Send. Reads their report later</td><td data-label="Where">The link in their mail</td><td data-label="When">After the mail, until the last day</td></tr>
+    <tr><td data-label="Who"><b>Supervisor and colleagues</b></td><td data-label="What they do">Answer the same questions about each person they were given, and press Send for each</td><td data-label="Where">The same link, below their own form</td><td data-label="When">After the mail, until the last day</td></tr>
+    <tr><td data-label="Who"><b>Management</b></td><td data-label="What they do">Reads results and downloads reports. Changes nothing</td><td data-label="Where"><a href="{% url "appraisal:results" %}">Results</a></td><td data-label="When">After the evaluation is closed</td></tr></tbody></table></section></div>
+
+<section class="ao-card" id="round" data-part><h2>One evaluation, step by step</h2>
+  <table class="ao-table ao-numbered"><thead><tr><th>Step</th><th>What you do</th><th class="ao-where">Where</th><th>Good to know</th></tr></thead><tbody>
+    <tr><td data-label="Step"><b>1. Check the people</b></td><td data-label="What you do">Add who is new. Switch off Works here for who left. Fill in the personal email, level, team and boss.</td><td data-label="Where"><a href="{% url "appraisal:people" %}">People</a></td><td data-label="Good to know">Pick Something is missing in the list to see only what is left to do. Many people at once: Upload Excel.</td></tr>
+    <tr><td data-label="Step"><b>2. Check the questions</b></td><td data-label="What you do">Read the English and the Marathi side by side. Press a question to correct it.</td><td data-label="Where"><a href="{% url "appraisal:parts" %}">Questions</a></td><td data-label="Good to know">Every question needs Marathi before an evaluation can start. Hindi is optional. An evaluation that has started keeps its questions as they were.</td></tr>
+    <tr><td data-label="Step"><b>3. Make the evaluation</b></td><td data-label="What you do">Press New evaluation. Pick Everybody together, and the last day for answers.</td><td data-label="Where"><a href="{% url "appraisal:rounds" %}">Evaluations</a></td><td data-label="Good to know">Nobody is told anything yet. Until the start you can change or remove it.</td></tr>
+    <tr><td data-label="Step"><b>4. Say who evaluates whom</b></td><td data-label="What you do">Name a supervisor and some colleagues for each person. One by one with Add a person, or the whole table with Excel.</td><td data-label="Where">{% if round %}<a href="{% url "appraisal:round" round.pk %}">Open the evaluation</a>{% else %}Evaluations, then open it{% endif %}</td><td data-label="Good to know">Name at least {{ least }} for each person, better one or two more. With fewer the report shows only the person's own answers.</td></tr>
+    <tr><td data-label="Step"><b>5. Start</b></td><td data-label="What you do">Look at the list of open points at the top, then press Start the evaluation.</td><td data-label="Where">{% if round %}<a href="{% url "appraisal:round" round.pk %}">Open the evaluation</a>{% else %}Evaluations, then open it{% endif %}</td><td data-label="Good to know">Still no mail goes out. From now on evaluators are changed on the form of that person.</td></tr>
+    <tr><td data-label="Step"><b>6. Mail the links</b></td><td data-label="What you do">Press Mail the links. Everybody gets their own link and a password.</td><td data-label="Where">{% if round %}<a href="{% url "appraisal:round" round.pk %}">Open the evaluation</a>{% else %}Evaluations, then open it{% endif %}</td><td data-label="Good to know">Somebody without an email: open their page, copy the link and set a password by hand. WhatsApp opens with the message and link written, without the password.</td></tr>
+    <tr><td data-label="Step"><b>7. Follow and remind</b></td><td data-label="What you do">See who has sent and who is late. Press Mail a reminder.</td><td data-label="Where">{% if round %}<a href="{% url "appraisal:round" round.pk %}">Open the evaluation</a>{% else %}Evaluations, then open it{% endif %}</td><td data-label="Good to know">Only people with something open get it, and nobody twice within {{ wait }} hours.</td></tr>
+    <tr><td data-label="Step"><b>8. Close</b></td><td data-label="What you do">When everybody has sent, or the last day has passed, press Close the evaluation.</td><td data-label="Where">{% if round %}<a href="{% url "appraisal:round" round.pk %}">Open the evaluation</a>{% else %}Evaluations, then open it{% endif %}</td><td data-label="Good to know">Answers about others not sent by then do not count, and they stay closed also when you open the evaluation again.</td></tr>
+    <tr><td data-label="Step"><b>9. Read the results</b></td><td data-label="What you do">Look at the figures and download the reports as PDF.</td><td data-label="Where"><a href="{% url "appraisal:results" %}">Results</a></td><td data-label="Good to know">Your own report is never in this list.</td></tr>
+    <tr><td data-label="Step"><b>10. Show them to staff</b></td><td data-label="What you do">Press Show results to staff, then mail that the result is ready.</td><td data-label="Where">{% if round %}<a href="{% url "appraisal:round" round.pk %}">Open the evaluation</a>{% else %}Evaluations, then open it{% endif %}</td><td data-label="Good to know">Each person reads only their own report. You can hide the results again.</td></tr></tbody></table></section>
+
+<section class="ao-card" id="staff" data-part><h2>What staff do</h2><p class="ao-soft">Staff read these steps on their own first page, in their language.</p>
+  <table class="ao-table ao-same"><thead><tr><th>English</th><th>Marathi</th></tr></thead><tbody>{% for english, marathi in staff_steps %}
+    <tr><td data-label="English">{{ forloop.counter }}. {{ english }}</td><td data-label="Marathi" lang="mr">{{ marathi }}</td></tr>{% endfor %}</tbody></table></section>
+
+<section class="ao-card" id="pages" data-part><h2>What is on which page</h2>
+  <table class="ao-table"><thead><tr><th>Page</th><th>What you see</th><th>What you can do</th></tr></thead><tbody>
+    <tr><td data-label="Page"><b>My forms</b></td><td data-label="What you see">What you have to fill in yourself</td><td data-label="What you can do">Fill in your own form and evaluate others, like everybody else</td></tr>
+    <tr><td data-label="Page"><a href="{% url "appraisal:results" %}"><b>Results</b></a></td><td data-label="What you see">Own answers and the others' answers, each out of 100, for every person and team</td><td data-label="What you can do">Filter by year, team or level, open one person, download reports and Excel</td></tr>
+    <tr><td data-label="Page"><a href="{% url "appraisal:rounds" %}"><b>Evaluations</b></a></td><td data-label="What you see">Every year's evaluation and the step it is at</td><td data-label="What you can do">Make an evaluation, say who evaluates whom, start, mail, remind, close, show the results</td></tr>
+    <tr><td data-label="Page"><a href="{% url "appraisal:people" %}"><b>People</b></a></td><td data-label="What you see">Everybody on one list, and what is missing</td><td data-label="What you can do">Add and change people, mail one person their link, set a password</td></tr>
+    <tr><td data-label="Page"><a href="{% url "appraisal:lists" %}"><b>Levels and teams</b></a></td><td data-label="What you see">Levels, teams and groups with their number of people</td><td data-label="What you can do">Add and rename them. They decide who gets which questions</td></tr>
+    <tr><td data-label="Page"><a href="{% url "appraisal:parts" %}"><b>Questions</b></a></td><td data-label="What you see">All questions in English and Marathi, by part</td><td data-label="What you can do">Correct the words, add questions, say who gets a part, upload Excel</td></tr></tbody></table></section>
+
+<section class="ao-card" id="trouble" data-part><h2>When something goes wrong</h2>
+  <table class="ao-table"><thead><tr><th>What happened</th><th>What to do</th></tr></thead><tbody>
+    <tr><td data-label="What happened"><b>Somebody lost the password</b></td><td data-label="What to do">Open the person under People and press Mail link and new password. The old password stops working, the answers stay.</td></tr>
+    <tr><td data-label="What happened"><b>The mail did not arrive</b></td><td data-label="What to do">Ask them to look in the spam folder. Check the email address on their page. After you correct it, mail the link and a new password.</td></tr>
+    <tr><td data-label="What happened"><b>The link went to a wrong person</b></td><td data-label="What to do">Press Replace the link on the person's page. The old link is dead at once. Then mail the new one with a new password.</td></tr>
+    <tr><td data-label="What happened"><b>A wrong evaluator was named</b></td><td data-label="What to do">Before the start: press Change in the row. After it: open the person's form from the evaluation, take off the wrong one and ask somebody else. Answers already sent stay.</td></tr>
+    <tr><td data-label="What happened"><b>Somebody pressed Send too early</b></td><td data-label="What to do">Own form: open the form from the evaluation and press Open again. Answers about somebody else cannot be opened again.</td></tr>
+    <tr><td data-label="What happened"><b>Somebody left in the middle</b></td><td data-label="What to do">Open the form from the evaluation and press Take out of this evaluation. Then switch off Works here on their page.</td></tr>
+    <tr><td data-label="What happened"><b>More days are needed</b></td><td data-label="What to do">Press Change days and text on the page of the evaluation.</td></tr>
+    <tr><td data-label="What happened"><b>A report shows nothing from others</b></td><td data-label="What to do">Fewer than {{ least }} people answered. This keeps them unknown and cannot be switched off.</td></tr>
+    <tr><td data-label="What happened"><b>You cannot open an evaluation</b></td><td data-label="What to do">You are evaluated in it, so another member of the office runs it. That way nobody can look up who evaluates them.</td></tr></tbody></table></section>
+
+<section class="ao-card" id="who-sees" data-part><h2>Who sees what</h2>
+  <table class="ao-table"><thead><tr><th>Who</th><th>Sees</th><th>Never sees</th></tr></thead><tbody>
+    <tr><td data-label="Who"><b>Person who is evaluated</b></td><td data-label="Sees">Their own report, once results are shown</td><td data-label="Never sees">Who evaluated them, and any report of others</td></tr>
+    <tr><td data-label="Who"><b>Supervisor and colleagues</b></td><td data-label="Sees">The questions about the people they were given</td><td data-label="Never sees">Who else evaluates, the person's own answers, and the report</td></tr>
+    <tr><td data-label="Who"><b>Appraisal office</b></td><td data-label="Sees">Who was asked, who has sent, and all reports of closed evaluations</td><td data-label="Never sees">Who answered what, and what others said about themselves</td></tr>
+    <tr><td data-label="Who"><b>Management</b></td><td data-label="Sees">All reports of closed evaluations</td><td data-label="Never sees">Who evaluated, and their own report before it is shown to them</td></tr></tbody></table></section>
+
+<section class="ao-card" id="access" data-part><h2>Who can open these pages</h2>
+  <p>Now: {% for one in may_give %}<b>{{ one.user.username }}</b>{% if not forloop.last %}, {% endif %}{% endfor %}. Nobody else, also no other super user.</p>
+  <p>Only these people can give or take it: open <a href="{% url "admin:appraisal_access_changelist" %}">Appraisal access</a> in the admin panel, press Add, pick the login, and choose what they may do.</p>
+  <ul class="ao-words"><li><b>Runs the appraisal and sees everything</b>: for the office, and for somebody who corrects the Marathi.</li><li><b>Only reads and exports results</b>: for management.</li></ul>
+  <p>To take it away, open the same page, press the login and then Delete. The last person with full access always stays.</p></section>
+</div></div>
+{% endblock %}

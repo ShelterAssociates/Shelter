@@ -2,17 +2,19 @@
 
 from django.utils import timezone
 
+from avni import media
 from mastersheet.sheet.challans import PHASE_NAMES
+from notification.services import routine
 from verification.models import (
-    EVENT_NAMES, EXCEPTION_NAMES, KIND_NAMES, REJECTED, SENT_AGAIN, STATUS_NAMES, CheckPoint,
+    CHALLAN, EVENT_NAMES, EXCEPTION_NAMES, KIND_NAMES, REJECTED, SENT_AGAIN, STATUS_NAMES, CheckPoint, Event,
 )
-from verification.services import decide, form_history, steps
+from verification.services import agreement_check, decide, form_history, steps
 from verification.services.gaps import SHOWN_NAMES, notes_of, shown_kinds
 
 FIELD_NAMES = {
     "number": "Challan number", "day": "Date", "phase": "Phase", "materials": "Materials", "photos": "Photos",
     "house": "House number", "head": "Head of household", "form_day": "Toilet form date",
-    "cancelled": "Agreement cancelled on", "number_inside": "House number on the factsheet",
+    "cancelled": "Agreement cancelled on", "written_off": "Written off", "number_inside": "House number on the factsheet",
 }
 
 
@@ -84,6 +86,14 @@ def event(row, texts):
     }
 
 
+def notes_by_item(ids):
+    """{item id: [its notes, the newest first]}."""
+    found = {}
+    for row in Event.objects.filter(item_id__in=ids, kind="note").select_related("user").order_by("-id"):
+        found.setdefault(row.item_id, []).append(event(row, {}))
+    return found
+
+
 def same_photo_as_rejected(item, events):
     """True when an item sent again still shows the photo that was rejected."""
     if item.status != SENT_AGAIN:
@@ -131,13 +141,28 @@ def desk_url(row, user):
     return base + "?tab=households&house={}&form={}".format(row.household_uuid, form)
 
 
+def avni_url(row):
+    """The paper's own entry in AVNI; the household's page when the paper has no entry of its own there."""
+    if row.kind in ("challan", "challan_house"):
+        return media.subject_avni_url(row.record_uuid)
+    if row.kind == "monitoring":
+        return media.visit_avni_url(row.record_uuid)
+    if row.info.get("source"):
+        return media.encounter_avni_url(row.info["source"])
+    return media.subject_avni_url(row.household_uuid)
+
+
 def item(row, user, cache=None, points=None, history=False, sent_back=None):
     """One item with everything a screen needs to show it and to decide it. `sent_back`: the record ids of
-    challans now sent back, when the caller already has them (saves a query per house)."""
+    challans now sent back, when the caller already has them (saves a query per house). `can.blocked` (with `history`,
+    the single paper on screen) says what its level asks for first: it can then be sent back, not verified."""
+    cache = cache if cache is not None else steps.chains()
     step = steps.due_step(row, cache) if row.is_open else None
     chain = steps.chain(row.kind, row.city_id, cache)
     allowed, why = steps.may_decide(user, row, cache, sent_back) if step else (False, "")
     held = why == steps.HELD
+    blocked = " ".join(ask["text"] for ask in decide.asked_first(row, step)) if allowed and history else ""
+    past_first = bool(step and step.order > chain[0].order)
     waited = (timezone.now() - row.due_since).days if row.is_open else 0
     data = {
         "id": row.pk,
@@ -147,11 +172,12 @@ def item(row, user, cache=None, points=None, history=False, sent_back=None):
         "status": row.status,
         "status_name": SHOWN_STATUS[row.status],
         "exception": row.exception,
-        "passed_as_exception": bool(step and row.exception and step.order > chain[0].order),
+        "passed_as_exception": row.exception and past_first,
         "phase": row.phase,
         "phase_name": PHASE_NAMES.get(row.phase, ""),
         "house": row.household_number,
         "household_uuid": row.household_uuid,
+        "house_count": row.info.get("households", 0) if row.kind == CHALLAN else 0,
         "slum": row.slum.name,
         "slum_id": row.slum_id,
         "facts": row.facts,
@@ -161,14 +187,20 @@ def item(row, user, cache=None, points=None, history=False, sent_back=None):
         "step_order": row.step_order,
         "photos": photos_of(row),
         "level": {"name": step.name, "position": chain.index(step) + 1, "of": len(chain)} if step else None,
+        "past_my_level": bool(step) and any(steps.holds(user, other) for other in chain if other.order < step.order),
         "can": {
             "decide": allowed,
             "why": why,
-            "exception": bool(allowed and step.allow_exception),
-            "reopen": decide.may_reopen(user, row) and not row.is_open,
+            "blocked": blocked,
+            # verifying at this level tells AVNI, so the checker is asked about older delivery dates
+            "days": agreement_check.most_days(row) if allowed and chain[-1] == step else 0,
+            "oldest_day": agreement_check.oldest_day().strftime("%d-%m-%Y"),
+            "exception": bool(allowed and step.allow_exception and not blocked),
+            "reopen": (past_first or not row.is_open) and decide.may_reopen(user, row, cache),
         },
         "held": held,
         "desk_url": desk_url(row, user),
+        "avni_url": avni_url(row),
         "uploaded_by": row.uploaded_by,
         "uploaded_on": shown_moment(row.uploaded_on),
         "waiting_days": waited,
@@ -181,8 +213,10 @@ def item(row, user, cache=None, points=None, history=False, sent_back=None):
         events = list(row.events.select_related("user"))
         texts = point_texts()
         data["history"] = [event(entry, texts) for entry in reversed(events)]
+        data["notes"] = [entry for entry in data["history"] if entry["kind"] == "note"]
         data["same_photo"] = same_photo_as_rejected(row, events)
         data["recheck"] = recheck(row, events, texts)
+        data["in_avni"] = agreement_check.shown(row)
     return data
 
 
@@ -190,20 +224,21 @@ def gaps(rows):
     """Several gaps as the screens show them, in the order given."""
     rows = list(rows)
     kinds, notes = shown_kinds(rows), notes_of(rows)
-    return [gap_row(row, kinds[row.pk], notes[row.pk]) for row in rows]
+    waiting = routine.words("goes in the team's next mail", "not mailed, scheduled mails are off") if any(notes.values()) else ""
+    return [gap_row(row, kinds[row.pk], notes[row.pk], waiting) for row in rows]
 
 
 def gap(row):
     return gaps([row])[0]
 
 
-def gap_note(row, note):
+def gap_note(row, note, waiting):
     told = row.reminded_on is not None and row.reminded_on >= note.created_on
-    state = "sent to the team on " + shown_moment(row.reminded_on)[:10] if told else "goes in the team's next mail"
+    state = "sent to the team on " + shown_moment(row.reminded_on)[:10] if told else waiting
     return {"text": note.text, "who": person(note.user), "when": shown_moment(note.created_on), "state": "" if row.closed_on else state}
 
 
-def gap_row(row, kind, notes):
+def gap_row(row, kind, notes, waiting):
     return {
         "id": row.pk,
         "kind": kind,
@@ -212,7 +247,7 @@ def gap_row(row, kind, notes):
         "phase_name": PHASE_NAMES.get(row.phase, ""),
         "detail": row.detail,
         "note": form_history.note(row.detail, shown_day),
-        "team_notes": [gap_note(row, note) for note in notes],
+        "team_notes": [gap_note(row, note, waiting) for note in notes],
         "since": shown_moment(row.first_seen),
         "days": (timezone.now() - row.first_seen).days,
         "closed": shown_moment(row.closed_on),

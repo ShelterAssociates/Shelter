@@ -8,4 +8,5 @@
   <a href="{% url 'verification:challans' %}"{% if active == "challans" %} class="is-active" aria-current="page"{% endif %}>All challans</a>
   <a href="{% url 'verification:tasks' %}"{% if active == "tasks" %} class="is-active" aria-current="page"{% endif %}>Tasks and history</a>
   <a href="{% url 'verification:overview' %}"{% if active == "overview" %} class="is-active" aria-current="page"{% endif %}>Overview</a>
+  {% if request.user.is_superuser %}<a href="{% url 'verification:levels' %}"{% if active == "levels" %} class="is-active" aria-current="page"{% endif %}>Levels</a>{% endif %}
 </nav>

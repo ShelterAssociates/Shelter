@@ -3,12 +3,13 @@ import shutil
 import tempfile
 
 from django.contrib.auth.models import Group
+from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
 from design_studio.models import DesignAsset, DesignBatch, DesignFont, DesignTemplate
 from design_studio.services.render import DesignRenderer
-from design_studio.services.resources import Resources
+from design_studio.services.resources import STATIC_DIR, Resources
 from design_studio.tests.support import row
 
 
@@ -36,19 +37,24 @@ class SeedTests(TestCase):
         digipin = defaults.get(plate_type="digipin")
         self.assertEqual((float(digipin.width_mm), float(digipin.height_mm), digipin.dpi), (127.0, 38.1, 600))
         self.assertEqual(digipin.qr_caption, "SCAN FOR LOCATION")
+        wide = DesignTemplate.objects.filter(preset_key__endswith="_5_5x2")
+        self.assertEqual(sorted(wide.values_list("plate_type", flat=True)), ["digipin", "pluscode"])
+        self.assertEqual({(float(t.width_mm), float(t.height_mm), t.is_default) for t in wide}, {(139.7, 50.8, False)})
 
     def test_seeded_templates_render_from_the_database(self):
         self.seed()
         resources = Resources.from_database()
         for template in DesignTemplate.objects.all():
             image = DesignRenderer(template.spec(), resources).render(row(template.plate_type))
-            self.assertEqual(image.size, (3000, 900))
+            expected = tuple(int(round(float(mm) / 25.4 * template.dpi)) for mm in (template.width_mm, template.height_mm))
+            self.assertEqual(image.size, expected)
 
     def test_running_twice_changes_nothing(self):
         self.seed()
         second = self.seed()
         self.assertNotIn("created", second)
-        self.assertEqual(DesignTemplate.objects.count(), 2)
+        self.assertNotIn("updated", second)
+        self.assertEqual(DesignTemplate.objects.count(), 4)
         self.assertEqual(DesignFont.objects.count(), 4)
         self.assertEqual(DesignAsset.objects.count(), 3)
 
@@ -76,3 +82,17 @@ class SeedTests(TestCase):
         DesignTemplate.objects.filter(preset_key="digipin_plate").update(qr_caption="OLD")
         self.assertIn("updated", self.seed())
         self.assertEqual(DesignTemplate.objects.get(preset_key="digipin_plate").qr_caption, "SCAN FOR LOCATION")
+
+    def test_changed_bundled_logo_replaces_the_stored_one(self):
+        self.seed()
+        logo = DesignAsset.objects.get(preset_key="india_post_logo")
+        logo.image.save("india_post_logo.png", ContentFile(b"an older logo"), save=True)
+        old_path = logo.image.path
+        self.assertIn("updated to the bundled file", self.seed())
+        logo.refresh_from_db()
+        with open(STATIC_DIR + "/assets/india_post_logo.png", "rb") as bundled, logo.image.open("rb") as stored:
+            self.assertEqual(stored.read(), bundled.read())
+        self.assertNotEqual(logo.image.path, old_path)
+        self.assertTrue(logo.is_default)
+        self.assertEqual(DesignAsset.objects.filter(kind="india_post_logo").count(), 1)
+        self.assertNotIn("updated", self.seed())

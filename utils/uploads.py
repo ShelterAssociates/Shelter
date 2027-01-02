@@ -1,6 +1,7 @@
 import os
 import re
 import zipfile
+import zlib
 
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
@@ -136,5 +137,7 @@ def validate_spreadsheet(upload):
             for member in members:
                 if member.filename.endswith((".xml", ".rels")) and _DTD_MARKUP.search(_xml_text(archive.read(member))):
                     raise ValidationError("Workbooks with DOCTYPE or ENTITY declarations are not accepted.")
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
+        raise ValidationError("This workbook is damaged or locked. Save it again in Excel and upload that.")
     finally:
         upload.seek(0)

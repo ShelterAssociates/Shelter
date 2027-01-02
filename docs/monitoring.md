@@ -135,6 +135,10 @@ AVNI keeps only the latest answer, so "was" dates exist only from the first buil
 
 ## The mails
 
+The scheduled mails of the whole site are switched off at present, these included. The switch is **Admin → Email
+purposes → All scheduled emails** (see *Emails* in `data-verification.md`). The list and its Excel on the page do not
+depend on it. What follows is what goes when the switch is on.
+
 Purpose `monitoring-team-<city>` for every city, seeded switched **off**. English only, same look as the other
 notifications. To: users in the group *Team leader* (any case) who are also in the city's group (`city:<City>` or the
 city name) and have an email, and the To contacts on the purpose. CC: the purpose's CC (data team, developer) and

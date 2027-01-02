@@ -21,6 +21,7 @@ class MailCase(BillCase):
     def setUp(self):
         super().setUp()
         call_command("seed_notification_config", stdout=io.StringIO())
+        EmailPurpose.objects.filter(key="routine_emails").update(is_active=True)
         self.accounts.groups.add(Group.objects.get_or_create(name=str(self.city))[0])
         django_mail.outbox = []
 
