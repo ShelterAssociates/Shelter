@@ -46,12 +46,14 @@ class ShiftedMailTests(BillCase):
         self.paid()
         self.follow()
         sent = self.run_job()[0]
-        self.assertEqual(sent.subject, "Material shifted: 1 invoice to look at")
-        self.assertIn("one click", sent.alternatives[0][0])
-        self.assertNotIn("Nothing needs to be done", sent.alternatives[0][0])
+        self.assertEqual(sent.subject, "Material shifted: 1 invoice changed to the new house")
+        self.assertIn("Paid", sent.alternatives[0][0])
         self.assertEqual(self.run_job(), [])
-        ShiftedBill.objects.update(state="changed", reason="")
-        self.assertEqual(len(self.run_job()), 1)
+        ShiftedBill.objects.update(state="check", reason="Compare the dates in AVNI with the bill")
+        sent = self.run_job()[0]
+        self.assertEqual(sent.subject, "Material shifted: 1 invoice to look at")
+        self.assertIn("Compare the dates", sent.alternatives[0][0])
+        self.assertNotIn("Nothing needs to be done", sent.alternatives[0][0])
 
     def test_nothing_to_say_sends_nothing(self):
         self.assertEqual(self.run_job(), [])

@@ -262,9 +262,9 @@ When house 43's material is shifted to 161 on the Tracking form, the original ch
   warning of the form's checks nothing is sent. Undo in the change log
   restores the houses and takes out only its own comment line.
 - **Bills:** a bill of the giving house does not stop the button, because the bill follows the shift (*A bill follows a shift*
-  in `docs/invoices.md`): right after the save it names the receiving house for the same money, and a paid bill waits for
-  Accounts. A bill still stops it when the phase went to two houses, when the shift is from before `SHIFTED_BILLS_FROM`, or
-  when an old-screen bill has no phase or no copy on the new page.
+  in `docs/invoices.md`): right after the save it names the receiving house for the same money, a paid bill too. A bill
+  still stops it when the phase went to two houses, when the shift is from before `SHIFTED_BILLS_FROM`, or when an
+  old-screen bill has no phase or no copy on the new page.
 - **Left alone:** a challan dated after the shift is the giving house's own new material. While the giving
   house is on any other challan of that phase with the same material (that new one, or one of an earlier agreement), the
   form refuses the receiving house on the original challan (W11), so the line is for a person. A shift corrected or

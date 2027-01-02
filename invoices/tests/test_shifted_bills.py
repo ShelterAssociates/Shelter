@@ -166,28 +166,26 @@ class PaidBillTests(BillCase):
         self.shift()
         self.follow()
 
-    def test_it_waits_for_accounts(self):
-        self.assertEqual((self.houses(), self.flag().state), ([("43", "")], "confirm"))
-
-    def test_one_click_changes_it_and_it_stays_paid(self):
-        user = self.accounts_user()
-        shifted_bills.confirm(self.flag(), user)
+    def test_it_changes_by_itself_and_stays_paid(self):
         self.assertEqual((self.houses(), self.money()), ([("161", "43")], self.before))
-        self.assertEqual((self.flag().state, self.flag().changed_by, InvoiceEvent.objects.last().user), ("changed", user, user))
-        with self.assertRaises(bills.Refused):
-            shifted_bills.confirm(self.flag(), user)
+        self.assertEqual(self.before[2], "paid")
+        self.assertEqual((self.flag().state, self.flag().changed_by, InvoiceEvent.objects.last().kind), ("changed", None, "shifted"))
 
-    def test_not_by_someone_of_another_city(self):
-        with self.assertRaises(bills.Refused):
-            shifted_bills.confirm(self.flag(), make_user("elsewhere", "Account"))
+    def test_a_doubtful_one_still_waits_for_a_person(self):
+        InvoiceHouse.objects.filter(line__invoice=self.saved).update(household_number="43", household_key="43", household_uuid="hh-43", shifted_from="")
+        InvoiceLine.objects.filter(invoice=self.saved).update(challan_uuid="other", challan_date=DAY(2026, 11, 10))
+        self.follow()
+        self.assertEqual((self.houses(), self.flag().state), ([("43", "")], "check"))
 
-    def test_not_when_avni_changed_meanwhile(self):
-        record = self.flag()
+    def test_the_first_house_can_be_put_back_and_it_stays_paid(self):
         self.kept(self.giver)
         Answer.objects.filter(record=self.receiver, question__name="Shifted material (locked)").delete()
+        self.served(self.original, "hh-43")
+        self.follow()
         with self.assertRaises(bills.Refused):
-            shifted_bills.confirm(record, self.accounts_user())
-        self.assertEqual(self.houses(), [("43", "")])
+            shifted_bills.put_back(self.flag(), make_user("elsewhere", "Account"))
+        shifted_bills.put_back(self.flag(), self.accounts_user())
+        self.assertEqual((self.houses(), self.money()), ([("43", "")], self.before))
 
 
 class TakenBackTests(BillCase):
@@ -261,13 +259,12 @@ class OldScreenBillTests(ExtraCase):
         self.assertEqual((len(report.updated), len(report.conflicts)), (1, 0))
         self.assertEqual(self.rows(), [("161", "43"), ("99", "")])
 
-    def test_a_paid_one_waits_and_changes_on_both(self):
+    def test_a_paid_one_changes_on_both_and_stays_paid(self):
         OldInvoice.objects.filter(pk=self.old.pk).update(paid=True)
         self.copy()
         shifted_bills.follow(self.slum)
-        self.assertEqual(self.rows()[0], ("43", ""))
-        shifted_bills.confirm(ShiftedBill.objects.get(), self.accounts_user())
         self.item.refresh_from_db()
+        self.assertEqual((Invoice.objects.get(old_id=self.old.pk).status, OldInvoice.objects.get(pk=self.old.pk).paid), ("paid", True))
         self.assertEqual((self.item.household_numbers, self.rows()[0]), ([161, 99], ("161", "43")))
 
 
@@ -288,13 +285,16 @@ class PagesTests(BillCase):
         none = self.client.get(reverse("invoices:bills"), {"city": self.city.pk, "shifted": "waits"})
         self.assertEqual(len(none.context["page"]), 0)
 
-    def test_confirm_from_the_page(self):
-        self.paid()
+    def test_put_back_from_the_page(self):
         self.shift()
         self.follow()
-        self.assertContains(self.client.get(reverse("invoices:invoice", args=[self.saved.pk])), "Change 43 to 161")
+        self.kept(self.giver)
+        Answer.objects.filter(record=self.receiver, question__name="Shifted material (locked)").delete()
+        self.served(self.original, "hh-43")
+        self.follow()
+        self.assertContains(self.client.get(reverse("invoices:invoice", args=[self.saved.pk])), "Put house 43 back")
         self.assertContains(self.client.get(reverse("invoices:dashboard"), {"city": self.city.pk}), "1 bill waits for a house change")
-        address = reverse("invoices:bill_shift", args=[self.saved.pk, self.flag().pk, "confirm"])
+        address = reverse("invoices:bill_shift", args=[self.saved.pk, self.flag().pk])
         self.assertEqual(self.client.get(address).status_code, 405)
         self.client.post(address)
-        self.assertEqual(self.houses(), [("161", "43")])
+        self.assertEqual(self.houses(), [("43", "")])
