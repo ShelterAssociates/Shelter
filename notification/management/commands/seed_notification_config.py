@@ -142,6 +142,7 @@ JOBS = [
             "shifted_challans",
             "shifted_bills",
             "verification",
+            "missing_dates",
         ],
     },
     # Manual jobs: no expected times, so they are listed in the digest but never "missed".

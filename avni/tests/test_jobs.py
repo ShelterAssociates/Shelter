@@ -69,7 +69,7 @@ class DailySyncTests(JobTestCase):
         self.assertEqual(NIGHTLY_STEPS, [
             "households:Household", "households:Structure", "households:Detailed Socio Economic Survey",
             "duplicates", "daily_reporting", "toilet_tracking", "family_factsheets", "material_challans", "mobilization", "household_encounters", "members",
-            "duplicate_alerts", "member_summary", "dashboard_figures", "shifted_challans", "shifted_bills", "verification",
+            "duplicate_alerts", "member_summary", "dashboard_figures", "shifted_challans", "shifted_bills", "verification", "missing_dates",
         ])
         self.assertEqual(dict(names)["households:Household"], "failed")
         self.assertEqual(dict(names)["daily_reporting"], "success")
