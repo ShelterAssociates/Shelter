@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from collections import Counter
 from decimal import Decimal
 
@@ -12,11 +13,12 @@ from django.utils import timezone
 
 from invoices import bills, money
 from invoices.compose import challan_from
-from invoices.models import Invoice, InvoiceEvent, InvoiceHouse, InvoiceLine, Material, Vendor, bill_key, house_key
+from invoices.models import BOTH, TRIAL, Invoice, InvoiceEvent, InvoiceHouse, InvoiceLine, Material, Vendor, bill_key, house_key
 from invoices.seeding import OLD_PHASES, material_phase, tidy_name
 from mastersheet.models import Invoice as OldInvoice
 from mastersheet.models import household_list, stored_household_number
 
+logger = logging.getLogger(__name__)
 REPEAT = "copied from old screen"
 RATE_STEP = Decimal("0.0001")
 QUANTITY_STEP = Decimal("0.001")
@@ -191,8 +193,8 @@ def write(old, invoice, user, report, held, number, now):
             "difference": money.round2(old.total) - line_total, "reasons": ", ".join(reasons_of(old, line_total))}
 
 
-def copy_all(user, apply, today):
-    """Copy every old bill; with apply False nothing is kept and the report says what would happen."""
+def copy_all(user, apply, today, only=None):
+    """Copy every old bill, or the one with the id `only`; with apply False nothing is kept and the report says what would happen."""
     report = Report()
     now = timezone.now()
     with transaction.atomic():
@@ -203,6 +205,8 @@ def copy_all(user, apply, today):
                          .values_list("vendor__old_vendor_id", "bill_key"))
         olds = OldInvoice.objects.select_related("vendor", "vendor__city", "sponsor_project").prefetch_related(
             "invoiceitems_set").order_by("id")
+        if only is not None:
+            olds = olds.filter(pk=only)
         seen, uneven = set(), uneven_copies()
         for old in olds:
             seen.add(old.pk)
@@ -239,11 +243,28 @@ def copy_all(user, apply, today):
             (report.updated if copy else report.copied).append(written)
             report.rows.append(dict(written, result="copied again" if copy else "copied"))
         for old_id, copy in copies.items():
-            if old_id not in seen and copy.status != "cancelled":
+            if only is None and old_id not in seen and copy.status != "cancelled":
                 report.deleted_in_old.append({"id": old_id, "number": copy.bill_number, "vendor": copy.vendor.name})
         if not apply:
             transaction.set_rollback(True)
     return report
+
+
+def copy_when_saved(old, user):
+    """Copies a bill just saved in the old screen, so that its challans leave the new page at once. The morning copy makes
+    good what fails here; the old screen's save never does."""
+    from invoices import switch
+
+    def copy():
+        try:
+            if switch.mode_for(old.vendor.city) in (TRIAL, BOTH):
+                report = copy_all(user, apply=True, today=timezone.localdate(), only=old.pk)
+                for row in report.failed + report.conflicts:
+                    logger.warning("Old bill %s not copied when saved: %s", row["number"], row.get("why", "changed in both screens"))
+        except Exception:  # noqa: BLE001 - see above
+            logger.exception("Old bill %s not copied when saved", old.pk)
+
+    transaction.on_commit(copy)
 
 
 def write_report(report, path):

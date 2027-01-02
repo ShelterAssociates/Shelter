@@ -14,7 +14,7 @@ from django.utils.html import format_html
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from utils.validators import MAX_AMOUNT, AmountRangeAdminMixin, PlainTextAdminMixin
-from invoices import switch
+from invoices import copying, switch
 from mastersheet.writeoff import KeepsWriteOffsAdmin, is_frozen
 from utils.dated import DatedAdminMixin
 
@@ -169,6 +169,7 @@ class InvoiceAdmin(AmountRangeAdminMixin, admin.ModelAdmin):
         return super().change_view(request, object_id, form_url, extra_context)
 
     def save_related(self, request, form, formset, change):
+        copying.copy_when_saved(form.instance, request.user)
         inst = formset[0].save(commit=False)
         try:
             for instance in inst:

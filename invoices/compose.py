@@ -106,11 +106,11 @@ class Picture:
         return self.holding(slum_ids, invoice, practice, only_copied).bills()
 
     def holding(self, slum_ids, invoice=None, practice=None, only_copied=False):
-        """What other bills hold; a trial bill (practice, or a new bill while the city is on trial) is not held by old-screen bills."""
-        without = self.trial if practice is None else practice
-        key = (tuple(sorted(slum_ids)), invoice.pk if invoice is not None else None, bool(without), only_copied)
+        """What other bills hold; a trial bill (practice, or a new bill while the city is on trial) is also held by other trial bills."""
+        trial = bool(self.trial if practice is None else practice) and not only_copied
+        key = (tuple(sorted(slum_ids)), invoice.pk if invoice is not None else None, trial, only_copied)
         if key not in self.held:
-            held = self.held[key] = holding.Held(slum_ids, invoice, bool(without) and not only_copied, only_copied)
+            held = self.held[key] = holding.Held(slum_ids, invoice, trial, only_copied)
             for slum_id in slum_ids:
                 data = self.slum(slum_id)
                 held.sort_periods(slum_id, data["houses"], data["challans"])
@@ -118,8 +118,20 @@ class Picture:
 
     def hold_of(self, group, entry, material, vendor, invoice=None, practice=None, slum_ids=None):
         """The other bill that has this material of the house already, or the question a person must answer, else None."""
-        return self.or_elsewhere(self.held_here(group, entry, material, invoice, practice, slum_ids), group, entry, material, vendor,
-                                 invoice, practice)
+        own = self.held_here(group, entry, material, invoice, practice, slum_ids) or self.on_old_bill(
+            group, entry, material, vendor, invoice, practice, slum_ids)
+        return self.or_elsewhere(own, group, entry, material, vendor, invoice, practice)
+
+    def on_old_bill(self, group, entry, material, vendor, invoice, practice, slum_ids):
+        """The hold of an old-screen bill that has this phase of the house under other items."""
+        house, phase = entry["facts"], group["phase"]
+        if not group["challan"] or house.get("parts") or house.get("delivery") or periods.several(house, phase):
+            return None
+        row = self.holding(slum_ids or {group["slum_id"]}, invoice, practice).on_old_bill(
+            group["slum_id"], house, phase, material.id, vendor, group["challan"]["day"])
+        return row and holding.Hold(holding.HELD, "House {}: its {} material is already on {}, so {} is not billed again. Is it missing "
+                                    "there? Add it to that bill in the old screen".format(
+                                        house["number"], PHASE_NAMES.get(phase, phase), holding.on_bill(row), material.name), "")
 
     def or_elsewhere(self, own, group, entry, material, vendor, invoice, practice):
         """own, what the bills of the house's own slum say, unless its material is billed at a house of another slum."""
