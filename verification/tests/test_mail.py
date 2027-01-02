@@ -85,9 +85,8 @@ class DailyTests(MailCase):
         self.assertEqual(message.to, ["data@shelter-associates.org"])
         self.assertEqual(message.cc, ["developer@shelter-associates.org"])
         html = self.html(message)
-        self.assertIn("Challan 351", html)
-        self.assertIn("Agreement, house 42", html)
-        self.assertIn("asha@shelter", html)
+        self.assertRegex(html, r"<strong>Thane</strong></td><td><a [^>]*>3</a></td><td>3</td>")
+        self.assertNotIn("Challan 351", html)
         self.assertIn("https://app.test/verification/?tab=challan", html)
 
     def test_the_named_person_alone_gets_it(self):
@@ -96,7 +95,7 @@ class DailyTests(MailCase):
         for step in Step.objects.filter(group__name="Data"):
             Responsible.objects.create(step=step, user=meera)
         message, = self.run_job("daily")
-        self.assertIn("Thane: 3 waiting, 3 new", self.html(message))
+        self.assertRegex(self.html(message), r"<strong>Thane</strong></td><td><a [^>]*>3</a></td><td>3</td>")
         self.assertEqual((message.to, message.cc), ([meera.email], ["developer@shelter-associates.org"]))
 
     def test_accounts_hear_about_a_challan_only_when_it_reaches_them(self):
@@ -132,8 +131,22 @@ class DailyTests(MailCase):
         self.refresh(timezone.now())
         message, = self.run_job("daily")
         self.assertEqual(message.subject, "Data verification: 5 waiting for you, 2 new")
-        self.assertIn("Challan 352", self.html(message))
+        self.assertRegex(self.html(message), r"<strong>Thane</strong></td><td><a [^>]*>5</a></td><td>2</td>")
+
+    def test_a_later_level_gets_only_what_reached_it_since_its_last_email(self):
+        self.on("verification_daily")
+        anil = self.user("anil", "Account", "Thane")
+        Responsible.objects.create(step=Step.objects.get(kind=CHALLAN, order=2), user=anil)
+        for number in ("351", "352"):
+            if number == "352":
+                self.challan("ch-352", number="352")
+                self.refresh(timezone.now())
+            item = Item.objects.get(kind=CHALLAN, label="Challan " + number)
+            decide.verify(self.data, item.pk, item.fingerprint, 1)
+            message, = [message for message in self.run_job("daily") if message.to == [anil.email]]
+            self.assertIn("Challan " + number, self.html(message))
         self.assertNotIn("Challan 351", self.html(message))
+        self.assertEqual(self.run_job("daily"), [])
 
     def test_an_email_that_failed_or_was_held_back_is_new_again_the_next_day(self):
         self.on("verification_daily")
@@ -146,7 +159,7 @@ class DailyTests(MailCase):
         with mock.patch.object(jobs, "timedelta", lambda hours: timedelta(hours=2 * hours)):
             self.assertEqual(self.run_job("daily")[0].subject, "Data verification: 3 waiting for you, 3 new")
 
-    def test_every_city_is_in_one_email_and_a_city_with_nothing_new_in_one_line(self):
+    def test_every_city_is_in_one_email(self):
         self.on("verification_daily")
         self.run_job("daily")
         self.city = make_city("Pune")
@@ -158,14 +171,16 @@ class DailyTests(MailCase):
         message, = self.run_job("daily")
         html = self.html(message)
         self.assertEqual(message.subject, "Data verification: 4 waiting for you, 1 new")
-        self.assertIn("Pune: 1 waiting, 1 new", html)
-        self.assertRegex(html, r"Nothing new, still waiting: <a [^>]*>Thane</a> 3\.")
+        self.assertRegex(html, r"<strong>Pune</strong></td><td><a [^>]*>1</a></td><td>1</td>")
+        self.assertRegex(html, r"<strong>Thane</strong></td><td><a [^>]*>3</a></td><td>0</td>")
 
     def test_the_email_links_to_your_list_and_to_challans_checked_and_not_checked(self):
         self.on("verification_daily")
+        anil = self.user("anil", "Account", "Thane")
+        Responsible.objects.create(step=Step.objects.get(kind=CHALLAN, order=2), user=anil)
         item = self.item(CHALLAN)
         decide.verify(self.data, item.pk, item.fingerprint, 1)
-        html = self.html(self.run_job("daily")[0])
+        html = self.html(next(message for message in self.run_job("daily") if message.to == [anil.email]))
         self.assertIn("Open your list", html)
         self.assertIn("status=todo", html)
         self.assertIn("Checked by the data team, waiting for Accounts</a></td><td>1</td>", html)
@@ -389,15 +404,35 @@ class PeopleTests(MailCase):
         emails = lambda key, kind: sorted(EmailRecipient.objects.filter(purpose__key=key, kind=kind)
                                           .values_list("contact__email", flat=True))
         self.assertEqual(emails(mail.team_purpose("Thane"), "to"), emails("duplicates-thane", "to"))
-        self.assertEqual(emails(mail.team_purpose("Thane"), "cc"), ["data@shelter-associates.org",
-                         "developer@shelter-associates.org"])
+        self.assertEqual(emails(mail.team_purpose("Thane"), "cc"), ["developer@shelter-associates.org"])
 
-    def test_the_team_email_leaves_accounts_and_dhana_out(self):
+    def test_the_data_team_has_what_is_left_with_each_team_in_its_one_email(self):
+        self.on("verification_daily", "verification-team-thane")
+        self.name_the_team()
+        self.run_job("daily")
+        self.assertEqual(self.run_job("daily"), [])
+        self.reject_challan()
+        sent = self.run_job("daily")
+        message, = [message for message in sent if "data@shelter-associates.org" in message.to + message.cc]
+        self.assertIn(", 1 new for the city teams", message.subject)
+        html = self.html(message)
+        self.assertRegex(html, r"<strong>Thane</strong></td><td><a [^>]*>1</a></td><td>0</td><td><a [^>]*>1</a></td>")
+        self.assertEqual(self.run_job("daily"), [])
+
+    def test_accounts_do_not_get_the_teams_table(self):
+        self.on("verification_daily")
+        self.name_the_team()
+        item = self.item(CHALLAN)
+        decide.verify(self.data, item.pk, item.fingerprint, 1)
+        message = next(message for message in self.run_job("daily") if message.to == ["sunita@shelter-associates.org"])
+        self.assertNotIn("Team corrects", self.html(message))
+
+    def test_the_team_email_leaves_data_accounts_and_dhana_out(self):
         self.on("verification-team-thane")
         self.name_the_team()
         self.reject_challan()
         message = next(message for message in self.run_job("daily") if message.to == ["arvind@shelter-associates.org"])
-        self.assertEqual(sorted(message.cc), ["data@shelter-associates.org", "developer@shelter-associates.org"])
+        self.assertEqual(message.cc, ["developer@shelter-associates.org"])
 
     def test_dhana_is_on_no_daily_email(self):
         keys = EmailRecipient.objects.filter(contact__email="dhana@shelter-associates.org").values_list("purpose__key", flat=True)

@@ -72,7 +72,7 @@ class CommandTests(ListCase):
         purpose = EmailPurpose.objects.get(key="monitoring-team-thane")
         self.assertFalse(purpose.is_active)
         self.assertEqual(sorted(EmailRecipient.objects.filter(purpose=purpose, kind="cc").values_list("contact__email", flat=True)),
-                         ["data@shelter-associates.org", "developer@shelter-associates.org"])
+                         ["developer@shelter-associates.org"])
         job = JobDefinition.objects.get(key="monitoring_daily")
         self.assertEqual(list(JobStepConfig.objects.filter(job=job).order_by("order").values_list("step_name", flat=True)), ["build", "mail"])
 

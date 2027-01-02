@@ -335,15 +335,21 @@ logged (Admin → Invoices → City setting changes). The line at the top of eve
 | Mode | Old admin screen | New invoices page | Copy of old bills |
 |---|---|---|---|
 | New page off | the real one | opens, but saving a bill is refused | — |
-| **Old only, new page on trial** (until the switch row is saved, this is the mode) | the real one | bills are saved as **Trial**: they count nowhere and hold no houses | every morning (job `invoices_copy`) |
-| Both live | real | real | every morning; a bill entered in both is skipped |
+| **Old only, new page on trial** (until the switch row is saved, this is the mode) | the real one | bills are saved as **Trial**: they count nowhere, and hold their houses for other trial bills only | when saved, and every morning (job `invoices_copy`) |
+| Both live | real | real | when saved, and every morning; a bill entered in both is skipped |
 | New only | **read-only** for that city: old bills open for look-up; adding, changing and deleting are refused, and its vendors are left out of *Add invoice* | the only one | off |
 
-- A trial bill is not held by bills copied from the old screen: while a city is on trial, its December challans stay
-  billable on the new page even when the old screen already has the bill, so the team can enter the same bill in both
-  and compare. Such houses carry the remark *Also on an old-screen bill* (A27) with the old bill's number. Bills entered
-  for real on the new page still hold their houses, and a trial bill that repeats an old-screen bill cannot be made
-  real (its houses would be left out).
+- **A challan that is on a bill is not offered again**, on trial too: a new bill does not show it on *Ready challans* and the
+  desk does not count it, whether the bill is an old-screen bill or a bill of the new page, trial or real, a draft too. A challan
+  of which only some houses are billed is shown with the others. Deleting a trial bill gives its challans back. A trial bill
+  holds nothing for a real one.
+- **An old-screen bill holds the whole phase of its houses** for the same vendor, when it is dated on or after the challan:
+  the old screen names no challan and calls an item differently (*Tiles 12x12* and *12x18 Tiles*), so the same tiles would be
+  billed twice. An item that really is missing on it is added to that bill in the old screen. Extra deliveries, second
+  agreements and material of several giving houses are still matched item by item.
+- A bill saved in the old screen is copied **at once**; the morning copy makes good one that could not be.
+- A trial bill saved before the old-screen bill keeps its houses, with the remark *Also on an old-screen bill* (A27) and that
+  bill's number. It cannot be made real (its houses would be left out).
 - A bill is trial or real **when it is first saved**; moving the switch later never changes a saved bill.
 - **Make this a real bill** (on a trial bill, once its city is Both live or New only) runs every check of a real bill
   again. It is refused when the same vendor and bill number is already entered for real (for example typed in the

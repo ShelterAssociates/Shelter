@@ -188,8 +188,9 @@ def challan_summary(city_id, cache):
 
 def daily_mails(since, test_to=None):
     """[(to, cc, context)]: one email of every city for each group of responsible people, only when something came to their
-    levels since the last one. A later level hears only about papers the levels before it have passed. A level with
-    nobody named goes to the purpose's To and CC."""
+    levels since the last one. The data team (the first level) gets one overview of every city team instead of the lists. A
+    later level hears only about papers the levels before it have passed. A level with nobody named goes to the purpose's
+    To and CC."""
     if not is_on(DAILY) and not test_to:
         return []
     cache, now, readers = steps.chains(), timezone.now(), OrderedDict()
@@ -210,13 +211,30 @@ def daily_mails(since, test_to=None):
                 row["sections"].append({"title": "{} ({})".format(KIND_NAMES[step.kind], step.name), "count": len(fresh),
                                         "lines": lines[:SHOWN], "more": max(len(lines) - SHOWN, 0)})
                 row["new"] += len(fresh)
-        section = accounts_section(city_id, since)
+        section, chain = accounts_section(city_id, since), steps.chain(CHALLAN, city_id, cache)
         if section:
-            chain = steps.chain(CHALLAN, city_id, cache)
             people = tuple(without(addresses_of(chain[0], city_id), [])) if chain else ()
             part(people, city_id, city_name)["accounts"] = section
+        if chain:
+            row = part(tuple(without(addresses_of(chain[0], city_id), [])), city_id, city_name)
+            row["team"] = team_overview(city_id, city_name, chain, row, cache)
     return [daily_mail(people, list(cities.items()), cache) for people, cities in readers.items()
-            if test_to or any(is_new(row) for row in cities.values())]
+            if test_to or any(is_new(row) or row.get("team") and row["team"]["new"] for row in cities.values())]
+
+
+def team_overview(city_id, city_name, chain, row, cache):
+    """One line of the data team's email: what it checks in a city, and what is left with the city team and with Accounts.
+    New: goes to the team today. None when nothing is left."""
+    rejected, missing = rejected_rows(city_id), [line for group in gap_groups(city_id) for line in group["rows"]]
+    accounts = sum(1 for item in Item.objects.filter(kind=CHALLAN, city_id=city_id, status__in=OPEN_STATUSES)
+                   if steps.due_step(item, cache) in chain[1:])
+    if not (rejected or missing or accounts or row["waiting"]):
+        return None
+    return {"city": city_name, "check": row["waiting"], "check_new": row["new"], "correct": len(rejected), "missing": len(missing),
+            "accounts": accounts, "oldest": max([line["days"] for line in rejected + missing] or [0]),
+            "new": sum(1 for line in rejected + missing if line["new"]) if is_on(team_purpose(city_name)) else 0,
+            "check_url": row["mine"], "missing_url": link("missing", city=city_id),
+            "correct_url": link("workbench", tab=CHALLAN, status="rejected", city=city_id)}
 
 
 def is_new(row):
@@ -230,10 +248,10 @@ def daily_mail(people, cities, cache):
     rows = [row for _, row in cities]
     return to, cc, {
         "cities": [dict(row, summary=challan_summary(city_id, cache)) for city_id, row in cities if is_new(row)],
-        "others": [row for row in rows if row["waiting"] and not is_new(row)],
+        "others": [row for row in rows if row["waiting"] and not is_new(row) and not row.get("team")],
         "waiting": sum(row["waiting"] for row in rows), "late": sum(row["late"] for row in rows),
         "new": sum(row["new"] for row in rows), "asked": sum(row["accounts"]["open"] for row in rows if row.get("accounts")),
-        "mine": link("workbench", tab=CHALLAN, status="todo"),
+        "mine": link("workbench", tab=CHALLAN, status="todo"), "teams": [row["team"] for row in rows if row.get("team")],
     }
 
 
@@ -252,9 +270,11 @@ def accounts_section(city_id, since):
 
 
 def send_daily(to, cc, context, test_to=None):
-    subject = "Data verification: {} waiting for you{}{}".format(
+    teams = sum(row["new"] for row in context["teams"])
+    subject = "Data verification: {} waiting for you{}{}{}".format(
         context["waiting"], ", {} new".format(context["new"]) if context["new"] else "",
-        ", {} request{} from Accounts".format(context["asked"], "" if context["asked"] == 1 else "s") if context["asked"] else "")
+        ", {} request{} from Accounts".format(context["asked"], "" if context["asked"] == 1 else "s") if context["asked"] else "",
+        ", {} new for the city teams".format(teams) if teams else "")
     deliver(to, cc, subject, "verification/email/daily.html", context, test_to)
 
 

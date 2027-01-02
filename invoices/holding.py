@@ -9,6 +9,8 @@ these cases is held by its own rows only."""
 
 from collections import defaultdict, namedtuple
 
+from django.db.models import Q
+
 from invoices import extra, periods
 from invoices.models import InvoiceHouse, house_key
 from mastersheet.sheet.challans import PHASE_NAMES
@@ -26,21 +28,29 @@ Hold = namedtuple("Hold", "state text changed")
 
 
 class Held:
-    """The active house rows of other bills in some slums, sorted by what they hold."""
+    """The house rows of other bills in some slums, sorted by what they hold. trial: for a trial bill, which the other trial
+    bills hold too; what it was saved with stays on it."""
 
-    def __init__(self, slum_ids, invoice=None, without_copied=False, only_copied=False):
-        rows = InvoiceHouse.objects.filter(slum_id__in=list(slum_ids), is_active=True)
-        if without_copied:
-            rows = rows.exclude(line__invoice__source="copied")
+    def __init__(self, slum_ids, invoice=None, trial=False, only_copied=False):
+        rows = InvoiceHouse.objects.filter(slum_id__in=list(slum_ids))
+        rows = rows.filter(Q(is_active=True) | Q(line__invoice__is_practice=True)).exclude(
+            line__invoice__status="cancelled") if trial else rows.filter(is_active=True)
+        mine = InvoiceHouse.objects.filter(line__invoice=invoice) if invoice is not None and invoice.pk else InvoiceHouse.objects.none()
+        self.own = set((mine if trial else mine.filter(is_active=True)).values_list("slum_id", "household_key", "material_id", "phase"))
         if only_copied:
             rows = rows.filter(line__invoice__source="copied")
         if invoice is not None and invoice.pk:
             rows = rows.exclude(line__invoice=invoice)
         self.normal, self.extras, self.received, self.parts = {}, defaultdict(list), defaultdict(list), defaultdict(list)
         self.dated, self.unclear = [], {}       # rows of a second agreement; rows no period can be told for
-        for values in rows.order_by("id").values_list(*FIELDS):
+        self.copied = defaultdict(list)         # {(slum id, house key, phase): [row]} of the old screen's bills
+        for values in rows.order_by("is_active", "id").values_list(*FIELDS):
             row = Row(*values)
             key = (row.slum_id, row.key, row.material_id, row.phase)
+            if trial and key in self.own:
+                continue
+            if row.source == "copied":
+                self.copied[(row.slum_id, row.key, row.phase)].append(row)
             saved = row.saved if isinstance(row.saved, dict) else {}
             if saved.get("extra"):
                 self.extras[key].append(row)
@@ -80,6 +90,14 @@ class Held:
                     found = place(row)
                     if found:
                         listed[found].append(row)
+
+    def on_old_bill(self, slum_id, house, phase, material_id, vendor, day):
+        """The vendor's old-screen bill that has other items of this house's phase, dated on or after the challan, else None.
+        Old bills name no challan and call an item differently ("Tiles 12x12"), so one holds the whole phase of the house."""
+        key = (slum_id, house_key(house["number"]), phase)
+        if day is None or key[:2] + (material_id, phase) in self.own:
+            return None
+        return next((row for row in self.copied.get(key, ()) if row.vendor_id == vendor.id and row.bill_date and row.bill_date >= day), None)
 
     def bills(self):
         """{(slum id, house key, material id, phase): (bill number, vendor name)} of the normal material."""

@@ -99,7 +99,7 @@ the side-menu entry is hidden for them.
   Excel (both kinds) are cut the same way. They may refresh or sync their cities. A city outside theirs answers 404.
   A team leader with no city sees "No cities are assigned to you yet. Ask the data team."
 - Someone who is both Data and Team leader is treated as Data.
-- The city mail does not depend on any of this: it goes to the city's team contact, with the data team and the
+- The city mail does not depend on any of this: it goes to the city's team contact, with the
   developer in CC, and lists the whole city.
 
 ### Team cities: how the data team keeps them
@@ -141,7 +141,7 @@ depend on it. What follows is what goes when the switch is on.
 
 Purpose `monitoring-team-<city>` for every city, seeded switched **off**. English only, same look as the other
 notifications. To: users in the group *Team leader* (any case) who are also in the city's group (`city:<City>` or the
-city name) and have an email, and the To contacts on the purpose. CC: the purpose's CC (data team, developer) and
+city name) and have an email, and the To contacts on the purpose. CC: the purpose's CC (developer) and
 `VERIFICATION_ALWAYS_CC`. A city with nobody to send to still mails the CC list, with "(no team leader address)" in the
 subject.
 

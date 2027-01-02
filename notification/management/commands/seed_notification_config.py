@@ -51,7 +51,7 @@ PURPOSES = [
         "key": "job_digest",
         "display_name": "Scheduled job daily digest",
         "description": "9 AM summary of every scheduled job run.",
-        "to": ["developer", "data"],
+        "to": ["developer"],
         "cc": ["info"],
     },
     {
@@ -86,14 +86,14 @@ PURPOSES = [
         "key": "avni_console_activity",
         "display_name": "AVNI console activity",
         "description": "Readers of the console and shell runs section of the 9 AM summary email; a failed run is also emailed at once.",
-        "to": ["developer", "data"],
+        "to": ["developer"],
         "cc": [],
     },
     {
         "key": "avni_bulk_update",
         "display_name": "AVNI bulk update report",
-        "description": "Readers of the data written into AVNI section of the 9 AM summary email (bulk updates and Volunteer encounter moves, changes.csv attached; dry runs left out); a failed one is also emailed at once. Developer and data team only.",
-        "to": ["developer", "data"],
+        "description": "Readers of the data written into AVNI section of the 9 AM summary email (bulk updates and Volunteer encounter moves, changes.csv attached; dry runs left out); a failed one is also emailed at once.",
+        "to": ["developer"],
         "cc": [],
     },
     {
@@ -371,7 +371,7 @@ def verification_purposes():
                        "correct from before with how long they have waited, and material given with no challan."
                        .format(city),
         "to": DUPLICATE_TEAMS.get(city, []),
-        "cc": ["developer", "data"],
+        "cc": ["developer"],
         "is_active": True,
     } for city in DUPLICATE_CITIES]
     return checkers + teams
@@ -391,9 +391,9 @@ def monitoring_purposes():
             "display_name": "Monitoring by cycle - {}".format(name),
             "description": "After each billing cycle closes (first and second working day, an update once), 9 AM: the "
                            "households of {} still to monitor, with an Excel. To the city team contact here (the "
-                           "same one as the duplicate mails); the data team and the developer in CC.".format(name),
+                           "same one as the duplicate mails); the developer in CC.".format(name),
             "to": DUPLICATE_TEAMS.get(name, []),
-            "cc": ["data", "developer"],
+            "cc": ["developer"],
             "is_active": False,
         })
     return found
