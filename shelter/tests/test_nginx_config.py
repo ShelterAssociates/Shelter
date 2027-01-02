@@ -46,6 +46,22 @@ class NginxSiteTests(SimpleTestCase):
             prod = prod.replace(old, new)
         self.assertEqual(prod, without_comment_lines(open(SITES[1]).read()))
 
+    def test_static_and_media_locations_keep_their_trailing_slash(self):
+        # Without the slash, /static../ and /media../ escape the alias and serve any
+        # file under /srv (code, local_settings.py, uploads), bypassing the deny blocks.
+        for site in SITES:
+            text = without_comment_lines(open(site).read())
+            for prefix in ("/static", "/media"):
+                self.assertIn("location %s/ {" % prefix, text, site)
+                self.assertNotRegex(text, r"location %s \{" % prefix, site)
+
+    def test_old_survey_export_folders_are_denied(self):
+        # shelter/exports and shelter/xls hold old Kobo household survey files (PII).
+        for site in SITES:
+            text = without_comment_lines(open(site).read())
+            for folder in ("/media/shelter/exports", "/media/shelter/xls"):
+                self.assertRegex(text, r"location %s \{\s*deny all;\s*return 403;" % folder, site)
+
     def test_no_hostname_of_the_other_environment(self):
         uat = open(SITES[1]).read()
         self.assertNotRegex(uat, r"(?<![-.\w])(app|report|graphs)\.shelter-associates\.org")
