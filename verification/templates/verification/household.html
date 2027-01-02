@@ -47,7 +47,8 @@
           <td><span class="vf-state vf-state--{{ item.status }}"><i></i>{{ item.status_name }}</span>{% if item.exception %}<br><span class="vf-state vf-state--exception"><i></i>Exception</span>{% endif %}{% if item.saved_again %}<br><span class="vf-word vf-word--look">Saved again in AVNI on {{ item.saved_again }}, but nothing that is checked changed</span>{% endif %}</td>
           <td>{% if item.level %}{{ item.level.name }} ({{ item.level.position }} of {{ item.level.of }}){% endif %}</td>
           <td><button type="button" class="ph-btn ph-btn--sm{% if item.can.decide %} ph-btn--primary{% endif %}" data-vf-review="{{ item.id }}">{% if item.can.decide %}Check{% else %}Open{% endif %}</button>
-              {% if item.challan %}<button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ item.challan.id }}">Open challan</button>{% endif %}</td>
+              {% if item.challan %}<button type="button" class="ph-btn ph-btn--sm" data-vf-review="{{ item.challan.id }}">Open challan</button>{% endif %}
+              <a class="ph-btn ph-btn--sm" href="{{ item.avni_url }}" target="_blank" rel="noopener">Open in AVNI</a></td>
         </tr>
       {% empty %}
         <tr><td colspan="7" class="vf-muted">Nothing of this household is being checked.</td></tr>

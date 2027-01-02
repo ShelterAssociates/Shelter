@@ -1,0 +1,2 @@
+{% load invoice_money %}{# The badges of one bill: give bill. marks.js draws the same after a mark. #}
+<span class="inv-badges" data-bill-badges>{% if bill %}{% for badge in bill|badges %}<span class="inv-badge inv-badge--{{ badge.tone }}">{{ badge.text }}</span>{% endfor %}{% endif %}</span>

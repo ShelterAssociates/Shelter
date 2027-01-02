@@ -20,6 +20,7 @@
     </form>
   </section>
   <section class="inv-card inv-table-wrap">
+    <p><a class="inv-btn" href="?format=xlsx">Download Excel</a></p>
     <table class="inv-table"><thead><tr><th>Case</th><th>Phase</th><th>Material</th><th class="num">Per house</th><th>From</th><th>Set by</th></tr></thead><tbody>
     {% for row in rows %}<tr><td>{{ row.get_kit_type_display }}</td><td>{{ row.get_phase_display }}</td><td>{{ row.material.name }}</td><td class="num">{{ row.qty_per_house|floatformat:"-3" }}</td>
       <td>{{ row.valid_from|date:"d-M-Y" }}</td><td>{{ row.created_by.get_full_name|default:row.created_by.username }}</td></tr>{% empty %}<tr><td colspan="6" class="inv-muted">No kit rows yet.</td></tr>{% endfor %}

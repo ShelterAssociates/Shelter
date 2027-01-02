@@ -39,8 +39,11 @@
     </div>
     <div class="sd-filters sd-more" id="sd-more-challans" hidden>
       <select class="ph-select" id="sd-phase" aria-label="Phase"><option value="">All phases</option></select>
-      <label class="sd-inline">Delivered from <input type="date" class="ph-input" id="sd-from"></label>
-      <label class="sd-inline">to <input type="date" class="ph-input" id="sd-to"></label>
+      <label class="sd-inline">Delivery date <select class="ph-select" id="sd-cycle"><option value="">Every date</option>
+        {% for heading, choices in day_range_options %}<optgroup label="{{ heading }}">{% for value, words in choices %}<option value="{{ value }}">{{ words }}</option>{% endfor %}</optgroup>{% endfor %}
+        <option value="custom">From and to dates</option></select></label>
+      <label class="sd-inline">From <input type="date" class="ph-input" id="sd-from"></label>
+      <label class="sd-inline">To <input type="date" class="ph-input" id="sd-to"></label>
       <button type="button" class="sd-linkbtn" id="sd-clear">Clear filters</button>
     </div>
     <p class="sd-freshline sd-syncline"><span class="sd-syncinfo" aria-live="polite"></span> <button type="button" class="ph-btn ph-btn--sm sd-syncnow">Sync now from AVNI</button></p>

@@ -3,8 +3,10 @@
 import io
 import json
 import re
+import subprocess
 from unittest import mock
 
+import requests
 from django.contrib.auth.models import Group, User
 from django.core.cache import caches
 from django.test import override_settings
@@ -342,6 +344,17 @@ class PhotoTests(ViewCase):
         item.facts["photos"][0]["url"] = "https://s3.ap-south-1.amazonaws.com/media/new.jpg"
         item.save()
         self.assertEqual(self.photo(item, self.url)[0].status_code, 200)
+
+    def test_avni_being_down_is_a_photo_without_a_link(self):
+        from avni.client import AvniError
+
+        down = (requests.exceptions.ConnectionError("no route"), AvniError(401, "x", "Cognito login failed"),
+                subprocess.TimeoutExpired("node", 60), ValueError("not JSON"), KeyError("poolId"))
+        for error in down:
+            caches["mastersheet"].clear()
+            with mock.patch("avni.media.get_token", side_effect=error):
+                response, data = self.get_json("photo_json", item=self.challan_item.pk, u=self.url)
+            self.assertEqual((response.status_code, data["error"]), (502, "AVNI gave no link for this photo. Try again."), error)
 
     def test_the_calls_a_minute_are_capped(self):
         self.photo(self.challan_item, self.url)

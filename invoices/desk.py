@@ -8,16 +8,20 @@ from django.db.models import Count, Max
 
 from invoices import compose, extra
 from invoices.models import ChangeRequest, Invoice, KitItem, SetupChange, Vendor, VendorRate
-from verification.models import Event
+from verification.models import Event, Gap, LevelChange
+from verification.services.scope import setting_for
 
 
 def stamp(city, day):
     """What the cards depend on that changes in this app: any change gives a new cache key."""
     bills = Invoice.objects.aggregate(changed=Max("modified_on"), count=Count("id"))
-    parts = "{}:{}:{}:{}:{}:{}:{}:{}:{}".format(
+    setting = setting_for(city.id)
+    parts = "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}".format(
         city.id, day.isoformat(), bills["changed"], bills["count"], Event.objects.aggregate(last=Max("id"))["last"],
         VendorRate.objects.aggregate(last=Max("id"))["last"], KitItem.objects.aggregate(last=Max("id"))["last"],
-        ChangeRequest.objects.aggregate(last=Max("answered_on"))["last"], SetupChange.objects.aggregate(last=Max("id"))["last"])
+        ChangeRequest.objects.aggregate(last=Max("answered_on"))["last"], SetupChange.objects.aggregate(last=Max("id"))["last"],
+        setting.updated_on if setting else "", Gap.objects.aggregate(last=Max("closed_on"))["last"],
+        LevelChange.objects.aggregate(last=Max("id"))["last"])
     return "invoices-cards-" + hashlib.sha1(parts.encode("utf-8")).hexdigest()
 
 

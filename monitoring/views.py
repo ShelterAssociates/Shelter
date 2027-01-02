@@ -14,6 +14,8 @@ from monitoring import cycles
 from monitoring.models import Entry
 from monitoring.permissions import city_ids, data_only, in_group, is_data, view_required
 from monitoring.services import book, build, pull, summary
+from notification.services import routine
+from utils.asked import as_id, plain_text
 
 logger = logging.getLogger(__name__)
 PHASES = ("p1", "p2", "p3")
@@ -36,13 +38,13 @@ def read_filters(request):
         cycle = cycles.review_cycle(today, floor)
     city, slum = request.GET.get("city", ""), request.GET.get("slum", "")
     phase = request.GET.get("phase", "")
-    if slum.isdigit() and not city.isdigit():
-        city = str(Entry.objects.filter(slum_id=int(slum)).values_list("city_id", flat=True).first() or "")
+    if as_id(slum) and not as_id(city):
+        city = str(Entry.objects.filter(slum_id=as_id(slum)).values_list("city_id", flat=True).first() or "")
     return {
-        "cycle": cycle, "city": int(city) if city.isdigit() else None, "slum": int(slum) if slum.isdigit() else None,
+        "cycle": cycle, "city": as_id(city), "slum": as_id(slum),
         "phase": phase if phase in PHASES else "", "show": request.GET.get("show") if request.GET.get("show") in SHOWS else "both",
         "carried": request.GET.get("carried") == "1", "flagged": request.GET.get("flagged") == "1",
-        "number": request.GET.get("q", "").strip()[:20],
+        "number": plain_text(request.GET.get("q"))[:20],
         "challan": request.GET.get("challan", "") if request.GET.get("challan", "") in CHALLANS else "",
     }
 
@@ -127,6 +129,8 @@ def index(request):
         "can_refresh": True, "can_sync": bool(found["city"]) or bool(covered is None or covered), "all_cities": covered is None, "no_cities": covered is not None and not covered,
         "challan_choices": CHALLAN_CHOICES, "is_data": covered is None,
     }
+    context["mails_note"] = routine.words("Team leaders get the list by mail on {first} and {second}.".format(**context["cycle"]),
+                                          "Scheduled mails are off. Team leaders see the list of their cities on this page.")
     return render(request, "monitoring/index.html", context)
 
 

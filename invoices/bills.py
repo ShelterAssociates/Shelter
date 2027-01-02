@@ -13,9 +13,11 @@ from invoices import checks, compose, dashboard, elsewhere, holding, money, peri
 from invoices.models import (OFF, TRIAL, ChangeRequest, CheckRequest, DeletedTrialBill, Invoice, InvoiceEvent, InvoiceHouse,
                              InvoiceLine, Vendor, bill_key, house_key, plain)
 from master.models import Slum
+from mastersheet.models import Invoice as OldInvoice
 from mastersheet.sheet import not_given
 from sponsor.models import SponsorProjectDetails
 from survey.models import Record
+from utils.asked import plain_text
 from verification.permissions import city_ids
 
 AMOUNT = re.compile(r"^\d{1,12}(\.\d{1,2})?$")
@@ -222,10 +224,11 @@ def build(data, user, invoice=None, today=None, require_number=True, real=False)
         "reasons": reasons,
         "typed": kept, "moved": moved,
     }
+    draft["not_checked"] = checks.not_checked(draft, houses_on(invoice))
     draft["remarks"] = monitoring_remarks([r for r in questions if r.kind != checks.REMARK] + checks.remarks(
         draft) + [r for r in questions if r.kind == checks.REMARK] + typed_remarks(typed, groups, lines) + (
         old_screen_remarks(lines, picture.billed(slum_ids, invoice, only_copied=True)) if practice else []),
-        lines, invoice, real)
+        draft["not_checked"], invoice, real)
     draft["remarks"] += [checks.remark("A36", change["text"], challan=change["challan"], houses=change["numbers"]) for change in moved]
     if not number:
         draft["remarks"].insert(0, checks.remark("A20", "Type the bill number written on the vendor's bill"))
@@ -275,14 +278,20 @@ def houses_now(picture, challan, slum_id, some, had, left, vendor, status):
 MAX_TYPED = 3000
 
 
-def monitoring_remarks(remarks, lines, invoice, real):
-    """A31 only for houses the bill takes; on a bill already entered it is a remark, so the bill can still be changed."""
-    billed = {house["uuid"] for line in lines for house in line["houses"]}
-    remarks = checks.only_billed(remarks, billed)
+def houses_on(invoice):
+    """{(challan uuid or "", phase, household uuid)} of a saved bill."""
+    return set(InvoiceHouse.objects.filter(line__invoice=invoice).values_list(
+        "line__challan_uuid", "phase", "household_uuid")) if invoice is not None and invoice.pk else set()
+
+
+def monitoring_remarks(remarks, added, invoice, real):
+    """A31 and A38 (monitoring, agreement) of a house the entered bill has already are remarks, so that it can still be
+    corrected. added: the same of the houses it does not have yet, which still stop it."""
     if invoice is None or not invoice.pk or invoice.status == "draft" or real:
         return remarks
-    return [r._replace(kind=checks.REMARK, text=r.text + " (the bill was entered before; the data team still needs to "
-                                                          "check the visit)") if r.code == "A31" else r for r in remarks]
+    stays = {(r.code, r.text) for r in added}
+    return [r._replace(kind=checks.REMARK, text=r.text + " (the bill was entered before; the data team still needs to check it)")
+            if r.code in checks.FOR_BILLED and (r.code, r.text) not in stays else r for r in remarks]
 
 
 def typed_quantities(data, picture, groups):
@@ -363,7 +372,7 @@ def summary(invoice):
         "bill_total": money_text(invoice.bill_total), "system_total": money_text(invoice.system_total),
         "round_off": money_text(invoice.round_off), "transport": money_text(invoice.transport),
         "loading": money_text(invoice.loading), "reasons": invoice.reasons,
-        "practice": invoice.is_practice,
+        "practice": invoice.is_practice, **payment_state(invoice, only_set=True),
         "lines": [{"material": line.material.name, "slum": line.slum_id, "phase": line.phase, "rate": str(line.rate),
                    "gst_percent": str(line.gst_percent), "line_total": str(line.line_total),
                    "houses": [[house.household_number, str(house.quantity)] + ([house.change_reason] if house.change_reason else [])
@@ -377,10 +386,16 @@ def missing_reasons(draft):
             if remark.kind == checks.REASON and len(draft["reasons"].get(remark.code, "")) < MIN_REASON]
 
 
-def locked(invoice):
+def row_of(invoice):
+    """The stored bill, its row locked until the transaction ends."""
     fresh = Invoice.objects.select_for_update().filter(pk=invoice.pk).first()
     if fresh is None:
         raise Refused(404, "This bill was deleted meanwhile")
+    return fresh
+
+
+def locked(invoice):
+    fresh = row_of(invoice)
     if fresh.status in ("paid", "cancelled"):
         raise Refused(409, "This bill is {} and locked".format(fresh.get_status_display().lower()))
     return fresh
@@ -394,11 +409,22 @@ def house_key_of(line, number):
 
 
 def house_shares(line):
-    """{house number: share of the line total} by quantity."""
+    """{house number: share of the line total} by quantity; a house twice on an old bill's line counts with both quantities."""
     counted = [house for house in line["houses"] if house["quantity"] is not None]
     if not counted or not sum(house["quantity"] for house in counted):
         return {house["number"]: money.ZERO for house in counted}
-    return money.split(line["figures"].line_total, {house["number"]: house["quantity"] for house in counted})
+    quantities = {}
+    for house in counted:
+        quantities[house["number"]] = quantities.get(house["number"], 0) + house["quantity"]
+    return money.split(line["figures"].line_total, quantities)
+
+
+def row_shares(line, shares):
+    """The share of each house row, so the rows add up to the line: a house on two rows has its share split over them."""
+    numbers = [house["number"] for house in line["houses"]]
+    parts = {number: list(money.split(shares.get(number, money.ZERO), {part: 1 for part in range(numbers.count(number))}).values())
+             for number in set(numbers)}
+    return [parts[number].pop(0) for number in numbers]
 
 
 def charges_shares(draft, line_shares):
@@ -485,9 +511,8 @@ def write_lines(invoice, draft, active):
             challan_date=challan.get("day"), rate=line["rate"], rate_source=line["rate_source"],
             gst_percent=line["gst_percent"], quantity=figures.quantity, taxable=figures.taxable, cgst=figures.cgst,
             sgst=figures.sgst, gst=figures.gst, line_total=figures.line_total)
-        shares = line_shares[draft["lines"].index(line)]
         rows = []
-        for house in line["houses"]:
+        for house, share in zip(line["houses"], row_shares(line, line_shares[draft["lines"].index(line)])):
             key = house_key_of(line, house["number"])
             rows.append(InvoiceHouse(
                 line=stored, slum_id=line["slum_id"], household_number=house["number"], household_uuid=house["uuid"],
@@ -496,7 +521,7 @@ def write_lines(invoice, draft, active):
                 shifted_from=house["shifted_from"][:20], sponsor=house["sponsor"], sponsor_project=house["sponsor_project"],
                 avni_sponsor_name=house["avni_sponsor"][:200],
                 verified_at_save=saved_facts(house),
-                share=shares.get(house["number"], money.ZERO),
+                share=share,
                 charges_share=charges.get(key, money.ZERO) if key not in given else money.ZERO, is_active=active,
                 repeat_reason=house.get("repeat_reason", ""), kit_quantity=house.get("kit_quantity"),
                 change_reason=house.get("change_reason", "")))
@@ -550,6 +575,9 @@ def save(data, user, invoice=None, finish=False, today=None, real=False):
                     raise Refused(409, real_refusal(blockers) if real else "The bill cannot be entered yet", blockers)
             elif not draft["lines"] and stops:
                 raise Refused(409, "Nothing to save yet", stops)
+            elif draft["not_checked"]:
+                raise Refused(409, "{}. It goes on a bill only after every check is done: take it off".format(
+                    draft["not_checked"][0].text), draft["not_checked"])
             before, paid = summary(invoice), deliveries_paid(invoice)
             now = timezone.now()
             new = invoice is None
@@ -589,19 +617,150 @@ def copied_locked(invoice):
     return invoice.source == "copied" and not switch.old_screen_closed(invoice.vendor.city_id)
 
 
-def mark_paid(invoice, user):
+OLD_GONE = "The old bill was deleted in the old screen. This bill still counts until it is cancelled; it can be cancelled here"
+
+
+def old_gone(invoice):
+    """A copied bill whose old bill does not exist any more, so nobody can change or cancel it there."""
+    return invoice.source == "copied" and invoice.old_id is not None and not OldInvoice.objects.filter(pk=invoice.old_id).exists()
+
+
+def changed_there(invoice):
+    """A copied bill that only the old screen can cancel or take out of paid."""
+    return copied_locked(invoice) and not old_gone(invoice)
+
+
+def payment_state(invoice, only_set=False):
+    """The payment date as an event keeps it; {} instead of a blank one when only_set."""
+    if only_set and invoice.payment_date is None:
+        return {}
+    return {"payment_date": invoice.payment_date.isoformat() if invoice.payment_date else ""}
+
+
+def difference(invoice):
+    """What the vendor's total differs from the system's by, when it is more than the rupee of A19; else None."""
+    if invoice.bill_total is None:
+        return None
+    gap = invoice.bill_total - invoice.system_total
+    return gap if abs(gap) > SMALL_ROUND_OFF else None
+
+
+def payment_stop(invoice):
+    """Why the bill cannot have a payment date; "" when it can."""
+    if invoice.is_practice:
+        return "A trial bill is never paid"
+    if invoice.status == "draft":
+        return "Enter the bill first"
+    if invoice.status == "cancelled":
+        return "This bill is cancelled"
+    if invoice.status == "entered" and copied_locked(invoice):
+        return OLD_GONE if old_gone(invoice) else ("This bill was copied from the old screen and is not paid there. Mark it paid in the old screen; "
+                "the date can be given here the next morning")
+    if invoice.bill_total is None:
+        return "The vendor bill total is missing"
+    gap = difference(invoice)
+    if gap is not None:
+        return "The vendor bill total differs from the system total by {}. A payment date can be given only when they agree".format(
+            money.rupees(abs(gap)))
+    if invoice.change_requests.filter(status__in=("open", "corrected")).exists():
+        return "Change requests on this bill are still open with the data team"
+    return ""
+
+
+def check_payment_day(invoice, day, today=None):
+    stop = payment_stop(invoice)
+    if stop:
+        raise Refused(409, stop)
+    if day < invoice.bill_date:
+        raise Refused(400, "The payment date is before the bill date {}".format(invoice.bill_date.strftime("%d-%m-%Y")))
+    if day > (today or datetime.date.today()):
+        raise Refused(400, "The payment date is in the future")
+
+
+def payment_day(value):
+    text = str(value or "").strip()
+    if not text:
+        raise Refused(400, "Pick the payment date")
+    try:
+        return datetime.datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        raise Refused(400, "Payment date must be a date")
+
+
+def own_bill(invoice, user):
+    if not can_bill(user, bill_city(invoice)):
+        raise Refused(403, "You do not bill for this city")
+
+
+def set_payment_date(invoice, user, day, comment="", today=None, replace=True):
+    """Gives, corrects or (day None) removes the day the vendor was paid: (bill, whether it changed).
+    An entered bill is marked paid with it. replace False refuses a bill that already has another date."""
+    with transaction.atomic():
+        invoice = row_of(invoice)
+        own_bill(invoice, user)
+        if day is not None:
+            check_payment_day(invoice, day, today)
+        elif invoice.status != "paid":
+            raise Refused(409, "Only a paid bill has a payment date")
+        if invoice.payment_date == day:
+            return invoice, False
+        if invoice.status == "entered":
+            return mark_paid(invoice, user, day, today), True
+        if invoice.payment_date is not None and not replace:
+            raise Refused(409, "It already has the payment date {}; correct it on the bill".format(
+                invoice.payment_date.strftime("%d-%m-%Y")))
+        before = payment_state(invoice)
+        invoice.payment_date = day
+        invoice.save(update_fields=["payment_date"])
+        InvoiceEvent.objects.create(invoice=invoice, kind="payment", user=user, before=before, after=payment_state(invoice),
+                                    comment=plain_text(comment)[:MAX_NOTE])
+        return invoice, True
+
+
+def set_collected(invoice, user, collected):
+    """Marks the vendor's paper bill as collected, or not: (bill, whether it changed). Not a change of the bill itself."""
+    with transaction.atomic():
+        invoice = row_of(invoice)
+        own_bill(invoice, user)
+        if invoice.status not in ("entered", "paid"):
+            raise Refused(409, "This bill is cancelled" if invoice.status == "cancelled" else "Enter the bill first")
+        if bool(invoice.collected_on) == bool(collected):
+            return invoice, False
+        invoice.collected_on, invoice.collected_by = (timezone.now(), user) if collected else (None, None)
+        invoice.save(update_fields=["collected_on", "collected_by"])
+        InvoiceEvent.objects.create(invoice=invoice, kind="collected" if collected else "uncollect", user=user)
+        return invoice, True
+
+
+MAX_NOTE = 1000
+def add_note(invoice, user, text):
+    """A note on a bill in any status; never changed afterwards."""
+    text = plain_text(text)
+    if not text or len(text) > MAX_NOTE:
+        raise Refused(400, "Write a note of at most {} characters".format(MAX_NOTE))
+    with transaction.atomic():
+        invoice = row_of(invoice)
+        own_bill(invoice, user)
+        return InvoiceEvent.objects.create(invoice=invoice, kind="note", user=user, comment=text)
+
+
+def mark_paid(invoice, user, day=None, today=None):
+    """An entered bill is paid and locked; day is the payment date when it is known."""
     with transaction.atomic():
         invoice = locked(invoice)
         if copied_locked(invoice):
-            raise Refused(409, "This bill was copied from the old screen; mark it paid there")
+            raise Refused(409, OLD_GONE if old_gone(invoice) else "This bill was copied from the old screen; mark it paid there")
         if invoice.status != "entered" or invoice.is_practice:
             raise Refused(409, "Only an entered bill can be marked paid")
         if not can_bill(user, bill_city(invoice)):
             raise Refused(403, "You do not bill for this city")
         if invoice.change_requests.filter(status__in=("open", "corrected")).exists():
             raise Refused(409, "Change requests on this bill are still open with the data team")
+        if day is not None:
+            check_payment_day(invoice, day, today)
         before = summary(invoice)
         invoice.status, invoice.paid_on, invoice.paid_by = "paid", timezone.now(), user
+        invoice.payment_date = day
         invoice.modified_on = timezone.now()
         invoice.version += 1
         invoice.save()
@@ -612,7 +771,8 @@ def mark_paid(invoice, user):
 def take_out_of_paid(invoice, user, reason):
     if not user.is_superuser:
         raise Refused(403, "Only an administrator takes a bill out of paid")
-    if len((reason or "").strip()) < MIN_CANCEL_REASON:
+    reason = plain_text(reason)
+    if len(reason) < MIN_CANCEL_REASON:
         raise Refused(400, "Write why (at least {} characters)".format(MIN_CANCEL_REASON))
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
@@ -620,22 +780,24 @@ def take_out_of_paid(invoice, user, reason):
             raise Refused(409, "This bill is not paid")
         before = summary(invoice)
         invoice.status, invoice.paid_on, invoice.paid_by = "entered", None, None
+        invoice.payment_date = None
         invoice.modified_on = timezone.now()
         invoice.version += 1
         invoice.save()
         InvoiceEvent.objects.create(invoice=invoice, kind="unpaid", user=user, before=before, after=summary(invoice),
-                                    comment=reason.strip())
+                                    comment=reason)
         return invoice
 
 
 def cancel(invoice, user, reason):
-    if len((reason or "").strip()) < MIN_CANCEL_REASON:
+    reason = plain_text(reason)
+    if len(reason) < MIN_CANCEL_REASON:
         raise Refused(400, "Write why (at least {} characters)".format(MIN_CANCEL_REASON))
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
         if invoice.status == "cancelled":
             raise Refused(409, "This bill is already cancelled")
-        if copied_locked(invoice):
+        if changed_there(invoice):
             raise Refused(409, "This bill was copied from the old screen; cancel it there")
         if invoice.status == "paid" and not user.is_superuser:
             raise Refused(403, "Only an administrator cancels a paid bill")
@@ -646,12 +808,13 @@ def cancel(invoice, user, reason):
         if invoice.status != "paid":
             InvoiceHouse.objects.filter(line__invoice=invoice).update(is_active=False)
         invoice.status, invoice.cancelled_on, invoice.cancelled_by = "cancelled", timezone.now(), user
-        invoice.cancel_reason = reason.strip()
+        invoice.cancel_reason = reason
+        invoice.payment_date = None
         invoice.modified_on = timezone.now()
         invoice.version += 1
         invoice.save()
         InvoiceEvent.objects.create(invoice=invoice, kind="cancelled", user=user, before=before, after=summary(invoice),
-                                    comment=reason.strip())
+                                    comment=reason)
         return invoice
 
 

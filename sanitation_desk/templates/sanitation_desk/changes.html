@@ -28,12 +28,12 @@
       <option value="">Any result</option>
       {% for key, label in statuses %}<option value="{{ key }}"{% if asked.status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
-    <label class="sd-inline">From <input type="date" class="ph-input" name="from" value="{{ asked.from }}"></label>
-    <label class="sd-inline">To <input type="date" class="ph-input" name="to" value="{{ asked.to }}"></label>
+    <span class="sd-dates">{% include "partials/day_range.html" with label="Date of the change" select_class="ph-select" input_class="ph-input" in_page=1 %}</span>
     <button type="submit" class="ph-btn ph-btn--primary">Show</button>
     <a class="ph-btn" href="{% url 'sanitation_desk:changes' %}">Clear</a>
     <span class="sd-grow"></span>
-    <a class="ph-btn" href="?{{ query }}{% if query %}&amp;{% endif %}format=csv">Download CSV</a>
+    <a class="ph-btn" href="?{{ query }}{% if query %}&amp;{% endif %}format=csv" title="One line for each answer that was changed">Download CSV</a>
+    <a class="ph-btn" href="?{{ query }}{% if query %}&amp;{% endif %}format=xlsx" title="Everything this list shows, all pages, as an Excel file">Download Excel</a>
   </form>
 
   {% for problem in date_problems %}<div class="sd-error">{{ problem }}</div>{% endfor %}

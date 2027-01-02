@@ -1,0 +1,8 @@
+{% comment %}A list of people to tick, with a box to search it. Give field, title and hint.{% endcomment %}
+<fieldset class="vf-people" data-vf-people>
+  <legend>{{ title }}</legend>
+  <p class="vf-muted">{{ hint }}</p>
+  <input type="search" class="ph-input" placeholder="Search a name" aria-label="Search {{ title }}" data-vf-people-search>
+  <div class="vf-people-list">{% for box in field %}<label class="vf-tick">{{ box.tag }} {{ box.choice_label }}</label>{% endfor %}</div>
+  {{ field.errors }}
+</fieldset>

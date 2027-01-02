@@ -8,9 +8,10 @@ from dateutil.relativedelta import relativedelta
 from django.db.models import Q
 from django.utils import timezone
 
-from invoices.models import ChangeRequest, Invoice, InvoiceHouse
+from invoices.models import ChangeRequest, Invoice, InvoiceHouse, InvoiceLine, Vendor
 from mastersheet.sheet import not_given
 from mastersheet.sheet.select import house_test
+from utils import day_range
 
 ZERO = Decimal("0.00")
 COUNTED = ("entered", "paid")
@@ -22,8 +23,22 @@ def in_city(rows, city, prefix=""):
     return rows.filter(Q(**{lines: city}) | Q(**{prefix + "lines": None, prefix + "vendor__city": city})).distinct()
 
 
+def of_city(city):
+    """The same bills as in_city without its joins, so a list stays fast: a line in the city, or no line and its vendor there."""
+    lines = InvoiceLine.objects.order_by()
+    return Invoice.objects.filter(
+        Q(pk__in=lines.filter(slum__electoral_ward__administrative_ward__city=city).values("invoice").distinct())
+        | Q(vendor__city=city) & ~Q(pk__in=lines.values("invoice").distinct()))
+
+
+def billed_vendors(city):
+    """The vendors with a line on a bill of the city, also those kept under another city."""
+    lines = InvoiceLine.objects.filter(slum__electoral_ward__administrative_ward__city=city).order_by()
+    return Vendor.objects.filter(pk__in=lines.values("invoice__vendor"))
+
+
 def counted(city):
-    return in_city(Invoice.objects.filter(status__in=COUNTED, is_practice=False), city).select_related("vendor")
+    return of_city(city).filter(status__in=COUNTED, is_practice=False).select_related("vendor")
 
 
 def total(bills):
@@ -31,7 +46,10 @@ def total(bills):
 
 
 def paid_day(bill):
-    """The day a bill was paid, in India; a bill copied as paid from the old screen has no paid date: its bill date."""
+    """The day a bill was paid: its payment date, else the day it was marked paid (India), else its bill date (a bill
+    copied as paid from the old screen has neither)."""
+    if bill.payment_date:
+        return bill.payment_date
     return timezone.localtime(bill.paid_on).date() if bill.paid_on else bill.bill_date
 
 
@@ -44,16 +62,7 @@ def financial_year_start(day):
     return datetime.date(day.year if day.month >= 4 else day.year - 1, 4, 1)
 
 
-def financial_year(text):
-    """(first day, last day) of a year written 2026-27, or (None, None)."""
-    text = (text or "")[:7]
-    if len(text) >= 4 and text[:4].isdecimal() and 2000 <= int(text[:4]) <= 2100:
-        return datetime.date(int(text[:4]), 4, 1), datetime.date(int(text[:4]) + 1, 3, 31)
-    return None, None
-
-
 EVERY_YEAR = datetime.date.min
-NOT_GIVEN_YEARS_FROM = 2016     # the first financial year to choose; houses completed before are under All years
 
 
 def not_given_since(today):
@@ -64,11 +73,12 @@ def not_given_since(today):
 def completed_not_given(city, today, asked=None):
     """(rows, first day, last day or None) of the city's completed houses with material not given (mastersheet.sheet.not_given).
 
-    asked: fy ("" from last year on, "all", or 2026-27), phase, bill ("yes" / "no") and house (whole numbers: "42, 86")."""
+    asked: cycle, from and to of utils.day_range ("" from last year on, "all" for every date; old links: fy), phase, bill ("yes" / "no") and house (whole numbers: "42, 86")."""
     asked = asked or {}
-    since, until = financial_year(asked.get("fy"))
-    if asked.get("fy") == "all":
-        since = EVERY_YEAR
+    chosen = day_range.read(asked)
+    since, until = chosen["since"], chosen["until"]
+    if until or "all" in (asked.get("cycle"), asked.get("fy")):
+        since = since or EVERY_YEAR
     since = since or not_given_since(today)
     rows = not_given.for_city(city, since)
     if until is not None:
@@ -84,6 +94,8 @@ def completed_not_given(city, today, asked=None):
 
 
 def figures(user, city, month, today):
+    from invoices.house_report import Funders
+
     bills = list(counted(city))
     month_end = month + relativedelta(months=1)
     in_month = [bill for bill in bills if month <= bill.bill_date < month_end]
@@ -114,8 +126,14 @@ def figures(user, city, month, today):
     sponsors = defaultdict(lambda: {"houses": set(), "amount": ZERO})
     year_bills = {bill.pk: bill for bill in bills if bill.bill_date >= fy}
     carried = defaultdict(lambda: ZERO)
-    for house in InvoiceHouse.objects.filter(line__invoice__in=list(year_bills), is_active=True).select_related("sponsor", "line"):
-        row = sponsors[house.sponsor.organization_name if house.sponsor else "No sponsor in AVNI"]
+    houses = list(InvoiceHouse.objects.filter(line__invoice__in=list(year_bills), is_active=True).select_related(
+        "sponsor", "sponsor_project", "line"))
+    funders = Funders({house.slum_id for house in houses})
+    for house in houses:
+        row = sponsors[funders.donor(
+            year_bills[house.line.invoice_id].source, house.slum_id, house.household_number,
+            house.sponsor_project.name if house.sponsor_project else "", house.sponsor.organization_name if house.sponsor else "",
+            house.avni_sponsor_name)]
         row["houses"].add((house.slum_id, house.household_key))
         row["amount"] += house.share + house.charges_share
         carried[house.line.invoice_id] += house.share + house.charges_share

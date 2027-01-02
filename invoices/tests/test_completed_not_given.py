@@ -5,7 +5,6 @@ import io
 from unittest import mock
 
 import openpyxl
-from django.contrib.auth.models import Group
 from django.urls import reverse
 
 from invoices import bills, checks, downloads
@@ -142,6 +141,17 @@ class ListTests(CompletedCase):
         self.assertEqual(self.houses(fy="2024-25"), ["3"])
         self.assertEqual(self.houses(fy="all"), ["1", "2", "3", "4"])
         self.assertEqual(self.houses(fy="nonsense"), ["1", "2"])
+
+    def test_the_same_date_filter_as_the_other_lists(self):
+        self.completed("1", completion_date=DAY(2026, 4, 6))
+        self.completed("2", completion_date=DAY(2026, 3, 31))
+        self.completed("3", completion_date=DAY(2012, 1, 1))
+        self.assertEqual(self.houses(cycle="2026-04-06"), ["1"])
+        self.assertEqual(self.houses(cycle="fy-2025-26"), ["2"])
+        self.assertEqual(self.houses(cycle="all"), ["1", "2", "3"])
+        self.assertEqual(self.houses(cycle="custom", to="2026-04-05"), ["2", "3"])
+        self.assertEqual(self.houses(cycle="custom", **{"from": "2026-04-01"}), ["1"])
+        self.assertEqual(self.houses(cycle="custom"), ["1", "2"])
 
     def test_phase_and_bill_filters(self):
         self.completed("1")

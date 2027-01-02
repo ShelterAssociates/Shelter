@@ -27,14 +27,17 @@
           <option value="todo">Waiting for me</option>
           <option value="unchecked">Not checked yet</option>
           <option value="recheck">Uploaded again, to re-check</option>
-          <option value="next_level">Checked, waiting for the next level</option>
-          <option value="open">Waiting for anyone</option>
+          <option value="next_level">Checked, waiting for a later level</option>
+          {% if levels|length > 1 %}{% for value, name in levels %}<option value="{{ value }}">Waiting for {{ name }}</option>
+          {% endfor %}{% endif %}          <option value="open">Waiting for anyone</option>
           <option value="overdue">Overdue</option>
           <option value="rejected">Sent back</option>
           <option value="exception">With exception</option>
           <option value="verified">Verified</option>
           <option value="all">Everything</option>
         </select>
+        {% include "partials/day_range.html" with label="Paper date" select_class="ph-select" input_class="ph-input" in_page=1 %}
+        <a class="ph-btn ph-btn--sm vf-wide" id="vf-file" href="{% url 'verification:queue_json' %}?format=xlsx" title="Everything these filters show, all pages, as an Excel file">Download Excel</a>
       </div>
       <div class="vf-list" id="vf-list" role="listbox" aria-label="Items" tabindex="0"></div>
       <div class="vf-pager" id="vf-pager"></div>

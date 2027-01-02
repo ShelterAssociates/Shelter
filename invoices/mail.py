@@ -13,7 +13,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from helpers.services.send_email import send_email
-from invoices import desk
+from invoices import compose, desk
 from invoices.models import ChangeRequest, CheckRequest
 from mastersheet.sheet.challans import PHASE_NAMES
 from notification.models import EmailPurpose
@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 WEEKLY, ACCOUNTS = "invoices_weekly_data", "invoices_accounts_daily"
 OPEN = ("open", "corrected")
 PAPER_KINDS = {"A3": ("challan", "Challan to check"), "A4": ("challan_house", "House on a challan to check"),
-               "A5": ("agreement", "Agreement to check"), "A31": ("monitoring", "Monitoring visit needed")}
+               "A38": ("agreement", "Agreement to check"), "A5": ("cancelled", "Agreement cancelled"),
+               "A31": ("monitoring", "Monitoring visit needed or to check")}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -100,9 +101,8 @@ def pending(city, day, now):
             waited = (day - challan["day"]).days if challan.get("day") else None
             oldest = max(oldest or 0, waited or 0)
             seen = set()
-            problems = [(problem, "") for problem in group["problems"]] + [
-                (problem, entry["number"]) for entry in group["houses"].values() for problem in entry["problems"]]
-            for problem, house in problems:
+            for problem in compose.reasons(group):
+                house = problem.where.get("number", "")
                 kind = PAPER_KINDS.get(problem.code)
                 if kind is None or (kind[0], house) in seen:
                     continue

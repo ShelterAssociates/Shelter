@@ -7,9 +7,10 @@ import datetime
 
 from django.contrib.auth.models import Group, User
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from master.models import City
-from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, CheckPoint, CitySetting, Responsible, Step
+from verification.models import AGREEMENT, CHALLAN, CHALLAN_HOUSE, FACTSHEET, MONITORING, CheckPoint, CitySetting, LevelChange, Responsible, Step
 
 START = datetime.date(2026, 12, 1)
 DATA, ACCOUNT = "Data", "Account"
@@ -62,10 +63,12 @@ POINTS = (
 def seed(reword=False):
     made = {"levels": 0, "points": 0, "cities": 0}
     groups = {name: Group.objects.get_or_create(name=name)[0] for name in (DATA, ACCOUNT)}
+    built = set(Step.objects.filter(city=None).values_list("kind", flat=True))      # built already, maybe changed on the Levels page
     for kind, order, name, group in STEPS:
-        _, created = Step.objects.get_or_create(kind=kind, city=None, order=order, defaults={
-            "name": name, "group": groups[group], "needs_monitoring": (kind, order) in NEEDS_MONITORING})
-        made["levels"] += created
+        if kind not in built:
+            Step.objects.create(kind=kind, city=None, order=order, name=name, group=groups[group],
+                                needs_monitoring=(kind, order) in NEEDS_MONITORING)
+            made["levels"] += 1
     for position, (kind, code, text, text_mr) in enumerate(POINTS, start=1):
         values = {"kind": kind, "text": text, "text_mr": text_mr, "order": position}
         if reword:
@@ -81,9 +84,12 @@ def seed(reword=False):
 
 
 def name_responsible(groups):
-    """Name the default people on every level that has nobody yet, and put them in its group."""
+    """Name the default people on every level that has nobody yet, and put them in its group. Nobody is named on a second
+    level of one kind: one person cannot pass both."""
     named, missing = 0, set()
-    for step in Step.objects.filter(city=None, responsible__isnull=True).select_related("group"):
+    for step in Step.objects.filter(city=None, is_active=True, responsible__isnull=True).select_related("group"):
+        if Step.objects.filter(kind=step.kind, group=step.group, city=None, responsible__isnull=False).exists():
+            continue
         for username in RESPONSIBLE.get(step.group.name if step.group else "", ()):
             user = User.objects.filter(username=username, is_active=True).first()
             if user is None:
@@ -95,6 +101,28 @@ def name_responsible(groups):
     return named, ", ".join(sorted(missing)) or "nobody"
 
 
+ACCOUNTS_LEVELS = ("Accounts 1", "Accounts 2")
+
+
+def accounts_levels():
+    """The common challan levels become Data team, Accounts 1 (monitoring first), Accounts 2. True when they were changed;
+    nothing happens when the levels are no longer the two that were seeded."""
+    from verification.services import levels
+
+    found = list(Step.objects.filter(kind=CHALLAN, city=None).select_related("group").order_by("order"))
+    if [(step.order, step.name, step.group.name, step.is_active) for step in found] != [
+            (order, name, group, True) for kind, order, name, group in STEPS if kind == CHALLAN]:
+        return False
+    second = found[1]
+    values = {"group": second.group, "due_days": second.due_days, "allow_exception": second.allow_exception,
+              "needs_agreement": second.needs_agreement}
+    with transaction.atomic():
+        levels.change(None, second.pk, dict(values, name=ACCOUNTS_LEVELS[0], needs_monitoring=True, people=list(second.people.all()),
+                                            mailed=levels.mailed(second)))
+        levels.add(None, CHALLAN, None, None, dict(values, name=ACCOUNTS_LEVELS[1], needs_agreement=False))
+    return True
+
+
 class Command(BaseCommand):
     help = __doc__
 
@@ -104,7 +132,18 @@ class Command(BaseCommand):
                             help="Let challans be verified before their houses are monitored: switch Needs monitoring off on "
                                  "every challan level (the invoice holds unmonitored houses instead)")
 
+        parser.add_argument("--accounts-levels", action="store_true",
+                            help="Challans pass two Accounts levels: \"Accounts\" becomes \"Accounts 1\" (monitoring first) and "
+                                 "\"Accounts 2\" comes after it. Does nothing when the levels were already changed")
+
     def handle(self, *args, **options):
+        if options["accounts_levels"]:
+            self.stdout.write("Challan levels are now: Data team, Accounts 1 (monitoring first), Accounts 2" if accounts_levels() else
+                              "Nothing changed: the challan levels are not the two that were set up at first. Use the Levels page")
+            return
+        if options["no_monitoring_gate"] and LevelChange.objects.exists():
+            self.stdout.write("Nothing changed: the levels are built on the Levels page now. Change Needs monitoring there")
+            return
         if options["no_monitoring_gate"]:
             changed = Step.objects.filter(kind=CHALLAN, needs_monitoring=True).update(needs_monitoring=False)
             self.stdout.write("Needs monitoring switched off on {} challan level(s)".format(changed))

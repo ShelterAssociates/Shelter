@@ -1,13 +1,16 @@
-/* Small helpers for the invoices pages: a select marked data-autosubmit submits its form; data-confirm asks first;
+/* Small helpers for the invoices pages: a select marked data-autosubmit submits its form; data-confirm asks first (with data-confirm-with only
+   when that field is filled, as the server says what is missing);
    a search box marked data-filter hides the rows or cards of its target that do not contain what was typed, and
    remembers it for the next visit. */
 (function () {
   "use strict";
   Array.prototype.forEach.call(document.querySelectorAll("[data-autosubmit]"), function (select) {
-    select.addEventListener("change", function () { select.form.submit(); });
+    select.addEventListener("change", function () { if (select.form) { select.form.submit(); } });
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-confirm]"), function (button) {
     button.addEventListener("click", function (event) {
+      var needs = button.getAttribute("data-confirm-with");
+      if (needs && !button.form.elements[needs].value) { return; }
       if (!window.confirm(button.getAttribute("data-confirm"))) { event.preventDefault(); }
     });
   });

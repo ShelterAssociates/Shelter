@@ -20,8 +20,10 @@
       <option value="">All lines</option><option value="ready">Can be changed</option><option value="person">Need a person to look</option>
     </select>
     <select class="ph-select" id="sd-shifted-slum" aria-label="Slum"><option value="">All slums</option></select>
+    <span class="sd-dates" id="sd-shifted-dates">{% include "partials/day_range.html" with label="Delivery date" select_class="ph-select" input_class="ph-input" in_page=1 %}</span>
     <button type="button" class="sd-linkbtn" id="sd-shifted-clear">Clear filters</button>
     <span class="sd-grow"></span>
+    <a class="ph-btn" id="sd-shifted-excel" href="?format=xlsx" title="The lines these filters show, as an Excel file">Download Excel</a>
     <button type="button" class="ph-btn" id="sd-shifted-check">Check again</button>
   </div>
   <p class="sd-freshline sd-syncline" id="sd-shifted-counts"></p>

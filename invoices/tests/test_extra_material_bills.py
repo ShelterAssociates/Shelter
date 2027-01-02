@@ -8,6 +8,7 @@ from decimal import Decimal as D
 from unittest import mock
 
 from avni.sync.program_encounters import save_tracking
+from django.db import transaction
 from django.db.models import Q
 
 from invoices import bills, compose, requests, sources
@@ -19,6 +20,7 @@ from invoices.tests.test_switch import set_switch
 from mastersheet.models import ToiletConstruction
 from mastersheet.sheet import visits
 from survey.models import Answer, Record
+from verification.models import Item
 from verification.services import facts
 
 KRUPA, NAVKAR = "Shree Sai Krupa Enterprises", "Navkar hardware"
@@ -591,3 +593,90 @@ class TrialTests(ExtraCase):
         with self.assertRaises(bills.Refused) as caught:
             bills.make_real(trial, self.accounts_user(), today=TODAY)
         self.assertIn("House 161: Bricks-230 Phase-1 would be left out", " ".join(r.text for r in caught.exception.remarks))
+
+
+class EveryHouseCase(ExtraCase):
+    """What must hold for a house that got shifted material and for one that did not: each has its normal delivery on
+    challan 201 and an extra one of 09-Dec-2026 on challan 202."""
+
+    house, number, count = "hh-161", "161", D(130)
+
+    def prepared(self, vendor):
+        self.usual(delivery(vendors=(vendor,)))
+
+
+class ExtraOnAnotherBillTests(EveryHouseCase):
+    def test_by_the_same_vendor_on_a_second_bill(self):
+        self.prepared(KRUPA)
+        self.bill("ch-orig")
+        self.assertEqual([number for number, group in sorted(self.ready(self.vendor).items()) if group["state"] == "ready"], ["123", "202"])
+        self.bill("ch-extra", number="B/2")
+        self.assertEqual([row[1:] for row in self.on_bills()], [(self.number, D(40)), (self.number, self.count)])
+
+    def test_by_another_vendor(self):
+        self.prepared(NAVKAR)
+        self.bill("ch-orig")
+        self.assertEqual(self.ready(self.navkar)["202"]["state"], "ready")
+        self.bill("ch-extra", vendor=self.navkar, number="N/1")
+        self.assertEqual(self.on_bills(), [(self.navkar.name, self.number, D(40)), (self.vendor.name, self.number, self.count)])
+
+    def test_after_the_first_bill_is_paid(self):
+        for vendor, name in ((self.vendor, KRUPA), (self.navkar, NAVKAR)):
+            with self.subTest(vendor=name), transaction.atomic():
+                self.prepared(name)
+                bills.mark_paid(self.bill("ch-orig"), self.accounts_user())
+                self.assertEqual(self.ready(vendor)["202"]["state"], "ready")
+                bills.mark_paid(self.bill("ch-extra", vendor=vendor, number="B/2"), self.accounts_user())
+                self.assertEqual(sorted(row[2] for row in self.on_bills()), [D(40), self.count])
+                transaction.set_rollback(True)
+
+    def test_the_same_delivery_is_never_billed_twice(self):
+        self.prepared(KRUPA)
+        self.bill("ch-orig")
+        self.bill("ch-extra", number="B/2")
+        self.extra_challan("ch-again", "203", LATER, houses=(self.house,))
+        for challans in (("ch-orig",), ("ch-extra",), ("ch-again",), ("ch-orig", "ch-extra", "ch-again")):
+            self.assertEqual(self.got(self.draft(*challans)), [], challans)
+            self.assertIn("Nothing to bill", self.refused(*challans, number="B/3"))
+        self.assertEqual([number for number, group in self.ready(self.vendor).items() if group["lines"]], ["123"])
+
+    def test_nor_by_the_other_vendor(self):
+        self.prepared(NAVKAR)
+        self.bill("ch-orig")
+        self.bill("ch-extra", vendor=self.navkar, number="N/1")
+        for vendor in (self.vendor, self.navkar):
+            self.assertEqual(self.got(self.draft("ch-orig", "ch-extra", vendor=vendor)), [])
+
+    def test_each_challan_needs_its_own_check(self):
+        self.prepared(KRUPA)
+        for waiting, other in (("ch-orig", "ch-extra"), ("ch-extra", "ch-orig")):
+            for kind, code in (("challan", "A3"), ("challan_house", "A4")):
+                papers = Item.objects.filter(kind=kind, record_uuid=waiting)
+                papers.update(status="waiting")
+                states = {group["challan"]["uuid"]: group for group in compose.ready(self.city, self.vendor, TODAY)}
+                self.assertEqual((states[waiting]["state"], set(states[waiting]["waiting_codes"])), ("waiting", {code}))
+                self.assertEqual(states[other]["state"], "ready", states[other]["waiting"])
+                self.assertIn("not verified yet", self.refused(waiting))
+                papers.update(status="verified")
+
+    def test_the_agreement_is_needed_for_both(self):
+        self.prepared(KRUPA)
+        Item.objects.filter(kind="agreement", household_uuid=self.house).update(status="waiting")
+        for challan in ("ch-orig", "ch-extra"):
+            self.assertIn("its agreement is not verified yet", self.refused(challan))
+
+
+class OrdinaryHouseExtraTests(ExtraOnAnotherBillTests):
+    """The same for a house nothing was shifted to: the Tracking form keeps its extra deliveries the same way."""
+
+    house, number, count = "hh-7", "700", D(100)
+
+    def prepared(self, vendor):
+        self.household("hh-7", "700")
+        self.receiver = self.tracking("hh-7", bricks=100, cement=None, kit="Other")
+        self.paper("agreement", "hh-7", "hh-7", number="700")
+        self.served(self.original, "hh-7")
+        Item.objects.filter(record_uuid="ch-orig", kind="challan_house").delete()
+        self.paper("challan_house", "ch-orig", "hh-7", number="700")
+        self.extra(delivery(vendors=(vendor,)))
+        self.extra_challan(houses=("hh-7",))

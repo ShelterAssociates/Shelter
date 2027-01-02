@@ -1,6 +1,7 @@
 import datetime
 import re
 import unicodedata
+from functools import lru_cache
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -85,9 +86,14 @@ def bill_key(number):
     return " ".join(plain(number).split()).upper()
 
 
+@lru_cache(maxsize=20000)
+def text_key(text):
+    return household_key("".join(plain(text).split()))
+
+
 def house_key(number):
     """A house number as compared for repeats: 07A, 7a and "7 A" are one house."""
-    return household_key("".join(plain(number).split()))
+    return text_key(str(number))
 
 
 def money_field(*args, **options):
@@ -407,6 +413,7 @@ BILL_EVENTS = (
     ("created", "Created"), ("changed", "Changed"), ("paid", "Marked paid"), ("unpaid", "Taken out of paid"),
     ("cancelled", "Cancelled"), ("copied", "Copied from old screen"), ("recopied", "Copied again"),
     ("practice", "Saved as trial"), ("made_real", "Made a real bill"),
+    ("note", "Note"), ("collected", "Paper bill collected"), ("uncollect", "Paper bill not collected"), ("payment", "Payment date"),
 )
 WHAT = (
     ("quantity", "Quantity wrong"), ("not_on_challan", "House not on this challan"), ("vendor", "Vendor wrong"),
@@ -442,6 +449,9 @@ class Invoice(models.Model):
         "Kit quantities changed on this bill: {house uuid:material id: {quantity, reason}}"))
     paid_on = models.DateTimeField(null=True, blank=True)
     paid_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    payment_date = models.DateField(null=True, blank=True, db_index=True, help_text="The day the vendor was actually paid")
+    collected_on = models.DateTimeField(null=True, blank=True, help_text="When the vendor's paper bill was marked as collected")
+    collected_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     cancelled_on = models.DateTimeField(null=True, blank=True)
     cancelled_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     cancel_reason = models.TextField(blank=True)
@@ -649,7 +659,7 @@ class CheckRequest(models.Model):
         if self.kind == self.MONITORING:
             from mastersheet.sheet.challans import PHASE_NAMES
 
-            return "Monitoring visit needed for {} of house {}".format(
+            return "Monitoring visit needed, or to check, for {} of house {}".format(
                 PHASE_NAMES.get(self.item.phase, "the phase"), self.item.household_number or "?")
         return self.item.label
 

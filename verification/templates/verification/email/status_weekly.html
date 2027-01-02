@@ -5,7 +5,7 @@
 {% for city, row in cities %}
 <h3>{{ city }}</h3>
 <table class="data">
-  <tr><th></th><th>Came in</th><th>Checked by the data team</th><th>Verified</th><th>of them with exception</th><th>Sent back</th><th>Waiting now</th><th>With the field team</th><th>Verified so far</th></tr>
+  <tr><th></th><th>Came in</th><th>Checked at the first level</th><th>Verified</th><th>of them with exception</th><th>Sent back</th><th>Waiting now</th><th>With the field team</th><th>Verified so far</th></tr>
   {% for kind in row.kinds %}<tr><td><strong>{{ kind.what }}</strong></td><td>{{ kind.arrived }}</td><td>{{ kind.checked }}</td><td>{{ kind.verified }}</td><td>{{ kind.exception }}</td><td>{{ kind.rejected }}</td><td>{{ kind.waiting }}</td><td>{{ kind.with_team }}</td><td>{{ kind.all_verified }} of {{ kind.total }}</td></tr>{% endfor %}
 </table>
 {% if row.levels %}

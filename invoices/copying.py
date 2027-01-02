@@ -7,11 +7,12 @@ from decimal import Decimal
 
 import openpyxl
 from django.db import IntegrityError, transaction
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from invoices import bills, money
 from invoices.compose import challan_from
-from invoices.models import Invoice, InvoiceEvent, InvoiceHouse, Material, Vendor, bill_key, house_key
+from invoices.models import Invoice, InvoiceEvent, InvoiceHouse, InvoiceLine, Material, Vendor, bill_key, house_key
 from invoices.seeding import OLD_PHASES, material_phase, tidy_name
 from mastersheet.models import Invoice as OldInvoice
 from mastersheet.models import household_list, stored_household_number
@@ -22,6 +23,7 @@ QUANTITY_STEP = Decimal("0.001")
 NEARLY = Decimal("0.05")
 NO_CHALLAN = "No challan (old screen)"
 COPY_KINDS = ("copied", "recopied")
+MARK_KINDS = ("note", "collected", "uncollect", "payment")      # kept over a copy, and no change of the bill itself
 
 
 class Report:
@@ -31,13 +33,19 @@ class Report:
         self.rows, self.copied, self.updated, self.unchanged, self.conflicts = [], [], [], [], []
         self.deleted_in_old, self.both_screens, self.no_challan, self.skipped_houses, self.repeats = [], [], [], [], []
         self.created_vendors, self.created_materials, self.failed = [], [], []
+        self.dates_removed = []
+
+
+def steady(value):
+    """A float in 15 digits, as the old PostgreSQL gives it: a newer one adds digits, and that is no change of the bill."""
+    return float("{:.15g}".format(value)) if isinstance(value, float) else value
 
 
 def fingerprint(old):
-    lines = [[item.material_type_id, item.slum_id, item.phase, household_list(item.household_numbers), item.quantity,
-              item.unit, item.rate, item.tax, item.total] for item in old.invoiceitems_set.order_by("id")]
-    facts = [old.vendor_id, old.invoice_number, str(old.invoice_date), old.total, old.transport_charges,
-             old.loading_unloading_charges, old.roundoff, old.final_total, old.paid, old.sponsor_project_id,
+    lines = [[item.material_type_id, item.slum_id, item.phase, household_list(item.household_numbers), steady(item.quantity),
+              item.unit, steady(item.rate), steady(item.tax), steady(item.total)] for item in old.invoiceitems_set.order_by("id")]
+    facts = [old.vendor_id, old.invoice_number, str(old.invoice_date), steady(old.total), steady(old.transport_charges),
+             steady(old.loading_unloading_charges), steady(old.roundoff), steady(old.final_total), old.paid, old.sponsor_project_id,
              old.challan_number, lines]
     return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
@@ -113,8 +121,25 @@ def reasons_of(old, line_total):
     return found
 
 
+def uneven_copies():
+    """Copies whose house shares do not add up to their lines (a house written twice on a line): copied again by themselves."""
+    return set(InvoiceLine.objects.filter(invoice__source="copied").order_by().annotate(shared=Sum("houses__share")).exclude(
+        shared=F("line_total")).exclude(shared=None).values_list("invoice_id", flat=True))
+
+
 def touched(invoice):
-    return invoice.events.exclude(kind__in=COPY_KINDS).exists()
+    return invoice.events.exclude(kind__in=COPY_KINDS + MARK_KINDS).exists()
+
+
+def date_problem(invoice):
+    """Why a payment date given here cannot stay after the old bill changed; "" when it stays."""
+    if invoice.payment_date is None:
+        return ""
+    if invoice.status != "paid":
+        return "the bill is no longer paid in the old screen"
+    if invoice.bill_total is None or bills.difference(invoice) is not None:
+        return "the totals of the changed bill differ"
+    return "the bill date changed to a later day" if invoice.payment_date < invoice.bill_date else ""
 
 
 def write(old, invoice, user, report, held, number, now):
@@ -143,12 +168,19 @@ def write(old, invoice, user, report, held, number, now):
     invoice.reasons = {"A2": NO_CHALLAN} if late else {}
     invoice.modified_by, invoice.modified_on = user, now
     invoice.version = 1 if new else invoice.version + 1
+    problem, date_before = date_problem(invoice), bills.payment_state(invoice)
+    if problem:
+        invoice.payment_date = None
     invoice.save()
     problems = bills.write_lines(invoice, {"lines": lines, "figures": figures}, active=True)
     if problems:
         raise bills.Refused(409, problems[0].text, problems)
     InvoiceEvent.objects.create(invoice=invoice, kind="copied" if new else "recopied", user=user, at=now, before=before,
                                 after=bills.summary(invoice))
+    if problem:
+        InvoiceEvent.objects.create(invoice=invoice, kind="payment", user=user, at=now, before=date_before,
+                                    after=bills.payment_state(invoice), comment="Removed by the copy: " + problem)
+        report.dates_removed.append({"number": number})
     if late:
         report.no_challan.append({"number": number})
     line_total = figures.subtotal + figures.gst_total
@@ -171,7 +203,7 @@ def copy_all(user, apply, today):
                          .values_list("vendor__old_vendor_id", "bill_key"))
         olds = OldInvoice.objects.select_related("vendor", "vendor__city", "sponsor_project").prefetch_related(
             "invoiceitems_set").order_by("id")
-        seen = set()
+        seen, uneven = set(), uneven_copies()
         for old in olds:
             seen.add(old.pk)
             number = (old.invoice_number or "").strip() or "(no number, old id {})".format(old.pk)
@@ -181,7 +213,7 @@ def copy_all(user, apply, today):
                 report.both_screens.append(row)
                 report.rows.append(dict(row, result="entered in both screens: skipped"))
                 continue
-            if copy is not None and copy.old_fingerprint == fingerprint(old):
+            if copy is not None and copy.old_fingerprint == fingerprint(old) and (copy.pk not in uneven or touched(copy)):
                 report.unchanged.append(row)
                 continue
             if copy is not None:
@@ -207,7 +239,7 @@ def copy_all(user, apply, today):
             (report.updated if copy else report.copied).append(written)
             report.rows.append(dict(written, result="copied again" if copy else "copied"))
         for old_id, copy in copies.items():
-            if old_id not in seen:
+            if old_id not in seen and copy.status != "cancelled":
                 report.deleted_in_old.append({"id": old_id, "number": copy.bill_number, "vendor": copy.vendor.name})
         if not apply:
             transaction.set_rollback(True)
@@ -253,4 +285,5 @@ def summary_lines(report):
         "Unreadable house numbers skipped: {}; houses billed before, kept as repeats: {}".format(
             len(report.skipped_houses), len(report.repeats)),
         "Vendors created: {}; materials created: {}".format(len(report.created_vendors), len(report.created_materials)),
-    ]
+    ] + (["Payment dates removed because the old bill changed: {}".format(
+        ", ".join(row["number"] for row in report.dates_removed))] if report.dates_removed else [])

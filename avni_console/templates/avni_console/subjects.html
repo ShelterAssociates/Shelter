@@ -1,4 +1,5 @@
 {% extends "admin/base_site.html" %}
+{% load verification_tags %}
 {% block bodyclass %}ph-body{% endblock %}
 {% block extrastyle %}{% include "avni_console/partials/styles.html" %}{% endblock %}
 
@@ -140,7 +141,7 @@
   }
   button.addEventListener("click", function () {
     var ids = card.getAttribute("data-ids").split(",").filter(Boolean);
-    if (!confirm("Sync " + ids.length + " subject(s) now? Registration and every done form under each will be written into the mastersheet and the survey tables. It will be listed with your name in the developer and data team's 9 AM summary email.")) return;
+    if (!confirm("Sync " + ids.length + " subject(s) now? Registration and every done form under each will be written into the mastersheet and the survey tables. {% mail_words "It will be listed with your name in the developer and data team's 9 AM summary email." "It will be recorded under the runs with your name." as told %}{{ told|escapejs }}")) return;
     button.disabled = true;
     show("Queueing…");
     fetch("{% url 'avni_console:subject_sync_queue' %}", {

@@ -25,8 +25,9 @@ PORTED = {
         "form:validationRule": "843a44081ad6920cb6ab7081f9d43c894085339c64558caa1ed5f63e8c1bf04c",   # E6 per phase + E7 no comma, 2026-12-24
         "question:885b1901-93f4-44ff-8495-73c3e0607a81": "9ea496a7562f8e14d1befe825a13f3d2921e56154a62c5cf1da6113ecc2b54ee",
         "question:b87af9ef-c9b3-4f58-930d-060defc240d9": "47c8dfe151a11f3a915d825efccc4acf8212375251467ae92cb6c4496a6e7803",
-        # Households served: + shifted material (W11), 2026-12-18; + extra deliveries and the original challan, 2026-12-31
-        "question:7f153327-8ded-47f7-9820-60d9832c28a8": "8d697406464e45a2631efe730ec1b4277c7d04a48c38e163603a5acbb88d10a4",
+        # Households served: + shifted material (W11), 2026-12-18; + extra deliveries and the original challan, 2026-12-31;
+        # extra deliveries of every household, 2027-01-02
+        "question:7f153327-8ded-47f7-9820-60d9832c28a8": "d9ca5b8332e237426c984c2bdb621e0a655691d295e57d311a1870bd2b6a9dd8",
     },
 }
 

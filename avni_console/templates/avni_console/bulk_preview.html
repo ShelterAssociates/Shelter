@@ -1,4 +1,5 @@
 {% extends "admin/base_site.html" %}
+{% load verification_tags %}
 {% block bodyclass %}ph-body{% endblock %}
 {% block extrastyle %}{% include "avni_console/partials/styles.html" %}{% endblock %}
 
@@ -59,7 +60,7 @@
                   data-confirm="Write these changes into AVNI? This cannot be undone from here.">Apply to AVNI</button>
         </div>
       {% endif %}
-      <p class="ac-note">Both run in the background (within two minutes). The developer and data team see your name and every change in the next 9 AM summary email (at once if it fails); dry runs are not emailed.</p>
+      <p class="ac-note">Both run in the background (within two minutes). {% mail_words "The developer and data team see your name and every change in the next 9 AM summary email (at once if it fails); dry runs are not emailed." "Your name and every change stay on the page of this upload. Scheduled mails are off: only a run that fails is emailed, at once, to the developer and data team." %}</p>
     </div>
   </form>
 

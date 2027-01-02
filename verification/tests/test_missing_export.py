@@ -1,14 +1,18 @@
-"""Export to Excel on the Missing page: what the filters show, every page of it, for the user's cities only."""
+"""Download Excel on the Missing page: what the filters show, every page of it, for the user's cities only."""
 
+import html
 import io
 
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from verification.models import Gap, Item, OPEN_STATUSES
+from notification.models import EmailPurpose
+from notification.services import routine
+from verification.models import Gap, GapNote, Item, OPEN_STATUSES
 from verification.tests.qa_support import Base
-from verification.services import decide
+from verification.services import decide, present
 from verification.tests.support import DAY, make_city, make_slum
 
 
@@ -191,6 +195,27 @@ class NoteTests(ExportCase):
         self.assertEqual([row[9] for row in self.lines(house="42")], ["<b>Ask</b> the vendor"] * len(gaps))
         self.assertEqual(Gap.objects.filter(pk__in=[gap.pk for gap in gaps], closed_on=None).count(), len(gaps),
                          "a note closes nothing")
+
+    def test_with_the_mails_off_no_screen_promises_a_mail(self):
+        gaps = list(Gap.objects.filter(household_number="42"))
+        for on in (True, False):
+            EmailPurpose.objects.update_or_create(key=routine.PURPOSE, defaults={"display_name": "All", "is_active": on})
+            GapNote.objects.all().delete()
+            page = self.note(gaps)
+            text = html.unescape(page.content.decode())
+            for words in ("It goes in the city team's next mail.", "goes in the team's next mail",
+                          "The note goes in the city team's next mail", "told in the next 9 AM email"):
+                self.assertEqual(words in text, on, words)
+            for words in ("so tell the team yourself. The note stays", "not mailed, scheduled mails are off",
+                          "off, so tell the team yourself\"", "so tell the city team yourself"):
+                self.assertEqual(words in text, not on, words)
+
+    def test_a_note_that_was_mailed_says_so_with_the_mails_off(self):
+        gap = Gap.objects.filter(household_number="42").first()
+        self.note([gap])
+        Gap.objects.filter(pk=gap.pk).update(reminded_on=timezone.now())
+        with override_settings(ROUTINE_EMAILS_DEFAULT=False):
+            self.assertIn("sent to the team on", present.gap(Gap.objects.get(pk=gap.pk))["team_notes"][0]["state"])
 
     def test_who_may_write_and_what_is_refused(self):
         gap = Gap.objects.filter(household_number="42").first()

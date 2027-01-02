@@ -205,10 +205,24 @@
     });
   }
 
+  /* ---- the date filter (partials/day_range.html): From and To only when they are chosen ---- */
+  var showDates = function () {
+    $(".sd-dates").each(function () {
+      $(this).find("[name=from], [name=to]").parent().prop("hidden", $(this).find("[name=cycle]").val() !== "custom");
+    });
+  };
+  $(".sd-dates").on("change", "[name=cycle]", showDates);
+
   /* ---- shifted houses: challans that still name the house the material left, one button each ---- */
   if ($("#sd-shifted-page").length) {
     var W = { rows: null, results: {}, gone: [], saving: "" };
-    var W_FILTERS = { q: "#sd-shifted-q", show: "#sd-shifted-show", slum: "#sd-shifted-slum" };
+    var W_FILTERS = { q: "#sd-shifted-q", show: "#sd-shifted-show", slum: "#sd-shifted-slum", cycle: "#sd-shifted-dates [name=cycle]" };
+    var $wFrom = $("#sd-shifted-dates [name=from]"), $wTo = $("#sd-shifted-dates [name=to]");
+    var inDates = function (day) {
+      var cycle = $(W_FILTERS.cycle).val(), range = cycle === "custom" ? [$wFrom.val(), $wTo.val()] : config.ranges[cycle] || ["", ""];
+      if (range[0] && range[1] && range[0] > range[1]) range = [range[1], range[0]];
+      return !range[0] && !range[1] || !!day && (!range[0] || day >= range[0]) && (!range[1] || day <= range[1]);
+    };
     var shiftKey = function (row) { return [row.slum_id, row.challan_uuid, row.phase, row.giver].join("|"); };
     var swapText = function (row) { return row.giver + " -> " + (row.receivers.join(", ") || "outside the slum"); };
     var shiftedShown = function () {
@@ -216,6 +230,7 @@
       return W.gone.concat(W.rows).filter(function (row) {
         if (slum && String(row.slum_id) !== slum) return false;
         if (show && (show === "ready") !== !row.reason) return false;
+        if (!inDates(row.day)) return false;
         // whole numbers only: 43 finds house 43 or 0043 or challan 43, never 143, 430 or 43A
         return !keys.length || [row.giver, row.challan].concat(row.receivers).some(function (number) { return number && window.SDMatch.matches(keys, number); });
       });
@@ -240,16 +255,22 @@
       var rows = shiftedShown(), keys = window.SDMatch.searchKeys($("#sd-shifted-q").val());
       var ready = W.rows.filter(function (row) { return !row.reason; }).length;
       $("#sd-shifted-counts").text(W.rows.length ? plural(W.rows.length, "line", "lines") + ": " + ready + " can be changed by button, " +
-        (W.rows.length - ready === 1 ? "1 needs" : (W.rows.length - ready) + " need") + " a person to look." : "");
+        (W.rows.length - ready === 1 ? "1 needs" : (W.rows.length - ready) + " need") + " a person to look." + (rows.length < W.rows.length ? " Shown with these filters: " + rows.length + "." : "") : "");
       $("#sd-shifted-rows").html(rows.map(shiftedRow).join("") || '<tr><td colspan="7" class="sd-muted">' + (!W.rows.length ?
         "No challan names a house whose material was shifted. New shifts appear after the nightly sync, or after Sync now on the slum's page." :
-        keys.length ? "No line with house or challan " + esc(keys.join(", ")) + ($("#sd-shifted-show").val() || $("#sd-shifted-slum").val() ? " with these filters." : ".") :
+        keys.length ? "No line with house or challan " + esc(keys.join(", ")) + ($("#sd-shifted-show").val() || $("#sd-shifted-slum").val() || $(W_FILTERS.cycle).val() ? " with these filters." : ".") :
         "No line matches these filters.") + "</td></tr>");
     };
     var shiftedUrl = function () {
       var asked = new URLSearchParams();
       Object.keys(W_FILTERS).forEach(function (key) { var value = $(W_FILTERS[key]).val(); if (value) asked.set(key, value); });
+      if (asked.get("cycle") === "custom") {
+        if ($wFrom.val()) asked.set("from", $wFrom.val());
+        if ($wTo.val()) asked.set("to", $wTo.val());
+      }
       window.history.replaceState({}, "", window.location.pathname + (asked.toString() ? "?" + asked : ""));
+      asked.set("format", "xlsx");
+      $("#sd-shifted-excel").attr("href", "?" + asked);
     };
     var shiftedTake = function (data) {
       W.rows = data.rows;
@@ -278,8 +299,8 @@
       W.slum = asked.get("slum") || "";
     })();
     $(window).on("beforeunload", function (event) { if (W.saving) { event.preventDefault(); event.originalEvent.returnValue = ""; } });
-    $("#sd-shifted-q, #sd-shifted-show, #sd-shifted-slum").on("input change", function () { shiftedRender(); shiftedUrl(); });
-    $("#sd-shifted-clear").on("click", function () { $("#sd-shifted-q, #sd-shifted-show, #sd-shifted-slum").val(""); shiftedRender(); shiftedUrl(); });
+    $("#sd-shifted-q, #sd-shifted-show, #sd-shifted-slum, #sd-shifted-dates [name]").on("input change", function () { shiftedRender(); shiftedUrl(); });
+    $("#sd-shifted-clear").on("click", function () { $("#sd-shifted-q, #sd-shifted-show, #sd-shifted-slum, #sd-shifted-dates [name]").val(""); showDates(); shiftedRender(); shiftedUrl(); });
     $(document).on("click", ".sd-shifted-retry", shiftedFirst);
     $("#sd-shifted-check").on("click", function () {
       if (W.saving) return;
@@ -446,13 +467,13 @@
         '<td class="sd-tick"><input type="checkbox" class="sd-tick-one" aria-label="Tick challan ' + esc(row.number) + '"' + (S.ticked[row.uuid] ? " checked" : "") + "></td>" +
         "<td><strong>" + esc(row.number || "(no number)") + "</strong>" + alsoFor(row) + "</td>" +
         '<td><span class="vf-record" data-vf-record="' + esc(row.uuid) + '"></span></td>' +
-        "<td class=\"sd-nowrap\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\">" + esc(row.phase) + "</td>" +
-        "<td>" + (row.materials.length ? esc(row.materials.join(", ")) : '<span class="sd-muted">—</span>') + "</td>" +
-        "<td><strong>" + row.households.length + '</strong> <span class="sd-muted">' + houses + "</span></td>" +
+        "<td class=\"sd-nowrap\" data-label=\"Delivered\">" + esc(row.day_shown) + "</td><td class=\"sd-nowrap\" data-label=\"Phase\">" + esc(row.phase) + "</td>" +
+        "<td data-label=\"Materials\">" + (row.materials.length ? esc(row.materials.join(", ")) : '<span class="sd-muted">—</span>') + "</td>" +
+        "<td data-label=\"Houses\"><strong>" + row.households.length + '</strong> <span class="sd-muted">' + houses + "</span></td>" +
         "<td>" + row.flags.map(function (flag) { return '<span class="sd-flag">' + esc(flag) + "</span>"; }).join("") +
           (row.attention || []).slice(0, 3).map(function (a) { return '<div class="sd-why"><strong>' + esc(a.number) + "</strong> " + esc(a.reason) + "</div>"; }).join("") +
           ((row.attention || []).length > 3 ? '<div class="sd-why">and ' + (row.attention.length - 3) + " more, shown when you open the challan</div>" : "") + "</td>" +
-        "<td class=\"sd-nowrap\">" + esc(row.modified_shown) + '<div class="sd-muted">' + esc(row.modified_by) + "</div></td></tr>";
+        "<td class=\"sd-nowrap\" data-label=\"Last changed\">" + esc(row.modified_shown) + '<div class="sd-muted">' + esc(row.modified_by) + "</div></td></tr>";
     }).join("");
     $("#sd-challan-rows").html(html || '<tr><td colspan="9" class="sd-muted">' +
       (S.rows.length ? (window.SDMatch.searchKeys(S.filters.q).length ? "No challan or house numbered " + esc(window.SDMatch.searchKeys(S.filters.q).join(", ")) + " in this slum" +
@@ -466,10 +487,25 @@
   }
 
   Object.keys(FILTER_IDS).forEach(function (key) {
-    $(FILTER_IDS[key]).on("input change", function () { S.filters[key] = $(this).val(); renderChallans(); writeUrl(openUuids(), false); });
+    $(FILTER_IDS[key]).on("input change", function () {
+      if (S.filters[key] === $(this).val()) return;      // leaving the box must not redraw the row being tapped
+      S.filters[key] = $(this).val(); showCycle(); renderChallans(); writeUrl(openUuids(), false); });
+  });
+  function showCycle() {      // the cycle or year whose days From and To hold
+    var from = S.filters.from, to = S.filters.to;
+    $("#sd-cycle").val(!from && !to ? "" : Object.keys(config.ranges).filter(function (key) {
+      return config.ranges[key][0] === from && config.ranges[key][1] === to; })[0] || "custom");
+  }
+  $("#sd-cycle").on("change", function () {
+    if (this.value === "custom") { $("#sd-from").trigger("focus"); return; }
+    var range = config.ranges[this.value] || ["", ""];
+    S.filters.from = range[0]; S.filters.to = range[1];
+    $("#sd-from").val(range[0]); $("#sd-to").val(range[1]);
+    renderChallans(); writeUrl(openUuids(), false);
   });
   $("#sd-clear").on("click", function () {
     Object.keys(FILTER_IDS).forEach(function (key) { S.filters[key] = ""; $(FILTER_IDS[key]).val(""); });
+    showCycle();
     renderChallans(); writeUrl(openUuids(), false);
   });
   $(".sd-more-toggle").on("click", function () {
@@ -894,6 +930,7 @@
     }
     var open = readUrl();
     Object.keys(FILTER_IDS).forEach(function (key) { $(FILTER_IDS[key]).val(S.filters[key]); });
+    showCycle();
     Object.keys(HFILTER_IDS).forEach(function (key) { $(HFILTER_IDS[key]).val(H.filters[key]); });
     showTab(S.tab);
     renderChallans();
@@ -1229,22 +1266,22 @@
     H.shown = rows.slice(0, limit);
     $("#sd-household-rows").html(H.shown.map(function (row) {
       var phases = PHASE_COLUMNS.map(function (p) {
-        if (!phaseShown(row, p)) return '<td class="sd-muted">—</td>';
+        if (!phaseShown(row, p)) return '<td class="sd-muted" data-label="' + esc(p) + '">—</td>';
         var number = cover[row.uuid + "|" + p];
         var note = S.challans === "loading" ? bar(50) : S.challans !== "ok" ? '<div class="sd-nochallan">challans not loaded</div>' :
           number ? '<div class="sd-onchallan">on challan ' + esc(number) + "</div>" : '<div class="sd-nochallan">not on any challan</div>';
-        return '<td class="sd-nowrap">' + esc(row.dates[p] || "no date") + note + "</td>";
+        return '<td class="sd-nowrap" data-label="' + esc(p) + '">' + esc(row.dates[p] || "no date") + note + "</td>";
       }).join("");
       var counts = row.counts || {};
       var kinds = H.order.filter(function (kind) { return row.forms[kind]; }), has = kinds.length > 0;
       return '<tr class="' + (has ? "sd-click" : "") + (H.ticked[row.uuid] ? " is-ticked" : "") + '" data-house="' + esc(row.uuid) + '">' +
         '<td class="sd-tick">' + (has ? '<input type="checkbox" class="sd-htick" aria-label="Tick house ' + esc(row.number) + '"' + (H.ticked[row.uuid] ? " checked" : "") + ">" : "") + "</td>" +
         "<td><strong>" + esc(row.number) + "</strong></td>" +
-        "<td>" + (has ? kinds.map(function (kind) {
+        '<td data-label="Records">' + (has ? kinds.map(function (kind) {
           return '<span class="sd-tag">' + esc(FORM_TAGS[kind] || kind) + (counts[kind] > 1 ? " ×" + counts[kind] : "") + "</span>";
         }).join(" ") : '<span class="sd-muted">none yet</span>') + "</td>" +
-        "<td>" + esc(row.status) + "</td>" + phases +
-        '<td class="sd-nowrap">' + esc(row.updated_shown) + "</td><td>" + (row.notes ? '<span class="sd-flag">' + row.notes + " open</span>" : "") + "</td></tr>";
+        '<td data-label="Status">' + esc(row.status) + "</td>" + phases +
+        '<td class="sd-nowrap" data-label="Changed in AVNI">' + esc(row.updated_shown) + "</td><td>" + (row.notes ? '<span class="sd-flag">' + row.notes + " open</span>" : "") + "</td></tr>";
     }).join("") || '<tr><td colspan="10" class="sd-muted">' + (!H.rows.length ? "No household of this slum is in the web app's copy yet." +
         (S.hasLocation !== false ? " Press Sync now to read them from AVNI." : "") :
       window.SDMatch.searchKeys(H.filters.hq).length ? "No house numbered " +
@@ -1257,7 +1294,9 @@
     $("#sd-grid-open").prop("disabled", !count).text("Edit ticked in the grid (" + count + ")");
   }
   Object.keys(HFILTER_IDS).forEach(function (key) {
-    $(HFILTER_IDS[key]).on("input change", function () { H.filters[key] = $(this).val(); renderHouseholds(); writeUrl(openUuids(), false); });
+    $(HFILTER_IDS[key]).on("input change", function () {
+      if (H.filters[key] === $(this).val()) return;
+      H.filters[key] = $(this).val(); renderHouseholds(); writeUrl(openUuids(), false); });
   });
   $("#sd-hclear").on("click", function () {
     Object.keys(HFILTER_IDS).forEach(function (key) { H.filters[key] = ""; $(HFILTER_IDS[key]).val(""); });
@@ -1872,6 +1911,7 @@
   if (undo) { writeUrl([], false); openUndo(undo); }
   Object.keys(FILTER_IDS).forEach(function (key) { $(FILTER_IDS[key]).val(S.filters[key]); });
   Object.keys(HFILTER_IDS).forEach(function (key) { $(HFILTER_IDS[key]).val(H.filters[key]); });
+  showCycle();
   openMoreIfUsed();
   showTab(S.tab);
   loadChallans().always(function () {

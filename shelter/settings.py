@@ -136,6 +136,9 @@ JOB_NOTIFY_FALLBACK_EMAILS = []
 # If both are empty, sending is refused so a dev run can never reach real people.
 EMAIL_DEV_REDIRECT_TO = []
 
+# Scheduled emails (daily, weekly, cycle, digest) while the email purpose "routine_emails" has no row in admin.
+ROUTINE_EMAILS_DEFAULT = False
+
 # Directory under MEDIA_ROOT holding per-run detail reports. Must stay in sync with
 # EXPORT_DIRS in deploy/CLEANUP_GENERATED_FILES.sh, which reaps it after 24h.
 JOB_REPORT_DIR_NAME = "job_reports"
@@ -168,6 +171,10 @@ WRITE_OFF_FROM_AVNI = True
 # production AVNI, so keep it False there. Who may save at all: administrators and the "Sanitation desk editors"
 # group (sanitation_desk.permissions).
 SANITATION_DESK_WRITES_ENABLED = False
+# First agreement date from which the Tracking and Daily Reporting forms in AVNI take material, construction and completion
+# only after the data team verified the agreement; the same day as in the forms' rules. Older agreements that are waiting
+# or sent back are held as soon as this is on. None: AVNI is not told the result of a check. It needs SANITATION_DESK_WRITES_ENABLED.
+AGREEMENT_CHECK_FROM = "2027-01-11"
 # Up to this many records are saved in one batch; the page sends larger saves batch by batch.
 SANITATION_DESK_INLINE_RECORDS = 15
 SANITATION_DESK_MAX_RECORDS = 100

@@ -1,4 +1,5 @@
 {% extends "admin/base_site.html" %}
+{% load verification_tags %}
 {% block bodyclass %}ph-body vf-body{% endblock %}
 {% block extrastyle %}{% include "verification/partials/styles.html" %}{% endblock %}
 {% block crumbs %} {% include "verification/partials/trail.html" %}{% endblock %}
@@ -13,15 +14,13 @@
     <datalist id="vf-slum-names">{% for name in slum_names %}<option value="{{ name }}">{% endfor %}</datalist>
     <label>House<input class="ph-input vf-input-short" type="search" name="house" value="{{ filters.house }}" placeholder="e.g. 415" autocomplete="off"></label>
     {% if filters.view == "missing" %}<label>What is missing<select class="ph-select" name="kind" data-vf-autosubmit><option value="">Everything</option>{% for key, label in kinds %}<option value="{{ key }}"{% if filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
-    <label>Billing cycle<select class="ph-select" name="cycle" data-vf-autosubmit><option value="">Every date</option>{% for start, label in cycle_options %}<option value="{{ start }}"{% if filters.cycle == start %} selected{% endif %}>{{ label }}</option>{% endfor %}<option value="custom"{% if filters.cycle == "custom" %} selected{% endif %}>Custom dates</option></select></label>
-    {% if filters.cycle == "custom" %}<label>From<input class="ph-input vf-input-date" type="date" name="from" value="{{ filters.from }}"></label>
-    <label>To<input class="ph-input vf-input-date" type="date" name="to" value="{{ filters.to }}"></label>{% endif %}
+    {% include "partials/day_range.html" with label="Paper date" select_class="ph-select" input_class="ph-input vf-input-date" %}
     {% if filters.slum and not filters.q %}<input type="hidden" name="slum" value="{{ filters.slum }}">{% endif %}
     <button class="ph-btn ph-btn--primary">Search</button>
-    <button class="ph-btn" name="format" value="xlsx" title="Everything these filters show, all pages, as an Excel file">Export to Excel</button>
+    <button class="ph-btn" name="format" value="xlsx" title="Everything these filters show, all pages, as an Excel file">Download Excel</button>
     {% if filters.city or filters.q or filters.house or filters.kind or filters.slum or filters.cycle %}<a class="ph-btn" href="?view={{ filters.view }}">Clear</a>{% endif %}
   </form>
-  {% if filters.dates %}<p class="vf-muted">Dates: {{ filters.dates }}. The date is the day the material was given, or the date on the paper.</p>{% endif %}
+  {% if filters.dates %}<p class="vf-muted">Paper date: {{ filters.dates }}. It is the day the material was given, or the date on the paper.</p>{% endif %}
 
   <nav class="vf-nav" aria-label="What to show">
     <a href="?{{ filtered }}{% if filtered %}&amp;{% endif %}view=missing"{% if filters.view == "missing" %} class="is-active"{% endif %}>{% if showing_daily %}Came in the old form{% else %}Missing{% endif %} ({{ missing_total }} paper{{ missing_total|pluralize }})</a>
@@ -35,14 +34,14 @@
       {% if showing_daily %}
       <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} whose challan photo is in the old Daily Reporting form. They are marked by themselves and are not in the Missing list or the city team's mail. They leave this list once the Material Delivery Register has the challan with the house on it.</p>
       {% else %}
-      {% if came_in_daily %}<p><span class="vf-state vf-state--in_daily"><i></i>{{ came_in_daily }} challan{{ came_in_daily|pluralize }} came in the old Daily Reporting form</span>: marked, not listed here. <a class="vf-link" href="?view=missing&amp;kind=in_daily{% if filters.city %}&amp;city={{ filters.city|urlencode }}{% endif %}{% if filters.q %}&amp;q={{ filters.q|urlencode }}{% endif %}{% if filters.house %}&amp;house={{ filters.house|urlencode }}{% endif %}">See them</a></p>{% endif %}
-      <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} with something missing. The city team uploads or fills it in AVNI; it disappears here after the next sync. To write to the city team about it, tick it, write a note and press <em>Tell the team</em>. When it really cannot be done, tick it and accept it as an exception with the reason.</p>
+      {% if came_in_daily %}<p><span class="vf-state vf-state--in_daily"><i></i>{{ came_in_daily }} challan{{ came_in_daily|pluralize }} came in the old Daily Reporting form</span>: marked, not listed here. <a class="vf-link" href="?view=missing&amp;kind=in_daily{% if filters.city %}&amp;city={{ filters.city|urlencode }}{% endif %}{% if filters.q %}&amp;q={{ filters.q|urlencode }}{% endif %}{% if filters.house %}&amp;house={{ filters.house|urlencode }}{% endif %}{% if dates_query %}&amp;{{ dates_query }}{% endif %}">See them</a></p>{% endif %}
+      <p class="vf-muted">{{ households_total }} household{{ households_total|pluralize }} with something missing. The city team uploads or fills it in AVNI; it disappears here after the next sync. To write to the city team about it, tick it, write a note and press <em>Tell the team</em>{% mail_words "" " (scheduled mails are off: the note stays here and in the Excel, so tell the team yourself)" %}. When it really cannot be done, tick it and accept it as an exception with the reason.</p>
       {% endif %}
       {% if can_note %}
       <div class="vf-bulk">
         <label class="vf-tick"><input type="checkbox" data-vf-check-all="gap"> Tick all on this page</label>
         <input class="ph-input" name="reason" maxlength="500" placeholder="Note to the team{% if not showing_daily %}, or the reason for the exception{% endif %}" aria-label="Note or reason">
-        <button class="ph-btn ph-btn--primary" formaction="{% url 'verification:missing_note' %}" title="The note goes in the city team's next mail and its Excel, with each ticked paper">Tell the team</button>
+        <button class="ph-btn ph-btn--primary" formaction="{% url 'verification:missing_note' %}" title="{% mail_words "The note goes in the city team's next mail and its Excel, with each ticked paper" "The note stays with each ticked paper on this page and in its Excel. Scheduled mails are off, so tell the team yourself" %}">Tell the team</button>
         {% if can_accept and not showing_daily %}<select class="ph-select" name="category" aria-label="Why"><option value="">Why is it an exception?</option>{% for key, label in categories %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
         <button class="ph-btn" data-vf-confirm="Accept every ticked paper as an exception with this reason?">Accept ticked as exceptions</button>{% endif %}
       </div>
